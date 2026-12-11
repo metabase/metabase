@@ -15,8 +15,10 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-dataset-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -1306,3 +1308,70 @@
                                                                             :filter   [:segment {} sid]}]}))]
               (is (pos? via-filter))
               (is (= via-filter via-segment)))))))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                   Requests that use no dimension                                                |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- counting-dimension-pairs
+  "Calls `thunk` with the calls of [[lib-metric.dimension.jvm/compute-dimension-pairs]] counted, returning
+  `[result call-count]`. Every dimension list of a metric is computed with that function: its default list, and what
+  its curated list resolves to."
+  [thunk]
+  (let [calls (atom 0)
+        orig  (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)]
+    (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                (fn [& args]
+                                  (swap! calls inc)
+                                  (apply orig args))]
+      [(thunk) @calls])))
+
+(defn- venues-metric-query
+  "A query of VENUES with the one aggregation that `aggregation` makes of the PRICE column."
+  [aggregation]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (aggregation (lib.metadata/field mp (mt/id :venues :price)))))))
+
+(deftest dataset-request-without-dimensions-computes-no-dimension-list-test
+  (testing "POST /api/metric/dataset with no filters and no projections uses no dimension, so it computes the
+            dimension list of none of its metrics"
+    (mt/with-temp [:model/Card blank   {:name          "Not curated"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query (fn [_price] (lib/count)))}
+                   :model/Card curated {:name          "Curated"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query #(lib/sum %))}
+                   :model/Card earlier {:name          "List in the earlier format"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query #(lib/max %))}]
+      (metrics.tu/store-default-dimensions! (:id curated))
+      (metrics.tu/store-every-reachable-dimension! (:id earlier))
+      (doseq [[label metric expected] [["a metric with no curated dimensions" blank 100]
+                                       ["a metric with curated dimensions" curated 203]
+                                       ["a metric that stores a list in the earlier format" earlier 4]]]
+        (testing label
+          (let [[response calls] (counting-dimension-pairs
+                                  #(dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]}))]
+            (is (= "completed" (:status response)))
+            (is (= expected (first-result response)))
+            (is (zero? calls)))
+          (testing "while a request with a projection computes it"
+            (let [price            (find-dimension-by-name (hydrate-metric (:id metric)) "PRICE")
+                  [response calls] (counting-dimension-pairs
+                                    #(dataset-request
+                                      {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                                       :projections [{:type       :metric
+                                                      :id         (:id metric)
+                                                      :lib/uuid   "a"
+                                                      :projection [[:dimension {} (:id price)]]}]}))]
+              (is (= "completed" (:status response)))
+              (is (pos? calls))))))
+      (testing "an expression of several metrics computes none either"
+        (let [[response calls] (counting-dimension-pairs
+                                #(dataset-request {:expression [:- {}
+                                                                [:metric {:lib/uuid "a"} (:id curated)]
+                                                                [:metric {:lib/uuid "b"} (:id blank)]]}))]
+          (is (= "completed" (:status response)))
+          (is (= 103 (first-result response)))
+          (is (zero? calls)))))))

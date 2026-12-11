@@ -354,6 +354,21 @@
   "Schema for a sequence of persisted dimensions."
   [:sequential ::persisted-dimension])
 
+;;; Curated dimensions: the storage format of a metric's dimension list.
+
+(mr/def ::column-key
+  "The keys that name the column of a curated dimension: `:column`, with `:fk` for a column reached through a foreign
+  key and `:join-alias` for a join in the metric's query."
+  ::lib.schema.metadata/curated-dimension.column-key)
+
+(mr/def ::curated-dimension
+  "One entry of the curated dimension list of a metric, as the app DB stores it."
+  ::lib.schema.metadata/curated-dimension)
+
+(mr/def ::curated-dimensions
+  "The curated dimension list of a metric: the whole dimension set that a user or an import chose, in order."
+  [:sequential ::curated-dimension])
+
 ;;; ------------------------------------------------- MetricDefinition -------------------------------------------------
 
 (mr/def ::metric-definition
@@ -435,13 +450,15 @@
    [:group {:optional true} [:maybe ::dimension-group]]])
 
 (mr/def ::computed-pair
-  "A computed dimension paired with its mapping (before ID assignment)."
+  "A computed dimension paired with its mapping (before ID assignment), and with the column key that names its column
+  when the pair was computed from a column."
   [:map {:closed true}
    [:dimension ::computed-dimension]
    [:mapping [:map {:closed true}
               [:type ::dimension-mapping.type]
               [:table-id {:optional true} [:maybe ::lib.schema.id/table]]
-              [:target ::dimension-mapping.target]]]])
+              [:target ::dimension-mapping.target]]]
+   [:column-key {:optional true} ::column-key]])
 
 ;;; ------------------------------------------------- Display Info -------------------------------------------------
 

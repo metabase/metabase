@@ -102,25 +102,6 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :parameters [:model/Card :id :parameters] :id [:in %]) card-ids))
 
-(mu/defn raw-card-dimensions
-  "The raw `:dimensions` row of the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (t2/query-one {:select [:dimensions]
-                 :from   [(t2/table-name :model/Card)]
-                 :where  [:= :id card-id]}))
-
-(mu/defn card-ids-with-raw-dimensions :- [:set ::lib.schema.id/card]
-  "The ids of those of the Cards with `card-ids` whose raw `:dimensions` are set."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (into #{}
-        (map :id)
-        (mdb/select-batched #(t2/query {:select [:id]
-                                        :from   [(t2/table-name :model/Card)]
-                                        :where  [:and
-                                                 [:in :id %]
-                                                 [:not= :dimensions nil]]})
-                            card-ids)))
-
 (mu/defn card-database-and-table-ids
   "The database and primary table IDs of the Card with `card-id`, as `:database-id` and `:table-id`."
   [card-id :- ::lib.schema.id/card]

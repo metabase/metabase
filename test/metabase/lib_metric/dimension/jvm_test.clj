@@ -1,10 +1,12 @@
 (ns metabase.lib-metric.dimension.jvm-test
   (:require
    [clojure.test :refer :all]
+   [metabase.lib-metric.core :as lib-metric]
    [metabase.lib-metric.dimension.jvm :as dimension.jvm]
    [metabase.lib-metric.metadata.jvm :as lib-metric.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -243,3 +245,289 @@
       (let [mp (lib-metric.metadata.jvm/metadata-provider)]
         (is (nil? (dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp metric-id))))
         (is (nil? (:dimensions (metrics.tu/metric-metadata mp metric-id))))))))
+
+;;; Column keys and curated dimensions.
+
+(defn- join-on
+  "A join of `table-kw` under `join-alias`, on the foreign key `fk-field` of `source-kw` and the primary key of the
+  joined table."
+  [source-kw fk-field table-kw join-alias]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/join-clause (lib.metadata/table mp (mt/id table-kw))
+                         [(lib/= (lib.metadata/field mp (mt/id source-kw fk-field))
+                                 (lib.metadata/field mp (mt/id table-kw :id)))])
+        (lib/with-join-alias join-alias))))
+
+(defn- orders-joined-to-products-query
+  "A metric-style query on ORDERS with PRODUCTS joined as `P`. PEOPLE is reachable through `ORDERS.USER_ID`."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/join (join-on :orders :product_id :products "P"))
+        (lib/aggregate (lib/count)))))
+
+(defn- reviews-joined-to-orders-query
+  "A metric-style query on REVIEWS with ORDERS joined as `O`, so that the foreign keys of ORDERS sit in a join."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :reviews)))
+        (lib/join (-> (lib/join-clause (lib.metadata/table mp (mt/id :orders))
+                                       [(lib/= (lib.metadata/field mp (mt/id :reviews :product_id))
+                                               (lib.metadata/field mp (mt/id :orders :product_id)))])
+                      (lib/with-join-alias "O")))
+        (lib/aggregate (lib/count)))))
+
+(defn- self-joined-orders-model-query
+  "The query of a model that joins ORDERS to itself as `O2` and returns the columns of both, so that the model has two
+  columns for each Field of ORDERS, its foreign keys among them."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/join (-> (join-on :orders :id :orders "O2")
+                      (lib/with-join-fields :all))))))
+
+(deftest compute-dimension-pairs-column-keys-test
+  (let [mp      (lib-metric.metadata.jvm/metadata-provider)
+        key-set (fn [query]
+                  (let [pairs (dimension.jvm/compute-dimension-pairs mp "owner" query)]
+                    (testing "no two columns have the same column key"
+                      (is (= (count pairs) (count (into #{} (map :column-key) pairs)))))
+                    (into #{} (map :column-key) pairs)))]
+    (testing "a query with a join, and a table reachable through a foreign key"
+      (let [column-keys (key-set (orders-joined-to-products-query))]
+        (testing "a column of the query's own table is named by its name"
+          (is (contains? column-keys {:column "TOTAL"})))
+        (testing "a column of a join by its name and the alias of the join"
+          (is (contains? column-keys {:column "EAN", :join-alias "P"})))
+        (testing "a column reached through a foreign key by its name and the name of the foreign key"
+          (is (contains? column-keys {:column "EMAIL", :fk "USER_ID"})))
+        (testing "columns that share a name are told apart"
+          (is (= #{{:column "CREATED_AT"}
+                   {:column "CREATED_AT", :join-alias "P"}
+                   {:column "CREATED_AT", :fk "USER_ID"}}
+                 (into #{} (filter #(= "CREATED_AT" (:column %))) column-keys))))))
+    (testing "a foreign key that sits in a join is named with the alias of that join"
+      (let [column-keys (key-set (reviews-joined-to-orders-query))]
+        (is (contains? column-keys {:column "EMAIL", :fk "USER_ID", :join-alias "O"}))
+        (testing "which tells its columns from those reached through the same foreign key of the query's own table"
+          (is (= #{{:column "TITLE", :fk "PRODUCT_ID"}
+                   {:column "TITLE", :fk "PRODUCT_ID", :join-alias "O"}}
+                 (into #{} (filter #(= "TITLE" (:column %))) column-keys))))))
+    (testing "a metric on a model that has two columns for one Field"
+      (mt/with-temp [:model/Card model {:type          :model
+                                        :dataset_query (self-joined-orders-model-query)}]
+        (let [db-mp       (mt/metadata-provider)
+              column-keys (key-set (-> (lib/query db-mp (lib.metadata/card db-mp (:id model)))
+                                       (lib/aggregate (lib/count))))]
+          (testing "names each by the alias of the column in the model"
+            (is (= #{{:column "TOTAL"} {:column "O2__TOTAL"}}
+                   (into #{} (filter #(#{"TOTAL" "O2__TOTAL"} (:column %))) column-keys))))
+          (testing "and a column reached through one of two such foreign keys by the alias of that foreign key"
+            (is (= #{{:column "EMAIL", :fk "USER_ID"} {:column "EMAIL", :fk "O2__USER_ID"}}
+                   (into #{} (filter #(= "EMAIL" (:column %))) column-keys)))))))))
+
+(deftest compute-dimension-pairs-for-chosen-column-keys-test
+  (testing "with :column-keys, the pairs are those of the columns with one of these keys"
+    (let [mp         (lib-metric.metadata.jvm/metadata-provider)
+          query      (reviews-joined-to-orders-query)
+          all-pairs  (dimension.jvm/compute-dimension-pairs mp "owner" query)
+          fk-of      (fn [pair] (some-> pair :column-key :fk (vector (-> pair :column-key :join-alias))))
+          comparable (fn [pairs] (mapv #(update-in % [:mapping :target] lib-metric/field-ref->key) pairs))
+          keys-of    (fn [pred] (into #{} (comp (filter pred) (map :column-key)) all-pairs))]
+      (testing "precondition: the query reaches columns through three foreign keys"
+        (is (= #{["PRODUCT_ID" nil] ["PRODUCT_ID" "O"] ["USER_ID" "O"]}
+               (into #{} (keep fk-of) all-pairs))))
+      (doseq [[label column-keys] {"every own column"                      (keys-of (comp nil? fk-of))
+                                   "the columns of one foreign key"        (keys-of #(= ["USER_ID" "O"] (fk-of %)))
+                                   "one own column and one of two others"  (conj
+                                                                            (keys-of #(= ["PRODUCT_ID" nil] (fk-of %)))
+                                                                            {:column "RATING"}
+                                                                            {:column "EMAIL", :fk "USER_ID", :join-alias "O"})
+                                   "a key that names no column"            #{{:column "NO_SUCH_COLUMN", :fk "NO_SUCH_FK"}}
+                                   "no key"                                #{}}]
+        (testing label
+          (testing "the pairs are those of the whole computation, without the columns of the other keys"
+            (is (= (comparable (filter #(contains? column-keys (:column-key %)) all-pairs))
+                   (comparable (dimension.jvm/compute-dimension-pairs mp "owner" query
+                                                                      {:column-keys column-keys})))))))
+      (testing "the Tables behind the other foreign keys are not read"
+        (let [fields-of-tables (atom #{})
+              db-mp            (mt/metadata-provider)
+              query            (lib/query db-mp (-> (lib/query db-mp (lib.metadata/table db-mp (mt/id :orders)))
+                                                    (lib/aggregate (lib/count))))
+              original         (mt/original-fn #'lib/implicitly-joinable-columns)]
+          (mt/with-dynamic-fn-redefs [lib/implicitly-joinable-columns
+                                      (fn [& args]
+                                        (let [columns (apply original args)]
+                                          (swap! fields-of-tables into (map :table-id) columns)
+                                          columns))]
+            (dimension.jvm/compute-dimension-pairs mp "owner" query
+                                                   {:column-keys #{{:column "EMAIL", :fk "USER_ID"}}})
+            (is (= #{(mt/id :people)} @fields-of-tables))))))))
+
+(defn- recording-metadata-provider
+  "`metadata-provider`, which also adds each metadata spec that it is asked for to the atom `specs`."
+  [specs metadata-provider]
+  (reify
+    lib.metadata.protocols/MetadataProvider
+    (database [_this]
+      (lib.metadata.protocols/database metadata-provider))
+    (metadatas [_this metadata-spec]
+      (swap! specs conj metadata-spec)
+      (lib.metadata.protocols/metadatas metadata-provider metadata-spec))
+    (setting [_this setting-key]
+      (lib.metadata.protocols/setting metadata-provider setting-key))))
+
+(defn- tables-read
+  "The tables among `table-kws` whose table or column metadata `thunk` requests from the database metadata provider
+  that dimensions are computed with. `thunk` takes a fresh lib-metric metadata provider."
+  [table-kws thunk]
+  (let [specs     (atom [])
+        original  (mt/original-fn #'dimension.jvm/db-provider-for-query)
+        field-ids (fn [table-kw] (t2/select-pks-set :model/Field :table_id (mt/id table-kw)))]
+    (mt/with-dynamic-fn-redefs [dimension.jvm/db-provider-for-query
+                                (fn [& args]
+                                  (some->> (apply original args) (recording-metadata-provider specs)))]
+      (thunk (lib-metric.metadata.jvm/metadata-provider)))
+    (into #{}
+          (filter (fn [table-kw]
+                    (some (fn [{metadata-type :lib/type, ids :id, :keys [table-ids]}]
+                            (or (contains? (set table-ids) (mt/id table-kw))
+                                (and (= :metadata/table metadata-type) (contains? (set ids) (mt/id table-kw)))
+                                (and (= :metadata/column metadata-type) (some (field-ids table-kw) ids))))
+                          @specs)))
+          table-kws)))
+
+(deftest curated-dimension-list-reads-only-the-tables-behind-its-foreign-keys-test
+  (testing "resolving a curated list reads the tables behind the foreign keys its entries name, and no other"
+    (let [query        (orders-metric-query)
+          metric       {:lib/type :metadata/metric, :entity-id "entity", :dataset-query query}
+          tables-read' #(tables-read [:products :people] %)]
+      (testing "control: with every column reachable through a foreign key, both tables are read"
+        (is (= #{:products :people}
+               (tables-read' #(dimension.jvm/compute-dimension-pairs % "entity" query)))))
+      (testing "control: with no column reachable through a foreign key, neither is read"
+        (is (= #{}
+               (tables-read' #(dimension.jvm/compute-dimension-pairs % "entity" query
+                                                                     {:include-implicitly-joinable? false})))))
+      (testing "compute-dimension-pairs with :column-keys reads only the table behind the foreign key they name"
+        (let [pairs (atom nil)]
+          (is (= #{:products}
+                 (tables-read' #(reset! pairs (dimension.jvm/compute-dimension-pairs
+                                               % "entity" query
+                                               {:column-keys #{{:column "CATEGORY", :fk "PRODUCT_ID"}
+                                                               {:column "TOTAL"}}})))))
+          (testing "and gives a pair to the named columns only"
+            (is (= #{{:column "CATEGORY", :fk "PRODUCT_ID"} {:column "TOTAL"}}
+                   (into #{} (map :column-key) @pairs))))))
+      (testing "curated-dimension-list of a list that names one foreign key reads only the table behind it"
+        (let [result  (atom nil)
+              curated [{:id (str (random-uuid)), :name "CATEGORY", :column "CATEGORY", :fk "PRODUCT_ID"}]]
+          (is (= #{:products}
+                 (tables-read' #(reset! result (dimension.jvm/curated-dimension-list % metric curated)))))
+          (testing "and resolves the entry"
+            (is (=? {:dimensions [{:name "CATEGORY", :status :status/active}]}
+                    @result))))))))
+
+(deftest curated-dimension-list-resolves-to-the-computed-pairs-test
+  (testing "the curated dimension of a column resolves to the dimension and the field reference computed for it"
+    (doseq [[label query-thunk] {"a join and a foreign key"  orders-joined-to-products-query
+                                 "a foreign key in a join" reviews-joined-to-orders-query}]
+      (testing label
+        (let [mp      (lib-metric.metadata.jvm/metadata-provider)
+              query   (query-thunk)
+              pairs   (dimension.jvm/compute-dimension-pairs mp "entity" query)
+              curated (mapv lib-metric/pair->curated-dimension pairs)
+              metric  {:lib/type :metadata/metric, :entity-id "entity", :dataset-query query}
+              {:keys [dimensions dimension-mappings]} (dimension.jvm/curated-dimension-list mp metric curated)]
+          (is (seq (filter :fk curated)))
+          (is (= (mapv #(assoc (:dimension %) :status :status/active) pairs)
+                 dimensions))
+          (is (= (mapv #(-> (:mapping %)
+                            (assoc :dimension-id (-> % :dimension :id))
+                            (update :target lib-metric/field-ref->key))
+                       pairs)
+                 (mapv #(update % :target lib-metric/field-ref->key) dimension-mappings))))))))
+
+(deftest metric-dimensions-test
+  (let [mp     (lib-metric.metadata.jvm/metadata-provider)
+        query  (orders-joined-to-products-query)
+        metric {:lib/type :metadata/metric, :entity-id "entity", :dataset-query query}
+        names  (fn [dimension-list] (mapv :name (:dimensions dimension-list)))]
+    (testing "a metric with no curated dimensions has its default list, and no curated list"
+      (let [dimension-list (dimension.jvm/metric-dimensions mp metric)
+            ;; A mapping target is computed with a random `:lib/uuid` each time.
+            comparable     (fn [a-list]
+                             (update a-list :dimension-mappings
+                                     (fn [mappings] (mapv #(update % :target lib-metric/field-ref->key) mappings))))]
+        (is (= (comparable (dimension.jvm/default-dimensions mp metric))
+               (comparable (dissoc dimension-list :curated-dimensions))))
+        (is (nil? (:curated-dimensions dimension-list)))
+        (is (contains? dimension-list :curated-dimensions))))
+    (testing "a metric with curated dimensions has those, whatever it stores in the earlier format"
+      (let [curated [{:id (str (random-uuid)), :name "EMAIL", :column "EMAIL", :fk "USER_ID"}
+                     {:id (str (random-uuid)), :name "TOTAL", :column "TOTAL"}]]
+        (doseq [metric [(assoc metric :curated-dimensions curated)
+                        (merge metric
+                               {:curated-dimensions curated}
+                               (dimension.jvm/default-dimensions mp metric))]]
+          (let [dimension-list (dimension.jvm/metric-dimensions mp metric)]
+            (is (= ["EMAIL" "TOTAL"] (names dimension-list)))
+            (is (= curated (:curated-dimensions dimension-list)))))))
+    (testing "a metric that stores a list in the earlier format has the curated list it converts to"
+      (let [stored         (metrics.tu/every-reachable-dimension-list "entity" query)
+            dimension-list (dimension.jvm/metric-dimensions mp (merge metric stored))]
+        (is (= (names stored) (names dimension-list)))
+        (is (= (mapv :id (:dimensions stored)) (mapv :id (:curated-dimensions dimension-list))))
+        (is (= (dimension.jvm/stored-curated-dimensions mp (merge metric stored))
+               (:curated-dimensions dimension-list)))))
+    (testing "a metric with no query has no default list"
+      (is (nil? (dimension.jvm/metric-dimensions mp (dissoc metric :dataset-query))))
+      (testing "and its curated dimensions are all orphaned"
+        (is (=? {:dimensions         [{:name "TOTAL", :status :status/orphaned}]
+                 :dimension-mappings []}
+                (dimension.jvm/metric-dimensions
+                 mp
+                 (-> (dissoc metric :dataset-query)
+                     (assoc :curated-dimensions [{:id (str (random-uuid)), :name "TOTAL", :column "TOTAL"}])))))))))
+
+(deftest default-dimension-test
+  (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                              :database_id   (mt/id)
+                                              :table_id      (mt/id :orders)
+                                              :dataset_query (metrics.tu/count-metric-query :orders)}]
+    (let [mp         (lib-metric.metadata.jvm/metadata-provider)
+          calls      (atom 0)
+          original   (mt/original-fn #'dimension.jvm/compute-dimension-pairs)
+          default-of (fn []
+                       (reset! calls 0)
+                       (mt/with-dynamic-fn-redefs [dimension.jvm/compute-dimension-pairs
+                                                   (fn [& args]
+                                                     (swap! calls inc)
+                                                     (apply original args))]
+                         (dimension.jvm/default-dimension mp metric-id)))
+          email-id   (str (random-uuid))
+          curated    [{:id (str (random-uuid)), :name "TOTAL", :column "TOTAL"}
+                      {:id email-id, :name "EMAIL", :column "EMAIL", :fk "USER_ID", :default true}]]
+      (testing "a metric with no curated dimensions has no default dimension, and nothing is computed to find that"
+        (is (nil? (default-of)))
+        (is (zero? @calls)))
+      (testing "neither has one whose curated dimensions mark none"
+        (metrics.tu/store-curated-dimensions! metric-id (mapv #(dissoc % :default) curated))
+        (is (nil? (default-of)))
+        (is (zero? @calls)))
+      (testing "the default dimension comes with its mapping"
+        (metrics.tu/store-curated-dimensions! metric-id curated)
+        (is (=? {:lib/type          :metadata/dimension
+                 :id                email-id
+                 :default           true
+                 :source-type       :metric
+                 :source-id         metric-id
+                 :dimension-mapping {:dimension-id email-id
+                                     :table-id     (mt/id :people)
+                                     :target       [:field {:source-field (mt/id :orders :user_id)}
+                                                    (mt/id :people :email)]}}
+                (default-of))))
+      (testing "a default dimension whose column is gone is none"
+        (metrics.tu/store-curated-dimensions! metric-id (assoc-in curated [1 :column] "NO_SUCH_COLUMN"))
+        (is (nil? (default-of)))))))

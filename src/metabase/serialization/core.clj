@@ -30,6 +30,7 @@
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
    [metabase.serialization.parameters :as serialization.parameters]
+   [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
    [metabase.serialization.spec :as serialization.spec]
@@ -38,7 +39,13 @@
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.visualization-settings :as serialization.viz]
    [metabase.serialization.writes :as serialization.writes]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.namespaces :as shared.ns]))
+
+(mr/def ::store
+  "A [[metabase.serialization.protocol/Store]]: what rows are read from and written to. The transforms of a spec take
+  one as their first argument."
+  [:fn {:error/message "a serialization store"} #(satisfies? protocol/Store %)])
 
 (shared.ns/import-fns
  [serialization.dependencies

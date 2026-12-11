@@ -719,7 +719,7 @@
 (mu/defn metric-cards-by-id
   "A map of ID to the planner columns of the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (u/index-by :id (queries/cards-queries-info card-ids :include [:name :description :database_id])))
+  (u/index-by :id (queries/cards-queries-info card-ids :include [:name :description :database_id :curated_dimensions])))
 
 (mu/defn metric-card-ids
   "The `:id`s of the Cards visible to the current user as metrics, restricted to `metric-ids` when

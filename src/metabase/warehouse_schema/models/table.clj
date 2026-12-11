@@ -403,8 +403,8 @@
 
 (mi/define-batched-hydration-method with-metrics
   :metrics
-  "Efficiently hydrate the Metrics for a collection of `tables`. A metric that stores no `:dimensions` comes back
-  without any (see [[metabase.lib-metric.core/default-dimensions]])."
+  "Efficiently hydrate the Metrics for a collection of `tables`. A metric comes back without its dimensions (see
+  [[metabase.metrics.core/with-dimensions]] for those)."
   ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
   ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]

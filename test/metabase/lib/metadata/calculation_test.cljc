@@ -1273,3 +1273,24 @@
                                (lib.metadata.calculation/display-name (lib.tu/venues-query)
                                                                       {:lib/type ::throws
                                                                        :throwable (AssertionError. "boom")})))))))
+
+(deftest ^:parallel implicitly-joinable-columns-through-chosen-foreign-keys-test
+  (let [query   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+        own     (lib/visible-columns query -1 {:include-implicitly-joinable? false})
+        fk-ids  (fn [cols] (into #{} (map :fk-field-id) cols))
+        through (fn [fk-column?]
+                  (lib.metadata.calculation/implicitly-joinable-columns query -1 own fk-column?))]
+    (testing "without a predicate, the columns joinable through every foreign key, as visible-columns has them"
+      (is (= (filterv #(= :source/implicitly-joinable (:lib/source %)) (lib/visible-columns query))
+             (lib.metadata.calculation/implicitly-joinable-columns query -1 own)
+             (through nil)))
+      (is (= #{(meta/id :orders :user-id) (meta/id :orders :product-id)}
+             (fk-ids (through nil)))))
+    (testing "with a predicate, only the columns joinable through the foreign key columns it accepts"
+      (let [cols (through #(= "USER_ID" (:name %)))]
+        (is (= #{(meta/id :orders :user-id)} (fk-ids cols)))
+        (is (= (filterv #(= (meta/id :orders :user-id) (:fk-field-id %)) (through nil))
+               cols))
+        (is (= #{(meta/id :people)} (into #{} (map :table-id) cols)))))
+    (testing "a predicate that accepts no foreign key column gives no columns"
+      (is (= [] (through (constantly false)))))))

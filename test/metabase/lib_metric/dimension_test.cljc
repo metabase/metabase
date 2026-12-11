@@ -158,7 +158,7 @@
         orphaned (first (filter #(= uuid-orphaned (:id %)) dimensions))]
     (is (= 2 (count dimensions)) "should have 2 dimensions")
     (is (= :status/orphaned (:status orphaned)))
-    (is (= "Column 'old_column' no longer exists in the data source" (:status-message orphaned)))
+    (is (= "Column 'old_column' cannot be found in the data source" (:status-message orphaned)))
     (is (= 1 (count dimension-mappings)) "orphaned dimensions have no mappings")))
 
 (deftest ^:parallel reconcile-non-persisted-dims-tracked-as-orphaned-test

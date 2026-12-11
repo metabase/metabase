@@ -513,6 +513,38 @@
                  (is (= (t2/with-call-count [call-count] (generate small) (call-count))
                         (t2/with-call-count [call-count] (generate large) (call-count)))))))))))))
 
+(deftest generate-schema-of-unconverted-metric-writes-nothing-test
+  (testing "generating the schema of a metric that stores its dimension list in the earlier format writes nothing to it"
+    (mt/with-premium-features #{:data-apps}
+      (data-apps.tu/do-with-library!
+       (fn [{:keys [metrics-id]}]
+         (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
+                                                     :type          :metric
+                                                     :collection_id metrics-id
+                                                     :database_id   (mt/id)
+                                                     :dataset_query (metrics.tu/count-metric-query :venues)}]
+           (let [{:keys [dimensions]} (metrics.tu/store-every-reachable-dimension! metric-id)
+                 row                  #(t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings
+                                                               :updated_at]
+                                                      :from   [(t2/table-name :model/Card)]
+                                                      :where  [:= :id metric-id]})]
+             ;; The column of PRICE exists, so a generation that refreshes the stored status has something to write.
+             (t2/update! :model/Card :id metric-id
+                         {:dimensions (mapv #(cond-> % (= "PRICE" (:name %)) (assoc :status :status/orphaned))
+                                            dimensions)
+                          :updated_at #t "2000-01-01T00:00:00Z"})
+             (let [before (row)]
+               (testing "premise: the row stores a stale status and no curated list"
+                 (is (nil? (:curated_dimensions before)))
+                 (is (= #{:status/orphaned}
+                        (into #{}
+                              (comp (filter (comp #{"PRICE"} :name)) (map :status))
+                              (t2/select-one-fn :dimensions :model/Card :id metric-id)))))
+               (let [[{:keys [contents]}] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
+                                                                :metric-ids metric-id)]
+                 (is (str/includes? contents (str "id: " metric-id ","))))
+               (is (= before (row)))))))))))
+
 (deftest generate-queries-test
   (mt/with-premium-features #{:data-apps}
     (data-apps.tu/with-published-tables! [(mt/id :venues)]

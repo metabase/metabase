@@ -1030,6 +1030,28 @@
                                                                                  :display_name "Old name")]}}])]
       (is (= exported (get-in item [:row :result_metadata]))))))
 
+(deftest load-metric-with-both-dimension-list-formats-keeps-curated-list-test
+  (testing "a metric whose file holds a curated list and a list in the earlier format loads the curated list, and
+            clears the earlier one"
+    (let [mp       (mt/metadata-provider)
+          query    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                       (lib/aggregate (lib/count)))
+          tax-id   "00000000-0000-4000-8000-000000000001"
+          total-id "00000000-0000-4000-8000-000000000002"
+          total-field (mt/id :orders :total)
+          curated  [{:id tax-id, :name "TAX", :column "TAX"}]
+          [item]   (serialization/before-load :model/Card
+                                              [{:row {:type               :metric
+                                                      :dataset_query      query
+                                                      :curated_dimensions curated
+                                                      :dimensions         [{:id total-id, :name "TOTAL"}]
+                                                      :dimension_mappings [{:type         :table
+                                                                            :table-id     (mt/id :orders)
+                                                                            :dimension-id total-id
+                                                                            :target       [:field {} total-field]}]}}])]
+      (is (= {:curated_dimensions curated, :dimensions nil, :dimension_mappings nil}
+             (select-keys (:row item) [:curated_dimensions :dimensions :dimension_mappings]))))))
+
 (deftest serdes-load-legacy-query-integer-literals-test
   (testing "a Card loaded from a legacy-MBQL export keeps integer literals in comparisons and runs"
     (let [db-name  (t2/select-one-fn :name :model/Database :id (mt/id))

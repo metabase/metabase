@@ -3,13 +3,16 @@
    `compute-dimension-pairs` can enrich columns with `:has-field-values`
    via a direct database lookup, which is only available on the JVM."
   (:require
+   [medley.core :as m]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.db :as lib-metric.db]
    [metabase.lib-metric.dimension :as lib-metric.dimension]
+   [metabase.lib-metric.dimension.curated :as lib-metric.dimension.curated]
    [metabase.lib-metric.metadata.provider :as lib-metric.provider]
    [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
@@ -91,18 +94,17 @@
   "Id for a computed dimension, derived from the entity it belongs to and the column it maps to rather than
    generated.
 
-   A metric that stores no dimension list has its default list computed every time it is read (see
+   A metric with no curated dimension list has its default list computed every time it is read (see
    [[default-dimensions]]), and nothing is stored, so a generated id would hand the same metric a different dimension
    set on every read. Anything that stored one of those ids, such as an exploration, would be pointing at nothing by
-   the next read.
+   the next read. The first edit of such a metric stores these ids in its curated list.
 
    `owner-key` scopes the id to its entity, so two metrics over the same column do not collide. That matters
    because ids are resolved entity-wide (`dimensions-for-table`) and instance-wide
    ([[metabase.lib-metric.dimension/dimension]]), not only against their own entity's `dimension_mappings`, and
    because the measure sync path persists these ids the first time it sees a column.
 
-   Contrast [[group-id]], which is deliberately NOT scoped: a column group is the same group wherever it appears,
-   and its id is already persisted unscoped on curated entities.
+   Contrast [[group-id]], which is deliberately NOT scoped: a column group is the same group wherever it appears.
 
    `column-name` is in the seed because the target alone does not identify a column. [[field-id-ref]] rewrites a
    source-card column's ref to use the column's integer *field* id, and a model that joins one table twice — a
@@ -113,8 +115,8 @@
    column name (`PRICE` vs `PRICE_2`) is what survives to tell them apart.
 
    This is a stable local seed, not a portable identity — `owner-key` and the target's field ids are both
-   instance-local, so two instances derive different ids for the same logical dimension. Nothing depends on them
-   agreeing: `dimensions` and `dimension_mappings` are serialized and imported as a unit."
+   instance-local, so two instances derive different ids for the same logical dimension of a default list. Nothing
+   depends on them agreeing: a curated list holds its ids, and is exported and imported with them."
   ^String [owner-key column-name target]
   (-> [owner-key column-name (lib-metric.dimension/field-ref->key target)]
       pr-str
@@ -200,36 +202,92 @@
   ^String [type-str display-name]
   (str (UUID/nameUUIDFromBytes (.getBytes (str type-str "/" display-name) "UTF-8"))))
 
-(defn compute-dimension-pairs
+(mr/def ::fk
+  "A foreign key column among the own columns of a metric's query, the way a column key names it: the name of the
+  column, and the alias of the join it sits in, nil for a column of the query's source."
+  [:tuple :string [:maybe :string]])
+
+(mr/def ::compute-dimension-pairs.options
+  "The options of [[compute-dimension-pairs]], which choose the columns that get a pair."
+  [:map
+   [:include-implicitly-joinable? {:optional true} :boolean]
+   [:column-keys                  {:optional true} [:maybe [:set ::lib-metric.schema/column-key]]]])
+
+(mu/defn- own-column-fk :- ::fk
+  "The `::fk` that names `column`, one of the own columns of a metric's query."
+  [column :- ::lib.schema.metadata/column]
+  [(or (:lib/source-column-alias column) (:name column)) (lib/current-join-alias column)])
+
+(mu/defn- column-key :- ::lib-metric.schema/column-key
+  "The column key of `column`, a visible column of a metric's query. `fk-name` gives the name of a foreign key column
+  among the query's own columns from its Field id and the alias of its join."
+  [fk-name :- [:map-of [:tuple ::lib.schema.id/field [:maybe :string]] :string]
+   column  :- ::lib.schema.metadata/column]
+  (let [column-name (or (:lib/source-column-alias column) (:name column))]
+    (if (= :source/implicitly-joinable (:lib/source column))
+      (let [{:keys [fk-field-id fk-join-alias]} column]
+        (m/assoc-some {:column column-name
+                       ;; A column of a Card is known by its alias in the Card, which Lib records on the columns
+                       ;; reached through it: two of a Card's columns can be the same Field.
+                       :fk     (or (:fk-field-name column)
+                                   (get fk-name [fk-field-id fk-join-alias])
+                                   (throw (ex-info "No foreign key column for an implicitly joinable column"
+                                                   {:column column-name, :fk-field-id fk-field-id})))}
+                      :join-alias fk-join-alias))
+      (m/assoc-some {:column column-name} :join-alias (lib/current-join-alias column)))))
+
+(mu/defn compute-dimension-pairs :- [:sequential ::lib-metric.schema/computed-pair]
   "Compute dimension/mapping pairs from visible columns.
    Only includes actual database fields, not expressions.
    Dimensions are annotated with their source group (main table vs connected tables).
    Columns are enriched with `:has-field-values` from the database.
+   Each pair has the `:column-key` that names its column in a curated dimension list.
 
    `owner-key` is an opaque salt identifying the entity these dimensions belong to; see [[dimension-id]], which
    derives each dimension's id from it. It only has to be stable for the entity's lifetime on this instance, and
    callers that discard the ids (comparing targets only) may pass anything.
 
-   With `:include-implicitly-joinable?` false in `options`, the columns reachable through a foreign key are left out,
-   and the tables they belong to are not read."
-  ([metadata-providerable owner-key query]
+   `options` chooses the columns:
+
+   - with `:include-implicitly-joinable?` false, none reachable through a foreign key, and no table behind a foreign
+     key is read;
+   - with `:column-keys`, a set of column keys, only the columns with one of these keys. Only the tables behind the
+     foreign keys that these keys name are read."
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    owner-key             :- [:maybe :string]
+    query                 :- ::lib.schema/query]
    (compute-dimension-pairs metadata-providerable owner-key query nil))
-  ([metadata-providerable owner-key query {:keys [include-implicitly-joinable?]
-                                           :or   {include-implicitly-joinable? true}}]
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    owner-key             :- [:maybe :string]
+    query                 :- ::lib.schema/query
+    {:keys [include-implicitly-joinable? column-keys]
+     :or   {include-implicitly-joinable? true}} :- [:maybe ::compute-dimension-pairs.options]]
    (let [mp            (lib/->metadata-provider metadata-providerable)
          query-with-mp (lib/query mp query)
          db-mp         (db-provider-for-query mp query-with-mp)
          vc-query      (if db-mp (lib/query db-mp query) query-with-mp)
+         own-columns   (lib/visible-columns
+                        vc-query
+                        -1
+                        {:include-implicitly-joinable?                 false
+                         :include-implicitly-joinable-for-source-card? false})
+         fks           (when column-keys
+                         (into #{} (keep (fn [{:keys [fk join-alias]}] (when fk [fk join-alias]))) column-keys))
+         ;; [[lib/visible-columns]] finds the implicitly joinable columns the same way, through every foreign key.
+         fk-columns    (when (and include-implicitly-joinable? db-mp (not (and fks (perf/empty? fks))))
+                         (lib/implicitly-joinable-columns vc-query -1 own-columns
+                                                          (when fks #(contains? fks (own-column-fk %)))))
+         fk-name       (into {}
+                             (keep (fn [column]
+                                     (when (pos-int? (:id column))
+                                       [[(:id column) (lib/current-join-alias column)]
+                                        (first (own-column-fk column))])))
+                             own-columns)
+         named?        (if column-keys
+                         #(contains? column-keys (column-key fk-name %))
+                         any?)
          columns       (enrich-columns-with-has-field-values
-                        mp
-                        (lib/visible-columns
-                         vc-query
-                         -1
-                         {:include-implicitly-joinable?
-                          (boolean (and include-implicitly-joinable? db-mp))
-
-                          :include-implicitly-joinable-for-source-card?
-                          false}))
+                        mp (into [] (filter named?) (concat own-columns fk-columns)))
          col-groups    (lib/group-columns columns)]
      (into []
            (mapcat
@@ -248,31 +306,163 @@
                     group-cols  (lib/columns-group-columns col-group)]
                 (->> group-cols
                      (remove #(= :source/expressions (:lib/source %)))
-                     (perf/mapv #(column->computed-pair owner-key % group-desc))))))
+                     (perf/mapv #(assoc (column->computed-pair owner-key % group-desc)
+                                        :column-key (column-key fk-name %)))))))
            col-groups))))
 
-(mr/def ::dimension-list
-  "A dimension list: the dimensions, and the mapping of each to a column."
+(mr/def ::metric
+  "What the dimension list of a metric is computed from: the parts of `:metabase.lib.schema.metadata/metric` that the
+  functions below read. A metric that is not in the app DB yet, as during an import, has no more than these."
   [:map
-   [:dimensions         [:sequential ::lib-metric.schema/persisted-dimension]]
-   [:dimension-mappings [:sequential ::lib-metric.schema/dimension-mapping]]])
+   [:lib/type           [:= :metadata/metric]]
+   [:entity-id          {:optional true} [:maybe :string]]
+   [:dataset-query      {:optional true} [:maybe [:ref ::lib.schema.metadata/card.query]]]
+   [:curated-dimensions {:optional true} [:maybe ::lib-metric.schema/curated-dimensions]]
+   [:dimensions         {:optional true} [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]]
+   [:dimension-mappings {:optional true} [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]])
 
-(mu/defn default-dimensions :- [:maybe ::dimension-list]
-  "The default dimension list of `metric`: the list of a metric that stores none, computed with
-   `metadata-providerable`. It holds the columns of the metric's own table and of the joins in its query, and marks no
-   default dimension. It never holds a column reachable through a foreign key; a user can add one, which stores the
-   list. Returns nil when the metric has no query to compute the list from.
+(mu/defn- metric-pairs :- [:sequential ::lib-metric.dimension.curated/keyed-pair]
+  "[[compute-dimension-pairs]] for the query of `metric` with `options`, or no pairs when it has no query."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::metric
+   options               :- ::compute-dimension-pairs.options]
+  (if-let [query (lib-metric.dimension/dimensionable-query metric)]
+    (compute-dimension-pairs metadata-providerable (:entity-id metric) query options)
+    []))
 
-   Reading a metric does not store this list; it is computed each time it is needed.
+(mu/defn default-curated-dimensions :- [:maybe ::lib-metric.schema/curated-dimensions]
+  "The default dimension list of `metric` as a curated list, computed with `metadata-providerable`: an entry for each
+   column of the metric's own table and of the joins in its query. It is what the first edit of a metric with no
+   curated list starts from. Returns nil when the metric has no query to compute the list from.
 
    The id of each dimension is derived from the metric's `:entity-id` and the column, so every computation on one
    instance gives the same ids (see [[dimension-id]])."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   metric                :- ::lib.schema.metadata/metric]
-  (when-let [query (lib-metric.dimension/dimensionable-query metric)]
-    (let [computed-pairs (compute-dimension-pairs metadata-providerable (:entity-id metric) query
-                                                  {:include-implicitly-joinable? false})
-          {:keys [dimensions dimension-mappings]}
-          (lib-metric.dimension/reconcile-dimensions-and-mappings computed-pairs nil nil)]
-      {:dimensions         (lib-metric.dimension/extract-persisted-dimensions dimensions)
-       :dimension-mappings dimension-mappings})))
+   metric                :- ::metric]
+  (when (lib-metric.dimension/dimensionable-query metric)
+    (perf/mapv lib-metric.dimension.curated/pair->curated-dimension
+               (metric-pairs metadata-providerable metric {:include-implicitly-joinable? false}))))
+
+(mu/defn default-dimensions :- [:maybe ::lib-metric.dimension.curated/dimension-list]
+  "The default dimension list of `metric`: the list of a metric with no curated list, computed with
+   `metadata-providerable`. It holds the columns of the metric's own table and of the joins in its query, and marks no
+   default dimension. It never holds a column reachable through a foreign key; a user can add one, which stores the
+   list. Returns nil when the metric has no query to compute the list from.
+
+   Reading a metric does not store this list; it is computed each time it is needed. It is the list that
+   [[default-curated-dimensions]] resolves to."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::metric]
+  (when (lib-metric.dimension/dimensionable-query metric)
+    (let [pairs (metric-pairs metadata-providerable metric {:include-implicitly-joinable? false})]
+      (lib-metric.dimension.curated/resolve-curated-dimensions
+       (perf/mapv lib-metric.dimension.curated/pair->curated-dimension pairs)
+       pairs))))
+
+(mu/defn curated-dimension-list :- ::lib-metric.dimension.curated/dimension-list
+  "The dimension list that `curated-dimensions` of `metric` resolve to, computed with `metadata-providerable`: one
+   dimension for each entry, in order, with the properties of its column and a mapping to it, or orphaned when its
+   column is gone.
+
+   Only the columns that the entries name get a pair, and only the tables behind the foreign keys that they name are
+   read."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::metric
+   curated-dimensions    :- ::lib-metric.schema/curated-dimensions]
+  (lib-metric.dimension.curated/resolve-curated-dimensions
+   curated-dimensions
+   (metric-pairs metadata-providerable metric
+                 {:column-keys (into #{}
+                                     (map lib-metric.dimension.curated/curated-dimension-key)
+                                     curated-dimensions)})))
+
+(mu/defn- stored-dimensions-as-curated
+  :- [:map
+      [:curated-dimensions ::lib-metric.schema/curated-dimensions]
+      [:pairs              [:sequential ::lib-metric.dimension.curated/keyed-pair]]]
+  "The list that `metric` stores in the earlier format, under `:dimensions` and `:dimension-mappings`, converted to a
+   curated list, with the computed pairs the conversion used. The pairs hold every column the curated list names."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::metric]
+  (let [dimensions    (lib-metric.dimension/get-persisted-dimensions metric)
+        mappings      (lib-metric.dimension/get-persisted-dimension-mappings metric)
+        fk-target?    (fn [{[_tag {:keys [source-field]}] :target}]
+                        (some? source-field))
+        pairs         (metric-pairs metadata-providerable metric
+                                    {:include-implicitly-joinable? (boolean (perf/some fk-target? mappings))})
+        ;; With no columns to match the targets against, the names of their Fields are all that names the columns.
+        field-ids     (when (perf/empty? pairs)
+                        (into #{}
+                              (comp (mapcat (fn [{[_tag {:keys [source-field]} id-or-name] :target}]
+                                              [source-field id-or-name]))
+                                    (filter pos-int?))
+                              mappings))
+        field-name    (if (seq field-ids)
+                        (lib-metric.db/field-names field-ids)
+                        {})]
+    {:curated-dimensions (lib-metric.dimension.curated/stored-dimensions->curated-dimensions
+                          dimensions mappings pairs field-name)
+     :pairs              pairs}))
+
+(mu/defn stored-curated-dimensions :- [:maybe ::lib-metric.schema/curated-dimensions]
+  "The curated dimension list of `metric`: its `:curated-dimensions`, or else the list it stores in the earlier format
+   under `:dimensions` and `:dimension-mappings`, converted with `metadata-providerable` (see
+   [[metabase.lib-metric.dimension.curated/stored-dimensions->curated-dimensions]]). Returns nil when the metric
+   stores neither, and so has its default list."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::metric]
+  (cond
+    (some? (:curated-dimensions metric))
+    (:curated-dimensions metric)
+
+    (some? (:dimensions metric))
+    (:curated-dimensions (stored-dimensions-as-curated metadata-providerable metric))))
+
+(mu/defn metric-dimensions :- [:maybe [:merge
+                                       ::lib-metric.dimension.curated/dimension-list
+                                       [:map
+                                        [:curated-dimensions [:maybe ::lib-metric.schema/curated-dimensions]]]]]
+  "The dimension list of `metric` as its readers see it, computed with `metadata-providerable`, with the curated list
+   it comes from:
+
+   - a metric with a curated list has that list resolved against the columns of its query (see
+     [[curated-dimension-list]]);
+   - a metric that stores a list in the earlier format has it converted to a curated list first (see
+     [[stored-curated-dimensions]]), which is returned as `:curated-dimensions`;
+   - any other metric has its default list (see [[default-dimensions]]), and nil `:curated-dimensions`.
+
+   Returns nil for a metric with no curated list and no query."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::metric]
+  (cond
+    (some? (:curated-dimensions metric))
+    (assoc (curated-dimension-list metadata-providerable metric (:curated-dimensions metric))
+           :curated-dimensions (:curated-dimensions metric))
+
+    (some? (:dimensions metric))
+    (let [{:keys [curated-dimensions pairs]} (stored-dimensions-as-curated metadata-providerable metric)]
+      (assoc (lib-metric.dimension.curated/resolve-curated-dimensions curated-dimensions pairs)
+             :curated-dimensions curated-dimensions))
+
+    :else
+    (some-> (default-dimensions metadata-providerable metric)
+            (assoc :curated-dimensions nil))))
+
+(mu/defn default-dimension :- [:maybe ::lib-metric.schema/metadata-dimension]
+  "The default dimension of the metric with `metric-id`, with its mapping under `:dimension-mapping`, computed with
+   `metadata-providerable`. Returns nil when the metric marks no default dimension, or when the column of the one it
+   marks is gone.
+
+   Only a curated list marks a default dimension, so nothing is computed for a metric with no curated list."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric-id             :- ::lib.schema.id/card]
+  (when-let [metric (first (lib-metric.db/metrics {:lib/type :metadata/metric, :id #{metric-id}}))]
+    (when (perf/some :default (or (:curated-dimensions metric) (:dimensions metric)))
+      (let [{:keys [dimensions dimension-mappings]} (metric-dimensions metadata-providerable metric)]
+        (when-let [dimension (m/find-first #(and (:default %) (= :status/active (:status %))) dimensions)]
+          (when-let [mapping (m/find-first #(= (:id dimension) (:dimension-id %)) dimension-mappings)]
+            (assoc dimension
+                   :lib/type          :metadata/dimension
+                   :source-type       :metric
+                   :source-id         metric-id
+                   :dimension-mapping mapping)))))))
