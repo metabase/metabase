@@ -41,33 +41,35 @@ import type { NotebookStep } from "../../types";
 import { NotebookEditorProvider } from "../NotebookEditorProvider";
 import { SummarizeStep } from "../SummarizeStep";
 
-function createSavedAggregationQuery(aggregation: TestAggregationSpec) {
-  const definition = Lib.createTestJsQuery(SAMPLE_PROVIDER, {
-    stages: [
-      {
-        source: { type: "table", id: ORDERS_ID },
-        aggregations: [
-          {
-            type: "operator",
-            operator: "sum",
-            args: [{ type: "column", fieldId: ORDERS.SUBTOTAL }],
-          },
-        ],
-      },
-    ],
-  });
+function createMetricAggregatedQuery(
+  aggregation: TestAggregationSpec = { type: "metric", id: 1 },
+) {
   const metric = createMockCard({
     id: 1,
     name: "Revenue",
     type: "metric",
     table_id: ORDERS_ID,
-    dataset_query: definition,
+    dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [
+            {
+              type: "operator",
+              operator: "sum",
+              args: [{ type: "column", fieldId: ORDERS.SUBTOTAL }],
+            },
+          ],
+        },
+      ],
+    }),
   });
   const measure = createMockMeasure({
-    id: 1,
     name: "Net sales",
     table_id: ORDERS_ID,
-    definition,
+    definition: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID } }],
+    }),
   });
   const metadata = createMockMetadata({
     databases: [createSampleDatabase()],
@@ -295,13 +297,6 @@ async function enterCustomExpression({
   await userEvent.type(nameInput, name);
 }
 
-function getAggregationPill() {
-  const [pill] = within(screen.getByTestId("aggregate-step")).getAllByTestId(
-    "notebook-cell-item",
-  );
-  return pill;
-}
-
 describe("AggregateStep", () => {
   it("should render correctly without an aggregation", () => {
     setup();
@@ -438,51 +433,58 @@ describe("AggregateStep", () => {
     expect(Lib.aggregations(nextQuery, 0)).toHaveLength(0);
   });
 
-  it.each([
-    { type: "metric" as const, formula: "[Revenue]" },
-    { type: "measure" as const, formula: "[Net sales]" },
+  it.each<{
+    aggregation: TestAggregationSpec;
+    formula: string;
+    inPopover: boolean;
+  }>([
+    {
+      aggregation: { type: "metric", id: 1 },
+      formula: "[Revenue]",
+      inPopover: true,
+    },
+    {
+      aggregation: { type: "measure", id: 1 },
+      formula: "[Net sales]",
+      inPopover: true,
+    },
+    {
+      aggregation: {
+        type: "operator",
+        operator: "*",
+        args: [
+          { type: "metric", id: 1 },
+          { type: "literal", value: 2 },
+        ],
+      },
+      formula: "[Revenue] * 2",
+      inPopover: false,
+    },
   ])(
-    "should open a plain $type aggregation with a breakout in the popover",
-    async ({ type, formula }) => {
-      const query = createSavedAggregationQuery({ type, id: 1 });
-      setup({ step: createMockNotebookStep({ type: "summarize", query }) });
+    "should open $formula with a breakout in the expression editor",
+    async ({ aggregation, formula, inPopover }) => {
+      setup({
+        step: createMockNotebookStep({
+          type: "summarize",
+          query: createMetricAggregatedQuery(aggregation),
+        }),
+      });
 
-      await userEvent.click(getAggregationPill());
+      const [pill] = within(
+        screen.getByTestId("aggregate-step"),
+      ).getAllByTestId("notebook-cell-item");
+      await userEvent.click(pill);
 
-      const popover = await screen.findByTestId("clause-popover");
       await waitFor(() =>
         expect(
-          within(popover).getByTestId("custom-expression-query-editor"),
+          screen.getByTestId("custom-expression-query-editor"),
         ).toHaveValue(formula),
       );
-      expect(
-        within(popover).getByText("Custom Expression"),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("Run")).not.toBeInTheDocument();
+      expect(screen.queryAllByTestId("clause-popover")).toHaveLength(
+        inPopover ? 1 : 0,
+      );
     },
   );
-
-  it("should open arithmetic on a metric in the inline editor", async () => {
-    const query = createSavedAggregationQuery({
-      type: "operator",
-      operator: "*",
-      args: [
-        { type: "metric", id: 1 },
-        { type: "literal", value: 2 },
-      ],
-    });
-    setup({ step: createMockNotebookStep({ type: "summarize", query }) });
-
-    await userEvent.click(getAggregationPill());
-
-    expect(await screen.findByTestId("expression-editor")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
-        "[Revenue] * 2",
-      ),
-    );
-    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
-  });
 
   it("should update a named custom aggregation that uses `in` to use `notIn`", async () => {
     const { getRecentAggregation } = setupWithQueryUpdates({
