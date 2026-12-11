@@ -11,7 +11,7 @@
    [metabase.logger.core :as logger]
    [metabase.test :as mt])
   (:import
-   (org.apache.logging.log4j Level)
+   (org.apache.logging.log4j Level ThreadContext)
    (org.apache.logging.log4j.core Logger)
    (org.apache.logging.log4j.core.config LoggerConfig)))
 
@@ -255,3 +255,33 @@
             (is (not (.isAdditive (logger 'metabase))))
             (log/info marker))
           (is (= 1 (count (logged)))))))))
+
+(defn- with-thread-context-entries
+  "Calls `thunk` with the `entries`, a map of strings, in the Log4j thread context."
+  [entries thunk]
+  (doseq [[k v] entries] (ThreadContext/put k v))
+  (try
+    (thunk)
+    (finally
+      (doseq [k (keys entries)] (ThreadContext/remove k)))))
+
+(deftest buffer-keeps-log-context-test
+  (let [marker (str "buffer-keeps-log-context-test " (random-uuid))
+        logged (fn [] (first (filter #(= marker (str (:msg %))) (logger/messages))))]
+    (testing "an event keeps the log context that Metabase set, without the mb- prefix"
+      (with-empty-buffer
+        (fn []
+          (with-thread-context-entries {"mb-db-id" "1", "mb-db-name" "Toucans"} #(log/warn marker))
+          (is (= {"db-id" "1", "db-name" "Toucans"} (select-keys (:context (logged)) ["db-id" "db-name"]))))))
+    (testing "an event keeps no log context that other code set"
+      (with-empty-buffer
+        (fn []
+          (with-thread-context-entries {"not-metabase" "x"} #(log/warn marker))
+          (is (not (contains? (:context (logged)) "not-metabase"))))))
+    (testing "the buffer cuts a long value, and counts the characters of the log context"
+      (with-empty-buffer
+        (fn []
+          (with-thread-context-entries {"mb-db-name" (apply str (repeat 1000 "x"))} #(log/warn marker))
+          (let [entry (logged)]
+            (is (= 200 (count (get-in entry [:context "db-name"]))))
+            (is (<= (+ (count marker) (count "db-name") 200) (#'logger/entry-chars entry)))))))))

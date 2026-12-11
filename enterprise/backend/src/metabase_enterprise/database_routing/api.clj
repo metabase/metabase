@@ -51,7 +51,8 @@
                                                (try
                                                  (driver/validate-db-details! engine details)
                                                  (when check_connection_details
-                                                   (let [details-or-error (warehouses/test-connection-details engine details)]
+                                                   (let [details-or-error (driver.u/with-database-log-context {:name n}
+                                                                            (warehouses/test-connection-details engine details))]
                                                      (when (false? (:valid details-or-error))
                                                        [n (dissoc details-or-error :valid)])))
                                                  (catch Throwable e

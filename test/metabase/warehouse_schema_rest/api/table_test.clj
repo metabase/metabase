@@ -17,6 +17,7 @@
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -1118,6 +1119,17 @@
       (testing "sync called?"
         (is (true?
              (deref sync-called? timeout :sync-never-called)))))))
+
+(deftest sync-schema-connection-error-log-context-test
+  (testing "POST /api/table/:id/sync_schema logs a failed connection test with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "Toucans", :engine "h2", :details {:db "mem:toucans"}}
+                   :model/Table    {table-id :id} {:db_id db-id, :name (mt/random-name)}]
+      (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connection refused")))]
+        (mt/user-http-request :crowberto :post 422 (format "table/%d/sync_schema" table-id)))
+      (is (= #{"metabase.driver.util" "metabase.warehouse-schema-rest.api.table"}
+             (into #{}
+                   (keep #(when (= (str db-id) (get-in % [:context "db-id"])) (:fqns %)))
+                   (logger/messages)))))))
 
 (deftest sync-schema-with-manage-table-metadata-permission-test
   (testing "POST /api/table/:id/sync_schema"
