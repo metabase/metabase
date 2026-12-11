@@ -62,8 +62,8 @@
     (is (lib.metadata/editable? query))
     (is (not (lib.metadata/editable? restritcted-query)))))
 
-(deftest ^:parallel editable?-set-op-walks-ctes-test
-  (testing "a top-level set-op with sibling :ctes must have every CTE body checked"
+(deftest ^:parallel editable?-set-operation-walks-ctes-test
+  (testing "a top-level set-operation with sibling :ctes must have every CTE body checked"
     (let [venues     (lib.tu/venues-query)
           categories (lib/query meta/metadata-provider
                                 (lib.metadata/table meta/metadata-provider (meta/id :categories)))

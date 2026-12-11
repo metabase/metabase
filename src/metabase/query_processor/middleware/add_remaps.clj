@@ -358,7 +358,8 @@
                               (fn [query path-type path stage-or-join]
                                 (case path-type
                                   :lib.walk/stage (add-fk-remaps-to-stage query path stage-or-join)
-                                  :lib.walk/join  (add-fk-remaps-to-join original-query query path stage-or-join))))
+                                  :lib.walk/join  (add-fk-remaps-to-join original-query query path stage-or-join)
+                                  nil)))
         remaps (::remaps (lib/query-stage query' -1))]
     {:query  (lib.walk/walk-stages
               query'

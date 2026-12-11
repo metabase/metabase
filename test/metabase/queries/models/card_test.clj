@@ -534,6 +534,31 @@
                #"Invalid Field Filter: Field \d+ \"VENUES\"\.\"NAME\" belongs to Database \d+ \"test-data \(h2\)\", but the query is against Database \d+ \"daily-bird-counts \(h2\)\""
                (card/update-cards! [(assoc bad-card-data :id card-id)]))))))))
 
+(deftest set-operation-dataset-query-is-rejected-on-save-test
+  ;; direct consumption as `:source-card` isn't wired up yet
+  (testing "a set-operation dataset-query can't be saved as a card"
+    (let [set-op-dq (lib/union-all [(lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))
+                                    (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))])
+          base-row  {:creator_id (mt/user->id :rasta)
+                     :database_id (mt/id)
+                     :display :table
+                     :name (mt/random-name)
+                     :visualization_settings {}}]
+      (testing "create-cards! throws on a set-op dataset-query"
+        (mt/with-model-cleanup [:model/Card]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"(?i)can't save a card with a set-operation query.*wrap it as a CTE first"
+               (card/create-cards! [(assoc base-row :dataset_query set-op-dq)])))))
+      (testing "update-cards! throws when changing a pipeline card's dataset-query to a set-op"
+        (mt/with-temp [:model/Card {card-id :id}
+                       (assoc base-row :dataset_query (lib/query (mt/metadata-provider)
+                                                                 (lib.metadata/table (mt/metadata-provider) (mt/id :venues))))]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"(?i)can't save a card with a set-operation query.*wrap it as a CTE first"
+               (card/update-cards! [{:id card-id :dataset_query set-op-dq}]))))))))
+
 (deftest normalize-parameters-test
   (testing ":parameters should get normalized when coming out of the DB"
     (doseq [[target expected] {[:dimension [:field-id 1000]] [:dimension [:field 1000 nil]]

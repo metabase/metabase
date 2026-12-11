@@ -10,6 +10,7 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
+   [metabase.lib.walk.util :as lib.walk.util]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -147,10 +148,6 @@
   (match/match-many x
     [:metric _ (id :guard pos-int?)]
     id))
-
-(defn- find-first-metric-id
-  [x]
-  (first (find-metric-ids x)))
 
 (defn- fetch-metric
   [query card-metadata]
@@ -357,6 +354,20 @@
       :else
       expanded-stages)))
 
+(defn- adjust-stages-everywhere
+  "Apply [[adjust-metric-stages]] to every `:stages` vector in `query`."
+  [query]
+  (let [scope (select-keys query [:database :lib/metadata])]
+    (lib.walk/walk-query-likes
+     query
+     (fn [q path]
+       (when (seq (:stages q))
+         ;; Each sub-query-like gets `query`'s `:database` and `:lib/metadata`,
+         ;; so that [[adjust-metric-stages]] has the metadata it needs for card lookups.
+         (let [scoped     (if (empty? path) q (merge scope q))
+               new-stages (adjust-metric-stages scoped nil (:stages scoped))]
+           (assoc q :stages new-stages)))))))
+
 (defn adjust
   "Looks for `[:metric {} id]` clause references and adjusts the query accordingly.
 
@@ -372,7 +383,7 @@
    2. Metric source cards can reference themselves.
       A query built from a `:source-card` of `:type :metric` can reference itself."
   [query]
-  (if-not (find-first-metric-id (:stages query))
+  (if-not (lib.walk.util/all-metric-ids query)
     query
     (do
       (analytics/inc! :metabase-query-processor/metrics-adjust)
@@ -383,8 +394,8 @@
                        (when (= path-type :lib.walk/join)
                          (update stage-or-join :stages #(adjust-metric-stages query path %)))))]
           (u/prog1
-            (update query :stages #(adjust-metric-stages query nil %))
-            (when-let [metric-id (find-first-metric-id (:stages <>))]
+            (adjust-stages-everywhere query)
+            (when-let [metric-id (first (lib.walk.util/all-metric-ids <>))]
               (let [metric-data (-> (fetch-metrics query [metric-id])
                                     (get metric-id)
                                     u/ignore-exceptions)]
