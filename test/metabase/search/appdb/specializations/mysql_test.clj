@@ -212,13 +212,13 @@
     (mt/with-temp [:model/User {user-id :id} {}
                    :model/RecentViews _ {:model "card", :model_id 123, :user_id user-id}]
       (index-documents! [{:model "card", :id 123, :name "Recent card"}])
-      (let [context {:current-user-id user-id}
-            rows    (t2/query {:select [:search_index.model_id
-                                        [(search.scoring/user-recency-expr context) :viewed_at]
-                                        [(search.scoring/inverse-duration
-                                          (search.scoring/user-recency-expr context) [:now] 30)
-                                         :score]]
-                               :from   [[(search.index/active-table) :search_index]]})]
+      (let [rows (t2/query (search.scoring/join-user-recency
+                            {:select [:search_index.model_id
+                                      [search.scoring/user-recency-expr :viewed_at]
+                                      [(search.scoring/inverse-duration search.scoring/user-recency-expr [:now] 30)
+                                       :score]]
+                             :from   [[(search.index/active-table) :search_index]]}
+                            user-id))]
         (is (some? (:viewed_at (first rows))))
         (is (< 0.99 (:score (first rows))))))))
 
