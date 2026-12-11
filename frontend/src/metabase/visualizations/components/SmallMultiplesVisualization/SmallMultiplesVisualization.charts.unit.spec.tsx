@@ -1,12 +1,13 @@
 import type * as MantineHooks from "@mantine/hooks";
+import type { ReactNode } from "react";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
 import { delay } from "__support__/utils";
+import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
 import { loadVisualizationComponents } from "metabase/viz-core";
 import type { VisualizationSettings } from "metabase-types/api";
 
-import { SmallMultiplesVisualization } from "./SmallMultiplesVisualization";
 import {
   STATES_BY_PLAN_SETTINGS,
   createSmallMultiplesSeries,
@@ -21,10 +22,24 @@ registerVisualizations();
 
 beforeAll(() => loadVisualizationComponents(["bar"]));
 
-const setup = async (settings: VisualizationSettings) => {
+type SetupOpts = {
+  settings?: VisualizationSettings;
+  error?: string;
+  replacementContent?: ReactNode;
+};
+
+const setup = async ({
+  settings = STATES_BY_PLAN_SETTINGS,
+  error,
+  replacementContent,
+}: SetupOpts = {}) => {
   renderWithProviders(
-    <SmallMultiplesVisualization
+    <Visualization
       rawSeries={[createSmallMultiplesSeries({ settings })]}
+      error={error}
+      replacementContent={
+        replacementContent != null ? <>{replacementContent}</> : undefined
+      }
       isDashboard
       showTitle
     />,
@@ -36,7 +51,7 @@ const setup = async (settings: VisualizationSettings) => {
 
 const getCharts = () => screen.getAllByTestId("small-multiples-chart");
 
-describe("SmallMultiplesVisualization with real charts", () => {
+describe("Visualization of a card with small multiples", () => {
   it.each([
     { name: "a third column", settings: STATES_BY_PLAN_SETTINGS },
     {
@@ -55,7 +70,7 @@ describe("SmallMultiplesVisualization with real charts", () => {
       },
     },
   ])("draws a bar chart per group of $name", async ({ settings }) => {
-    await setup(settings);
+    await setup({ settings });
 
     const charts = getCharts();
     expect(charts).toHaveLength(2);
@@ -66,5 +81,31 @@ describe("SmallMultiplesVisualization with real charts", () => {
       expect(within(chart).queryByLabelText("Legend")).not.toBeInTheDocument();
     }
     expect(screen.getAllByText("States by plan")).toHaveLength(1);
+  });
+
+  it("draws one chart for a card whose settings name no column", async () => {
+    await setup({
+      settings: {
+        "graph.dimensions": ["week", "state"],
+        "graph.metrics": ["people"],
+      },
+    });
+
+    expect(await screen.findByTestId("chart-container")).toBeInTheDocument();
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
+  });
+
+  it("shows a card's error once, in place of the charts", async () => {
+    await setup({ error: "The query failed" });
+
+    expect(screen.getAllByText("The query failed")).toHaveLength(1);
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
+  });
+
+  it("shows the content that replaces the chart once", async () => {
+    await setup({ replacementContent: "Replacement" });
+
+    expect(screen.getAllByText("Replacement")).toHaveLength(1);
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
   });
 });

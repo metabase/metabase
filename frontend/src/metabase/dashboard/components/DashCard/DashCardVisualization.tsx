@@ -36,10 +36,6 @@ import { Flex, Group, type IconProps, Title } from "metabase/ui";
 import { parseSearchQuery } from "metabase/utils/browser";
 import { isVirtualDashCard } from "metabase/utils/dashboard";
 import { measureTextWidth } from "metabase/utils/measure-text";
-import {
-  SmallMultiplesVisualization,
-  hasSmallMultiples,
-} from "metabase/visualizations/components/SmallMultiplesVisualization";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { DashCardLoadingView } from "metabase/visualizations/components/Visualization/LoadingView/DashCardLoadingView";
 import type { LoadingViewProps } from "metabase/visualizations/components/Visualization/LoadingView/LoadingView";
@@ -669,10 +665,6 @@ export function DashCardVisualization({
       dashcard.action,
     ) === "button";
 
-  const VisualizationComponent = hasSmallMultiples(series)
-    ? SmallMultiplesVisualization
-    : Visualization;
-
   return (
     <div
       className={cx(S.VisualizationContainer, CS.flexFull, CS.fullHeight, {
@@ -681,7 +673,7 @@ export function DashCardVisualization({
       ref={containerRef}
     >
       <EmbeddingEntityContextProvider uuid={uuid ?? null} token={token ?? null}>
-        <VisualizationComponent
+        <Visualization
           className={cx(S.Visualization, CS.flexFull, {
             [CS.overflowAuto]: visualizationOverlay,
             [CS.overflowHidden]: !visualizationOverlay && !isActionButton,

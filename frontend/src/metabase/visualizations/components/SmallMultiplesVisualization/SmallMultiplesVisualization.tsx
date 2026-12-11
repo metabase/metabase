@@ -1,6 +1,12 @@
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { type ComponentProps, useCallback, useMemo, useRef } from "react";
+import {
+  type ComponentProps,
+  type ComponentType,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -9,9 +15,8 @@ import { useSelector } from "metabase/redux";
 import { getFont } from "metabase/styled-components/selectors";
 import { Box, Flex, Stack, Text } from "metabase/ui";
 import { isQuestionCard } from "metabase/utils/dashboard";
-import ChartCaption from "metabase/visualizations/components/ChartCaption";
-import { getScalarSizeTier } from "metabase/visualizations/components/ScalarValue/sizing";
-import Visualization from "metabase/visualizations/components/Visualization";
+import type Visualization from "metabase/visualizations/components/Visualization/Visualization";
+import { VisualizationHeader } from "metabase/visualizations/components/Visualization/VisualizationHeader";
 import { LegendLayout } from "metabase/visualizations/components/legend/LegendLayout";
 import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-browser-rendering-context";
 import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
@@ -23,45 +28,25 @@ import S from "./SmallMultiplesVisualization.module.css";
 import {
   type SmallMultiplesCharts,
   getSharedLegendItems,
-  getSmallMultiplesCharts,
   withGroupDimension,
 } from "./utils";
 
 type VisualizationProps = ComponentProps<typeof Visualization>;
 
-// This wraps `Visualization` to leave that component untouched, so it repeats
-// its title and card-level filters. Drawing the charts inside `Visualization`
-// would avoid that, and would let the legend highlight and drill.
-export const SmallMultiplesVisualization = (props: VisualizationProps) => {
-  const {
-    rawSeries,
-    settings,
-    enableEntityNavigation,
-    error,
-    replacementContent,
-  } = props;
-  const smallMultiples = useMemo(
-    () =>
-      getSmallMultiplesCharts({ rawSeries, settings, enableEntityNavigation }),
-    [rawSeries, settings, enableEntityNavigation],
-  );
-
-  if (smallMultiples === null || error != null || replacementContent != null) {
-    return <Visualization {...props} />;
-  }
-  return <SmallMultiplesCharts {...props} smallMultiples={smallMultiples} />;
-};
-
-type SmallMultiplesChartsProps = VisualizationProps & {
+type SmallMultiplesVisualizationProps = VisualizationProps & {
   smallMultiples: SmallMultiplesCharts;
+  chartComponent: ComponentType<VisualizationProps>;
 };
 
-const SmallMultiplesCharts = ({
+// A `Visualization` per group. Drawing the groups inside one `Visualization`
+// would let the shared legend highlight and drill.
+export const SmallMultiplesVisualization = ({
   smallMultiples: { charts, groupCount, column, rawSeries, series, settings },
+  chartComponent,
   className,
   style,
   ...props
-}: SmallMultiplesChartsProps) => {
+}: SmallMultiplesVisualizationProps) => {
   const {
     actionButtons,
     cardLevelFilters,
@@ -104,8 +89,6 @@ const SmallMultiplesCharts = ({
     ],
   );
 
-  const filtersOffset = getScalarSizeTier(width, height).menuOffset;
-
   const chartCount = charts.length;
   const warningsByChart = useRef(new Map<number, string[]>());
   const handleUpdateChartWarnings = useCallback(
@@ -142,34 +125,20 @@ const SmallMultiplesCharts = ({
       // from the first element with it, which has to be the whole card.
       data-card-key={getCardKey(card.id)}
     >
-      {cardLevelFilters && (
-        <Box pos="relative" h={0} flex="0 0 auto">
-          <Box
-            pos="absolute"
-            top={filtersOffset.top}
-            left={filtersOffset.right}
-            style={{ zIndex: 1 }}
-            data-testid="card-level-filters"
-          >
-            {cardLevelFilters}
-          </Box>
-        </Box>
-      )}
-      {showTitle && (
-        <Box pt="0.625rem" px="sm" pb="xs" flex="0 0 auto">
-          <ChartCaption
-            series={series}
-            settings={settings}
-            icon={headerIcon}
-            actionButtons={actionButtons}
-            hasInfoTooltip={!isDashboard || !isEditing}
-            titleMenuItems={titleMenuItems}
-            width={width}
-            getHref={getHref}
-            onChangeCardAndRun={onChangeCardAndRun ? handleSelectTitle : null}
-          />
-        </Box>
-      )}
+      <VisualizationHeader
+        hasCaption={showTitle === true}
+        cardLevelFilters={cardLevelFilters}
+        width={width}
+        height={height}
+        series={series}
+        settings={settings}
+        icon={headerIcon}
+        actionButtons={actionButtons}
+        hasInfoTooltip={!isDashboard || !isEditing}
+        titleMenuItems={titleMenuItems}
+        getHref={getHref}
+        onChangeCardAndRun={onChangeCardAndRun ? handleSelectTitle : null}
+      />
       <Flex ref={ref} direction="column" flex={1} mih={0}>
         <LegendLayout
           items={legendItems}
@@ -196,6 +165,7 @@ const SmallMultiplesCharts = ({
                   key={index}
                   {...props}
                   chart={chart}
+                  chartComponent={chartComponent}
                   column={column}
                   settings={settings}
                   index={index}
@@ -217,6 +187,7 @@ const SmallMultiplesCharts = ({
 
 type SmallMultiplesChartProps = VisualizationProps & {
   chart: SmallMultiple;
+  chartComponent: ComponentType<VisualizationProps>;
   column: DatasetColumn;
   index: number;
   onUpdateChartWarnings: (index: number, warnings: string[]) => void;
@@ -224,6 +195,7 @@ type SmallMultiplesChartProps = VisualizationProps & {
 
 const SmallMultiplesChart = ({
   chart: { label, value, series },
+  chartComponent: Chart,
   column,
   index,
   transformClickObject,
@@ -252,7 +224,7 @@ const SmallMultiplesChart = ({
       </Text>
       <Box flex={1} mih={0} pos="relative">
         {/* TODO: give the charts one y-axis scale, so the groups compare by height. */}
-        <Visualization
+        <Chart
           {...props}
           rawSeries={series}
           showTitle={false}

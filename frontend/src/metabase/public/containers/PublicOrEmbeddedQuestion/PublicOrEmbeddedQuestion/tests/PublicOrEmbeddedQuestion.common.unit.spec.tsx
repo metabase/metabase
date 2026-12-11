@@ -3,10 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
 import { screen, waitForLoaderToBeRemoved } from "__support__/ui";
-import {
-  createMockColumn,
-  createMockParameter,
-} from "metabase-types/api/mocks";
+import { createMockParameter } from "metabase-types/api/mocks";
 import { PRODUCTS } from "metabase-types/api/mocks/presets";
 
 import { type SetupOpts, setup } from "./setup";
@@ -53,29 +50,6 @@ describe("PublicOrEmbeddedQuestion", () => {
   it("should render data", async () => {
     await setupCommon();
     expect(await screen.findByText("John W.")).toBeInTheDocument();
-    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
-  });
-
-  it("should render a chart per group for a question with small multiples", async () => {
-    await setupCommon({
-      card: {
-        display: "bar",
-        visualization_settings: {
-          "graph.dimensions": ["NAME"],
-          "graph.metrics": ["COUNT"],
-          "small_multiples.column": "NAME",
-        },
-      },
-      data: {
-        cols: [
-          createMockColumn({ name: "NAME", base_type: "type/Text" }),
-          createMockColumn({ name: "COUNT", base_type: "type/Integer" }),
-        ],
-        rows: [["John W.", 3]],
-      },
-    });
-
-    expect(await screen.findByTestId("small-multiples")).toBeInTheDocument();
   });
 
   it("should update card settings when visualization component changes them (metabase#37429)", async () => {

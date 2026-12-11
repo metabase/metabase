@@ -15,11 +15,7 @@ import {
 import { Route } from "metabase/router";
 import { registerStaticVisualizations } from "metabase/static-viz/register";
 import type { VisualizationProps } from "metabase/visualizations/types";
-import type {
-  EmbedDatasetData,
-  PublicCard,
-  TokenFeatures,
-} from "metabase-types/api";
+import type { PublicCard, TokenFeatures } from "metabase-types/api";
 import {
   createMockEmbedDataset,
   createMockPublicCard,
@@ -69,7 +65,6 @@ export type SetupOpts = {
   hash?: Record<string, string>;
   search?: Record<string, string>;
   card?: Partial<PublicCard>;
-  data?: Partial<EmbedDatasetData>;
   tokenFeatures?: TokenFeatures;
   questionName: string;
   uuid: string;
@@ -81,7 +76,6 @@ export async function setup(
     hash = {},
     search = {},
     card,
-    data = { rows: [["John W."]] },
     tokenFeatures = createMockTokenFeatures(),
     questionName,
     uuid,
@@ -100,7 +94,12 @@ export async function setup(
     uuid,
     createMockPublicCard({ ...card, name: questionName }),
   );
-  setupPublicCardQueryEndpoints(uuid, createMockEmbedDataset({ data }));
+  setupPublicCardQueryEndpoints(
+    uuid,
+    createMockEmbedDataset({
+      data: { rows: [["John W."]] },
+    }),
+  );
 
   renderWithProviders(
     <Route

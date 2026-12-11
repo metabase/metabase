@@ -2,11 +2,12 @@ import type * as MantineHooks from "@mantine/hooks";
 import type { ComponentProps } from "react";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
-import type Visualization from "metabase/visualizations/components/Visualization";
+import type Visualization from "metabase/visualizations/components/Visualization/Visualization";
 import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { ClickObject } from "metabase/visualizations/types";
 import { MAX_SMALL_MULTIPLES, getChartSelector } from "metabase/viz-core";
+import type { Card, SingleSeries } from "metabase-types/api";
 
 import { SmallMultiplesVisualization } from "./SmallMultiplesVisualization";
 import {
@@ -16,18 +17,16 @@ import {
   WEEK_COLUMN,
   createSmallMultiplesSeries,
 } from "./test-utils";
+import { getSmallMultiplesCharts } from "./utils";
 
 type VisualizationProps = ComponentProps<typeof Visualization>;
 
-const mockVisualization = jest.fn<void, [VisualizationProps]>();
+const drawChart = jest.fn<void, [VisualizationProps]>();
 
-jest.mock("metabase/visualizations/components/Visualization", () => ({
-  __esModule: true,
-  default: (props: VisualizationProps) => {
-    mockVisualization(props);
-    return <div data-testid="visualization" />;
-  },
-}));
+const Chart = (props: VisualizationProps) => {
+  drawChart(props);
+  return <div data-testid="visualization" />;
+};
 
 jest.mock("@mantine/hooks", () => ({
   ...jest.requireActual<typeof MantineHooks>("@mantine/hooks"),
@@ -42,10 +41,25 @@ const CLICKED: ClickObject = {
   dimensions: [{ column: WEEK_COLUMN, value: "Week 1" }],
 };
 
-const setup = (props: Partial<VisualizationProps> = {}) => {
-  const rawSeries = [createSmallMultiplesSeries()];
+type SetupOpts = Partial<VisualizationProps> & {
+  rawSeries?: SingleSeries<Card>[];
+};
+
+const setup = ({
+  rawSeries = [createSmallMultiplesSeries()],
+  ...props
+}: SetupOpts = {}) => {
+  const smallMultiples = getSmallMultiplesCharts({ rawSeries });
+  if (smallMultiples === null) {
+    throw new Error("The series has no small multiples");
+  }
   renderWithProviders(
-    <SmallMultiplesVisualization rawSeries={rawSeries} {...props} />,
+    <SmallMultiplesVisualization
+      rawSeries={rawSeries}
+      {...props}
+      smallMultiples={smallMultiples}
+      chartComponent={Chart}
+    />,
   );
   return { rawSeries };
 };
@@ -53,7 +67,7 @@ const setup = (props: Partial<VisualizationProps> = {}) => {
 /** The props each chart was last drawn with, in the order of the charts. */
 const getChartsProps = () => [
   ...new Map(
-    mockVisualization.mock.calls.map(([props]) => [props.rawSeries, props]),
+    drawChart.mock.calls.map(([props]) => [props.rawSeries, props]),
   ).values(),
 ];
 
@@ -64,32 +78,7 @@ const getChartLabels = () =>
 
 describe("SmallMultiplesVisualization", () => {
   beforeEach(() => {
-    mockVisualization.mockClear();
-  });
-
-  describe("a card to draw as one chart", () => {
-    it("draws a card without the setting with the props it was given", () => {
-      const rawSeries = [createSmallMultiplesSeries({ settings: {} })];
-
-      setup({ rawSeries, showTitle: true });
-
-      expect(screen.getAllByTestId("visualization")).toHaveLength(1);
-      expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
-      expect(getChartsProps()).toEqual([{ rawSeries, showTitle: true }]);
-    });
-
-    it.each([
-      { name: "an error", props: { error: "The query failed" } },
-      {
-        name: "content in place of the chart",
-        props: { replacementContent: <div /> },
-      },
-    ])("leaves a card with $name to Visualization", ({ props }) => {
-      const { rawSeries } = setup(props);
-
-      expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
-      expect(getChartsProps()).toEqual([{ rawSeries, ...props }]);
-    });
+    drawChart.mockClear();
   });
 
   describe("a chart per group", () => {
