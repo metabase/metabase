@@ -47,9 +47,20 @@ const clientTimezoneOffsetForWallClock = (
   );
   return (
     clientTimezoneOffsetShowingWallClock ??
-    (Math.max(...nearbyClientTimezoneOffsets) ||
-      Math.min(...nearbyClientTimezoneOffsets))
+    Math.max(...nearbyClientTimezoneOffsets)
   );
+};
+
+type PinnedInstant = {
+  localTime: number;
+  offset: number;
+  instant: number;
+};
+
+type ParseZoneInternals = Dayjs & {
+  $d: Date;
+  $offset?: number;
+  $x: { pinnedInstant?: PinnedInstant };
 };
 
 const formatOffset = (parsedOffset: RegExpMatchArray): number => {
@@ -66,7 +77,20 @@ const formatOffset = (parsedOffset: RegExpMatchArray): number => {
  * you will need the CustomParseFormat plugin too.
  */
 
-const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
+const pluginFunc: PluginFunc = (_option, dayjsClass, dayjsFactory) => {
+  const valueOfWithoutPinnedInstant = dayjsClass.prototype.valueOf;
+  dayjsClass.prototype.valueOf = function (this: ParseZoneInternals) {
+    const { pinnedInstant } = this.$x;
+    if (
+      pinnedInstant !== undefined &&
+      pinnedInstant.localTime === this.$d.getTime() &&
+      pinnedInstant.offset === this.$offset
+    ) {
+      return pinnedInstant.instant;
+    }
+    return valueOfWithoutPinnedInstant.call(this);
+  };
+
   dayjsFactory.parseZone = function (
     date?: ConfigType,
     format?: OptionType,
@@ -130,16 +154,16 @@ const pluginFunc: PluginFunc = (_option, _dayjsClass, dayjsFactory) => {
       return parsedViaClientZone;
     }
 
-    const clientTimezoneOffset = clientTimezoneOffsetForWallClock(
-      instant,
-      offset,
-    );
+    const localTime =
+      instant +
+      (offset + clientTimezoneOffsetForWallClock(instant, offset)) *
+        MS_PER_MINUTE;
     return dayjsFactory(
-      instant + (offset + clientTimezoneOffset) * MS_PER_MINUTE,
+      localTime,
       {
-        // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset and x.$localOffset
+        // @ts-expect-error OptionType has no $offset or x; the utc plugin reads $offset, and this plugin's valueOf reads x.pinnedInstant
         $offset: offset,
-        x: { $localOffset: clientTimezoneOffset },
+        x: { pinnedInstant: { localTime, offset, instant } },
       },
       locale,
     );

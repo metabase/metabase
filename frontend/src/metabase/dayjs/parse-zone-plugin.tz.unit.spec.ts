@@ -55,6 +55,7 @@ describe("parse zone across daylight saving transitions", () => {
   );
 
   it.each([
+    { value: "2026-03-29T01:30:00+01:00" },
     { value: "2026-03-29T02:30:00+02:00" },
     { value: "2026-03-08T02:30:00-08:00" },
     { value: "2026-03-29T00:30:00-01:00" },
@@ -69,6 +70,49 @@ describe("parse zone across daylight saving transitions", () => {
       );
     },
   );
+
+  it.each([
+    {
+      value: "2026-03-29T01:30:00+01:00",
+      startOfDay: "2026-03-28T23:00:00.000Z",
+      noon: "2026-03-29T11:30:00.000Z",
+      endOfDay: "2026-03-29T22:59:59.999Z",
+    },
+    {
+      value: "2026-03-29T02:30:00+02:00",
+      startOfDay: "2026-03-28T22:00:00.000Z",
+      noon: "2026-03-29T10:30:00.000Z",
+      endOfDay: "2026-03-29T21:59:59.999Z",
+    },
+    {
+      value: "2026-03-08T02:30:00-08:00",
+      startOfDay: "2026-03-08T08:00:00.000Z",
+      noon: "2026-03-08T20:30:00.000Z",
+      endOfDay: "2026-03-09T07:59:59.999Z",
+    },
+  ])(
+    "moves $value to the start of its day, noon and the end of its day in its own offset",
+    ({ value, startOfDay, noon, endOfDay }) => {
+      const parsed = dayjs.parseZone(value);
+
+      expect(parsed.startOf("day").toISOString()).toBe(startOfDay);
+      expect(parsed.set("hour", 12).toISOString()).toBe(noon);
+      expect(parsed.endOf("day").toISOString()).toBe(endOfDay);
+    },
+  );
+
+  it.each([
+    { value: "2026-03-29T01:30:00+01:00" },
+    { value: "2026-03-29T02:30:00+02:00" },
+    { value: "2026-03-08T02:30:00-08:00" },
+  ])("keeps the instant of $value in its copies", ({ value }) => {
+    const parsed = dayjs.parseZone(value);
+    const instant = new Date(value).toISOString();
+
+    expect(parsed.clone().toISOString()).toBe(instant);
+    expect(dayjs(parsed).toISOString()).toBe(instant);
+    expect(parsed.locale("en").toISOString()).toBe(instant);
+  });
 
   it.each([
     { value: "2026-03-29T00:00:00+02:00", date: "2026-03-29" },
