@@ -15,6 +15,7 @@ import { createMockSettingsState, createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { getNextId } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { getShallowQuestions } from "metabase/metadata-store";
 import { reinitialize } from "metabase/plugins";
 import type { EmbeddingEntityType } from "metabase/redux/store/embedding-data-picker";
 import { defer } from "metabase/utils/promise";
@@ -22,6 +23,7 @@ import type {
   Card,
   CardId,
   Collection,
+  CollectionItem,
   Database,
   SearchModel,
   Table,
@@ -147,6 +149,17 @@ const LIBRARY_COLLECTION_WITH_ONLY_TABLES = createMockCollection({
   ],
 });
 
+// What `GET /api/ee/library` answers for `LIBRARY_COLLECTION_WITH_ONLY_TABLES`
+const LIBRARY_ITEM_WITH_ONLY_TABLES = createMockCollectionItem({
+  id: LIBRARY_COLLECTION_ID,
+  name: "Library",
+  type: "library",
+  model: "collection",
+  location: "/",
+  here: ["collection"],
+  below: ["table"],
+});
+
 // The user can't read the Library's Data folder, so the collection tree lifts
 // its readable subfolders into the Library.
 const CLIENT_A_COLLECTION = createMockCollection({
@@ -225,12 +238,13 @@ type AvailableModel = Extract<
 interface SetupOpts {
   databases?: Database[];
   isJoinStep?: boolean;
-  querySourceType?: "model" | "question";
+  sourceCardType?: "model" | "question";
   availableModels: AvailableModel[];
   selectedTable?: {
     id: TableId;
     databaseId: number;
   };
+  selectedDatabaseId?: number;
   selectedCardId?: CardId;
   entityTypes: EmbeddingEntityType[];
   libraryCollection?: Collection;
@@ -240,9 +254,10 @@ interface SetupOpts {
 function setup({
   databases = DATABASES,
   isJoinStep = false,
-  querySourceType,
+  sourceCardType,
   availableModels,
   selectedTable,
+  selectedDatabaseId,
   selectedCardId,
   entityTypes,
   libraryCollection,
@@ -380,9 +395,11 @@ function setup({
   return renderWithProviders(
     <DataSourceSelector
       isInitiallyOpen
-      querySourceType={querySourceType}
+      sourceCardType={sourceCardType}
       canChangeDatabase={!isJoinStep}
-      selectedDatabaseId={selectedTable ? selectedTable.databaseId : null}
+      selectedDatabaseId={
+        selectedTable ? selectedTable.databaseId : (selectedDatabaseId ?? null)
+      }
       selectedTableId={selectedTable ? selectedTable.id : undefined}
       selectedCardId={selectedCardId}
       canSelectModel={entityTypes.includes("model")}
@@ -562,13 +579,27 @@ describe("DataSourceSelector", () => {
     });
   });
 
+  describe("only models are allowed and there are none", () => {
+    it("should show an empty state, not the tables", async () => {
+      setup({ availableModels: ["table"], entityTypes: ["model"] });
+
+      expect(
+        await screen.findByText(
+          "To pick some data, you'll need to add some first",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+  });
+
   describe("both models and tables are available", () => {
     const setupOpts: SetupOpts = {
       availableModels: ["table", "dataset"],
       entityTypes: ["model", "table", "question", "metric", "semantic-layer"],
     };
 
-    it('should go back to the databases when reopened on a model and `entityTypes` = ["table"]', async () => {
+    it('should open where a fresh pick starts, not the models, when reopened on a model and `entityTypes` = ["table"]', async () => {
       const model = createMockCard({
         id: 140,
         name: "Orders model",
@@ -579,16 +610,14 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         entityTypes: ["table"],
+        selectedDatabaseId: SAMPLE_DB_ID,
         selectedCardId: model.id,
       });
 
-      expect(await screen.findByText("Models")).toBeInTheDocument();
-      expect(screen.getByText("Our analytics")).toBeInTheDocument();
-
-      await userEvent.click(screen.getByTestId("saved-entity-back-navigation"));
-
-      expect(await screen.findByText("Sample Database")).toBeInTheDocument();
+      // Where a fresh pick starts: the only database's tables
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
       expect(screen.queryByText("Models")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
     });
 
     it("should open the models, never the saved questions, when reopened on a model that is still loading", async () => {
@@ -621,7 +650,7 @@ describe("DataSourceSelector", () => {
       expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
     });
 
-    it("should open the saved questions when reopened on a card whose request fails", async () => {
+    it("should open the data types, not the saved questions, when reopened on a card whose request fails", async () => {
       const cardId = 140;
       fetchMock.get(
         `path:/api/card/${cardId}`,
@@ -634,7 +663,32 @@ describe("DataSourceSelector", () => {
         selectedCardId: cardId,
       });
 
-      expect(await screen.findByText("Saved Questions")).toBeInTheDocument();
+      expect(await screen.findByText("Raw Data")).toBeInTheDocument();
+      expect(screen.getByText("Models")).toBeInTheDocument();
+      expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
+    });
+
+    it('should open the picked database, not stay on the databases, when reopened on a model and `entityTypes` = ["table", "question"]', async () => {
+      const model = createMockCard({
+        id: 140,
+        name: "Orders model",
+        type: "model",
+      });
+      setupCardEndpoints(model);
+
+      setup({
+        availableModels: ["table", "dataset", "card"],
+        entityTypes: ["table", "question"],
+        databases: [createSampleDatabase(), WAREHOUSE_DATABASE],
+        selectedDatabaseId: SAMPLE_DB_ID,
+        selectedCardId: model.id,
+      });
+
+      await userEvent.click(await screen.findByText("Raw Data"));
+      await userEvent.click(await screen.findByText("Warehouse"));
+
+      expect(await screen.findByText("Accounting")).toBeInTheDocument();
+      expect(screen.getByText("Finance")).toBeInTheDocument();
     });
 
     it("should only show data from the selected database when joining data", async () => {
@@ -731,11 +785,39 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         isJoinStep: true,
-        querySourceType: "model",
+        sourceCardType: "model",
       });
 
       expect(await screen.findByText("Our analytics")).toBeInTheDocument();
       expect(screen.getByText("Models")).toBeInTheDocument();
+    });
+
+    it("should open the source database's tables, not the models, when joining data on a model with nested queries disabled", async () => {
+      setup({
+        ...setupOpts,
+        isJoinStep: true,
+        sourceCardType: "model",
+        selectedDatabaseId: SAMPLE_DB_ID,
+        hasNestedQueriesEnabled: false,
+      });
+
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(screen.queryByText("Models")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
+    });
+
+    it('should open the data types, not the models, when joining data on a model and `entityTypes` = ["table", "question"]', async () => {
+      setup({
+        availableModels: ["table", "dataset", "card"],
+        entityTypes: ["table", "question"],
+        isJoinStep: true,
+        sourceCardType: "model",
+      });
+
+      expect(await screen.findByText("Raw Data")).toBeInTheDocument();
+      expect(screen.getByText("Saved Questions")).toBeInTheDocument();
+      expect(screen.queryByText("Models")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
     });
 
     it("should skip the bucket step and show the SavedEntityPicker right away if there is only models in the bucket step", async () => {
@@ -771,11 +853,25 @@ describe("DataSourceSelector", () => {
       setup({
         ...setupOpts,
         isJoinStep: true,
-        querySourceType: "question",
+        sourceCardType: "question",
       });
 
       expect(await screen.findByText("Our analytics")).toBeInTheDocument();
       expect(screen.getByText("Saved Questions")).toBeInTheDocument();
+    });
+
+    it("should open the source database's tables, not the saved questions, when joining data on a question with nested queries disabled", async () => {
+      setup({
+        ...setupOpts,
+        isJoinStep: true,
+        sourceCardType: "question",
+        selectedDatabaseId: SAMPLE_DB_ID,
+        hasNestedQueriesEnabled: false,
+      });
+
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
+      expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
     });
 
     it("should return to the bucket step when closing the saved entity picker via its back button", async () => {
@@ -1145,6 +1241,34 @@ describe("DataSourceSelector", () => {
       expect(screen.queryByText("Finance Orders")).not.toBeInTheDocument();
     });
 
+    it('should open a join on the Library, not the raw tables, when `entityTypes` = ["semantic-layer"]', async () => {
+      setup({
+        ...setupOpts,
+        libraryCollection: LIBRARY_COLLECTION,
+        entityTypes: ["semantic-layer"],
+        isJoinStep: true,
+        selectedTable: { id: ORDERS_ID, databaseId: SAMPLE_DB_ID },
+      });
+
+      expect(await screen.findByText("Published Orders")).toBeInTheDocument();
+      expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
+    it('should open the Library, not the raw tables, when reopened with a table that isn\'t published and `entityTypes` = ["semantic-layer"]', async () => {
+      setup({
+        ...setupOpts,
+        libraryCollection: LIBRARY_COLLECTION,
+        entityTypes: ["semantic-layer"],
+        selectedTable: { id: ORDERS_ID, databaseId: SAMPLE_DB_ID },
+      });
+
+      expect(await screen.findByText("Data")).toBeInTheDocument();
+      expect(screen.getByText("Metrics")).toBeInTheDocument();
+      expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
     it("should go back to the Data and Metrics collections from a reopened Library collection", async () => {
       setup({
         ...setupOpts,
@@ -1224,6 +1348,75 @@ describe("DataSourceSelector", () => {
       ).not.toBeInTheDocument();
     });
 
+    it('should open the data types, not the raw tables first, when reopened on a model while the Library loads and `entityTypes` = ["table", "semantic-layer"]', async () => {
+      const model = createMockCard({
+        id: 140,
+        name: "Orders model",
+        type: "model",
+      });
+      setupCardEndpoints(model);
+      const libraryResponse = defer<CollectionItem>();
+      fetchMock.get("path:/api/ee/library", () => libraryResponse.promise);
+      const stopRecording = recordWhetherEverShown(hasText("Sample Database"));
+
+      const { store } = setup({
+        availableModels: ["table", "dataset"],
+        entityTypes: ["table", "semantic-layer"],
+        libraryCollection: LIBRARY_COLLECTION_WITH_ONLY_TABLES,
+        selectedDatabaseId: SAMPLE_DB_ID,
+        selectedCardId: model.id,
+      });
+      // The Library answers last, after the card's type is known
+      await waitFor(() =>
+        expect(getShallowQuestions(store.getState())[model.id]).toBeDefined(),
+      );
+      libraryResponse.resolve(LIBRARY_ITEM_WITH_ONLY_TABLES);
+
+      expect(await screen.findByText("Library")).toBeInTheDocument();
+      expect(screen.getByText("Raw Data")).toBeInTheDocument();
+      expect(stopRecording()).toBe(false);
+    });
+
+    it('should open the data types, not the raw tables, when joining data on a model while the Library loads and `entityTypes` = ["table", "semantic-layer"]', async () => {
+      const libraryResponse = defer<CollectionItem>();
+      fetchMock.get("path:/api/ee/library", () => libraryResponse.promise);
+      // The data step's picker has already loaded the models search and the
+      // databases when the join's picker opens
+      const { rerender } = setup({
+        availableModels: ["table", "dataset"],
+        entityTypes: ["model", "table"],
+        libraryCollection: LIBRARY_COLLECTION_WITH_ONLY_TABLES,
+      });
+      expect(await screen.findByText("Raw Data")).toBeInTheDocument();
+      const stopRecording = recordWhetherEverShown(hasText("Orders"));
+
+      rerender(
+        <DataSourceSelector
+          key="join"
+          isInitiallyOpen
+          sourceCardType="model"
+          canChangeDatabase={false}
+          selectedDatabaseId={SAMPLE_DB_ID}
+          canSelectModel={false}
+          canSelectTable
+          canSelectQuestion={false}
+          canSelectMetric={false}
+          canSelectSemanticLayer
+          triggerElement={<div>Click me to open or close data picker</div>}
+          setSourceFn={jest.fn()}
+        />,
+      );
+      await waitFor(() =>
+        expect(fetchMock.callHistory.called("path:/api/ee/library")).toBe(true),
+      );
+      libraryResponse.resolve(LIBRARY_ITEM_WITH_ONLY_TABLES);
+
+      expect(await screen.findByText("Library")).toBeInTheDocument();
+      expect(screen.getByText("Raw Data")).toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+      expect(stopRecording()).toBe(false);
+    });
+
     it("should not offer the Library's metrics when nested queries are disabled", async () => {
       // A metric is queried as a saved card, which needs nested queries, so
       // Data is the only folder left
@@ -1287,7 +1480,7 @@ describe("DataSourceSelector", () => {
       renderWithProviders(
         <DataSourceSelector
           isInitiallyOpen
-          querySourceType={undefined}
+          sourceCardType={undefined}
           canChangeDatabase
           selectedDatabaseId={null}
           canSelectModel
@@ -1347,6 +1540,36 @@ describe("DataSourceSelector", () => {
     });
   });
 });
+
+/**
+ * Records whether a node matching `isMatch` is ever added to the page, also
+ * one removed again before the test could look for it
+ */
+function recordWhetherEverShown(isMatch: (node: Node) => boolean) {
+  let isShown = false;
+  const checkRecords = (records: MutationRecord[]) => {
+    isShown ||= records.some(
+      (record) =>
+        Array.from(record.addedNodes).some(isMatch) ||
+        (record.type === "characterData" && isMatch(record.target)),
+    );
+  };
+  const observer = new MutationObserver(checkRecords);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  return function stop() {
+    checkRecords(observer.takeRecords());
+    observer.disconnect();
+    return isShown;
+  };
+}
+
+function hasText(text: string) {
+  return (node: Node) => node.textContent?.includes(text) ?? false;
+}
 
 function createNNumberOfTables(numberOfTables: number, dbId: number): Table[] {
   // To avoid having the same ID as the sample database tables
