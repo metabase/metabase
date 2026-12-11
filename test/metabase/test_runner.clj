@@ -17,6 +17,7 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
+   [metabase.driver.test-util :as driver.tu]
    [metabase.test-runner.assert-exprs]
    [metabase.test.data.env :as tx.env]
    [metabase.test.fixtures :as fixtures]
@@ -134,18 +135,11 @@
    "test_config"
    "test_resources"])
 
-;; snowflake and bigquery tests are very unreliable; let's bypass an additional
-;; potential source of unreliability by running tests without any parallelism.
-(def ^:private non-parallel-drivers #{:snowflake :bigquery-cloud-sdk})
-
 (defn- default-options []
   {:namespace-pattern   #"^(?:(?:metabase.*)|(?:hooks\..*))" ; anything starting with `metabase*` (including `metabase-enterprise`) or `hooks.*`
    :exclude-directories excluded-directories
    :test-warn-time      60000
-   :multithread?        (if (empty? (set/intersection (tx.env/test-drivers)
-                                                      non-parallel-drivers))
-                          :vars
-                          false)})
+   :multithread?        :vars})
 
 (defn module-folders
   [modules]
@@ -214,6 +208,19 @@
                proxied (count skipped) (pr-str (sort-by str skipped)))
     (doseq [[a-var e] failed]
       (log/warnf e "with-dynamic-fn-redefs: could not proxy %s before the run" a-var))))
+
+(methodical/defmethod mb.hawk.hooks/before-run ::report-timezone-parallel-tests
+  "Make the tests tagged `^:mb/report-timezone-parallel` parallel, unless a test driver keeps the report time zone on
+  pooled connections. These tests set the report time zone only with the thread-local `with-report-timezone-id!`."
+  [_options]
+  (let [parallel? (not-any? driver.tu/session-timezone-driver? (tx.env/test-drivers))
+        test-vars (for [a-ns       (all-ns)
+                        [_ a-var]  (ns-interns a-ns)
+                        :when      (:mb/report-timezone-parallel (meta a-var))]
+                    a-var)]
+    (doseq [a-var test-vars]
+      (alter-meta! a-var assoc :parallel parallel?))
+    (log/infof "Tests tagged ^:mb/report-timezone-parallel: %d, parallel: %s" (count test-vars) parallel?)))
 
 (defn find-and-run-tests-repl
   "Find and run tests from the REPL."

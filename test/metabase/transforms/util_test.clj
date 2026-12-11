@@ -37,7 +37,7 @@
 (def ^:private base-transform
   {:name "t" :target {:type "table" :name "t"} :source {:type :python :source-tables [] :body "pass"}})
 
-(deftest ^:mb/driver-tests temp-table-name-test
+(deftest ^:parallel ^:mb/driver-tests temp-table-name-test
   (testing "temp-table-name generates valid table names respecting driver limits"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (let [driver driver/*driver*]
@@ -583,7 +583,7 @@
             (set-timeout! :sparksql mock-stmt)
             (is (= :not-called @captured-seconds))))))))
 
-(deftest ^:mb/driver-tests statement-or-prepared-statement-round-trips-query-timeout-test
+(deftest ^:parallel ^:mb/driver-tests statement-or-prepared-statement-round-trips-query-timeout-test
   (testing "statement-or-prepared-statement creates a Statement whose .getQueryTimeout reflects the currently
             bound *query-timeout-ms*, for every SQL-JDBC driver in CI that supports `:jdbc/set-query-timeout`.
             Drivers that opt out (e.g. SparkSQL — Hive's Thrift transport breaks if setQueryTimeout is called) are
@@ -772,7 +772,7 @@
       (is (true? (get-in massaged [:middleware :disable-remaps?])))
       (is (true? (get-in massaged [:middleware :disable-max-results?]))))))
 
-(deftest ^:mb/driver-tests compile-source-no-limit-test
+(deftest ^:parallel ^:mb/driver-tests compile-source-no-limit-test
   (testing "compile-source produces SQL without a LIMIT clause"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (mt/with-premium-features #{:transforms-basic}

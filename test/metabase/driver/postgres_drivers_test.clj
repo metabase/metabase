@@ -73,7 +73,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :postgres
     (testing "default"
       (is (= "public"
@@ -150,7 +150,7 @@
                               :type     :query
                               :query    {:source-table (t2/select-one-pk :model/Table :db_id (mt/id))}}))))))))))
 
-(deftest duplicate-names-test
+(deftest ^:parallel duplicate-names-test
   (mt/test-drivers #{:postgres :motherduck}
     (testing "Make sure that duplicate column names (e.g. caused by using a FK) still return both columns"
       (mt/dataset postgres-test/duplicate-names
@@ -637,7 +637,7 @@
                     "  \"__mb_source\".\"region\" ASC"]
                    (str/split-lines (driver/prettify-native-form :postgres sql))))))))))
 
-(deftest nested-field-pivot-e2e-test
+(deftest ^:parallel nested-field-pivot-e2e-test
   (mt/test-drivers #{:postgres :motherduck}
     (mt/dataset json
       (testing "pivot with a nested-field (JSON-unfolded) breakout executes end-to-end and the native path agrees with the multi-query path"
@@ -779,7 +779,7 @@
                     (driver.u/lib-database (:id database))
                     {:schema "AAAH_#" :name "dESCribe_json_table_%" :id (mt/id "dESCribe_json_table_%")})))))))))
 
-(deftest uuid-columns-test
+(deftest ^:parallel uuid-columns-test
   (mt/test-drivers #{:postgres :motherduck}
     (mt/dataset postgres-test/with-uuid
       (testing "Check that we can load a Postgres Database with a :type/UUID"
@@ -880,7 +880,7 @@
                  (mt/rows (mt/run-mbql-query users
                             {:filter [:ends-with [:field %user_id {:base-type :type/UUID}] "33"]})))))))))
 
-(deftest inet-columns-test
+(deftest ^:parallel inet-columns-test
   (mt/test-driver :postgres
     (testing (str "Filtering by inet columns should add the appropriate SQL cast, e.g. `cast('192.168.1.1' AS inet)` "
                   "(otherwise this wouldn't work)")
@@ -1858,7 +1858,7 @@
   (str "-----BEGIN CERTIFICATE-----\n"
        "-----END CERTIFICATE-----"))
 
-(deftest handle-nil-client-ssl-properties-test
+(deftest ^:parallel handle-nil-client-ssl-properties-test
   (mt/test-driver :postgres
     (testing "Setting only one of the client SSL params doesn't result in an NPE error (#19984)"
       (mt/with-temp-file [dummy-root-cert   "dummy-root-cert.pem"
@@ -2199,7 +2199,7 @@
                    mt/process-query
                    mt/cols))))))
 
-(deftest can-edit-model-metadata
+(deftest ^:parallel can-edit-model-metadata
   (testing "queries with pg arrays have a base type on column metadata (#63909)"
     (mt/test-driver :postgres
       (let [query "SELECT *
@@ -2295,7 +2295,7 @@
        (map unchecked-byte)
        byte-array))
 
-(deftest bytea-column-not-truncated-test
+(deftest ^:parallel bytea-column-not-truncated-test
   (testing "fix for #30671"
     (mt/test-drivers #{:postgres :motherduck}
       (mt/dataset (mt/dataset-definition
@@ -2312,7 +2312,7 @@
                       (qp/process-query)
                       (mt/rows)))))))))
 
-(deftest canceled-query-no-stacktrace-test
+(deftest ^:parallel canceled-query-no-stacktrace-test
   (mt/test-driver :postgres
     (letfn [(catch-exceptions [run]
               (let [query    (cond-> {:type :query, :database 1}
@@ -2368,7 +2368,7 @@
                 (let [bad-messages (into [] (cancel-messages) (messages))]
                   (is (empty? bad-messages)))))))))))
 
-(deftest bit-strings-can-be-filtered
+(deftest ^:parallel bit-strings-can-be-filtered
   (mt/test-driver :postgres
     (mt/dataset (mt/dataset-definition
                  "bit_string_dataset"
@@ -2435,7 +2435,7 @@
                       [2 "0" "00001111" "10101" "1001001"]]
                      (mt/rows (qp/process-query query)))))))))))
 
-(deftest set-network-timeout-test
+(deftest ^:parallel set-network-timeout-test
   (mt/test-driver :postgres
     (testing "network hangs are interrupted after *network-timeout-ms*"
       (binding [driver.settings/*network-timeout-ms* 3000]
@@ -2704,7 +2704,7 @@
           (finally
             (is (= :ok (do (driver/destroy-workspace-isolation! :postgres database workspace) :ok)))))))))
 
-(deftest failed-parameterized-query-in-a-test-transaction-reports-its-own-error-test
+(deftest ^:parallel failed-parameterized-query-in-a-test-transaction-reports-its-own-error-test
   (mt/test-driver :postgres
     (testing "inside a transaction, a parameterized query that fails reports its own error, not \"current transaction is aborted\""
       ;; The `:sql-jdbc` test connection, without the autosave the `:postgres` one adds: the transaction Redshift runs.
@@ -2717,7 +2717,7 @@
          (is (thrown-with-msg? Exception #"column \"no_such_column\" does not exist"
                                (driver/query-on-connection :postgres conn ["SELECT no_such_column WHERE 1 = ?" [1]] {}))))))))
 
-(deftest parameter-in-a-comment-on-a-streaming-connection-gets-the-friendly-error-test
+(deftest ^:parallel parameter-in-a-comment-on-a-streaming-connection-gets-the-friendly-error-test
   (mt/test-driver :postgres
     (testing "outside a data-test run, a connection with autocommit off still checks the parameter count"
       ;; Downloads and other streamed queries turn autocommit off on Postgres.

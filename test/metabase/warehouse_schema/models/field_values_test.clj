@@ -922,7 +922,7 @@
                   f2-id {:values [42] :raw-count 1}}
                  (distinct-batch/run-distinct-batch :h2 table fields))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-integration-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-integration-test
   (testing "run-distinct-batch returns correct distinct values for each field"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
@@ -942,7 +942,7 @@
               (is (seq values))
               (is (every? string? values)))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-matches-per-field-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-matches-per-field-test
   (testing "run-distinct-batch returns the same value set per column as the per-field DISTINCT path"
     ;; Cover Text (state), Boolean-shaped low-cardinality (source), and Float (rating). Only fields whose
     ;; distinct count is below the per-column LIMIT — for columns that hit the cap, both paths return a
@@ -967,7 +967,7 @@
                     (format "UNION distinct values differ from per-field DISTINCT for %s on %s"
                             (:name field) (name driver/*driver*)))))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-cross-driver-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-cross-driver-test
   (testing "run-distinct-batch produces correct results on every supported SQL driver"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data

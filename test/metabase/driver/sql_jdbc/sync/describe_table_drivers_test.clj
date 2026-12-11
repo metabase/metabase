@@ -163,7 +163,7 @@
             (map (juxt :database-position (comp boolean :pk?))
                  (describe-fields-for-table (mt/db) (t2/select-one :model/Table :id (mt/id :venues))))))))))
 
-(deftest database-types-fallback-test
+(deftest ^:parallel database-types-fallback-test
   (mt/test-drivers (apply disj (sql-jdbc-drivers-using-default-describe-table-or-fields-impl)
                           (tqpt/timeseries-drivers))
     (let [org-result-set-seq (mt/original-fn #'jdbc/result-set-seq)]
@@ -630,7 +630,7 @@
         (is (= #{{:type :normal-column-index :value "id"}}
                (describe-table-indexes (t2/select-one :model/Table :id (mt/id :conditional_index)))))))))
 
-(deftest describe-fields-are-sorted-test
+(deftest ^:parallel describe-fields-are-sorted-test
   (mt/test-drivers (mt/normal-drivers-with-feature :describe-fields)
     (let [returned-fields (into [] (driver/describe-fields driver/*driver* (lib.metadata/database (mt/metadata-provider))))
           sorted-fields (sort-by (juxt :table-schema :table-name :database-position) returned-fields)]

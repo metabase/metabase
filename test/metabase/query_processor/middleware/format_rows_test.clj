@@ -52,7 +52,7 @@
    [4 "Simcha Yan"          "2014-01-01T00:00:00Z" "08:30:00"]
    [5 "Quentin Sören"       "2014-10-03T00:00:00Z" "17:30:00"]])
 
-(deftest ^:mb/driver-tests format-rows-without-report-timezone-test
+(deftest ^:parallel ^:mb/driver-tests format-rows-without-report-timezone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :test/time-type ::format-rows-test)
     (mt/dataset time-test-data
       (testing "without report timezone"
