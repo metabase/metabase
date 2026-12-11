@@ -58,11 +58,23 @@
     {:path   (conj path :joins j :stages i clause)
      :reason :join-source}))
 
+(defn- redundant-clause? [stage clause reason]
+  (case reason
+    ;; The query processor drops field selections in summarizing stages.
+    :later-stage-fields (or (seq (:aggregation stage)) (seq (:breakout stage)))
+    :ungrouped-summary  (case clause
+                          :order-by true
+                          :limit    (pos-int? (:limit stage))
+                          false)
+    false))
+
 (mu/defn hidden-clauses :- [:sequential [:map
                                          [:path   [:vector [:or :keyword :int]]]
-                                         [:reason ::reason]]]
+                                         [:reason ::reason]
+                                         [:rewrite {:optional true} [:= :remove-clause]]]]
   "Return a vector of diagnostics for operations the notebook hides.
   Each diagnostic has a `:path` into the supplied query and a `:reason` keyword identifying the restriction.
+  A `:rewrite` of `:remove-clause` means the clause can be removed without changing the result.
   A saved question used as a source has its own notebook, and this does not look inside it."
   [{:keys [stages] :as query} :- ::query]
   (into []
@@ -72,6 +84,7 @@
                      (for [clause (sort (lib.stage.util/stage-clause-keys stage))
                            :let [reason (step-restriction query i clause)]
                            :when reason]
-                       {:path (conj path clause), :reason reason})
+                       (cond-> {:path (conj path clause), :reason reason}
+                         (redundant-clause? stage clause reason) (assoc :rewrite :remove-clause)))
                      (join-source-issues stage path)))))
         (map-indexed vector stages)))
