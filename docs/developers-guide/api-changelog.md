@@ -17,9 +17,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   name of every setting renamed with `:deprecated-name`, not only these.
 - The in-place search engine is deprecated and will be removed in Metabase 0.68.0. `GET /api/search` still accepts
   `search_engine=in-place` and logs a warning; from 0.68.0 it will serve such a request with the default engine.
-  `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` without
-  `search_engine=in-place` no longer falls back to the in-place engine: it uses the worktree's index, and returns
-  `503 Service Unavailable` while that index is still being built.
+  `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` no longer falls
+  back to the in-place engine unless `search_engine=in-place` or `MB_SEARCH_ENGINE=in-place` asks for it: it uses the
+  worktree's index, and returns `503 Service Unavailable` while that index is still being built.
 
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:

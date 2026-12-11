@@ -15,7 +15,7 @@
    ;; the in-place engine's model filter, until the engine is removed in 0.68.0
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.filter :as search.in-place.filter]
-   ;; the in-place engine's scoring, until the engine is removed in 0.68.0
+   ;; `top-results` ranks every engine's results; it moves out of here when in-place is removed in 0.68.0
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.instrumentation :as search.instrumentation]
