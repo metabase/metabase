@@ -353,7 +353,7 @@ export function getDataTestDraftError(draft: DataTestDraft) {
     return t`Check names must be unique.`;
   }
   if (draft.now !== null && !isNowInRange(draft.now)) {
-    return t`The current time must be between January 1, 1970 and January 19, 2038, UTC.`;
+    return t`The current time must be between January 1, 1970 and January 19, 2038, 03:14:07 UTC.`;
   }
   return undefined;
 }
