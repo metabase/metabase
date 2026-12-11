@@ -4,6 +4,7 @@
   (:require
    [babashka.fs :as fs]
    [clojure.string :as str]
+   [mage.docs-cli :as docs-cli]
    [mage.shell :as shell]
    [mage.util :as u]))
 
@@ -16,13 +17,16 @@
 ;; .github/scripts/check-preresolve-aliases.sh reads the `clojure` alias out of this file.
 ;; CI runs this list from master on each target branch, so every target branch needs each command.
 (def ^:private suites
-  "Each suite and its command, in the order the bare `docs-generate` command runs them."
+  "Each suite and its command, in the order the bare `docs-generate` command runs them.
+  A command is a vector of arguments, or a function that takes `sh` and returns an exit code."
   [;; One JVM runs every Clojure generator, so Metabase's namespaces load once rather than once per document.
    ;; `:drivers` puts the driver modules on the classpath for the database feature support page.
    ["backend"         ["clojure" "-M:ee:drivers:doc" "all-documentation"]]
    ["usage-analytics" [bb "bin/generate-usage-analytics-docs.bb"]]
    ["embedding-sdk"   ["bun" "run" "embedding-sdk:docs:generate"]]
-   ["embedding-eajs"  ["bun" "run" "embedding-eajs:docs:generate"]]])
+   ["embedding-eajs"  ["bun" "run" "embedding-eajs:docs:generate"]]
+   ;; A function in mage, so a target branch needs no change to get the CLI docs.
+   ["cli"             #'docs-cli/copy!]])
 
 (def ^:private suite->command (into {} suites))
 
@@ -35,11 +39,14 @@
   A command that cannot be started, or that `sh` times out, counts as a failure rather than aborting the run."
   [sh suite]
   (println "Generating" suite "docs")
-  (let [exit (try
-               (:exit (apply sh (suite->command suite)))
-               (catch Exception e
-                 (println "Could not generate" suite "docs --" (ex-message e))
-                 1))]
+  (let [command (suite->command suite)
+        exit    (try
+                  (if (vector? command)
+                    (:exit (apply sh command))
+                    (command sh))
+                  (catch Exception e
+                    (println "Could not generate" suite "docs --" (ex-message e))
+                    1))]
     (when (zero? exit)
       (println "Generated" suite "docs"))
     exit))
