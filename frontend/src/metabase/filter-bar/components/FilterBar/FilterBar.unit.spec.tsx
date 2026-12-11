@@ -725,5 +725,11 @@ describe("FilterBar", () => {
 
       await waitFor(() => expect(getEditor()).toHaveFocus());
     });
+
+    it("puts the caret in the first tree when the last trees are empty", async () => {
+      await setup({ value: [leaf(mockSegment("A")), and()], autoFocus: true });
+
+      expect(await screen.findByText("Active users")).toBeInTheDocument();
+    });
   });
 });

@@ -72,7 +72,7 @@ const isSameToken = <F>(token: Token<F>, other: Token<F>) =>
     ? isPillToken(other) && token.filter === other.filter
     : token.type === other.type;
 
-const dropTrailingEmptyTrees = <F>(tokensByTree: TokensByTree<F>) =>
+export const dropTrailingEmptyTrees = <F>(tokensByTree: TokensByTree<F>) =>
   tokensByTree.slice(
     0,
     tokensByTree.findLastIndex((tokens) => tokens.length > 0) + 1,

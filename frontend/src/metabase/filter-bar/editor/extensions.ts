@@ -21,6 +21,7 @@ import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
+import { createTrailingThens } from "./plugins/trailing-thens";
 
 // Everything editor extensions need injected from the React side
 export type ExtensionContext<F> = {
@@ -51,6 +52,7 @@ export const createEditorExtensions = <F>({
     createParens(),
     createErrorHighlight(),
     createHiddenThen(),
+    createTrailingThens(),
     createBlankClick(),
     createCaret(caretClassName),
     createDraftLifecycle(),
