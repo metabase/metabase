@@ -393,6 +393,7 @@ build_embedding_sdk_package:
   - *embedding_sdk_host_sample_apps
   - *embedding_documentation
   - *frontend_sources
+  - "enterprise/frontend/src/embedding-sdk-package/*-api-extractor.json"
 
 cross_version: &cross_version
   - "cross-version/**"
