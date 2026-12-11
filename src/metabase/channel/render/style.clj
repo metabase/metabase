@@ -198,10 +198,16 @@
     (.registerFont (GraphicsEnvironment/getLocalGraphicsEnvironment)
                    (Font/createFont java.awt.Font/TRUETYPE_FONT is))))
 
+(def arabic-font-family
+  "Family name of the bundled Arabic font that [[register-fonts-if-needed!]] makes available to Java."
+  "Noto Sans Arabic")
+
 (defn- register-fonts! []
   (try
     (doseq [style ["Regular" "Bold" "Black"]]
       (register-font! (format "fonts/pdf/Lato-%s.ttf" style)))
+    (doseq [style ["Regular" "Bold"]]
+      (register-font! (format "fonts/pdf/NotoSansArabic-%s.ttf" style)))
     (catch Throwable e
       (let [message (str (trs "Error registering fonts: Metabase will not be able to send Pulses.")
                          " "
