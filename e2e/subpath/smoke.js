@@ -220,7 +220,9 @@ function readProxyLeaks() {
       kind: `proxy:${entry.request.method}`,
       problem: entry.resp_headers?.["X-Subpath-Leak"]
         ? OUTSIDE
-        : subpathProblem(entry.request.uri),
+        : subpathProblem(entry.request.uri) === PREFIX_TWICE
+          ? PREFIX_TWICE
+          : null,
       url: entry.request.uri,
     }))
     .filter((leak) => leak.problem);
