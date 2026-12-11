@@ -3982,9 +3982,9 @@
                 db-count  (t2/count :model/Database)
                 row       #(t2/select-one :model/Database :id db-id)
                 before    (row)
-                changed   "Databases can only be added, changed or deleted in the default worktree."
-                synced    "Syncs and field value scans can only be run in the default worktree."
-                discarded "Field values can only be discarded in the default worktree."]
+                changed   "This can only be done in the default worktree."
+                synced    "This can only be done in the default worktree."
+                discarded "This can only be done in the default worktree."]
             (mt/with-dynamic-fn-redefs [quick-task/submit-task!      (fn [_] (swap! scheduled inc) nil)
                                         sync/schedule-database-sync! (fn [& _] (swap! scheduled inc) nil)]
               (testing "a worktree other than the default one can't add, change or delete a Database"

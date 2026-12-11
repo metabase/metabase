@@ -4,7 +4,6 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.util :as driver.u]
@@ -98,6 +97,7 @@
 (api.macros/defendpoint :post "/set-refresh-schedule" :- ::api/generic-204-no-content
   "Set the cron schedule to refresh persisted models.
    Shape should be JSON like {cron: \"0 30 1/8 * * ? *\"}."
+  {:worktree-scope :main}
   [_route-params
    _query-params
    {:keys [cron], :as _body} :- [:map {:closed true}
@@ -113,18 +113,12 @@
   (task.persist-refresh/reschedule-refresh!)
   api/generic-204-no-content)
 
-(defn- check-default-worktree
-  "Throws a 400 in a remote sync worktree other than the default one: whether models persist is stored on the instance
-  and its Databases, which belong to every worktree."
-  []
-  (mdb/check-default-worktree (tru "Model persistence can only be turned on or off in the default worktree.")))
-
 (api.macros/defendpoint :post "/enable" :- ::api/generic-204-no-content
   "Enable global setting to allow databases to persist models."
+  {:worktree-scope :main}
   []
   (workspaces/check-not-in-workspace-mode! "Model persistence")
   (perms/check-has-application-permission :setting)
-  (check-default-worktree)
   (log/info "Enabling model persistence")
   (model-persistence.settings/persisted-models-enabled! true)
   (task.persist-refresh/enable-persisting!)
@@ -148,9 +142,9 @@
 (api.macros/defendpoint :post "/disable" :- ::api/generic-204-no-content
   "Disable global setting to allow databases to persist models. This will remove all tasks to refresh tables, remove
   that option from databases which might have it enabled, and delete all cached tables."
+  {:worktree-scope :main}
   []
   (perms/check-has-application-permission :setting)
-  (check-default-worktree)
   (when (model-persistence.settings/persisted-models-enabled)
     (try (model-persistence.settings/persisted-models-enabled! false)
          (disable-persisting)
@@ -167,6 +161,7 @@
 (api.macros/defendpoint :post "/card/:card-id/persist" :- ::api/generic-204-no-content
   "Mark the model (card) as persisted. Runs the query and saves it to the database backing the card and hot swaps this
   query in place of the model's query."
+  {:worktree-scope :any}
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
@@ -191,6 +186,7 @@
 
 (api.macros/defendpoint :post "/card/:card-id/refresh" :- ::api/generic-204-no-content
   "Refresh the persisted model caching `card-id`."
+  {:worktree-scope :any}
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
@@ -208,6 +204,7 @@
 (api.macros/defendpoint :post "/card/:card-id/unpersist" :- ::api/generic-204-no-content
   "Unpersist this model. Deletes the persisted table backing the model and all queries after this will use the card's
   query rather than the saved version of the query."
+  {:worktree-scope :any}
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
   (premium-features/assert-has-feature :cache-granular-controls (tru "Granular cache controls"))
@@ -228,10 +225,10 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/database/:id/persist"
   "Attempt to enable model persistence for a database. If already enabled returns a generic 204."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
-  (check-default-worktree)
   (api/check (model-persistence.settings/persisted-models-enabled)
              400
              (tru "Persisting models is not enabled."))
@@ -256,9 +253,9 @@
 
 (api.macros/defendpoint :post "/database/:id/unpersist" :- ::api/generic-204-no-content
   "Attempt to disable model persistence for a database. If already not enabled, just returns a generic 204."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (check-default-worktree)
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
     (if (-> database :settings :persist-models-enabled)

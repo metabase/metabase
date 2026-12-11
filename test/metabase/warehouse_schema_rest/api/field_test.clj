@@ -1347,12 +1347,12 @@
                        :model/Field    {field-id :id} {:table_id table-id :base_type :type/Integer :has_field_values :list}]
           (let [opts (worktree.tu/worktree-request-options worktree-id)]
             (testing "display values are refused in worktree"
-              (is (= "Display values can only be changed in the default worktree."
+              (is (= "This can only be done in the default worktree."
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1 "one"] [2 "two"]]})))
               (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))
             (testing "so are values without display values, since every worktree reads them"
-              (is (= "Display values can only be changed in the default worktree."
+              (is (= "This can only be done in the default worktree."
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1] [2]]})))
               (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))
@@ -1375,10 +1375,10 @@
           (mt/with-dynamic-fn-redefs [field-values/create-or-update-full-field-values!
                                       (fn [field & _] (swap! scanned conj (:id field)) nil)]
             (testing "a worktree other than the default one can't scan a Field"
-              (is (= "Syncs and field value scans can only be run in the default worktree." (refused "rescan_values")))
+              (is (= "This can only be done in the default worktree." (refused "rescan_values")))
               (is (= [] @scanned)))
             (testing "a worktree other than the default one can't discard a Field's values"
-              (is (= "Field values can only be discarded in the default worktree." (refused "discard_values")))
+              (is (= "This can only be done in the default worktree." (refused "discard_values")))
               (is (t2/exists? :model/FieldValues :field_id field-id)))
             (testing "the default worktree can"
               (accepted "rescan_values")

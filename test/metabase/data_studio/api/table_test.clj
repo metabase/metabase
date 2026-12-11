@@ -769,11 +769,11 @@
               accepted  #(mt/user-http-request :crowberto :post 204 (url %) body)]
           (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [_] (swap! scheduled inc) nil)]
             (testing "a worktree other than the default one can't sync or scan Tables"
-              (is (= "Syncs and field value scans can only be run in the default worktree." (refused "sync-schema")))
-              (is (= "Syncs and field value scans can only be run in the default worktree." (refused "rescan-values")))
+              (is (= "This can only be done in the default worktree." (refused "sync-schema")))
+              (is (= "This can only be done in the default worktree." (refused "rescan-values")))
               (is (zero? @scheduled)))
             (testing "a worktree other than the default one can't discard the field values of Tables"
-              (is (= "Field values can only be discarded in the default worktree." (refused "discard-values")))
+              (is (= "This can only be done in the default worktree." (refused "discard-values")))
               (is (t2/exists? :model/FieldValues :field_id field-id)))
             (testing "the default worktree can"
               (accepted "sync-schema")

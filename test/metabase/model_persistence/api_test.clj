@@ -309,7 +309,7 @@
                                                (worktree.tu/worktree-request-options worktree-id))
               accepted  #(mt/user-http-request :crowberto :post 204 (str "persist/" %))
               unpersist (format "database/%d/unpersist" off-id)
-              message   "Model persistence can only be turned on or off in the default worktree."]
+              message   "This can only be done in the default worktree."]
           (testing "a worktree other than the default one can't turn model persistence on or off"
             (mt/with-temp [:model/Database {on-id :id} {}]
               (is (= message (refused (format "database/%d/persist" on-id))))

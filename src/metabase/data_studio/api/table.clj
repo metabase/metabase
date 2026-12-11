@@ -151,6 +151,7 @@
 
 (api.macros/defendpoint :post "/edit" :- [:map {:closed true}]
   "Bulk updating tables."
+  {:worktree-scope :any}
   [_route-params
    _query-params
    body
@@ -182,6 +183,7 @@
 
 (api.macros/defendpoint :post "/selection" :- ::bulk-table-selection-info
   "Gets information about selected tables"
+  {:worktree-scope :any}
   [_route-params
    _query-params
    body :- ::table-selectors]
@@ -204,11 +206,11 @@
   "Batch version of /table/:id/sync_schema. Takes an abstract table selection as /table/edit does.
   - Currently checks policy before returning (so you might receive a 4xx on e.g. AuthZ policy failure)
   - The sync itself is however, asynchronous. This call may return before all tables synced."
+  {:worktree-scope :main}
   [_
    _
    body :- ::table-selectors]
   (api/check-data-studio-access)
-  (sync/check-default-worktree)
   (let [tables (writable-tables (data-studio.db/tables-matching-selectors-in-id-order body))
         db-ids (sort (set (map :db_id tables)))]
     (doseq [database (data-studio.db/databases db-ids)]
@@ -226,11 +228,11 @@
 
 (api.macros/defendpoint :post "/rescan-values" :- :nil
   "Batch version of /table/:id/rescan_values. Takes an abstract table selection as /table/edit does."
+  {:worktree-scope :main}
   [_
    _
    body :- ::table-selectors]
   (api/check-data-studio-access)
-  (sync/check-default-worktree)
   (let [tables (writable-tables (data-studio.db/tables-matching-selectors-in-id-order body))]
     ;; same permission skip as the single-table api, see comment in /:id/rescan_values
     (events/publish-event! :event/table-manual-scan {:objects tables :user-id api/*current-user-id*})
@@ -240,11 +242,11 @@
 
 (api.macros/defendpoint :post "/discard-values" :- :nil
   "Batch version of /table/:id/discard_values. Takes an abstract table selection as /table/edit does."
+  {:worktree-scope :main}
   [_
    _
    body :- ::table-selectors]
   (api/check-data-studio-access)
-  (field-values/check-discard-in-default-worktree)
   (let [tables (writable-tables (data-studio.db/tables-matching-selectors-in-id-order body))]
     (field-values/delete-field-values! (field-values/ids-of-tables (mapv :id tables)))
     nil))

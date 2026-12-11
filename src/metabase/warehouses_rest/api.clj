@@ -7,7 +7,6 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.documents.schema :as documents.schema]
    [metabase.driver :as driver]
@@ -720,12 +719,6 @@
                         (mi/readable fields))]
     (sort-by (comp u/lower-case-en :name :table) fields)))
 
-(defn- check-default-worktree
-  "Throws a 400 in a remote sync worktree other than the default one: Databases belong to every worktree, so only a
-  request in the default one adds, changes or deletes them."
-  []
-  (mdb/check-default-worktree (tru "Databases can only be added, changed or deleted in the default worktree.")))
-
 ;;; ----------------------------------------------- POST /api/database -----------------------------------------------
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -734,6 +727,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
   "Add a new `Database`."
+  {:worktree-scope :main}
   [_route-params
    _query-params
    {:keys [name engine details is_full_sync is_on_demand schedules auto_run_queries cache_ttl connection_source]
@@ -750,7 +744,6 @@
        [:connection_source {:default :admin} [:maybe [:enum :admin :setup]]]
        [:is_stub           {:optional true}  [:maybe :boolean]]]]
   (api/check-superuser)
-  (check-default-worktree)
   (when (true? (:is_stub body))
     (throw (ex-info (tru "is_stub may not be set via the API")
                     {:status-code 400})))
@@ -844,6 +837,7 @@
   Pass the `id` of an existing Database to test edited details against it: sensitive values the client left redacted
   are resolved from the stored Database, and its own engine may be tested even when creating new Databases of that
   engine is disallowed."
+  {:worktree-scope :any}
   ;; TODO - why do we pass the DB in under the key `details`?
   [_route-params
    _query-params
@@ -871,9 +865,9 @@
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/sample_database"
   "Add the sample database as a new `Database`."
+  {:worktree-scope :main}
   []
   (api/check-superuser)
-  (check-default-worktree)
   (sample-data/extract-and-sync-sample-database!)
   (warehouses-rest.db/sample-database))
 
@@ -953,7 +947,6 @@
    {:keys [name engine details write_data_details admin_details is_full_sync is_on_demand description caveats
            points_of_interest schedules auto_run_queries refingerprint cache_ttl settings]
     :as   body} :- UpdateDatabaseBody]
-  (check-default-worktree)
   (when (true? (:is_stub body))
     (throw (ex-info (tru "is_stub may not be set via the API")
                     {:status-code 400})))
@@ -1082,6 +1075,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update a `Database`."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -1095,6 +1089,7 @@
 (api.macros/defendpoint :put "/by-name"
   "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
   name that several Databases the user can read share."
+  {:worktree-scope :main}
   [_route-params
    {:keys [db]} :- ByNameQuery
    body :- UpdateDatabaseBody]
@@ -1107,10 +1102,10 @@
   content built on them. Its connection details and their secrets are deleted, and it is no longer synced. Giving it
   connection details again with `PUT /api/database/:id` makes it a Database to sync. A Database that is already a stub
   stays one. Returns the Database as `GET /api/database/:id` does."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
-  (check-default-worktree)
   (api/check-404 (warehouses-rest.db/database-exists? id))
   (database/stub-databases! [id])
   (present-database (warehouses-rest.db/database id) {}))
@@ -1119,10 +1114,10 @@
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a `Database`."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
-  (check-default-worktree)
   (t2/with-transaction [_conn]
     (api/let-404 [db (warehouses-rest.db/database id)]
       (api/check-403 (mi/can-write? (t2/hydrate db :can_write)))
@@ -1141,9 +1136,9 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
   "Trigger a manual update of the schema metadata for this `Database`."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (sync/check-default-worktree)
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
     (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
     (if-let [ex (try
@@ -1167,9 +1162,9 @@
 (api.macros/defendpoint :post "/:id/dismiss_spinner" :- [:map {:closed true} [:status [:= :ok]]]
   "Manually set the initial sync status of the `Database` and corresponding
   tables to be `complete` (see #20863)"
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (check-default-worktree)
   ;; manual full sync needs to be async, but this is a simple update of `Database`
   (let [db     (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))
         tables (map api/write-check (t2/hydrate (:tables (first (add-tables [db]))) :can_write))]
@@ -1196,9 +1191,9 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/rescan_values" :- [:map {:closed true} [:status [:= :ok]]]
   "Trigger a manual scan of the field values for this `Database`."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (sync/check-default-worktree)
   ;; just wrap this is a future so it happens async
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
     (events/publish-event! :event/database-manual-scan {:object db :user-id api/*current-user-id*})
@@ -1225,9 +1220,9 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/discard_values" :- [:map {:closed true} [:status [:= :ok]]]
   "Discards all saved field values for this `Database`."
+  {:worktree-scope :main}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (field-values/check-discard-in-default-worktree)
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
     (events/publish-event! :event/database-discard-field-values {:object db :user-id api/*current-user-id*})
     (analytics/track-event! :snowplow/simple_event {:event "database_discard_field_values" :target_id id})

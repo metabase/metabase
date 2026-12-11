@@ -477,7 +477,7 @@
                                                      (worktree.tu/worktree-request-options worktree-id) body))
               destination?   #(t2/exists? :model/Database :name db-name :router_database_id (mt/id))
               router?        #(t2/exists? :model/DatabaseRouter :database_id db-id)
-              message        "Database routing can only be changed in the default worktree."]
+              message        "This can only be done in the default worktree."]
           (testing "a worktree other than the default one can't add a destination Database"
             (is (= message (refused :post destinations body)))
             (is (not (destination?))))

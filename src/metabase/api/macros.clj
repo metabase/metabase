@@ -31,6 +31,7 @@
    [metabase.api.macros.defendpoint.closed-schemas :as closed-schemas]
    [metabase.api.macros.defendpoint.open-api]
    [metabase.api.macros.scope]
+   [metabase.api.macros.worktree-scope]
    [metabase.api.open-api :as open-api]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
@@ -780,6 +781,8 @@
     {:multipart {:max-file-size N, ...}}      — same, passing options to wrap-multipart-params
     {:scope \"agent:query\"}                    — wraps with scope enforcement middleware
     {:scope :unchecked}                       — skips both enforce-scope and ensure-scopes-checked
+    {:worktree-scope :main}                   — refuses a request in a remote sync worktree other than the default one
+    {:worktree-scope :any}                    — wraps with nothing: says that every worktree can make the request
 
    Endpoints without `:scope` get [[metabase.api.macros.scope/ensure-scopes-checked]] to prevent scoped
    tokens from reaching endpoints that haven't opted in."
@@ -794,10 +797,12 @@
                                [`(fn [handler#]
                                    (ring.middleware.multipart-params/wrap-multipart-params
                                     (wrap-multipart-tempfile-cleanup handler#)
-                                    ~(if (map? multipart) multipart {})))])]
+                                    ~(if (map? multipart) multipart {})))])
+        worktree-middleware  (when (= :main (:worktree-scope metadata))
+                               ['metabase.api.macros.worktree-scope/enforce-main])]
     ;; [[apply-middleware]] wraps left-to-right, so the last entry is outermost and sees the request first.
     ;; Scope goes last: a scope rejection must respond 403 before multipart parses the body to tempfiles.
-    (vec (concat multipart-middleware scope-middleware))))
+    (vec (concat multipart-middleware worktree-middleware scope-middleware))))
 
 (mu/defn- apply-middleware :- ::handler
   [handler    :- ::handler
@@ -853,6 +858,7 @@
   "Metadata declared on a route via defendpoint, e.g. `{:scope \"agent:query\"}`."
   [:map {:closed true}
    [:scope       {:optional true} ::metadata-value-or-form]
+   [:worktree-scope {:optional true} [:enum :main :any]]
    [:multipart   {:optional true} [:or :boolean [:map {:closed true}
                                                  [:max-file-size  {:optional true} [:or :int symbol? seq?]]
                                                  [:max-file-count {:optional true} [:or :int symbol? seq?]]]]]
