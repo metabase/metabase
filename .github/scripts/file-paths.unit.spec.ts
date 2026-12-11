@@ -201,6 +201,7 @@ describe("file-paths.yaml", () => {
 
   it.each([
     "enterprise/frontend/src/embedding-sdk-package/index.ts",
+    "enterprise/frontend/src/embedding-sdk-package/embedding-sdk-api-extractor.json",
     "docs/embedding/sdk/introduction.md",
     ".github/workflows/embedding-sdk.yml",
   ])("builds the SDK package for %s", (path) => {
