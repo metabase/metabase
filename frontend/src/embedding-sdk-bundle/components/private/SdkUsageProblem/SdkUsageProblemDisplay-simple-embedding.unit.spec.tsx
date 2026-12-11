@@ -8,7 +8,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { screen, within } from "__support__/ui";
 import * as IsLocalhostModule from "embedding-sdk-bundle/lib/get-is-localhost";
-import { getHostReactMajorVersion } from "embedding-sdk-bundle/lib/host-react-version";
+import { getHostReactVersion } from "embedding-sdk-bundle/lib/host-react-version";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import {
@@ -27,14 +27,11 @@ jest.mock("metabase/visualizations/register", () => ({
   registerVisualizations: jest.fn(),
 }));
 
-// Jest runs React 18 on localhost, which shows the React 18 warning banner.
-// Each test sets the host React major version instead.
-// Without the real module behind it, isHostReactVersionSupported is undefined
-// here, and anything that loads the SDK hooks throws: each of them calls that
-// check when its module loads.
+// The SDK hooks check the host React version when their modules load, so the
+// rest of the module has to stay real.
 jest.mock("embedding-sdk-bundle/lib/host-react-version", () => ({
   ...jest.requireActual("embedding-sdk-bundle/lib/host-react-version"),
-  getHostReactMajorVersion: jest.fn(),
+  getHostReactVersion: jest.fn(),
 }));
 
 jest.mock("metabase/embedding-sdk/config", () => ({
@@ -56,11 +53,11 @@ jest.mock("metabase/embedding-sdk/config", () => ({
 interface Options {
   hasSimpleEmbeddingFeature?: boolean;
   isSimpleEmbeddingEnabled?: boolean;
-  hostReactMajorVersion?: number;
+  hostReactVersion?: string;
 }
 
-const setup = ({ hostReactMajorVersion = 19, ...options }: Options) => {
-  jest.mocked(getHostReactMajorVersion).mockReturnValue(hostReactMajorVersion);
+const setup = ({ hostReactVersion = "19.2.0", ...options }: Options) => {
+  jest.mocked(getHostReactVersion).mockReturnValue(hostReactVersion);
 
   const tokenFeatures = createMockTokenFeatures({
     embedding_simple: options.hasSimpleEmbeddingFeature ?? true,
@@ -173,10 +170,10 @@ describe("SdkUsageProblemDisplay (simple embedding)", () => {
     mock.mockRestore();
   });
 
-  it("does not show the React 18 warning, since the iframe embed runs the React shipped by Metabase", async () => {
+  it("does not show the React version warning, since the iframe embed runs the React shipped by Metabase", async () => {
     expect(window.location.origin).toBe("http://localhost");
 
-    await setup({ hostReactMajorVersion: 18 });
+    await setup({ hostReactVersion: "19.1.0" });
 
     expect(
       screen.queryByTestId(PROBLEM_INDICATOR_TEST_ID),
