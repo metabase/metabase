@@ -87,7 +87,9 @@
   definition names no database to check native query access on. A test of a segment on a table of the audit database
   returns 403 for every user, admins included: no one has native query access to the audit database. A test of a
   segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be
-  compiled."
+  compiled.
+
+  Refused with a 400 when another test of the segment has the same name as the new test."
   [_route-params
    _query-params
    {:keys [segment_id] :as body} :- ::create-request]
@@ -96,7 +98,10 @@
   (first (data-testing.models.segment-test/create-segment-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/segment-test
-  "Update a segment test. The update is refused when it leaves the test on an archived segment."
+  "Update a segment test. The update is refused when it leaves the test on an archived segment.
+
+  Refused with a 400 when the update changes the test's name or its segment, and another test of the
+  resulting segment has the same name."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
