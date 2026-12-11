@@ -39,6 +39,8 @@
    [metabase.metabot.self.zai :as zai]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.charts.create :as create-chart-tools]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.search :as metabot-search]
@@ -356,6 +358,30 @@
               (testing "the embedded Metabot does not, and its prompt does not promise results"
                 (is (=? {:tool? false, :prompt? false}
                         (run-query-offered-at-turn-start own [] embedded profile-id)))))))))))
+
+;; The model is told show_chart is required, but a call that leaves it out must still run, and show its query.
+(deftest required-show-chart-still-accepts-a-call-without-it-test
+  (let [rasta (mt/user->id :rasta)]
+    (mt/with-temp [:model/MetabotConversation {own :id} {:user_id rasta}]
+      (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+        (mt/with-current-user rasta
+          (mt/with-dynamic-fn-redefs [construct/execute-representations-query
+                                      (fn [_ & _]
+                                        {:structured-output {:query-id       "q-1"
+                                                             :query          {:database 1}
+                                                             :result-columns []}})
+                                      create-chart-tools/create-chart
+                                      (fn [_] {:chart-id "c-1", :chart-type :table})]
+            (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal)
+                  construct!      (:fn (get tools "construct_notebook_query"))
+                  result          (construct! {:query       {:lib/type "mbql/query", :stages []}
+                                               :title       "Seat check"
+                                               :description "Total order count."})]
+              (is (= :required (declares-show-chart? tools "construct_notebook_query")))
+              (testing "the call runs instead of failing validation"
+                (is (not (str/includes? (str (:output result)) "Invalid tool arguments"))))
+              (testing "and its query is shown"
+                (is (seq (:data-parts result)))))))))))
 
 (deftest sql-tools-declare-show-chart-only-where-sql-results-can-be-read-test
   (let [rasta     (mt/user->id :rasta)
