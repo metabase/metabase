@@ -887,6 +887,8 @@
    (some (fn [filename]
            (or (= filename "deps.edn")
                (= filename "modules/drivers/deps.edn")
+               (= filename "modules/drivers/hive-like/deps.edn")
+               (= filename "modules/embedder/deps.edn")
                (boolean (re-find #"^src/metabase/driver/sql(?:_jdbc)?(?:/|\.clj$)" filename))))
          updated-files)))
 

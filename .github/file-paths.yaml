@@ -188,6 +188,13 @@ backend_all: &backend_all
   - *backend_sources
   - *backend_specs
 
+# Shared backend dependency manifests: bumps here may change JDBC or DB client packages, so PRs
+# touching them run all DB versions across app-db, semantic-search, and driver suites.
+backend_deps:
+  - "deps.edn"
+  - "modules/drivers/deps.edn"
+  - "modules/embedder/deps.edn"
+
 cljfmt_config:
   - ".cljfmt.edn"
   - "cljfmt.edn"

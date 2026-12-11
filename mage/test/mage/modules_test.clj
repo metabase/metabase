@@ -1133,6 +1133,8 @@
     (are [files expected] (= expected (changed? files))
       ["deps.edn"]                                      true
       ["modules/drivers/deps.edn"]                      true
+      ["modules/drivers/hive-like/deps.edn"]            true
+      ["modules/embedder/deps.edn"]                     true
       ["src/metabase/driver/sql.clj"]                   true
       ["src/metabase/driver/sql/query_processor.clj"]   true
       ["src/metabase/driver/sql_jdbc.clj"]              true

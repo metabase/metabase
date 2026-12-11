@@ -35,7 +35,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all app_db_snapshot
+      filters: backend_all app_db_snapshot backend_deps
 
   app-db-matrix:
     needs: gate
@@ -58,10 +58,12 @@ jobs:
           MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
         with:
           script: | # js
-            const runAll = process.env.RUN_ALL === 'true';
+            const matchedFilters = JSON.parse(process.env.MATCHED_FILTERS || '[]');
+            // Run all DB versions on master/release/ci:run-all and when shared backend deps change (e.g. JDBC bumps).
+            const runAll = process.env.RUN_ALL === 'true' || matchedFilters.includes('backend_deps');
             // The app DB snapshot drift comparison replays the whole changelog twice, so the migrations shard turns
             // it on only when something that decides the migrated DB changed (see metabase.app-db.snapshot-test).
-            const snapshotDrift = JSON.parse(process.env.MATCHED_FILTERS || '[]').includes('app_db_snapshot');
+            const snapshotDrift = matchedFilters.includes('app_db_snapshot');
 
             const versions = {
               mariadb: [
