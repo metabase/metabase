@@ -1,9 +1,8 @@
 (ns metabase.driver.quack
   "Metabase driver for DuckDB over the Quack RPC protocol.
 
-  Parents on ``:sql-mbql5`` (an abstract child of ``:sql``), so MBQL→native
-  SQL compilation goes through the MBQL5 compiler, and the SQL query processor
-  + SQL utilities come for free transitively. We supply:
+  Parents on ``:sql``, which compiles MBQL5 (metabase#77529), so the SQL query
+  processor and SQL utilities come for free. We supply:
 
   * query execution (``execute-reducible-query``) over the Quack HTTP protocol,
   * connection check (``can-connect?``),
@@ -41,13 +40,9 @@
    [metabase.util.log :as log]
    [metabase.util.performance :refer [mapv some]]))
 
-;; Parents on `:sql-mbql5` (an abstract child of `:sql`), so MBQL→native SQL
-;; compilation goes through the MBQL5 path (compile-mbql on MBQL5 stages) rather
-;; than the legacy MBQL4 path. This is what opts the driver into MBQL5 — see
-;; metabase PR #71439. The :sql parent and all its SQL-QP machinery are still
-;; available transitively. Required groundwork for upstream features that gate
-;; on MBQL5 (e.g. native GROUPING SETS pivots, PR #76560).
-(driver/register! :quack, :parent :sql-mbql5)
+;; Parents on `:sql`, which compiles MBQL5 since metabase#77529 removed the
+;; separate `:sql-mbql5` driver.
+(driver/register! :quack, :parent :sql)
 
 ;;; Connection-details / tunnel / execution helpers live in
 ;;; [[metabase.driver.quack.conn]] (split out so quack.actions can share them

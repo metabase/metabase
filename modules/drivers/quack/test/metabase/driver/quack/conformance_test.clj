@@ -37,6 +37,4 @@
 (deftest e0-driver-loaded-test
   (mt/test-driver :quack
     (is (isa? driver/hierarchy :quack :sql)
-        "the :quack driver is registered under :sql")
-    (is (isa? driver/hierarchy :quack :sql-mbql5)
-        "the :quack driver opts into MBQL5 compilation (parent :sql-mbql5)")))
+        "the :quack driver is registered under :sql")))

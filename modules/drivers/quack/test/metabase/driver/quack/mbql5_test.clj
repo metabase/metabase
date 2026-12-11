@@ -1,12 +1,10 @@
 (ns metabase.driver.quack.mbql5-test
   "Tier B — MBQL5 compilation proof.
 
-  The driver parents on ``:sql-mbql5`` (an abstract child of ``:sql``), so MBQL
-  is compiled through the MBQL5 path (``compile-mbql`` operating on MBQL5 stages)
-  rather than the legacy MBQL4 path. These tests prove that:
+  The driver parents on ``:sql``, which compiles MBQL5 (metabase#77529). These
+  tests prove that:
 
-  1. the driver is actually registered under ``:sql-mbql5`` (and transitively
-     ``:sql``),
+  1. the driver is registered under ``:sql`` and uses its compiler,
   2. a full MBQL query compiles end-to-end to DuckDB-flavoured SQL via the MBQL5
      compiler (``sql.qp/mbql->native`` over ``qp.preprocess/preprocess``), and
   3. DuckDB-specific temporal bucketing (``date_trunc``/``date_part``) and the
@@ -38,24 +36,13 @@
 ;;; ===========================================================================
 
 (deftest mbql5-registration-test
-  (testing "the :quack driver is registered under :sql-mbql5 (and transitively :sql)"
-    (is (isa? driver/hierarchy :quack :sql-mbql5)
-        ":quack must derive from :sql-mbql5 to opt into MBQL5 compilation")
+  (testing "the :quack driver is registered under :sql"
     (is (isa? driver/hierarchy :quack :sql)
-        ":quack must still derive from :sql for the SQL-QP machinery"))
-  (testing "the MBQL5 compiler is the one that runs for :quack"
-    ;; Multimethods walk the driver hierarchy: :quack has no own compile-mbql,
-    ;; so it resolves to the :sql-mbql5 implementation (the MBQL5 path). The
-    ;; :sql implementation would be the legacy MBQL4 path.
+        ":quack must derive from :sql for the SQL-QP machinery"))
+  (testing "the :sql compiler, which is MBQL5, runs for :quack"
     (is (identical? (get-method sql.qp/compile-mbql :quack)
-                    (get-method sql.qp/compile-mbql :sql-mbql5))
-        ":quack resolves compile-mbql to the :sql-mbql5 (MBQL5) implementation")
-    (is (identical? (get-method sql.qp/preprocess :quack)
-                    (get-method sql.qp/preprocess :sql-mbql5))
-        ":quack resolves preprocess to the :sql-mbql5 implementation")
-    (is (not (identical? (get-method sql.qp/compile-mbql :quack)
-                         (get-method sql.qp/compile-mbql :sql)))
-        ":quack does NOT use the legacy :sql compile-mbql path")))
+                    (get-method sql.qp/compile-mbql :sql))
+        ":quack resolves compile-mbql to the :sql implementation")))
 
 ;;; ===========================================================================
 ;;; 2. End-to-end MBQL5 → DuckDB SQL compilation (no server needed)
