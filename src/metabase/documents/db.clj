@@ -76,11 +76,6 @@
                                       [:= :archived false]
                                       [:= :exploration_id nil]]}))
 
-(mu/defn documents
-  "The Documents with `ids`."
-  [ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/Document :id [:in %]) ids))
-
 (mu/defn document-public-uuid
   "The public uuid of the Document with `id`, or nil."
   [id :- ms/PositiveInt]
@@ -180,16 +175,6 @@
   "The id, email, and name of the Users with `user-ids`."
   [user-ids :- [:sequential ::lib.schema.id/user]]
   (mdb/select-batched #(t2/select [:model/User :id :email :first_name :last_name] :id [:in %]) user-ids))
-
-(mu/defn table
-  "The Table with `id`, or nil."
-  [id :- [:maybe ::lib.schema.id/table]]
-  (t2/select-one :model/Table :id id))
-
-(mu/defn dashboard
-  "The Dashboard with `id`, or nil."
-  [id :- ::lib.schema.id/dashboard]
-  (t2/select-one :model/Dashboard :id id))
 
 (mu/defn update-documents-last-viewed-at!
   "Move `last_viewed_at` of each Document in `document-id->timestamp` forward to its timestamp, without touching

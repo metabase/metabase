@@ -6,14 +6,10 @@
 
     (freeze!)"
   (:require
-   [clj-http.client :as http]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]
    [metabase-enterprise.search.semantic.embedding :as semantic.embedding]
-   [metabase.search.ingestion :as search.ingestion]
-   [metabase.search.query-semantics :as fixtures]
-   [metabase.util.json :as json])
+   [metabase.search.ingestion :as search.ingestion])
   (:import
    (java.nio ByteBuffer)
    (java.util Base64)))
@@ -21,16 +17,6 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private resource-path "search/arctic_embed_l_v2_vectors.edn")
-
-(def ^:private ollama-model "Snowflake/snowflake-arctic-embed-l-v2.0:latest")
-
-(def ^:private header
-  (str/join "\n" [";; Frozen F16 Ollama output from Snowflake/snowflake-arctic-embed-l-v2.0:latest"
-                  ";; (model ID 5de93a84837d). Query input includes the production `query: ` prefix."
-                  ";; Document inputs use ingestion's `[card]\\nname: ...` embeddable-text format."
-                  ";; Values are 1024 IEEE-754 float32 components in big-endian Base64."
-                  ";; Decoding is local; no model or network access is needed by the test."
-                  ";; Regenerate with metabase-enterprise.search.semantic.query-semantics-vectors/freeze!."]))
 
 (def metadata
   "The model and encoding behind the frozen vectors."
@@ -55,14 +41,6 @@
   [{:keys [query comparisons]}]
   (cons query (keep #(get-in % [:alternatives :semantic :query]) comparisons)))
 
-(defn- embedding-inputs
-  "Every text the semantic tests embed for `cases`."
-  [cases]
-  (distinct (concat (for [case cases, query (semantic-queries case)]
-                      (query-text query))
-                    (for [case cases, doc (vals (:docs case))]
-                      (document-text doc)))))
-
 (defn read-vectors
   "Decode the frozen vectors into a map from embedded text to vector."
   []
@@ -75,55 +53,3 @@
                      (when-not (= (.remaining buffer) (* 4 dimensions))
                        (throw (ex-info "Unexpected vector length" {:bytes (.remaining buffer)})))
                      (vec (repeatedly dimensions #(double (.getFloat buffer)))))))))
-
-(defn- encode
-  [vector]
-  (let [buffer (ByteBuffer/allocate (* 4 (count vector)))]
-    (doseq [x vector]
-      (.putFloat buffer (float x)))
-    (.encodeToString (Base64/getEncoder) (.array buffer))))
-
-(defn- check-model!
-  "Throw unless Ollama serves the model build the frozen vectors came from."
-  [ollama-url]
-  (let [models (-> (http/get (str ollama-url "/api/tags") {:as :string}) :body json/decode+kw :models)
-        digest (some #(when (= ollama-model (:name %)) (:digest %)) models)]
-    (when-not (some-> digest (str/starts-with? (:ollama-model-id metadata)))
-      (throw (ex-info "Ollama does not serve the expected model build"
-                      {:model ollama-model, :expected (:ollama-model-id metadata), :digest digest})))))
-
-(defn- embed
-  "Embed `input` with Ollama."
-  [ollama-url input]
-  ;; One input per request, so a vector cannot depend on what else shares its batch.
-  (let [vector (-> (http/post (str ollama-url "/api/embed")
-                              {:body         (json/encode {:model ollama-model, :input [input]})
-                               :content-type :json
-                               :as           :string})
-                   :body json/decode+kw :embeddings first)]
-    (when-not (= (:dimensions metadata) (count vector))
-      (throw (ex-info "Unexpected vector length" {:input input, :dimensions (count vector)})))
-    vector))
-
-(defn- file-contents
-  [entries]
-  (let [width (apply max (map (comp count str) (keys metadata)))
-        pad   #(format (str "%-" width "s") %)]
-    (str header "\n{"
-         (str/join "\n " (for [[k v] metadata]
-                           (str (pad k) " " (pr-str v))))
-         "\n :vectors\n {"
-         (str/join "\n  " (for [[input encoded] entries]
-                            (str (pr-str input) " " (pr-str encoded))))
-         "}}\n")))
-
-(defn freeze!
-  "Embed every corpus input with a local Ollama and rewrite the vectors file in test_resources.
-  Returns the number of vectors written."
-  [& {:keys [ollama-url] :or {ollama-url "http://localhost:11434"}}]
-  (check-model! ollama-url)
-  (let [entries (into (sorted-map)
-                      (for [input (embedding-inputs fixtures/cases)]
-                        [input (encode (embed ollama-url input))]))]
-    (spit (io/file "test_resources" resource-path) (file-contents entries))
-    (count entries)))

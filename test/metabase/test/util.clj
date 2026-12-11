@@ -63,7 +63,7 @@
    (java.io File FileInputStream)
    (java.net ServerSocket)
    (java.util Locale)
-   (java.util.concurrent CountDownLatch TimeoutException)
+   (java.util.concurrent CountDownLatch)
    (org.eclipse.jetty.server Server)
    (org.quartz
     CronTrigger
@@ -1212,48 +1212,6 @@
                          :moderated_item_id card-id
                          :moderated_item_type "card"))))))
 
-(defn call-with-paused-query
-  "This is a function to make testing query cancellation eaiser as it can be complex handling the multiple threads
-  needed to orchestrate a query cancellation.
-
-  This function takes `f` which is a function of 4 arguments:
-     - query-thunk         - No-arg function that will invoke a query.
-     - query promise       - Promise used to validate the query function was called.  Deliver something to this once the
-                             query has started running
-     - cancel promise      - Promise used to validate a cancellation function was called. Deliver something to this once
-                             the query was successfully canceled.
-     - pause query promise - Promise used to hang the query function, allowing cancellation. Wait for this to be
-                             delivered to hang the query.
-
-  `f` should return a future that can be canceled."
-  [f]
-  (let [called-cancel? (promise)
-        called-query? (promise)
-        pause-query (promise)
-        query-thunk (fn []
-                      ;; legacy query builder; helper not yet migrated to Lib
-                      #_{:clj-kondo/ignore [:deprecated-var]}
-                      (data/run-mbql-query checkins
-                        {:aggregation [[:count]]}))
-        ;; When the query is ran via the datasets endpoint, it will run in a future. That future can be canceled,
-        ;; which should cause an interrupt
-        query-future (f query-thunk called-query? called-cancel? pause-query)]
-    ;; The cancelled-query? and called-cancel? timeouts are very high and are really just intended to
-    ;; prevent the test from hanging indefinitely. It shouldn't be hit unless something is really wrong
-    (when (= ::query-never-called (deref called-query? 10000 ::query-never-called))
-      (throw (TimeoutException. "query should have been called by now.")))
-    ;; At this point in time, the query is blocked, waiting for `pause-query` do be delivered. Cancel still should
-    ;; not have been called yet.
-    (assert (not (realized? called-cancel?)) "cancel still should not have been called yet.")
-    ;; If we cancel the future, it should throw an InterruptedException, which should call the cancel
-    ;; method on the prepared statement
-    (future-cancel query-future)
-    (when (= ::cancel-never-called (deref called-cancel? 10000 ::cancel-never-called))
-      (throw (TimeoutException. "cancel should have been called by now.")))
-    ;; This releases the fake query function so it finishes
-    (deliver pause-query true)
-    ::success))
-
 (defmacro throw-if-called!
   "Redefines `fn-var` with a function that throws an exception if it's called"
   {:style/indent 1}
@@ -1427,22 +1385,6 @@
     ...)"
   [permission-path & body]
   `(do-with-all-users-permission ~permission-path (fn [] ~@body)))
-
-(defn doall-recursive
-  "Like `doall`, but recursively calls doall on map values and nested sequences, giving you a fully non-lazy object.
-  Useful for tests when you need the entire object to be realized in the body of a `binding`, `with-redefs`, or
-  `with-temp` form."
-  [x]
-  (cond
-    (map? x)
-    (into {} (for [[k v] (doall x)]
-               [k (doall-recursive v)]))
-
-    (sequential? x)
-    (mapv doall-recursive (doall x))
-
-    :else
-    x))
 
 (defn call-with-locale!
   "Sets the default locale temporarily to `locale-tag`, then invokes `f` and reverts the locale change"
@@ -1864,20 +1806,6 @@
             (if (eq? x y)
               (recur rest-x rest-y eq?)
               (recur xs rest-y eq?))))))
-
-(defmacro call-with-map-params
-  "Execute `f` with each `binding` available by name in a params map. This is useful in conjunction with
-  `with-anaphora` (below)."
-  [f bindings]
-  (let [binding-map (into {} (for [b bindings] [(keyword b) b]))]
-    (list f binding-map)))
-
-(defmacro with-anaphora
-  "Execute the body with the given bindings plucked out of a params map (which was probably created by
-  `call-with-map-params` above."
-  [bindings & body]
-  `(fn [{:keys ~(mapv (comp symbol name) bindings)}]
-     ~@body))
 
 (defn do-poll-until [^Long timeout-ms code thunk]
   (let [result-prom (promise)

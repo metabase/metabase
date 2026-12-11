@@ -133,11 +133,6 @@
   [model]
   (:copy (spec-of model)))
 
-(defn skip-columns
-  "The `:skip` columns of the spec of `model`."
-  [model]
-  (:skip (spec-of model)))
-
 (defn transforms
   "The `:transform` of the spec of `model`, the map from a column to its transform."
   [model]

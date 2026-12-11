@@ -57,13 +57,6 @@
           (is (= "default"
                  (driver.sql/default-schema :clickhouse (driver.u/ensure-lib-database database)))))))))
 
-;; the mt/with-dynamic-redefs macro was renamed to mt/with-dynamic-fn-redefs for 0.53+
-;; as 0.52 is still tested by CI we will check which macro is defined and use that
-(defmacro with-dynamic-redefs [bindings & body]
-  (if (resolve `mt/with-dynamic-redefs)
-    `(mt/with-dynamic-redefs ~bindings ~@body)
-    `(mt/with-dynamic-fn-redefs ~bindings ~@body)))
-
 (deftest ^:parallel expr->columns-test
   (testing "splits a ClickHouse key expression into its top-level columns/expressions (no live DB needed)"
     ;; the catalog strings here are the real stored forms: `system.tables.sorting_key` is unwrapped, a single-expression

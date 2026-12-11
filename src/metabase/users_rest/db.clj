@@ -78,11 +78,6 @@
    user-id :- ::lib.schema.id/user]
   (t2/exists? :model/User :id [:not= user-id] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
-(mu/defn user
-  "The User with `user-id`, or nil."
-  [user-id :- ::lib.schema.id/user]
-  (t2/select-one :model/User :id user-id))
-
 (mu/defn personal-user-columns
   "The id, email, name, active flag, SSO source, and tenant id of the personal User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]

@@ -179,11 +179,6 @@
                    ["TABLE" "PARTITIONED TABLE" "VIEW" "FOREIGN TABLE" "MATERIALIZED VIEW"
                     "EXTERNAL TABLE" "DYNAMIC_TABLE"]))
 
-(defn db-tables
-  "Compatibility wrapper for drivers calling `sql-jdbc.describe-database/db-tables` directly."
-  [driver ^DatabaseMetaData metadata ^String schema-or-nil ^String db-name-or-nil]
-  (sql-jdbc.sync.interface/db-tables driver metadata schema-or-nil db-name-or-nil))
-
 (defn- build-privilege-map
   "Build a nested map of schema -> table -> set of permissions from current user table privileges.
   There are 2 permissions:

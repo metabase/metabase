@@ -34,15 +34,6 @@
   "Returns the :lib/uuid from an expression leaf's options map."
   ast.build/expression-leaf-uuid)
 
-(defn source-type-for-leaf
-  "Returns the source type keyword for an expression leaf.
-   :metric -> :source/metric, :measure -> :source/measure."
-  [expression]
-  (case (expression-leaf-type expression)
-    :metric  :source/metric
-    :measure :source/measure
-    nil))
-
 (defn expression-leaves
   "Recursively collect all leaf nodes from an expression tree.
    Returns a vector of leaf nodes: [:metric opts id] or [:measure opts id]."

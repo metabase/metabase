@@ -19,20 +19,6 @@
 
 ;;; ------------------------------------------------------- Setup --------------------------------------------------------
 
-(def days-of-week
-  "Simple `vector` of the days in the week used for reference and lookups.
-
-   NOTE: order is important here!!
-         we use the same ordering as the clj-time `day-of-week` function (1 = Monday, 7 = Sunday) except
-         that we are 0 based instead."
-  [{:id "mon", :name "Mon"},
-   {:id "tue", :name "Tue"},
-   {:id "wed", :name "Wed"},
-   {:id "thu", :name "Thu"},
-   {:id "fri", :name "Fri"},
-   {:id "sat", :name "Sat"},
-   {:id "sun", :name "Sun"}])
-
 (def channel-types
   "Map which contains the definitions for each type of pulse channel we allow.  Each key is a channel type with a map
    which contains any other relevant information for defining the channel.  E.g.

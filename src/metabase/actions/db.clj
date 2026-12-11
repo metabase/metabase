@@ -95,21 +95,6 @@
   [collection-ids :- [:sequential {:min 1} ::lib.schema.id/collection]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Collection :id [:in %]) collection-ids))
 
-(mu/defn action
-  "The Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one :model/Action :id action-id))
-
-(mu/defn action-collection-id
-  "The Collection id of the Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one-fn :collection_id [:model/Action :collection_id] :id action-id))
-
-(mu/defn table
-  "The Table with `table-id`, or nil."
-  [table-id :- [:maybe ::lib.schema.id/table]]
-  (t2/select-one :model/Table :id table-id))
-
 (mu/defn tables
   "The Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
@@ -263,11 +248,6 @@
   "The QueryActions of the Actions with `action-ids`."
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (app-db/select-batched #(t2/select :model/QueryAction :action_id [:in %]) action-ids))
-
-(mu/defn query-action
-  "The QueryAction of the Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one :model/QueryAction :action_id action-id))
 
 (mu/defn implicit-action-table-id
   "The Table id of the ImplicitAction of the Action with `action-id`, or nil."

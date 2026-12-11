@@ -466,13 +466,6 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-fn->fn :id :type [:model/Card :id :type] :id [:in %]) card-ids))
 
-(mu/defn column-value :- [:maybe ms/PositiveInt]
-  "The `column` of the row of `model` with `id`, or nil."
-  [model  :- :keyword
-   column :- :keyword
-   id     :- ms/PositiveInt]
-  (t2/select-one-fn column [model column] :id id))
-
 (mu/defn column-values :- [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]
   "The `column` of each of the rows of `model` with `ids`, by primary key."
   [model  :- :keyword

@@ -150,11 +150,6 @@
   #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
     :model/TestFixture :model/TestSuite :model/TransformTest})
 
-(defn add-to-baseline!
-  "Use this within v2.extract-test where relevant to add their fixtures to the baseline."
-  []
-  (storage/store! (into [] (extract/extract {:include-field-values true :include-metabot true})) (storage.files/file-writer source-dir)))
-
 ;; If this test is failing, read the docstring at the top of this namespace for what to do B-)
 (deftest baseline-completeness-test
   (let [ingestable (ingest/ingest-yaml source-dir)

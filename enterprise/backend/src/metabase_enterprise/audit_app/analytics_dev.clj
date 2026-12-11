@@ -90,13 +90,6 @@
         (sync/sync-database! (u/the-id db) {:scan :schema})
         db))))
 
-(defn delete-analytics-dev-database!
-  "Deletes the analytics dev database and all related metadata."
-  [db-id]
-  (log/info "Deleting analytics dev database:" db-id)
-  (database/delete-databases! [db-id])
-  (log/info "Deleted analytics dev database"))
-
 ;;; ============================================================================
 ;;; YAML Transformation Logic
 ;;; ============================================================================

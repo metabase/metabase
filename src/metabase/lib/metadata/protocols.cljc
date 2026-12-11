@@ -394,29 +394,6 @@
                   (= (:id object) id))
                 (cached-metadatas cached-metadata-provider metadata-type [id])))
 
-;;; this is done for side-effects, but it's thread-safe and safe inside STM transactions, you can call it a hundred
-;;; times with no ill effects.
-;;;
-;;; TODO -- we don't really use metadata providers across threads but I'm wondering whether the cached metadata
-;;; provider should have some sort of internal lock so 100 simultaneous calls to fetch an object only results in a
-;;; single call to the underlying ApplicationDatabaseMetadataProvider... Fetch stuff already present in the cache
-;;; without needing a lock, but if we need to fetch something from the parent provider wait for a lock to do it.
-;;; -- Cam
-;;;
-;;; TODO (Cam 9/22/25) -- if we have this, do we still need [[store-metadata!]] and [[store-metadatas!]]?
-(mu/defn warm-cache
-  "Convenience for warming a `CachedMetadataProvider` for side-effects. Checks whether the provider is a cached
-  metadata provider, and, if it is, calls [[metadatas]] to fetch the objects in question and warm the cache."
-  [metadata-provider :- ::metadata-provider
-   metadata-type     :- ::metadata-type-excluding-database
-   object-ids        :- [:maybe
-                         [:or
-                          [:set pos-int?]
-                          [:sequential pos-int?]]]]
-  (when (and (cached-metadata-provider? metadata-provider)
-             (seq object-ids))
-    (metadatas metadata-provider {:lib/type metadata-type, :id (set object-ids)})))
-
 (#?(:clj p/defprotocol+ :cljs defprotocol) InvocationTracker
   "Optional. A protocol for a MetadataProvider that records the arguments of method invocations during query execution.
   This is useful for tracking which metadata ids were used during a query execution. The main purpose of this is to power

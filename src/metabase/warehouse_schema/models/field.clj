@@ -279,11 +279,6 @@
 
 ;;; ---------------------------------------------- Hydration / Util Fns ----------------------------------------------
 
-(defn values
-  "Return the `FieldValues` associated with this `field`."
-  [{:keys [id]}]
-  (warehouse-schema.db/full-field-values-rows id))
-
 (mu/defn nested-field-names->field-id :- [:maybe ms/PositiveInt]
   "Recursively find the field id for a nested field name, return nil if not found.
   Nested field here refer to a field that has another field as its parent_id, like nested field in Mongo DB.

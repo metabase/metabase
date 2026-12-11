@@ -121,13 +121,6 @@
 ;;; this filter (db-metadata, /fks, /idfields, etc.) call the OSS stubs; loading EE
 ;;; replaces the implementation with the real filtering.
 
-(defenterprise filter-sandboxed-fields
-  "Filter `fields` to those visible to the current user under their column-restricting sandbox on `table-id`.
-  No-op for OSS / non-sandboxed users."
-  :feature :sandboxes
-  [table-id fields]
-  (filter-fields-for-table table-id fields))
-
 (defenterprise batch-filter-sandboxed-fields
   "Filter the `{table-id => fields}` map per the current user's sandbox configuration.
   No-op for OSS / non-sandboxed users."

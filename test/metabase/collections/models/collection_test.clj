@@ -2223,16 +2223,6 @@
               (is (= 1 (count libraries)))
               (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants (first libraries)))))))))))))
 
-(deftest is-library-collection?
-  (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}
-                 :model/Collection {models-id :id} {:name "Test Semantic Model Layer" :type collection/library-data-collection-type}
-                 :model/Collection {metrics-id :id} {:name "Test Semantic Metrics Layer" :type collection/library-metrics-collection-type}
-                 :model/Collection {regular-collection-id :id} {:name "Regular Collection" :type nil}]
-    (testing "Correctly identifies library collections"
-      (is (true? (collection/is-library-collection? library-id)))
-      (is (true? (collection/is-library-collection? models-id)))
-      (is (true? (collection/is-library-collection? metrics-id)))
-      (is (false? (collection/is-library-collection? regular-collection-id))))))
 (deftest insert-sets-remote-sync-test
   (mt/with-model-cleanup [:model/Collection]
     (let [collection (first (collection/create-collections! [(merge {:type "remote-synced"}
