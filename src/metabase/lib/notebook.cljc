@@ -3,7 +3,24 @@
   (:refer-clojure :exclude [empty? some])
   (:require
    [metabase.lib.stage.util :as lib.stage.util]
+   [metabase.lib.util :as lib.util]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.performance :refer [empty? some]]))
+
+(mr/def ::query
+  "An MBQL 5 query whose stages may still lack `:lib/uuid`s, as an agent's query does before it is resolved."
+  [:merge
+   [:ref ::lib.util/mbql5-query]
+   [:map [:stages [:sequential :map]]]])
+
+(mr/def ::step-restriction
+  "Why the notebook hides a step of a stage."
+  [:enum :later-stage-fields :after-ungrouped-summary :ungrouped-summary])
+
+(mr/def ::reason
+  "Why the notebook hides a clause: a step restriction, or `:join-source` for any clause inside a join's source."
+  [:or ::step-restriction [:= :join-source]])
 
 (defn- ungrouped-summary? [stage]
   (and (seq (:aggregation stage)) (empty? (:breakout stage))))
@@ -12,16 +29,26 @@
   (some (fn [stage] (when (seq (lib.stage.util/stage-clause-keys stage)) stage))
         (rseq (subvec (vec stages) 0 index))))
 
-(defn step-restriction
-  "Why the notebook hides this step at a zero-based stage index, or nil.
-  Empty intervening stages are invisible in the notebook."
-  [stages index clause]
-  (case clause
-    (:data :fields)                   (when (pos? index) :later-stage-fields)
-    (:aggregation :breakout :filters) (when (ungrouped-summary? (previous-stage-with-clauses stages index))
-                                        :after-ungrouped-summary)
-    (:order-by :limit)                (when (ungrouped-summary? (nth stages index)) :ungrouped-summary)
-    nil))
+(mu/defn step-restriction :- [:maybe ::step-restriction]
+  "Why the notebook hides the `clause` step of a stage, or nil when it shows it.
+  `stage-number` follows the Lib convention, so -1 is the last stage.
+  The clauses are `:data` and `:fields` (the Data step), `:aggregation`, `:breakout`, `:filters`, `:order-by` and
+  `:limit`; any other clause gives nil.
+
+  - `:later-stage-fields`: the Data step, and its column selection, after the first stage.
+  - `:after-ungrouped-summary`: a filter, summary or grouping after a summary with no grouping columns. The summary is
+    the nearest earlier stage with clauses, since the notebook does not show empty stages.
+  - `:ungrouped-summary`: a sort or limit on a summary with no grouping columns."
+  [{:keys [stages] :as query} :- ::query
+   stage-number               :- :int
+   clause                     :- :keyword]
+  (let [index (lib.util/canonical-stage-index query stage-number)]
+    (case clause
+      (:data :fields)                   (when (pos? index) :later-stage-fields)
+      (:aggregation :breakout :filters) (when (ungrouped-summary? (previous-stage-with-clauses stages index))
+                                          :after-ungrouped-summary)
+      (:order-by :limit)                (when (ungrouped-summary? (nth stages index)) :ungrouped-summary)
+      nil)))
 
 (defn- join-source-issues [stage path]
   ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
@@ -31,17 +58,19 @@
     {:path   (conj path :joins j :stages i clause)
      :reason :join-source}))
 
-(defn hidden-clauses
+(mu/defn hidden-clauses :- [:sequential [:map
+                                         [:path   [:vector [:or :keyword :int]]]
+                                         [:reason ::reason]]]
   "Return a vector of diagnostics for operations the notebook hides.
   Each diagnostic has a `:path` into the supplied query and a `:reason` keyword identifying the restriction.
-  Saved questions have their own notebooks and are checked separately."
-  [{:keys [stages]}]
+  A saved question used as a source has its own notebook, and this does not look inside it."
+  [{:keys [stages] :as query} :- ::query]
   (into []
         (mapcat (fn [[i stage]]
                   (let [path [:stages i]]
                     (concat
                      (for [clause (sort (lib.stage.util/stage-clause-keys stage))
-                           :let [reason (step-restriction stages i clause)]
+                           :let [reason (step-restriction query i clause)]
                            :when reason]
                        {:path (conj path clause), :reason reason})
                      (join-source-issues stage path)))))

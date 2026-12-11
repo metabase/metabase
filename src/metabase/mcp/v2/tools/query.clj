@@ -268,6 +268,8 @@
 
 Supply exactly one of query for a fresh query, query_handle to rerun a stored query, or cursor to continue. If a page has next_cursor, copy its value into cursor and omit query and query_handle. Repeat until truncated is false. Use row_limit for page size. To retrieve the first N rows, set limit and order-by in the query stage.
 
+A fresh query can return notebook_warnings, which name clauses the notebook editor cannot show or change. If a warning gives a rewrite with the same result, use it. Otherwise tell the user which part they cannot edit in the notebook.
+
 Get numeric table and field IDs from browse_data or search. Set source-table or source-card only in the first stage. Each clause is [\"op\", {}, ...args] with an options map. A field reference uses a numeric ID, or a column name from the previous stage.
 
 Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":5,\"fields\":[[\"field\",{},6]],\"order-by\":[[\"asc\",{},[\"field\",{},6]]],\"limit\":10}]}. Other stage keys include filters, aggregation, breakout, expressions, and joins. Get a query in this shape with get_content and include definition. For joins, expressions, or multi-stage queries, call learn(\"query-dialect\"). Use learn(\"query-dialect\", \"operators\") for the operator list."

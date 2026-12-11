@@ -9,9 +9,10 @@
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [not-empty]]))
 
-(defn stage-clause-keys
-  "Return the unqualified operation keys of a stage, excluding its table or card source."
-  [stage]
+(mu/defn stage-clause-keys :- [:sequential :keyword]
+  "Return the unqualified operation keys of a stage, excluding its table or card source.
+  The stage may still lack `:lib/uuid`s, as the stages of an agent's query do before it is resolved."
+  [stage :- :map]
   (filter simple-keyword? (keys (dissoc stage :source-table :source-card))))
 
 (mu/defn has-clauses? :- :boolean
