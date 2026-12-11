@@ -1,25 +1,32 @@
 import cx from "classnames";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
-import { getErrorMessage } from "metabase/api/utils";
-import CS from "metabase/css/core/index.css";
 import { Flex, Loader, Text } from "metabase/ui";
-import type { Dataset, RawSeries } from "metabase-types/api";
+import type { RawSeries } from "metabase-types/api";
+
+import type { QuestionResultLoaderChildrenProps } from "../QuestionResultLoader";
+import { PREVIEW_BOX_CLASS_NAME, getPreviewErrorMessage } from "../utils";
 
 import S from "./CustomColumnPreview.module.css";
 import { PreviewTable } from "./PreviewTable";
 import {
-  type CustomColumnPreview as CustomColumnPreviewSpec,
+  type CustomColumnPreviewSpec,
   getCustomColumnPreviewData,
 } from "./custom-column-preview";
 
-type CustomColumnPreviewProps = {
+type CustomColumnPreviewProps = Pick<
+  QuestionResultLoaderChildrenProps,
+  "rawSeries" | "result" | "error"
+> & {
   preview: CustomColumnPreviewSpec;
-  rawSeries: RawSeries | null;
-  result: Dataset | null;
-  error: unknown;
 };
+
+type PreviewContent =
+  | { type: "loading" }
+  | { type: "error"; message: string }
+  | { type: "empty" }
+  | { type: "table"; series: RawSeries; calculatedStart: number };
 
 export function CustomColumnPreview({
   preview,
@@ -27,75 +34,99 @@ export function CustomColumnPreview({
   result,
   error,
 }: CustomColumnPreviewProps) {
-  const errorPayload = error || result?.error;
-  const series = useMemo(() => {
-    if (rawSeries === null || result === null || errorPayload) {
-      return null;
+  const content = useMemo<PreviewContent>(() => {
+    const errorMessage = getPreviewErrorMessage(error, result);
+    if (errorMessage !== null) {
+      return { type: "error", message: errorMessage };
     }
-    const { cols, rows, calculatedStart } = getCustomColumnPreviewData(
+    if (rawSeries === null || result === null) {
+      return { type: "loading" };
+    }
+    const data = getCustomColumnPreviewData(
       preview,
       result.data.cols,
       result.data.rows,
     );
-    const [{ card, data }] = rawSeries;
-    const previewSeries: RawSeries = [
-      {
-        card,
-        data: { ...data, cols, rows, results_metadata: { columns: cols } },
-      },
-    ];
-    return { previewSeries, calculatedStart, rowCount: rows.length };
-  }, [preview, rawSeries, result, errorPayload]);
+    if (data === null) {
+      return { type: "error", message: t`Could not fetch preview` };
+    }
+    if (data.rows.length === 0) {
+      return { type: "empty" };
+    }
+    const [{ card, data: resultData }] = rawSeries;
+    const { cols, rows } = data;
+    return {
+      type: "table",
+      series: [
+        {
+          card,
+          data: {
+            ...resultData,
+            cols,
+            rows,
+            results_metadata: { columns: cols },
+          },
+        },
+      ],
+      calculatedStart: data.calculatedStart,
+    };
+  }, [preview, rawSeries, result, error]);
 
   return (
+    <PreviewBox>
+      <PreviewContentView content={content} />
+    </PreviewBox>
+  );
+}
+
+export function CustomColumnPreviewError() {
+  return (
+    <PreviewBox>
+      <PreviewContentView
+        content={{ type: "error", message: t`Could not fetch preview` }}
+      />
+    </PreviewBox>
+  );
+}
+
+function PreviewBox({ children }: { children: ReactNode }) {
+  return (
     <Flex
-      className={cx(S.root, CS.bordered, CS.shadowed, CS.rounded, CS.bgWhite)}
+      className={cx(S.root, PREVIEW_BOX_CLASS_NAME)}
       direction="column"
       data-testid="custom-column-preview"
     >
-      <CustomColumnPreviewContent errorPayload={errorPayload} series={series} />
+      {children}
     </Flex>
   );
 }
 
-type CustomColumnPreviewContentProps = {
-  errorPayload: unknown;
-  series: {
-    previewSeries: RawSeries;
-    calculatedStart: number;
-    rowCount: number;
-  } | null;
-};
-
-function CustomColumnPreviewContent({
-  errorPayload,
-  series,
-}: CustomColumnPreviewContentProps) {
-  if (errorPayload) {
-    return (
-      <Text c="feedback-negative" fz="sm" px="md" py="sm">
-        {getErrorMessage(errorPayload, t`Could not fetch preview`)}
-      </Text>
-    );
+function PreviewContentView({ content }: { content: PreviewContent }) {
+  switch (content.type) {
+    case "loading":
+      return (
+        <Flex align="center" justify="center" p="xl">
+          <Loader size="xl" />
+        </Flex>
+      );
+    case "error":
+      return (
+        <Text c="feedback-negative" fz="sm" px="md" py="sm">
+          {content.message}
+        </Text>
+      );
+    case "empty":
+      return (
+        <Text c="text-secondary" fz="sm" px="md" py="sm">
+          {t`No results`}
+        </Text>
+      );
+    case "table":
+      return (
+        <PreviewTable
+          series={content.series}
+          calculatedStart={content.calculatedStart}
+        />
+      );
   }
-  if (series === null) {
-    return (
-      <Flex align="center" justify="center" p="xl">
-        <Loader size="xl" />
-      </Flex>
-    );
-  }
-  if (series.rowCount === 0) {
-    return (
-      <Text c="text-secondary" fz="sm" px="md" py="sm">
-        {t`No rows`}
-      </Text>
-    );
-  }
-  return (
-    <PreviewTable
-      series={series.previewSeries}
-      calculatedStart={series.calculatedStart}
-    />
-  );
 }

@@ -1,5 +1,8 @@
-export { CustomColumnPreview } from "./CustomColumnPreview";
 export {
-  type CustomColumnPreview as CustomColumnPreviewSpec,
+  CustomColumnPreview,
+  CustomColumnPreviewError,
+} from "./CustomColumnPreview";
+export {
+  type CustomColumnPreviewSpec,
   getCustomColumnPreview,
 } from "./custom-column-preview";

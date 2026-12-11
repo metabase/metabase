@@ -25,6 +25,7 @@ import type {
   Database,
   Dataset,
   DatasetColumn,
+  DatasetQuery,
   RowValues,
 } from "metabase-types/api";
 import {
@@ -40,6 +41,7 @@ import {
   SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
+import { isObject } from "metabase-types/guards";
 
 import { Notebook } from "../Notebook";
 
@@ -131,22 +133,22 @@ const ORDER_LINES_ID = 100;
 const ORDER_LINES = { ORDER_ID: 1001, LINE: 1002, PRICE: 1003 };
 
 function createOrderLinesDatabase() {
-  const createField = (
-    id: number,
-    name: string,
-    displayName: string,
-    position: number,
-    semanticType: string | null,
-  ) =>
+  const createField = (field: {
+    id: number;
+    name: string;
+    displayName: string;
+    position: number;
+    semanticType: string | null;
+  }) =>
     createMockField({
-      id,
+      id: field.id,
       table_id: ORDER_LINES_ID,
-      name,
-      display_name: displayName,
-      position,
+      name: field.name,
+      display_name: field.displayName,
+      position: field.position,
       base_type: "type/Integer",
       effective_type: "type/Integer",
-      semantic_type: semanticType,
+      semantic_type: field.semanticType,
     });
   return createSampleDatabase({
     tables: [
@@ -156,15 +158,27 @@ function createOrderLinesDatabase() {
         name: "ORDER_LINES",
         display_name: "Order lines",
         fields: [
-          createField(
-            ORDER_LINES.ORDER_ID,
-            "ORDER_ID",
-            "Order ID",
-            0,
-            "type/PK",
-          ),
-          createField(ORDER_LINES.LINE, "LINE", "Line", 1, "type/PK"),
-          createField(ORDER_LINES.PRICE, "PRICE", "Price", 2, null),
+          createField({
+            id: ORDER_LINES.ORDER_ID,
+            name: "ORDER_ID",
+            displayName: "Order ID",
+            position: 0,
+            semanticType: "type/PK",
+          }),
+          createField({
+            id: ORDER_LINES.LINE,
+            name: "LINE",
+            displayName: "Line",
+            position: 1,
+            semanticType: "type/PK",
+          }),
+          createField({
+            id: ORDER_LINES.PRICE,
+            name: "PRICE",
+            displayName: "Price",
+            position: 2,
+            semanticType: null,
+          }),
         ],
       }),
     ],
@@ -209,7 +223,7 @@ function setup({
   database = createSampleDatabase(),
   metadata = SAMPLE_METADATA,
 }: SetupOpts) {
-  const updateQuestion = jest.fn();
+  const updateQuestion = jest.fn<Promise<void>, [Question]>();
   setupDatabasesEndpoints([database]);
   setupAdhocQueryEndpoint(() => getDataset());
   mockGetBoundingClientRect();
@@ -230,12 +244,22 @@ function setup({
   return { updateQuestion };
 }
 
+function isDatasetQuery(value: unknown): value is DatasetQuery {
+  return isObject(value) && "database" in value;
+}
+
 function getPreviewQueries(provider = SAMPLE_PROVIDER) {
   return fetchMock.callHistory
     .calls("path:/api/dataset")
-    .map((call) =>
-      Lib.fromJsQuery(provider, JSON.parse(String(call.options.body))),
-    );
+    .map((call): unknown => JSON.parse(String(call.options.body)))
+    .filter(isDatasetQuery)
+    .map((datasetQuery) => Lib.fromJsQuery(provider, datasetQuery));
+}
+
+function getReturnedColumnNames(query: Lib.Query, stageIndex: number) {
+  return Lib.returnedColumns(query, stageIndex).map(
+    (column) => Lib.displayInfo(query, stageIndex, column).displayName,
+  );
 }
 
 async function getPreviewHeaders() {
@@ -287,6 +311,12 @@ describe("Notebook > custom column preview", () => {
     ]);
     expect(getPreviewBodyRows()).toHaveLength(10);
     const [previewQuery] = getPreviewQueries();
+    expect(getReturnedColumnNames(previewQuery, 0)).toEqual([
+      "ID",
+      "Tax",
+      "Tax plus one",
+      "Double subtotal",
+    ]);
     expect(Lib.currentLimit(previewQuery, 0)).toBe(200);
     expect(updateQuestion).not.toHaveBeenCalled();
   });
@@ -325,6 +355,11 @@ describe("Notebook > custom column preview", () => {
     await waitFor(() => expect(getPreviewQueries()).toHaveLength(1));
     const [previewQuery] = getPreviewQueries();
     expect(Lib.filters(previewQuery, 0)).toHaveLength(1);
+    expect(getReturnedColumnNames(previewQuery, 1)).toEqual([
+      "Count",
+      "Double count",
+      "Double count plus one",
+    ]);
     expect(Lib.currentLimit(previewQuery, 1)).toBe(200);
   });
 
@@ -408,11 +443,13 @@ describe("Notebook > custom column preview", () => {
     ]);
     await waitFor(() => expect(getPreviewQueries(provider)).toHaveLength(1));
     const [previewQuery] = getPreviewQueries(provider);
-    expect(
-      Lib.returnedColumns(previewQuery, 0).map(
-        (column) => Lib.displayInfo(previewQuery, 0, column).displayName,
-      ),
-    ).toEqual(["Order ID", "Line", "Price", "Plus one", "Price per line"]);
+    expect(getReturnedColumnNames(previewQuery, 0)).toEqual([
+      "Order ID",
+      "Line",
+      "Price",
+      "Plus one",
+      "Price per line",
+    ]);
   });
 
   it("should show the error of a preview query that the user can't run", async () => {
@@ -435,5 +472,61 @@ describe("Notebook > custom column preview", () => {
         await screen.findByTestId("custom-column-preview"),
       ).findByText("You do not have permissions to run this query."),
     ).toBeInTheDocument();
+  });
+
+  it("should show No results when the preview query returns no rows", async () => {
+    setup({
+      query: createOrdersQuery(),
+      getDataset: () =>
+        createDataset(
+          [
+            createFieldColumn(ORDERS.ID, "ID", "ID"),
+            createExpressionColumn("Tax plus one"),
+            createExpressionColumn("Double subtotal"),
+          ],
+          [],
+        ),
+    });
+
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+
+    expect(
+      await within(
+        await screen.findByTestId("custom-column-preview"),
+      ).findByText("No results"),
+    ).toBeInTheDocument();
+  });
+
+  it("should show an error and keep the editor usable when the result has no column for a custom column", async () => {
+    setup({
+      query: createOrdersQuery(),
+      getDataset: () =>
+        createDataset(
+          [
+            createMockColumn({
+              name: "count",
+              display_name: "Count",
+              field_ref: ["aggregation", 0],
+              source: "aggregation",
+            }),
+          ],
+          [[5]],
+        ),
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await userEvent.click(await screen.findByRole("button", { name: "Run" }));
+
+    expect(
+      await within(
+        await screen.findByTestId("custom-column-preview"),
+      ).findByText("Could not fetch preview"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(screen.getByTestId("step-expression-0-0")).toBeInTheDocument();
   });
 });

@@ -1,10 +1,12 @@
+import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DatasetColumn, RowValues } from "metabase-types/api";
 
-export const PREVIEW_CANDIDATE_ROW_LIMIT = 200;
-export const PREVIEW_SHOWN_ROW_LIMIT = 10;
+import { PREVIEW_ROWS_LIMIT } from "../constants";
 
-export type CustomColumnPreview = {
+export const PREVIEW_CANDIDATE_ROW_LIMIT = 200;
+
+export type CustomColumnPreviewSpec = {
   query: Lib.Query;
   stageIndex: number;
   /** The row key columns come first, in metadata order, when the source has a key. */
@@ -28,7 +30,7 @@ export type CustomColumnPreviewData = {
 export function getCustomColumnPreview(
   query: Lib.Query,
   stageIndex: number,
-): CustomColumnPreview | null {
+): CustomColumnPreviewSpec | null {
   const expressions = Lib.expressions(query, stageIndex);
   if (expressions.length === 0) {
     return null;
@@ -72,15 +74,52 @@ export function getCustomColumnPreview(
 /**
  * The result columns in preview order (inputs, then calculated columns), and the first
  * rows to show. Result columns that the preview doesn't list are dropped.
+ *
+ * Null when a calculated column is missing from the result, because the rows can't
+ * explain the custom columns then.
  */
 export function getCustomColumnPreviewData(
-  preview: CustomColumnPreview,
+  preview: CustomColumnPreviewSpec,
   cols: DatasetColumn[],
   rows: RowValues[],
-): CustomColumnPreviewData {
+): CustomColumnPreviewData | null {
   const { query, stageIndex, inputColumns, calculatedColumns } = preview;
   const previewColumns = [...inputColumns, ...calculatedColumns];
-  const positions = cols.map((col) => {
+  const positions = cols.map((col) =>
+    findPreviewColumnIndex(query, stageIndex, col, previewColumns),
+  );
+  const colIndexes = cols
+    .map((_, index) => index)
+    .filter(
+      (index) =>
+        positions[index] >= 0 && positions.indexOf(positions[index]) === index,
+    )
+    .sort((a, b) => positions[a] - positions[b]);
+  const calculatedStart = colIndexes.filter(
+    (index) => positions[index] < inputColumns.length,
+  ).length;
+  if (colIndexes.length - calculatedStart < calculatedColumns.length) {
+    return null;
+  }
+
+  return {
+    cols: colIndexes.map((index) => cols[index]),
+    rows: rows
+      .slice(0, PREVIEW_ROWS_LIMIT)
+      .map((row) => colIndexes.map((index) => row[index])),
+    calculatedStart,
+  };
+}
+
+function findPreviewColumnIndex(
+  query: Lib.Query,
+  stageIndex: number,
+  col: DatasetColumn,
+  previewColumns: Lib.ColumnMetadata[],
+) {
+  // a result column can have a ref that the stage can't resolve, like an aggregation ref
+  // in a stage without aggregations
+  try {
     const match = Lib.findMatchingColumn(
       query,
       stageIndex,
@@ -88,21 +127,9 @@ export function getCustomColumnPreviewData(
       previewColumns,
     );
     return match !== null ? previewColumns.indexOf(match) : -1;
-  });
-  const colIndexes = cols
-    .map((_, index) => index)
-    .filter((index) => positions[index] >= 0)
-    .sort((a, b) => positions[a] - positions[b]);
-
-  return {
-    cols: colIndexes.map((index) => cols[index]),
-    rows: rows
-      .slice(0, PREVIEW_SHOWN_ROW_LIMIT)
-      .map((row) => colIndexes.map((index) => row[index])),
-    calculatedStart: colIndexes.filter(
-      (index) => positions[index] < inputColumns.length,
-    ).length,
-  };
+  } catch {
+    return -1;
+  }
 }
 
 /**
@@ -142,8 +169,8 @@ function getRowKeyColumns(query: Lib.Query, stageIndex: number) {
 }
 
 /**
- * Projects only the input columns, besides the custom columns that every projection
- * keeps. Explicit joins list their own fields, so each join keeps only its inputs.
+ * Projects only the input columns and the custom columns. Explicit joins list their own
+ * fields, so each join keeps only the inputs that come from it.
  */
 function withInputFields(
   query: Lib.Query,
@@ -159,12 +186,10 @@ function withInputFields(
 
   const queryWithJoinFields = Lib.joins(query, stageIndex).reduce(
     (query, join) => {
-      const joinColumns = Lib.joinableColumns(query, stageIndex, join);
-      const joinInputs = joinedInputs
-        .map((column) =>
-          Lib.findMatchingColumn(query, stageIndex, column, joinColumns),
-        )
-        .filter((column) => column !== null);
+      const joinAlias = Lib.displayInfo(query, stageIndex, join).name;
+      const joinInputs = joinedInputs.filter(
+        (column) => getJoinAlias(query, stageIndex, column) === joinAlias,
+      );
       return Lib.replaceClause(
         query,
         stageIndex,
@@ -175,7 +200,8 @@ function withInputFields(
     query,
   );
 
-  // `with-fields` adds the custom columns, so a stage without inputs returns only those.
+  // an empty list removes the projection and returns every column, so the custom columns
+  // are listed too
   const expressionColumns = Lib.visibleColumns(
     queryWithJoinFields,
     stageIndex,
@@ -187,4 +213,15 @@ function withInputFields(
     ...stageInputs,
     ...expressionColumns,
   ]);
+}
+
+function getJoinAlias(
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ColumnMetadata,
+) {
+  const [, , options] = Lib.legacyRef(query, stageIndex, column);
+  return isNotNull(options) && "join-alias" in options
+    ? options["join-alias"]
+    : undefined;
 }

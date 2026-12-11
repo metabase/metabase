@@ -1,16 +1,24 @@
+import { createMockMetadata } from "__support__/metadata";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type { TestNamedExpressionSpec } from "metabase-types/api";
-import { createMockColumn } from "metabase-types/api/mocks";
+import { createMockCard, createMockColumn } from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
   PRODUCTS_ID,
+  SAMPLE_DB_ID,
+  createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
+
+import { PREVIEW_ROWS_LIMIT } from "../constants";
 
 import {
   PREVIEW_CANDIDATE_ROW_LIMIT,
-  PREVIEW_SHOWN_ROW_LIMIT,
   getCustomColumnPreview,
   getCustomColumnPreviewData,
 } from "./custom-column-preview";
@@ -50,11 +58,7 @@ function getNames(
 }
 
 function getPreview(query: Lib.Query, stageIndex: number) {
-  const preview = getCustomColumnPreview(query, stageIndex);
-  expect(preview).not.toBeNull();
-  return (
-    preview ?? { query, stageIndex, inputColumns: [], calculatedColumns: [] }
-  );
+  return checkNotNull(getCustomColumnPreview(query, stageIndex));
 }
 
 describe("getCustomColumnPreview", () => {
@@ -216,6 +220,71 @@ describe("getCustomColumnPreview", () => {
   });
 });
 
+describe("getCustomColumnPreview with saved question joins", () => {
+  const COUNT_BY_CATEGORY = createMockCard({
+    id: 401,
+    database_id: SAMPLE_DB_ID,
+    dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: PRODUCTS_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [{ type: "column", name: "CATEGORY" }],
+        },
+      ],
+    }),
+  });
+  const provider = createMetadataProvider({
+    metadata: createMockMetadata({
+      databases: [createSampleDatabase()],
+      questions: [COUNT_BY_CATEGORY],
+    }),
+  });
+
+  it("should keep a joined input only in the join that it comes from", () => {
+    const joinOn = (alias: string) => ({
+      source: { type: "card" as const, id: COUNT_BY_CATEGORY.id },
+      strategy: "left-join" as const,
+      alias,
+      conditions: [
+        {
+          operator: "=" as const,
+          left: { type: "column" as const, name: "CATEGORY" },
+          right: { type: "column" as const, name: "CATEGORY" },
+        },
+      ],
+    });
+    const query = Lib.createTestQuery(provider, {
+      stages: [
+        {
+          source: { type: "table", id: PRODUCTS_ID },
+          joins: [joinOn("First"), joinOn("Second")],
+          expressions: [
+            {
+              name: "Double count",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "count", joinAlias: "First" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const preview = getPreview(query, 0);
+
+    expect(Lib.joins(preview.query, 0).map(Lib.joinFields)).toEqual([
+      [expect.anything()],
+      "none",
+    ]);
+  });
+});
+
 describe("getCustomColumnPreviewData", () => {
   it("should order the result columns as inputs then calculated columns, drop other columns, and show the first rows", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
@@ -271,7 +340,7 @@ describe("getCustomColumnPreviewData", () => {
       index + 1,
     ]);
 
-    const data = getCustomColumnPreviewData(preview, cols, rows);
+    const data = checkNotNull(getCustomColumnPreviewData(preview, cols, rows));
 
     expect(data.cols.map((col) => col.display_name)).toEqual([
       "ID",
@@ -280,7 +349,37 @@ describe("getCustomColumnPreviewData", () => {
       "Subtotal plus tax",
     ]);
     expect(data.calculatedStart).toBe(3);
-    expect(data.rows).toHaveLength(PREVIEW_SHOWN_ROW_LIMIT);
+    expect(data.rows).toHaveLength(PREVIEW_ROWS_LIMIT);
     expect(data.rows[0]).toEqual([0, 1, 2, 3]);
+  });
+
+  it("should not show a result whose calculated column can't be matched, also for a ref that the stage can't resolve", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [SUBTOTAL_PLUS_TAX],
+        },
+      ],
+    });
+    const cols = [
+      createMockColumn({
+        id: ORDERS.SUBTOTAL,
+        name: "SUBTOTAL",
+        display_name: "Subtotal",
+        field_ref: ["field", ORDERS.SUBTOTAL, null],
+        source: "fields",
+      }),
+      createMockColumn({
+        name: "count",
+        display_name: "Count",
+        field_ref: ["aggregation", 0],
+        source: "aggregation",
+      }),
+    ];
+
+    expect(
+      getCustomColumnPreviewData(getPreview(query, 0), cols, [[1, 2]]),
+    ).toBeNull();
   });
 });
