@@ -5,6 +5,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.sql-errors :as sql-errors]
+   [metabase.app-db.transient-error :as transient-error]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
@@ -537,6 +538,15 @@
         (and active (not (exists? conn active)))   (dissoc :active)
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
+(defn- skip-failed-write?
+  "Whether population skips the failed batch write `error` instead of throwing it.
+  See [[search.ingestion/*fail-on-error*]]."
+  [error]
+  (case search.ingestion/*fail-on-error*
+    (nil false)    true
+    :except-writes (not (transient-error/transient-error? (mdb/db-type) error))
+    false))
+
 (defn- safe-batch-upsert!
   "Upsert a batch into `table-name`, calling `refresh-table-name!` once if that table is missing.
 
@@ -562,7 +572,9 @@
           (.interrupt (Thread/currentThread))
           (throw ie))
         (catch Exception e
-          (when search.ingestion/*fail-on-error*
+          ;; A deadlock or lock timeout can roll back the caller's whole transaction on MySQL, ownership fence
+          ;; included, so only a failure the next batch is safe from gets skipped.
+          (when-not (skip-failed-write? e)
             (throw e))
           ;; If the failure is a legitimately non-existent table, refresh tracking and retry once.
           (if (and (sql-errors/table-not-found? e) (not (exists? conn table-name)))
@@ -620,7 +632,9 @@
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (safe-batch-upsert! conn :pending reindex-table (constantly reindex-table) entries)
+                                      ;; An initial build or forced reset fills the active table directly.
+                                      (safe-batch-upsert! conn (if (= reindex-table (active-table)) :active :pending)
+                                                          reindex-table (constantly reindex-table) entries)
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)

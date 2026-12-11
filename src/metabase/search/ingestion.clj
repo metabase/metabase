@@ -30,9 +30,13 @@
 ;; the lazy reducible [[searchable-documents]] returns, in attribute evaluation, and in the index's batch writes.
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *fail-on-error*
-  "Whether population is a rebuild, which must not activate an index that is missing documents or attribute values.
+  "How population treats failures.
+  False is for ordinary updates, which log and skip what fails.
+  True is for a rebuild, which must not activate an index that is missing documents or attribute values.
   A required attribute that fails drops its document instead of leaving the column nil, a failed batch write aborts,
-  and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]]."
+  and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
+  The value `:except-writes` is the same, except that a batch write failing for good is skipped.
+  It is for filling a table that is already active, where an abort would only leave it partly filled."
   false)
 
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
