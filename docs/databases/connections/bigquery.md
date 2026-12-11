@@ -35,6 +35,8 @@ For more information on **roles** in BigQuery, see [Google Cloud Platform's docu
 
 > **You can only download the key once**. If you delete the key, you'll need to create another service account with the same roles.
 
+If you're connecting with [Application Default Credentials](#authentication-method), skip step 4. The account behind those credentials still needs the roles from step 3.
+
 ## Connection and sync
 
 After connecting to a database, you'll see the "Connection and sync" section that displays the current connection status and options to manage your database connection.
@@ -53,11 +55,22 @@ Paste a connection string here to pre-fill the remaining fields below.
 
 The display name for the database in the Metabase interface.
 
-### Project ID
+### Billing project ID
 
-Each BigQuery dataset will have a **Project ID**. You can find this ID via the [Google Cloud Console](https://console.cloud.google.com/). If you're not sure where to find the **Project ID**, see Google's documentation on [getting information on datasets](https://cloud.google.com/bigquery/docs/dataset-metadata#get_information_about_datasets).
+The Google Cloud project where query jobs run and are billed. If you leave it blank, Metabase uses the service account key's project, or with Application Default Credentials, the Metabase server's default project.
 
-> When entering the **Project ID**, omit the Project ID prefix. For example, if your ID is `project_name:project_id`, only enter `project_id`.
+### Data project ID
+
+The Google Cloud project that owns the datasets you want to query. If you leave it blank, Metabase uses the billing project.
+
+You can find project IDs in the [Google Cloud Console](https://console.cloud.google.com/).
+
+> When entering a project ID, omit the prefix. For example, if your ID is `project_name:project_id`, only enter `project_id`.
+
+### Authentication method
+
+- **Service Account JSON** (default): upload the service account's key file.
+- **Application Default Credentials**: for self-hosted Metabase. Metabase uses the Google credentials already available on the server, for example through the `GOOGLE_APPLICATION_CREDENTIALS` environment variable. See [how Application Default Credentials work](https://docs.cloud.google.com/docs/authentication/application-default-credentials).
 
 ### Service account JSON file
 
