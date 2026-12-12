@@ -164,9 +164,10 @@
   (actions-rest.tu/do-with-http-action!
    (actions-rest.tu/request-discount) actions-rest.tu/approved
    (fn [action requests]
-     (testing "either a saved action or a draft"
-       (test-run :crowberto 400 {:parameters params})
-       (test-run :crowberto 400 {:action_id (:id action) :action (draft) :parameters params}))
+     (testing "a saved action or a draft, not neither nor both"
+       (doseq [body [{:parameters params}
+                     {:action_id (:id action) :action (draft) :parameters params}]]
+         (is (= "Give either action_id or action, not both." (test-run :crowberto 400 body)))))
      (testing "an action that isn't an HTTP action"
        (mt/with-temp [:model/Action {other-id :id} {:type :implicit :name "Create venue"}
                       :model/ImplicitAction _ {:action_id other-id :kind "row/create" :table_id (mt/id :venues)}]

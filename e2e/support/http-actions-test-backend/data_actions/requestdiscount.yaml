@@ -1,0 +1,59 @@
+collection_id: U6nFIuNdfNoGKXe39FJZ6
+description: Send a discount request to the test CRM for approval
+entity_id: 2cfpNUk0Pb5sItOz4jVAg
+http_action:
+  parameters:
+  - required: true
+    slug: deal_id
+    type: integer
+  - max: 100
+    min: 0
+    required: true
+    slug: discount_pct
+    type: number
+  - max_length: 500
+    slug: reason
+    type: string
+  - default: normal
+    slug: priority
+    type: enum
+    values:
+    - low
+    - normal
+    - high
+  request:
+    body:
+      content:
+        discount: '{{params.discount_pct}}'
+        priority: '{{params.priority}}'
+        reason: '{{params.reason}}'
+        requested_by:
+          email: '{{user.email}}'
+          id: '{{user.id}}'
+      type: json
+    headers:
+      X-Idempotency-Key: '{{request.id}}'
+    method: POST
+    path: /api/v2/deals/{{params.deal_id}}/discounts
+    query:
+      source: metabase
+    timeout_ms: 10000
+  response:
+    error_message: error.message
+    result:
+      approved_by: string
+      request_id:
+        path: id
+        type: string
+      status:
+        type: enum
+        values:
+        - approved
+        - pending_approval
+    success_status:
+    - 201
+  service: crmservicehttpaction1
+name: requestDiscount
+type: http_action
+serdes/meta:
+- model: Action

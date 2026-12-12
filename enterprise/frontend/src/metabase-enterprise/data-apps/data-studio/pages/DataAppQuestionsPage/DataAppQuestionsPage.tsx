@@ -25,7 +25,6 @@ export function DataAppQuestionsPage() {
       <DataAppHeader app={app} />
       <DataAppItemList
         app={app}
-        model="card"
         emptyMessage={t`No questions yet`}
         getItemUrl={(cardId) =>
           Urls.dataStudioDataAppQuestion(app.slug, cardId)

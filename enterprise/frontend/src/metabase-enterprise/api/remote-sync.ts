@@ -134,6 +134,7 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
           tag("session-properties"),
           tag("current-user"),
           listTag("collection"),
+          listTag("action"),
           listTag("remote-sync-worktree"),
           tag("remote-sync-branches"),
           tag("remote-sync-changes"),

@@ -17,6 +17,7 @@
  [http-request.db
   services]
  [metabase-enterprise.http-request.identity
+  identity-setup-errors
   sign-identity]
  [metabase-enterprise.http-request.mask
   mask]
@@ -34,7 +35,8 @@
   request-headers
   send!]
  [metabase-enterprise.http-request.service
-  service-problems])
+  service-problems
+  setup-reasons])
 
 (def ^:private default-timeout-ms 10000)
 
@@ -132,3 +134,32 @@
   [service-eid :- ms/NanoIdString
    names       :- Names]
   (into {} (map (juxt :name :value)) (exactly-named :model/HttpRequestEnv service-eid names true)))
+
+(def ^:private kind-models
+  {:secrets :model/HttpRequestSecret
+   :env     :model/HttpRequestEnv})
+
+(def ^:private ServiceNames
+  [:map-of ms/NanoIdString [:map {:closed true}
+                            [:secrets {:optional true} Names]
+                            [:env     {:optional true} Names]]])
+
+(mu/defn ids-by-name :- [:map-of (into [:enum] (keys kind-models)) [:map-of [:tuple ms/NanoIdString :string]
+                                                                    ms/PositiveInt]]
+  "The id of each secret and env value named exactly one of the names of its service, `{service-eid {:secrets names
+  :env names}}`, by `[service-eid name]`, for each kind given. Runs one statement for each kind it is given names of."
+  [service-names :- ServiceNames]
+  (into {}
+        (map (fn [kind]
+               (let [wanted (set (for [[eid kinds] service-names, n (get kinds kind)] [eid n]))]
+                 [kind (if (empty? wanted)
+                         {}
+                         (into {}
+                               (keep (fn [{:keys [id service_entity_id] row-name :name}]
+                                       (when (wanted [service_entity_id row-name])
+                                         [[service_entity_id row-name] id])))
+                               (http-request.db/service-rows-named (kind-models kind)
+                                                                   (vec (distinct (map first wanted)))
+                                                                   (vec (distinct (map second wanted)))
+                                                                   false)))])))
+        (distinct (mapcat keys (vals service-names)))))

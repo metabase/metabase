@@ -7,6 +7,7 @@
    [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
+   [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -98,10 +99,12 @@
 
 (mu/defn files :- [:sequential [:map {:closed true}
                                 [:path     ms/NonBlankString]
-                                [:contents :string]]]
+                                [:contents :string]
+                                [:status   ::actions.schema/http-action.status]]]
   "The YAML file of each HTTP action in `definitions`, its definition by its export name, in the data app's collection
   with the entity id `collection-entity-id`, sorted by `:path`: its name in the collection's directory, its text as an
-  export writes it once a pull reads it. Throws a 400 whose `:errors` name each export a save refuses, or whose entity id or file another export's has too. Reads the
+  export writes it once a pull reads it, and whether it can run on this instance (see [[resolve/statuses]]). Throws a
+  400 whose `:errors` name each export a save refuses, or whose entity id or file another export's has too. Reads the
   services of all of them at once."
   [collection-entity-id :- ms/NanoIdString
    definitions          :- [:map-of [:or :string :keyword] :map]]
@@ -127,6 +130,6 @@
       (when-let [shared (not-empty (shared-value-errors (zipmap export-names paths)
                                                         #(tru "Its file, {0}, is another action''s too." %)))]
         (throw (refusal (tru "These HTTP actions would share a file:") shared)))
-      (sort-by :path (map (fn [path exported]
-                            {:path path :contents (serialization/entity-yaml exported)})
-                          paths exported)))))
+      (sort-by :path (map (fn [path exported status]
+                            {:path path :contents (serialization/entity-yaml exported) :status status})
+                          paths exported (resolve/statuses entities))))))

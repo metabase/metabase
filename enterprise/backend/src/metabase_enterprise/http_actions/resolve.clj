@@ -6,6 +6,7 @@
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions :refer [errors-summary]]
+   [metabase.actions.schema :as actions.schema]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -167,6 +168,62 @@
   (mapv #(let [service (get-in % [:http_action :service])]
            (if (string? service) #{[:model/HttpService service]} #{}))
         entities))
+
+;;; --------------------------------------------------- Status -----------------------------------------------------
+
+(defn- service-names
+  "The names each of the effective `definitions` uses, by its service: `{service-eid {:secrets names :env names}}`, as
+  [[http-request/ids-by-name]] takes them."
+  [definitions]
+  (reduce (fn [m {:keys [service secrets env]}]
+            (update m service (partial merge-with into) {:secrets secrets :env env}))
+          {}
+          definitions))
+
+(defn- try-resolve
+  "[[resolved]] of `action` given `services`, or `{:broken message}` when it refuses the action's definition or its
+  service is missing. Any other error propagates."
+  [action services]
+  (try
+    (resolved action services)
+    (catch ExceptionInfo e
+      (if (:definition-errors (ex-data e))
+        {:broken (ex-message e)}
+        (throw e)))))
+
+(defn- resolved-status
+  "The status of an HTTP action that [[try-resolve]] answered `resolved`, given `ids`, what
+  [[http-request/ids-by-name]] answers, and a delay of the `identity-errors`."
+  [{:keys [definition env-defaults broken]} ids identity-errors]
+  (if broken
+    {:status :broken :reasons [broken]}
+    (let [{:keys [service]} definition
+          reasons           (http-request/setup-reasons
+                             {:unset-secrets   (remove #(get-in ids [:secrets [service %]]) (:secrets definition))
+                              :unset-env       (remove #(or (contains? env-defaults %) (get-in ids [:env [service %]]))
+                                                       (:env definition))
+                              :identity-errors (if (get-in definition [:request :sign_identity]) @identity-errors [])})]
+      {:status (if (seq reasons) :needs-setup :ok) :reasons reasons})))
+
+(mu/defn statuses :- [:sequential ::actions.schema/http-action.status]
+  "Whether each of the HTTP `actions` can run on this instance, `{:status :reasons}`, in order: `:broken` when its
+  service is missing or its definition doesn't pass the checks, `:needs-setup` when a secret or env value it uses has
+  no value on its service (an env value with a default has one) or its identity can't be signed, else `:ok`. Reads the
+  services and the set names of all of them at once."
+  [actions :- [:sequential :map]]
+  (let [services (services-of actions)
+        results  (mapv #(try-resolve % services) actions)
+        ids      (http-request/ids-by-name (service-names (keep :definition results)))
+        identity (delay (http-request/identity-setup-errors))]
+    (mapv #(resolved-status % ids identity) results)))
+
+(defenterprise with-statuses
+  "`actions` with the [[statuses]] of the HTTP actions among them as their `:status`."
+  :feature :data-apps
+  [actions]
+  (let [http-actions (filterv actions/http-type? actions)
+        id->status   (zipmap (map :id http-actions) (statuses http-actions))]
+    (mapv #(cond-> % (actions/http-type? %) (assoc :status (id->status (:id %)))) actions)))
 
 ;;; --------------------------------------------------- Usages -----------------------------------------------------
 

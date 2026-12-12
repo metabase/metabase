@@ -32,6 +32,24 @@
   (when (str/blank? (sso-settings/jwt-shared-secret))
     (tru "Sending the user''s identity requires the JWT SSO secret, which isn''t set.")))
 
+(defn- signing-error
+  "What keeps this instance from signing any user's identity: JWT SSO missing from the plan, or its secret not set."
+  []
+  (if (premium-features/has-feature? :sso-jwt)
+    (shared-secret-error)
+    (no-jwt-message)))
+
+(mu/defn identity-setup-errors :- [:sequential :string]
+  "What keeps this instance from signing any user's identity, in [[sign-identity]]'s words: no JWT SSO, no shared
+  secret, or no origin allowed to receive it. A request's own origin is for [[sign-identity]] to check."
+  []
+  (let [error (signing-error)]
+    (cond-> []
+      error (conj error)
+      (and (premium-features/has-feature? :sso-jwt)
+           (empty? (http-request.settings/http-request-identity-allowed-origins)))
+      (conj (tru "No origin is allowed to receive the user''s identity: add one to Origins that receive the identity, on the Identity tab.")))))
+
 (defn- check-origin
   "Throws a 400 `not-configured` unless `request-origin` is among `http-request-identity-allowed-origins`."
   [request-origin]
@@ -84,11 +102,9 @@
   for 60 seconds, signed with the JWT SSO shared secret and marked so JWT login refuses it. `:claims` leave out `jti`,
   `iat` and `exp`, which are new on each call. Throws a 400 `not-configured` when it can't sign for the origin."
   [{:keys [user url] :as identity-request} :- ::http-request.schema/identity-request]
-  (when-not (premium-features/has-feature? :sso-jwt)
-    (throw (send/error 400 "not-configured" (no-jwt-message))))
+  (when-let [error (signing-error)]
+    (throw (send/error 400 "not-configured" error)))
   (let [request-origin (send/origin url)]
-    (when-let [error (shared-secret-error)]
-      (throw (send/error 400 "not-configured" error)))
     (check-origin request-origin)
     ;; string keys throughout, and the request's claims last, so an attribute setting named like one of them (`aud`)
     ;; is replaced rather than sent twice

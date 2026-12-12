@@ -6,6 +6,7 @@
    [metabase-enterprise.http-actions.execute :as execute]
    [metabase-enterprise.http-actions.generate :as generate]
    [metabase-enterprise.http-actions.limits :as limits]
+   [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
@@ -75,22 +76,22 @@
                                           [:status [:= 200]]
                                           [:body   ::http-actions.schema/http-action.test-run]]
   "Run an HTTP action, the saved one with `action_id` or the draft `action`, with `parameters`, and return the request
-  as sent, the raw response and the result, or the error when the request failed once rendered, with secrets masked.
-  Superusers only. A data app never calls it: its code would see raw responses."
+  as sent, the raw response and the result, or the error when the request failed once rendered, with secrets masked. A
+  draft is checked as a save would check it, but for its name. Superusers only. A data app never calls it: its code
+  would see raw responses."
   [_route-params
    _query-params
-   {:keys [action_id action parameters]}
+   {:keys [action_id parameters] draft :action}
    :- [:map {:closed true}
        [:action_id  {:optional true} [:maybe ::actions.schema/id]]
        [:action     {:optional true} [:maybe ::http-actions.schema/http-action.draft]]
        [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
   (api/check-superuser)
-  (api/check-400 (= 1 (count (keep identity [action_id action]))) (tru "Give either action_id or action."))
-  (let [action (if action_id
-                 (api/check-404 (actions/select-action :id action_id :archived false))
-                 action)]
+  (api/check-400 (not= (some? action_id) (some? draft)) (tru "Give either action_id or action, not both."))
+  (let [action (or draft (api/check-404 (actions/select-action :id action_id :archived false)))]
     (api/check-400 (actions/http-type? action) (tru "Only an HTTP action can be tested."))
     (track-http-action-executed! action :admin-test)
+    (some-> draft resolve/check-draft)
     ;; a Ring response of its own, so that nothing of the upstream's answer, which the body holds, can be read as one
     {:status 200
      ;; the grant the superuser check above earns

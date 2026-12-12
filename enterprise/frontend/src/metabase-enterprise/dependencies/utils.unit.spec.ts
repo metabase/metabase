@@ -27,6 +27,11 @@ import {
   createMockDatabase,
   createMockDocumentDependencyNode,
   createMockDocumentDependencyNodeData,
+  createMockHttpRequestEnvDependencyNode,
+  createMockHttpRequestEnvDependencyNodeData,
+  createMockHttpRequestSecretDependencyNode,
+  createMockHttpRequestSecretDependencyNodeData,
+  createMockHttpServiceDependencyNode,
   createMockMeasureDependencyNode,
   createMockParameter,
   createMockSandboxDependencyNode,
@@ -46,6 +51,7 @@ import type {
   DependencyError,
   DependencyGroupTypeInfo,
   DependentGroup,
+  DependentGroupType,
   NodeLink,
 } from "./types";
 import {
@@ -151,6 +157,14 @@ describe("getNodeIcon", () => {
       node: createMockDataAppDependencyNode(),
       expectedIcon: "app",
     },
+    {
+      node: createMockHttpRequestSecretDependencyNode(),
+      expectedIcon: "lock",
+    },
+    {
+      node: createMockHttpRequestEnvDependencyNode(),
+      expectedIcon: "variable",
+    },
   ])("should get the $node.type node icon", ({ node, expectedIcon }) => {
     expect(getNodeIcon(node)).toBe(expectedIcon);
   });
@@ -247,8 +261,46 @@ describe("getNodeLink", () => {
         url: "/apps/bird-sightings",
       },
     },
+    {
+      node: createMockHttpRequestSecretDependencyNode({
+        id: 2,
+        data: createMockHttpRequestSecretDependencyNodeData({ service_id: 7 }),
+      }),
+      expectedLink: {
+        label: "View this secret",
+        url: "/data-studio/services/7/secrets/2",
+      },
+    },
+    {
+      node: createMockHttpRequestEnvDependencyNode({
+        id: 3,
+        data: createMockHttpRequestEnvDependencyNodeData({ service_id: 7 }),
+      }),
+      expectedLink: {
+        label: "View this variable",
+        url: "/data-studio/services/7/variables/3",
+      },
+    },
+    {
+      node: createMockHttpServiceDependencyNode({ id: 7 }),
+      expectedLink: {
+        label: "View this service",
+        url: "/data-studio/services/7",
+      },
+    },
   ])("should get the $node.type node link", ({ node, expectedLink }) => {
     expect(getNodeLink(node)).toEqual(expectedLink);
+  });
+
+  it.each<DependencyNode>([
+    createMockHttpRequestSecretDependencyNode({
+      data: createMockHttpRequestSecretDependencyNodeData({ service_id: null }),
+    }),
+    createMockHttpRequestEnvDependencyNode({
+      data: createMockHttpRequestEnvDependencyNodeData({ service_id: null }),
+    }),
+  ])("should not link the $type node of a deleted service", (node) => {
+    expect(getNodeLink(node)).toBeNull();
   });
 
   it("should not link an action of a model", () => {
@@ -408,6 +460,14 @@ describe("getNodeTypeInfo", () => {
     {
       node: createMockSnippetDependencyNode(),
       expectedTypeInfo: { label: "SQL snippet", color: "text-secondary" },
+    },
+    {
+      node: createMockHttpRequestSecretDependencyNode(),
+      expectedTypeInfo: { label: "Secret", color: "text-secondary" },
+    },
+    {
+      node: createMockHttpRequestEnvDependencyNode(),
+      expectedTypeInfo: { label: "Variable", color: "text-secondary" },
     },
   ])(
     "should get the $node.type node type info",
@@ -1064,7 +1124,7 @@ describe("getDependencyGroupTitle", () => {
 });
 
 describe("getDependentGroupLabel", () => {
-  it.each<{ type: DependencyGroupType; count: number; expected: string }>([
+  it.each<{ type: DependentGroupType; count: number; expected: string }>([
     { type: "question", count: 1, expected: "1 question" },
     { type: "question", count: 5, expected: "5 questions" },
     { type: "model", count: 1, expected: "1 model" },

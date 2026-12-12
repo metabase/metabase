@@ -1,5 +1,9 @@
 import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
+import {
+  getDataActionRoutes,
+  getServiceRoutes,
+} from "metabase-enterprise/http-actions/routes";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { getDataStudioDataAppRoutes } from "./data-studio/routes";
@@ -21,6 +25,8 @@ export function initializePlugin() {
     PLUGIN_DATA_APPS.isEnabled = true;
     PLUGIN_DATA_APPS.getRoutes = getRoutes;
     PLUGIN_DATA_APPS.getDataStudioRoutes = getDataStudioDataAppRoutes;
+    PLUGIN_DATA_APPS.getDataActionRoutes = getDataActionRoutes;
+    PLUGIN_DATA_APPS.getServiceRoutes = getServiceRoutes;
     PLUGIN_DATA_APPS.MainNavbarSection = DataAppsNavbarSection;
     PLUGIN_DATA_APPS.useDataApps = useDataApps;
     PLUGIN_DATA_APPS.EmbedDataAppPicker = EmbedDataAppPicker;

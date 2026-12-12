@@ -46,7 +46,7 @@
                         (nil? action-type) (assoc :excluded-types (vec actions.schema/http-types)))))
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
-    (t2/hydrate (mi/readable actions) :creator :can_write)))
+    (actions/with-statuses (t2/hydrate (mi/readable actions) :creator :can_write))))
 
 (api.macros/defendpoint :get "/public" :- [:sequential ::actions.schema/action]
   "Fetch a list of Actions with public UUIDs. These actions are publicly-accessible *if* public sharing is enabled."
@@ -56,21 +56,25 @@
   (actions-rest.db/public-actions))
 
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
-  "Fetch an Action, not found when archived. `action-id` is a numeric id or an entity id. Only superusers read an HTTP
-  action, never through a data app, as its definition names the hosts, secrets and env values it uses."
+  "Fetch an Action, not found when archived unless it is an HTTP action. `action-id` is a numeric id or an entity id.
+  An HTTP action comes with its `status`, and only superusers read one, never through a data app, as its definition
+  names the hosts, secrets and env values it uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/IdOrEntityId]]
    _query-params
    _body
    request]
-  (let [action (actions/select-action :id (eid-translation/->id-or-404 :model/Action action-id) :archived false)
+  (let [action (actions/select-action :id (eid-translation/->id-or-404 :model/Action action-id))
         http?  (actions/http-type? action)
-        action (-> action (t2/hydrate :creator :can_write) api/read-check)]
+        ;; an archived HTTP action's page still shows it, as archived
+        action (-> (when (or http? (not (:archived action))) action)
+                   (t2/hydrate :creator :can_write)
+                   api/read-check)]
     (when http?
       (api/check-403 (not (data-apps/data-app-request? request)))
       (actions/check-enabled))
-    action))
+    (cond-> action http? (-> vector actions/with-statuses first))))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
   "Delete an Action. `action-id` is a numeric id or an entity id."

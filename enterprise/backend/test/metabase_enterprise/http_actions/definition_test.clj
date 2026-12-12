@@ -6,7 +6,8 @@
    [metabase-enterprise.http-actions.test-util
     :refer [crm-service-eid request-discount thrown with-crm-service]]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
    (java.net URL)))
@@ -146,7 +147,10 @@
       (is (nil? (http-actions.resolve/validate! [action] true))))
     (testing "running it answers not-configured"
       (is (=? {:status-code 400 :error-code "not-configured" :missing-service true}
-              (thrown #(http-actions.resolve/resolve-action (update action :type keyword))))))))
+              (thrown #(http-actions.resolve/resolve-action (update action :type keyword))))))
+    (testing "its status is broken, saying the service is missing"
+      (is (=? [{:status :broken :reasons [#".*service.*missing.*"]}]
+              (http-actions.resolve/statuses [action]))))))
 
 (deftest unexpected-resolve-error-propagates-test
   (testing "an error that isn't a refusal of the definition doesn't make the action valid: it propagates"
@@ -154,3 +158,55 @@
       (let [action (update (request-discount) :type keyword)]
         (doseq [f [#(http-actions.resolve/validate! [%] false) http-actions.resolve/check-draft]]
           (is (thrown-with-msg? ExceptionInfo #"a defect" (f action))))))))
+
+(defn- status-of [action]
+  (first (http-actions.resolve/statuses [action])))
+
+(deftest needs-setup-status-test
+  (testing "an action whose service's secret and env value have no value needs setup, each named"
+    (is (=? {:status :needs-setup :reasons [#".*crm_api_token.*" #".*crm_base_url.*"]}
+            (status-of (request-discount)))))
+  (mt/with-temp [:model/HttpRequestSecret _ {:service_entity_id crm-service-eid :name "crm_api_token" :value "t"
+                                             :allowed_hosts     ["https://crm.example"]}]
+    (testing "with the secret set, only the env value is missing"
+      (is (=? {:status :needs-setup :reasons [#".*crm_base_url.*"]} (status-of (request-discount)))))
+    (mt/with-temp [:model/HttpRequestEnv _ {:service_entity_id crm-service-eid :name "crm_base_url"
+                                            :value             "https://crm.example"}]
+      (testing "with both set it is ok"
+        (is (= {:status :ok :reasons []} (status-of (request-discount)))))
+      (testing "a value of the same name on another service doesn't count"
+        (mt/with-temp [:model/HttpService {other :entity_id} {:name    "Other CRM"
+                                                              :request {:url "{{env.crm_base_url}}"}}]
+          (is (=? {:status :needs-setup :reasons [#".*crm_base_url.*"]}
+                  (status-of (assoc-in (request-discount) [:http_action :service] other)))))))))
+
+(deftest env-default-counts-as-set-test
+  (mt/with-temp [:model/HttpService {service :entity_id} {:name    "Defaulted"
+                                                          :env     [{:name "api_url" :default "https://api.example"}]
+                                                          :request {:url "{{env.api_url}}"}}]
+    (is (= {:status :ok :reasons []}
+           (status-of {:name        "defaulted"
+                       :type        :http_action
+                       :http_action {:service service :request {:method "GET" :path "/x"}}})))))
+
+(deftest identity-status-test
+  (mt/with-temp [:model/HttpService {service :entity_id} {:name    "Identity"
+                                                          :request {:url "https://api.example" :sign_identity true}}]
+    (let [action {:name "signs" :type :http_action :http_action {:service service :request {:method "GET"}}}]
+      (testing "an action that sends the identity needs setup while JWT SSO isn't on the plan"
+        (is (=? {:status :needs-setup :reasons [#".*JWT SSO.*"]} (status-of action))))
+      (mt/with-premium-features #{:data-apps :sso-jwt}
+        (mt/with-temporary-setting-values [jwt-shared-secret (apply str (repeat 64 "a"))]
+          (testing "and while no origin may receive it"
+            (mt/with-temporary-setting-values [http-request-identity-allowed-origins []]
+              (is (=? {:status :needs-setup :reasons [#".*origin.*"]} (status-of action)))))
+          (testing "it is ok once an origin may"
+            (mt/with-temporary-setting-values [http-request-identity-allowed-origins ["https://api.example"]]
+              (is (= {:status :ok :reasons []} (status-of action))))))))))
+
+(deftest statuses-read-once-test
+  (testing "the statuses of many actions take as many statements as of one"
+    (let [count-of (fn [n] (t2/with-call-count [calls]
+                             (http-actions.resolve/statuses (vec (repeatedly n request-discount)))
+                             (calls)))]
+      (is (= (count-of 1) (count-of 6))))))

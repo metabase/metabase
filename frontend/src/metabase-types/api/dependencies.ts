@@ -9,6 +9,12 @@ import type { Collection } from "./collection";
 import type { Dashboard } from "./dashboard";
 import type { DataApp } from "./data-app";
 import type { Document } from "./document";
+import type {
+  HttpService,
+  HttpServiceId,
+  StoredHttpRequestEnv,
+  StoredHttpRequestSecret,
+} from "./http-actions";
 import type { Measure } from "./measure";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { Segment } from "./segment";
@@ -45,6 +51,9 @@ export const DEPENDENCY_TYPES = [
   "measure",
   "action",
   "data-app",
+  "http-action-secret",
+  "http-action-env",
+  "http-action-service",
 ] as const;
 export type DependencyType = (typeof DEPENDENCY_TYPES)[number];
 
@@ -62,6 +71,9 @@ export const DEPENDENCY_GROUP_TYPES = [
   "measure",
   "action",
   "data-app",
+  "http-action-secret",
+  "http-action-env",
+  "http-action-service",
 ] as const;
 export type DependencyGroupType = (typeof DEPENDENCY_GROUP_TYPES)[number];
 
@@ -247,6 +259,43 @@ export type DataAppDependencyNode = BaseDependencyNode<
   DataAppDependencyNodeData
 >;
 
+// The API sends these nodes to superusers only, and never a secret's value.
+export type HttpRequestSecretDependencyNodeData = Pick<
+  StoredHttpRequestSecret,
+  "name" | "created_at"
+> & {
+  /** The id of its service, whose page shows it; null when its service is gone. */
+  service_id: HttpServiceId | null;
+};
+
+export type HttpRequestSecretDependencyNode = BaseDependencyNode<
+  "http-action-secret",
+  HttpRequestSecretDependencyNodeData
+>;
+
+export type HttpRequestEnvDependencyNodeData = Pick<
+  StoredHttpRequestEnv,
+  "name" | "created_at"
+> & {
+  /** The id of its service, whose page shows it; null when its service is gone. */
+  service_id: HttpServiceId | null;
+};
+
+export type HttpServiceDependencyNodeData = Pick<
+  HttpService,
+  "name" | "created_at"
+>;
+
+export type HttpServiceDependencyNode = BaseDependencyNode<
+  "http-action-service",
+  HttpServiceDependencyNodeData
+>;
+
+export type HttpRequestEnvDependencyNode = BaseDependencyNode<
+  "http-action-env",
+  HttpRequestEnvDependencyNodeData
+>;
+
 export type DependencyNode =
   | TableDependencyNode
   | TransformDependencyNode
@@ -258,7 +307,10 @@ export type DependencyNode =
   | SegmentDependencyNode
   | MeasureDependencyNode
   | ActionDependencyNode
-  | DataAppDependencyNode;
+  | DataAppDependencyNode
+  | HttpRequestSecretDependencyNode
+  | HttpRequestEnvDependencyNode
+  | HttpServiceDependencyNode;
 
 export type AnalysisFindingErrorId = number;
 

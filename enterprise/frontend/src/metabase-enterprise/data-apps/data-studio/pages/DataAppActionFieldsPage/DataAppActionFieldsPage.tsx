@@ -1,3 +1,4 @@
+import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
@@ -8,6 +9,7 @@ import { canEditActionQuery } from "metabase/data-studio/actions/utils";
 import { useParams } from "metabase/router";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import { isHttpAction } from "metabase-types/guards";
 
 import { DataAppActionHeader } from "../../components/DataAppActionHeader";
 import { useRouteDataAppAction } from "../../hooks/use-route-data-app-action";
@@ -22,6 +24,10 @@ export function DataAppActionFieldsPage() {
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
       </Center>
     );
+  }
+
+  if (isHttpAction(action)) {
+    return <NotFound />;
   }
 
   return (

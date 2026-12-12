@@ -6,6 +6,7 @@ import type {
   DatabaseId,
   ErdParams,
   FieldId,
+  HttpServiceId,
   MeasureId,
   NativeQuerySnippetId,
   SchemaName,
@@ -119,6 +120,86 @@ export function dataStudioSnippets(params: ExpandedIdsParams = {}) {
 
 export function dataStudioActions(params: ExpandedIdsParams = {}) {
   return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
+}
+
+export function dataStudioServices() {
+  return `${ROOT_URL}/services`;
+}
+
+/** The tabs of a service's page besides its definition, by their URL segment. */
+export type DataStudioServiceTab = "secrets" | "variables" | "dependencies";
+
+export function dataStudioService(
+  serviceId: HttpServiceId,
+  tab?: DataStudioServiceTab,
+) {
+  const url = `${dataStudioServices()}/${serviceId}`;
+  return tab === undefined ? url : `${url}/${tab}`;
+}
+
+/** The tabs of a secret's or a variable's page besides its definition, by their URL segment. */
+export type DataStudioHttpRequestValueTab = "dependencies";
+
+function withHttpRequestValueTab(
+  url: string,
+  tab?: DataStudioHttpRequestValueTab,
+) {
+  return tab === undefined ? url : `${url}/${tab}`;
+}
+
+/** The page that creates a secret or a variable under `listUrl`, with `name` filled in when given. */
+function newHttpRequestValue(listUrl: string, name?: string) {
+  const query =
+    name === undefined ? "" : `?${new URLSearchParams({ name }).toString()}`;
+  return `${listUrl}/new${query}`;
+}
+
+export function dataStudioServiceSecrets(serviceId: HttpServiceId) {
+  return dataStudioService(serviceId, "secrets");
+}
+
+export function dataStudioServiceSecret(
+  serviceId: HttpServiceId,
+  secretId: number,
+  tab?: DataStudioHttpRequestValueTab,
+) {
+  return withHttpRequestValueTab(
+    `${dataStudioServiceSecrets(serviceId)}/${secretId}`,
+    tab,
+  );
+}
+
+export function newDataStudioServiceSecret(
+  serviceId: HttpServiceId,
+  name?: string,
+) {
+  return newHttpRequestValue(dataStudioServiceSecrets(serviceId), name);
+}
+
+export function dataStudioServiceVariables(serviceId: HttpServiceId) {
+  return dataStudioService(serviceId, "variables");
+}
+
+export function dataStudioServiceVariable(
+  serviceId: HttpServiceId,
+  variableId: number,
+  tab?: DataStudioHttpRequestValueTab,
+) {
+  return withHttpRequestValueTab(
+    `${dataStudioServiceVariables(serviceId)}/${variableId}`,
+    tab,
+  );
+}
+
+export function newDataStudioServiceVariable(
+  serviceId: HttpServiceId,
+  name?: string,
+) {
+  return newHttpRequestValue(dataStudioServiceVariables(serviceId), name);
+}
+
+export function dataStudioHttpActionIdentity() {
+  return `${dataStudioActions()}/identity`;
 }
 
 export function dataStudioWorktrees() {

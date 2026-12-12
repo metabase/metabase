@@ -9,6 +9,10 @@ export type DataAppsPlugin = {
   isEnabled: boolean;
   getRoutes: (IsAdmin: ComponentType) => ReactNode | null;
   getDataStudioRoutes: (IsAdmin: ComponentType) => ReactNode | null;
+  /** The Data actions routes of HTTP actions that aren't an action's own page: the Identity tab. */
+  getDataActionRoutes: (IsAdmin: ComponentType) => ReactNode | null;
+  /** The routes under `/data-studio/services`: the services of HTTP actions, with their secrets and variables. */
+  getServiceRoutes: (IsAdmin: ComponentType) => ReactNode | null;
   EmbedDataAppPicker: ComponentType<{
     value: string | null;
     onChange: (path: string) => void;
@@ -32,6 +36,8 @@ const getDefaultPluginDataApps = (): DataAppsPlugin => ({
   isEnabled: false,
   getRoutes: () => null,
   getDataStudioRoutes: () => null,
+  getDataActionRoutes: () => null,
+  getServiceRoutes: () => null,
   MainNavbarSection: PluginPlaceholder,
   EmbedDataAppPicker: PluginPlaceholder,
   useDataApps: () => ({ data: undefined, isLoading: false }),
