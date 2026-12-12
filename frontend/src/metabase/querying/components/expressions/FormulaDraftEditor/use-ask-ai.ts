@@ -2,19 +2,25 @@ import type { Extension } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { useCallback, useMemo, useState } from "react";
 
-import type * as Lib from "metabase-lib";
-
-import type { NotebookEditorTarget } from "../../NotebookEditorProvider";
-
-import { useAiFormulaGeneration } from "./use-ai-formula-generation";
+import type {
+  AiFormulaGeneratorAccess,
+  AiFormulaResult,
+} from "../../../notebook/components/AiFormulaGeneratorProvider";
 
 export type EditorMode = "ai" | "code";
 
+/** Generates one formula at a time; `stop` cancels the request in flight. */
+export type AskAiGeneration = {
+  access: AiFormulaGeneratorAccess;
+  isGenerating: boolean;
+  generate: (prompt: string, source: string) => Promise<AiFormulaResult>;
+  stop: () => void;
+};
+
 type UseAskAiOptions = {
-  query: Lib.Query;
-  stageIndex: number;
-  target: NotebookEditorTarget;
-  availableColumns: Lib.ColumnMetadata[];
+  /** Without it, the editor offers code only. */
+  generation: AskAiGeneration | undefined;
+  isNewClause: boolean;
   source: string;
   onSourceChange: (source: string) => void;
   /** Returns the message that says why the generated formula didn't run, or null. */
@@ -28,21 +34,14 @@ type UseAskAiOptions = {
  * mode. A generated formula that is valid goes into the code and runs.
  */
 export function useAskAi({
-  query,
-  stageIndex,
-  target,
-  availableColumns,
+  generation = NO_GENERATION,
+  isNewClause,
   source,
   onSourceChange,
   onGenerated,
   onEnterCode,
   onClearCode,
 }: UseAskAiOptions) {
-  const generation = useAiFormulaGeneration({
-    query,
-    stageIndex,
-    availableColumns,
-  });
   const [selectedMode, setSelectedMode] = useState<EditorMode | null>(null);
   const [prompt, setPrompt] = useState("");
   // the prompt of the last formula that AI generated, which stays to edit and send again
@@ -50,7 +49,7 @@ export function useAskAi({
   const [error, setError] = useState<string | null>(null);
 
   const isAvailable = generation.access === "available";
-  const defaultMode = target.type === "new" ? "ai" : "code";
+  const defaultMode = isNewClause ? "ai" : "code";
   const mode: EditorMode = isAvailable ? (selectedMode ?? defaultMode) : "code";
   const attachment = source.trim() !== "" ? source : null;
   const hasPromptToRun =
@@ -135,6 +134,13 @@ export function useAskAi({
     stop: generation.stop,
   };
 }
+
+const NO_GENERATION: AskAiGeneration = {
+  access: "unavailable",
+  isGenerating: false,
+  generate: async () => ({ status: "cancelled" }),
+  stop: () => undefined,
+};
 
 /** Backspace in empty code goes back to the prompt, like deleting the `=`. */
 function getExitCodeKeymap(onExitCode: () => void): Extension {

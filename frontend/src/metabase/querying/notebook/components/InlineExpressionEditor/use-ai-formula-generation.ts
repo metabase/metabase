@@ -5,7 +5,7 @@ import type * as Lib from "metabase-lib";
 import {
   type AiFormulaResult,
   useAiFormulaGenerator,
-} from "../../AiFormulaGeneratorProvider";
+} from "../AiFormulaGeneratorProvider";
 
 import {
   getAiFormulaRequest,

@@ -66,7 +66,7 @@ export function CustomColumnEditor({
         editedClause,
         draft,
         hasCustomName,
-        customName,
+        customName ?? draft.suggestedName,
       );
     },
     [isClauseRemoved, editedClause, stageIndex, customName],
@@ -85,6 +85,7 @@ export function CustomColumnEditor({
       draftPreview={draftPreview}
       previewClauseType="expressions"
       hasExpressionList
+      hasAskAi
       hasNameChange={customName !== undefined}
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}

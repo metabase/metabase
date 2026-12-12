@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMount } from "react-use";
+import { t } from "ttag";
 
 import {
   type ExpressionError,
@@ -20,6 +21,8 @@ export type FormulaDraft = {
   clause: Lib.ExpressionClause;
   /** The formula on one line. The default column name comes from it. */
   formula: string;
+  /** The name that AI gave the formula. */
+  suggestedName?: string;
 };
 
 export type FormulaDraftQuery = {
@@ -41,6 +44,7 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string | undefined;
+  suggestedName?: string;
   previewQuery: Lib.Query | null;
 };
 
@@ -111,6 +115,11 @@ export function useFormulaDraft({
     queryRef.current = query;
   }, [query]);
   const draftPreview = preview?.draftPreview;
+  // a name that the user gives while AI answers applies to that answer
+  const getDraftQueryRef = useRef(getDraftQuery);
+  useEffect(() => {
+    getDraftQueryRef.current = getDraftQuery;
+  }, [getDraftQuery]);
 
   useMount(() => {
     if (initialClause == null) {
@@ -166,10 +175,18 @@ export function useFormulaDraft({
 
   /** Checks and formats the text. Returns the draft run, or `null` when it is stale or invalid. */
   const check = useCallback(
-    async (source: string): Promise<DraftRun | null> => {
+    async (
+      source: string,
+      generated?: { suggestedName?: string },
+    ): Promise<DraftRun | null> => {
       if (initialDraft == null) {
         return null;
       }
+      // running the same formula again keeps the name that AI gave it
+      const suggestedName =
+        generated !== undefined
+          ? generated.suggestedName
+          : getSuggestedName(source, lastRun);
       const submission = ++submissionRef.current;
       const { error, expressionClause } = compile(source);
       if (error != null || expressionClause == null) {
@@ -189,9 +206,9 @@ export function useFormulaDraft({
       if (isStale) {
         return null;
       }
-      const draft = getDraftQuery(
+      const draft = getDraftQueryRef.current(
         query,
-        { clause: expressionClause, formula },
+        { clause: expressionClause, formula, suggestedName },
         initialDraft.formula,
       );
       if (draft == null) {
@@ -207,6 +224,7 @@ export function useFormulaDraft({
         source: display,
         formula,
         name: draft.name,
+        suggestedName,
         previewQuery,
       };
       setSource(display);
@@ -214,17 +232,41 @@ export function useFormulaDraft({
       setLastRun(run);
       return run;
     },
-    [compile, query, stageIndex, initialDraft, getDraftQuery, preview],
+    [compile, query, stageIndex, initialDraft, lastRun, preview],
   );
 
   const run = useCallback(
-    async (source: string) => {
-      const run = await check(source);
+    async (source: string, generated?: { suggestedName?: string }) => {
+      const run = await check(source, generated);
       if (run?.previewQuery != null) {
         draftPreview?.show(run.previewQuery);
       }
+      return run !== null;
     },
     [check, draftPreview],
+  );
+
+  /**
+   * Returns why the formula didn't run, or null. A formula that doesn't compile in this
+   * step, or that AI made for a question that has changed since, leaves the draft as it is.
+   */
+  const runGenerated = useCallback(
+    async (source: string, name?: string): Promise<string | null> => {
+      const questionChangedMessage = t`The question changed while AI was answering. Try again.`;
+      if (!isSameQuery(query, queryRef.current)) {
+        return questionChangedMessage;
+      }
+      const { error } = compile(source);
+      if (error !== null) {
+        return t`The generated expression doesn't work here: ${error.message}`;
+      }
+      handleSourceChange(source);
+      const hasRun = await run(source, {
+        suggestedName: name?.trim() || undefined,
+      });
+      return hasRun ? null : questionChangedMessage;
+    },
+    [query, compile, handleSourceChange, run],
   );
 
   const apply = useCallback(async () => {
@@ -250,7 +292,11 @@ export function useFormulaDraft({
       setError(error);
       return;
     }
-    const draft = { clause: expressionClause, formula: checkedRun.formula };
+    const draft = {
+      clause: expressionClause,
+      formula: checkedRun.formula,
+      suggestedName: checkedRun.suggestedName,
+    };
     const draftQuery = getDraftQuery(query, draft, initialDraft.formula);
     if (draftQuery == null) {
       onClose();
@@ -311,12 +357,17 @@ export function useFormulaDraft({
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
     run: () => run(source),
+    runGenerated,
     apply,
     submit,
   };
 }
 
 export type FormulaDraftState = ReturnType<typeof useFormulaDraft>;
+
+function getSuggestedName(source: string, lastRun: DraftRun | null) {
+  return source === lastRun?.source ? lastRun.suggestedName : undefined;
+}
 
 function getCurrentRun(source: string, lastRun: DraftRun | null) {
   return lastRun?.source === source ? lastRun : null;
