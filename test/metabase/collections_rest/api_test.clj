@@ -4594,7 +4594,12 @@
             group-id            (u/the-id (perms-group/all-users))]
         (testing "permissions on worktree collection are refused"
           (let [graph (mt/user-http-request :crowberto :get 200 "collection/graph" opts)]
-            (is (= "Permissions can only be granted on a Collection of the default worktree."
-                   (mt/user-http-request :crowberto :put 400 "collection/graph" opts
-                                         (assoc graph :groups {group-id {collection-id "read"}})))))
+            (testing "in the worktree, the endpoint refuses"
+              (is (= "This can only be done in the default worktree."
+                     (mt/user-http-request :crowberto :put 400 "collection/graph" opts
+                                           (assoc graph :groups {group-id {collection-id "read"}})))))
+            (testing "in the default worktree, a Collection of another worktree is refused"
+              (is (= "Permissions can only be granted on a Collection of the default worktree."
+                     (mt/user-http-request :crowberto :put 400 "collection/graph"
+                                           (assoc graph :groups {group-id {collection-id "read"}}))))))
           (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))

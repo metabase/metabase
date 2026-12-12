@@ -438,7 +438,12 @@
             {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
             {metabot-id :id
              :as metabot}       (t2/select-one :model/Metabot)]
-        (is (= "A Metabot can only use a Collection of the default worktree."
-               (mt/user-http-request :crowberto :put 400 (format "metabot/metabot/%d" metabot-id) opts
-                                     {:collection_id collection-id})))
+        (testing "in the worktree, the endpoint refuses"
+          (is (= "This can only be done in the default worktree."
+                 (mt/user-http-request :crowberto :put 400 (format "metabot/metabot/%d" metabot-id) opts
+                                       {:collection_id collection-id}))))
+        (testing "in the default worktree, a Collection of another worktree is refused"
+          (is (= "A Metabot can only use a Collection of the default worktree."
+                 (mt/user-http-request :crowberto :put 400 (format "metabot/metabot/%d" metabot-id)
+                                       {:collection_id collection-id}))))
         (is (= (:collection_id metabot) (t2/select-one-fn :collection_id :model/Metabot :id metabot-id)))))))
