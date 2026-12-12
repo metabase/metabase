@@ -4,6 +4,16 @@ export const isObject = (
   return typeof value === "object" && value !== null;
 };
 
+export const isPlainObject = (
+  value: unknown,
+): value is Record<string, unknown> => {
+  if (!isObject(value) || Array.isArray(value)) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
 export const isFunction = (
   value: unknown,
 ): value is (...args: unknown[]) => unknown => {

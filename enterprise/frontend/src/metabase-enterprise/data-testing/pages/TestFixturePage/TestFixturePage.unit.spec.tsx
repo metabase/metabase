@@ -3,12 +3,18 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupDeleteTestFixtureEndpoint,
+  setupDeleteTestFixtureEndpointError,
   setupGetTestFixtureEndpoint,
   setupGetTestFixtureEndpointError,
   setupListTestFixtureTestsEndpoint,
   setupListTestFixtureTestsEndpointError,
+  setupListTestFixturesEndpoint,
+  setupUpdateTestFixtureEndpoint,
+  setupUpdateTestFixtureEndpointError,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -16,9 +22,11 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import type * as Analytics from "metabase/analytics";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
+import { defer } from "metabase/utils/promise";
 import type { TestFixture, TestFixtureTests } from "metabase-types/api";
 import {
   createMockTestFixture,
@@ -31,7 +39,12 @@ import {
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
+import { TestFixtureListPage } from "../TestFixtureListPage";
+
 import { TestFixturePage, TestFixtureTestsPage } from "./TestFixturePage";
+
+const { trackSimpleEvent } =
+  jest.requireMock<typeof Analytics>("metabase/analytics");
 
 const FIXTURE = createMockTestFixture({
   id: 7,
@@ -109,6 +122,9 @@ type SetupOpts = {
   fixtureTests?: TestFixtureTests;
   fixtureTestsStatus?: number;
   initialRoute?: string;
+  isRemoteSyncReadOnly?: boolean;
+  hasLibrary?: boolean;
+  withListPage?: boolean;
 };
 
 function setup({
@@ -116,8 +132,20 @@ function setup({
   fixtureTests = createMockTestFixtureTests(),
   fixtureTestsStatus,
   initialRoute = Urls.dataStudioTestFixture(FIXTURE.id),
+  isRemoteSyncReadOnly = false,
+  hasLibrary = false,
+  withListPage = false,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
+  setupListTestFixturesEndpoint([fixture]);
+  const settings = mockSettings({
+    "git-sync-enabled": isRemoteSyncReadOnly,
+    "git-sync-type": isRemoteSyncReadOnly ? "read-only" : null,
+    "token-features": createMockTokenFeatures({ library: hasLibrary }),
+  });
+  if (hasLibrary) {
+    setupEnterpriseOnlyPlugin("library");
+  }
   setupGetTestFixtureEndpoint(fixture);
   setupGetTestFixtureEndpointError(99, 404, "Not found.");
   if (fixtureTestsStatus === undefined) {
@@ -135,13 +163,44 @@ function setup({
         path="/data-studio/test-fixtures/:fixtureId/tests"
         element={<TestFixtureTestsPage />}
       />
+      <Route
+        path="/data-studio/test-fixtures"
+        element={
+          withListPage ? <TestFixtureListPage /> : <div>Fixture list</div>
+        }
+      />
     </>,
-    { withRouter: true, initialRoute },
+    {
+      withRouter: true,
+      withUndos: true,
+      initialRoute,
+      storeInitialState: createMockState({ settings }),
+    },
   );
 }
 
+async function startEditingTotal() {
+  await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+  await userEvent.click(within(screen.getByRole("grid")).getByText("10.5"));
+  return screen.getByRole("textbox", { name: "Row 1, total" });
+}
+
+async function openDeleteModal() {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Test fixture options" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: /Delete/ }),
+  );
+  return screen.findByRole("dialog");
+}
+
 describe("TestFixturePage", () => {
-  it("shows the fixture's columns with their types in one grid", async () => {
+  beforeEach(() => {
+    jest.mocked(trackSimpleEvent).mockClear();
+  });
+
+  it("shows the fixture's columns with their types", async () => {
     setup();
 
     const grid = await screen.findByRole("grid");
@@ -211,6 +270,428 @@ describe("TestFixturePage", () => {
     ).toBe(false);
   });
 
+  it("saves an edited cell", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: "Two orders",
+        columns: FIXTURE.columns,
+        rows: [
+          { id: 1, total: 12.5 },
+          { id: 2, total: 25 },
+        ],
+      },
+      FIXTURE,
+    );
+    setup();
+
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "12.5{enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_updated",
+      target_id: FIXTURE.id,
+      result: "success",
+    });
+    expect(screen.getByRole("button", { name: /Edit/ })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(`path:/api/ee/test-fixture/${FIXTURE.id}`, {
+          method: "GET",
+        }),
+      ).toHaveLength(2),
+    );
+  });
+
+  it("saves a renamed fixture with its name trimmed", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: "Paid orders",
+        columns: FIXTURE.columns,
+        rows: FIXTURE.rows,
+      },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    const nameInput = screen.getByDisplayValue("Two orders");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "  Paid orders  ");
+    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+  });
+
+  it("keeps the edits and shows why a save failed", async () => {
+    setupUpdateTestFixtureEndpointError(FIXTURE.id, "Column types are wrong.");
+    setup();
+
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "12.5{enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("Column types are wrong."),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("grid")).getByText("12.5"),
+    ).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_updated",
+      target_id: FIXTURE.id,
+      result: "failure",
+    });
+  });
+
+  it("asks before leaving with unsaved edits", async () => {
+    setup();
+
+    await userEvent.clear(await startEditingTotal());
+    await userEvent.tab();
+    await userEvent.click(screen.getByRole("link", { name: "Test fixtures" }));
+
+    expect(
+      await screen.findByText("Discard your changes?"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
+  });
+
+  it("leaves without asking when nothing was edited", async () => {
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(screen.getByRole("link", { name: "Test fixtures" }));
+
+    expect(await screen.findByText("Fixture list")).toBeInTheDocument();
+  });
+
+  it("drops the edits on cancel", async () => {
+    setup();
+
+    await userEvent.clear(await startEditingTotal());
+    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const grid = screen.getByRole("grid");
+    expect(within(grid).getByText("10.5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Edit/ })).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls(`path:/api/ee/test-fixture/${FIXTURE.id}`, {
+        method: "PUT",
+      }),
+    ).toHaveLength(0);
+    expect(trackSimpleEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps empty text and a number in a text column that were opened but not changed", async () => {
+    const fixture = createMockTestFixture({
+      id: FIXTURE.id,
+      name: FIXTURE.name,
+      columns: [
+        { name: "note", cast_type: "text" },
+        { name: "code", cast_type: "text" },
+      ],
+      rows: [{ note: "", code: 5 }],
+    });
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: fixture.id,
+        name: fixture.name,
+        columns: fixture.columns,
+        rows: fixture.rows,
+      },
+      fixture,
+    );
+    setup({ fixture });
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(within(screen.getByRole("grid")).getByText('""'));
+    expect(
+      screen.getByRole("textbox", { name: "Row 1, note" }),
+    ).toBeInTheDocument();
+    await userEvent.tab();
+    await userEvent.click(within(screen.getByRole("grid")).getByText("5"));
+    expect(
+      screen.getByRole("textbox", { name: "Row 1, code" }),
+    ).toBeInTheDocument();
+    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+  });
+
+  it("saves a CSV import with the type of a column the fixture already has", async () => {
+    const fixture = createMockTestFixture({
+      id: FIXTURE.id,
+      name: FIXTURE.name,
+      columns: [{ name: "id", cast_type: "bigint" }],
+      rows: [{ id: 1 }],
+    });
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: fixture.id,
+        name: fixture.name,
+        columns: [{ name: "id", cast_type: "bigint" }],
+        rows: [{ id: 5 }],
+      },
+      fixture,
+    );
+    setup({ fixture });
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    const file = new File(["id\n5\n"], "orders.csv");
+    file.text = async () => "id\n5\n";
+    await userEvent.upload(screen.getByLabelText("Fixture file"), file);
+    expect(
+      await within(screen.getByRole("grid")).findByText("5"),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+  });
+
+  it("cannot save a fixture that holds an integer too large to keep exactly", async () => {
+    setup({
+      fixture: createMockTestFixture({
+        ...FIXTURE,
+        rows: [{ id: Number("9007199254740993"), total: 10.5 }],
+      }),
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    const saveButton = screen.getByRole("button", { name: "Save" });
+    expect(saveButton).toBeDisabled();
+    await userEvent.hover(saveButton);
+
+    expect(
+      await screen.findByText(
+        "Integers smaller than -9007199254740991 or larger than 9007199254740991 can't be saved exactly. Write them as text.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("saves 1e+21 typed in a double precision cell", async () => {
+    const fixture = createMockTestFixture({
+      id: FIXTURE.id,
+      name: FIXTURE.name,
+      columns: [{ name: "total", cast_type: "double precision" }],
+      rows: [{ total: 10.5 }],
+    });
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: fixture.id,
+        name: fixture.name,
+        columns: fixture.columns,
+        rows: [{ total: 1e21 }],
+      },
+      fixture,
+    );
+    setup({ fixture });
+
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "1e+21{enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+  });
+
+  it("cannot save a name made only of spaces", async () => {
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    const nameInput = screen.getByDisplayValue("Two orders");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "   ");
+    await userEvent.tab();
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("asks before leaving while a save is in flight, and keeps the edits when it fails", async () => {
+    const response = defer<void>();
+    setupUpdateTestFixtureEndpointError(FIXTURE.id, "Column types are wrong.", {
+      respondAfter: response.promise,
+    });
+    setup();
+
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "12.5{enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("link", { name: "Test fixtures" }));
+
+    expect(
+      await screen.findByText("Discard your changes?"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
+
+    response.resolve();
+
+    expect(
+      await screen.findByText("Column types are wrong."),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("grid")).getByText("12.5"),
+    ).toBeInTheDocument();
+  });
+
+  it("deletes the selected rows", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: FIXTURE.name,
+        columns: FIXTURE.columns,
+        rows: [{ id: 2, total: 25 }],
+      },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(screen.getByLabelText("Select row 1"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(
+      within(screen.getByRole("grid")).queryByText("10.5"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+  });
+
+  it("renames a column, changes its type and removes another", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: FIXTURE.name,
+        columns: [{ name: "amount", cast_type: "numeric" }],
+        rows: [{ amount: 10.5 }, { amount: 25 }],
+      },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit column id" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Remove/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit column total" }),
+    );
+    await userEvent.clear(screen.getByLabelText("Name"));
+    await userEvent.type(screen.getByLabelText("Name"), "amount");
+    await userEvent.clear(screen.getByLabelText("Type"));
+    await userEvent.type(screen.getByLabelText("Type"), "numeric");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+  });
+
+  it("shows Delete in red in the fixture menu", async () => {
+    setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test fixture options" }),
+    );
+
+    expect(await screen.findByRole("menuitem", { name: /Delete/ })).toHaveStyle(
+      { color: "var(--mantine-color-feedback-negative-text)" },
+    );
+  });
+
+  it("loads the fixture list again after the fixture is deleted", async () => {
+    setupDeleteTestFixtureEndpoint(FIXTURE.id);
+    setup({ initialRoute: Urls.dataStudioTestFixtures(), withListPage: true });
+    const listUrl = "path:/api/ee/test-fixture";
+
+    await userEvent.click(await screen.findByText("Two orders"));
+    const dialog = await openDeleteModal();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(await screen.findByPlaceholderText("Search...")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(listUrl, { method: "GET" }),
+      ).toHaveLength(2),
+    );
+  });
+
+  it("deletes the fixture and goes back to the list", async () => {
+    setupDeleteTestFixtureEndpoint(FIXTURE.id);
+    setup();
+
+    const dialog = await openDeleteModal();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(await screen.findByText("Fixture list")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("delete-test-fixture")).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_deleted",
+      target_id: FIXTURE.id,
+      result: "success",
+    });
+  });
+
+  it("shows why a fixture that tests use cannot be deleted", async () => {
+    setupDeleteTestFixtureEndpointError(
+      FIXTURE.id,
+      'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
+    );
+    setup();
+
+    const dialog = await openDeleteModal();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(
+      await within(dialog).findByText(
+        'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_deleted",
+      target_id: FIXTURE.id,
+      result: "failure",
+    });
+  });
+
+  it("cannot be edited or deleted when synced content is read-only", async () => {
+    setup({ isRemoteSyncReadOnly: true });
+
+    expect(await screen.findByRole("grid")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Edit/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Test fixture options" }),
+    ).not.toBeInTheDocument();
+  });
+
   describe("used by tab", () => {
     it("opens from the rows tab", async () => {
       const { router } = setup({ fixtureTests: FIXTURE_TESTS });
@@ -226,6 +707,21 @@ describe("TestFixturePage", () => {
         await screen.findByText("Keeps only paid orders"),
       ).toBeInTheDocument();
       expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    });
+
+    it("is hidden while editing", async () => {
+      setup();
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Edit/ }),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: "Save" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("tab", { name: "Used by" }),
+      ).not.toBeInTheDocument();
     });
 
     it("lists the tests that use the fixture, with their type", async () => {
@@ -287,13 +783,6 @@ describe("TestFixturePage", () => {
     });
 
     describe("with the library", () => {
-      beforeEach(() => {
-        mockSettings({
-          "token-features": createMockTokenFeatures({ library: true }),
-        });
-        setupEnterpriseOnlyPlugin("library");
-      });
-
       afterEach(() => {
         reinitialize();
       });
@@ -311,6 +800,7 @@ describe("TestFixturePage", () => {
         const { router } = setup({
           fixtureTests: FIXTURE_TESTS,
           initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+          hasLibrary: true,
         });
 
         await userEvent.click(await screen.findByText(testName));
