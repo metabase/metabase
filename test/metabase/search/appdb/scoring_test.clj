@@ -254,7 +254,8 @@
        {:model "dashboard" :id 2 :name "view dashboard" :view_count 0}
        {:model "dataset"   :id 3 :name "view dataset"   :view_count 0}]
       ;; fix some test flakes where dataset 3 exists and has some sort of recent views
-      (let [search-ctx {:search-engine "appdb", :weights {:user-recency 0}}]
+      (let [search-ctx {:search-engine "appdb"
+                        :weights       {:user-recency 0}}]
         (with-weights (search.config/weights search-ctx)
           (is (=? [{:model "dashboard", :id 2, :name "view dashboard"}
                    {:model "card", :id 1, :name "view card"}
@@ -466,7 +467,9 @@
             (testing "the curated filter keeps the library ones"
               (is (= [true true]
                      (map #(str/ends-with? (:name %) " lib")
-                          (search-results** "foo" {:context :metabot :models #{"measure" "segment"} :curated true})))))))))))
+                          (search-results** "foo" {:context :metabot
+                                                   :models  #{"measure" "segment"}
+                                                   :filters {:curated true}})))))))))))
 
 (deftest measure-segment-library-user-settings-test
   ;; Index table first, before `with-temp` opens its transaction; see [[library-test]].
@@ -715,8 +718,8 @@
                                                  :models               #{"card"}
                                                  :search-engine        "appdb"
                                                  :search-string        "ibis cap"
-                                                 :limit                1
-                                                 :offset               1})]
+                                                 :limit-int            1
+                                                 :offset-int           1})]
             (testing "The query returns the candidate window, independent of the requested page"
               (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
             (testing "The database query itself applies the cap"
@@ -770,8 +773,8 @@
                                                    :models               #{"card"}
                                                    :search-engine        "appdb"
                                                    :search-string        "ibis archived cap"
-                                                   :archived             true
-                                                   :limit                1})]
+                                                   :archived?            true
+                                                   :limit-int            1})]
               (testing "An archived card in a read-only collection does not consume a candidate slot"
                 (is (= [allowed-id next-allowed-id] (mapv :id (search.engine/results ctx)))))
               (testing "The total counts writable candidates and the page starts at the highest-ranked one"
@@ -811,7 +814,7 @@
                                              :search-engine             "appdb"
                                              :search-string             "countonlybenchmark"
                                              :models                    #{"card"}
-                                             :limit                     0})]
+                                             :limit-int                 0})]
         (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
                                     (fn [& _] (throw (ex-info "Unnecessary percentile read" {})))
                                     search.scoring/join-bookmarks

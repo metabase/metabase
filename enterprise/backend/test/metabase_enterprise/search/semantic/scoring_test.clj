@@ -43,8 +43,8 @@
   (memoize/memo-clear! #'semantic.scoring/view-count-percentiles)
   ;; side-step filter-read-permitted for these tests
   (mt/with-dynamic-fn-redefs [semantic.index/filter-read-permitted identity]
-    (semantic.tu/query-index (merge {:search-string search-string
-                                     :search-engine "semantic"
+    (semantic.tu/query-index (merge {:search-string   search-string
+                                     :search-engine   "semantic"
                                      :current-user-id (mt/user->id :rasta)}
                                     raw-ctx))))
 

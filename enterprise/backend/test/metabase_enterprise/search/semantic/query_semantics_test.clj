@@ -38,10 +38,10 @@
 
 (defn- search-context
   [query]
-  {:search-string          query
-   :models                 #{"card"}
-   :archived?              false
-   :vector-search-strategy :brute-force})
+  {:search-string query
+   :models        #{"card"}
+   :archived?     false
+   :vector-search {:strategy :brute-force}})
 
 (defn- sql-arm-hits!
   "Labels returned by one arm of the semantic search query, `:keyword` or `:vector`, before the union."
@@ -67,9 +67,9 @@
   [query id->label]
   (into #{}
         (map (comp id->label :id))
-        (search.tu/search-results query {:search-engine          "semantic"
-                                         :models                 #{"card"}
-                                         :vector-search-strategy "brute-force"})))
+        (search.tu/search-results query {:search-engine "semantic"
+                                         :models        #{"card"}
+                                         :vector-search {:strategy :brute-force}})))
 
 (defn- check-fallback!
   "Index `case`'s documents for app-db search too, then check semantic search's complete results."

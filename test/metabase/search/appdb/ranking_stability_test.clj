@@ -26,7 +26,7 @@
                         :models               models
                         :search-string        text
                         :search-engine        "appdb"
-                        :limit                limit}))
+                        :limit-int            limit}))
 
 (deftest stable-ties-across-query-plans-test
   (let [entities (vec (for [model ["card" "dashboard"], entity-id (range 1 101)]
