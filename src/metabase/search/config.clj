@@ -309,7 +309,7 @@
     :last-edited-at          {:type :date-range}
     :last-editor-id          {:type :list, :context-key :last-edited-by}
     :native-query            {:type :native-query, :context-key :search-native-query}
-    :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
+    :verified                {:type :single-value, :supported-value? #{true}}
     ;; "Verified or curated content", the browse and search curated filters and Metabot's setting. Backed by the
     ;; precomputed `curated` index column (an OR over verified + official + remote-synced + library/published,
     ;; computed at ingestion), so the filter is a single indexed boolean. No :required-feature: the column is
@@ -557,6 +557,8 @@
    ;; `:floor` keeps those within it and tops them up to `:vector-k` with the nearest ones past it, marked weak.
    [:vector-selection              {:optional true} [:maybe [:enum :cutoff :floor]]]
    [:vector-k                      {:optional true} [:maybe pos-int?]]
+   ;; Test-only override; deliberately not exposed over HTTP.
+   [:vector-search-allow-missing-index? {:optional true} [:maybe :boolean]]
    [:search-string      {:optional true} [:maybe ms/NonBlankString]]
    [:weights            {:optional true} [:maybe ::weights]]
    ;;
@@ -571,7 +573,7 @@
    [:last-edited-by                      {:optional true} [:set {:min 1} ms/PositiveInt]]
    [:limit-int                           {:optional true} ms/Int]
    [:offset-int                          {:optional true} ms/Int]
-   [:search-native-query                 {:optional true} :boolean]
+   [:search-native-query                 {:optional true} true?]
    [:table-db-id                         {:optional true} ms/PositiveInt]
    ;; true to search for verified items only, nil will return all items
    [:verified                            {:optional true} true?]

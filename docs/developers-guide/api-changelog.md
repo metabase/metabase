@@ -16,6 +16,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
+  only Official Collections receive `402 Payment Required`.
+
+- The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
+  for Before (`~<date>`) and After (`<date>~`).
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain

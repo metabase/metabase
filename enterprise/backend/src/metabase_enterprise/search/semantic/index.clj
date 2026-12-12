@@ -855,8 +855,9 @@
 
 (defn- semantic-search-query
   "Build the semantic vector subquery, dispatching on the resolved [[vector-search-strategy]].
+  The default strategy comes from the `semantic-search-vector-strategy` setting.
   `:brute-force` is exact and filter-first; the `:hnsw-iterative-*` strategies are index-backed with inline
-  filters and an iterative scan; `:hnsw` (the default) is approximate, index-backed and post-filters."
+  filters and an iterative scan; `:hnsw` is approximate, index-backed and post-filters."
   [index embedding search-context]
   (let [filters           (search-filters search-context)
         embedding-literal (format-embedding embedding)
@@ -1286,8 +1287,7 @@
                    (contains? #{nil :invalid} index-state))
           (throw (ex-info (str "HNSW-index-backed vector-search strategy requested but no usable HNSW index exists. "
                                "The index is absent or was abandoned invalid. It will be rebuilt by the next "
-                               "maintenance pass; retry shortly, or pass :vector-search-allow-missing-index? true "
-                               "to bypass this check.")
+                               "maintenance pass; retry shortly.")
                           {:table-name (:table-name index)
                            :strategy   (vector-search-strategy search-context)})))
         (let [timer (u/start-timer)
