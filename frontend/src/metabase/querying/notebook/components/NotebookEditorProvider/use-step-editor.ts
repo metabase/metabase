@@ -27,7 +27,8 @@ export function useStepEditor(
 
   /**
    * Asks before an edited clause goes with its changed draft. With `closesEditor`, an
-   * open editor of the step closes in any case.
+   * open editor of the step also closes when it edits another clause or a draft, after
+   * the same question when its draft has changes.
    */
   const removeClause = (
     clause: Lib.Clause,
