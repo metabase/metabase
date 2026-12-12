@@ -135,6 +135,11 @@
    {:message (deferred-tru "Looks like your Password is incorrect.")
     :errors  {:password (deferred-tru "check your password")}}
 
+   :access-token-incorrect
+   ;; For drivers whose form collects an access token in the `password` field, e.g. MotherDuck
+   {:message (deferred-tru "Looks like your Access token is incorrect.")
+    :errors  {:password (deferred-tru "check your access token")}}
+
    :password-required
    {:message (deferred-tru "Looks like you forgot to enter your Password.")
     :errors  {:password (deferred-tru "check your password")}}
