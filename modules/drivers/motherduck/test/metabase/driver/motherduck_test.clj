@@ -501,7 +501,7 @@
 (deftest ^:parallel humanize-connection-error-message-test
   (are [message expected] (= expected (driver/humanize-connection-error-message :motherduck [message]))
     "FATAL: invalid username/password"
-    :password-incorrect
+    :access-token-incorrect
 
     "FATAL: could not connect to database: Invalid Input Error: Failed to attach 'x': no database/share named \"x\" found"
     :database-name-incorrect
@@ -509,6 +509,17 @@
     ;; anything else goes to the Postgres mapping
     "FATAL: something else"
     "Something else."))
+
+;; The token is entered in the `password` field, labelled "Access token", and there is no Password field (#88894).
+(deftest bad-token-connection-error-names-the-access-token-test
+  (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "FATAL: invalid username/password")))]
+    (let [e (try (driver.u/can-connect-with-details? :motherduck
+                                                     {:host "md.example.com", :dbname "my_db", :password "not-a-token"}
+                                                     :throw-exceptions)
+                 nil
+                 (catch clojure.lang.ExceptionInfo e e))]
+      (is (= "Looks like your Access token is incorrect." (ex-message e)))
+      (is (= {:password "check your access token"} (:errors (ex-data e)))))))
 
 (deftest ^:parallel live-connection-errors-test
   (mt/test-driver :motherduck
@@ -521,7 +532,7 @@
       (testing "no user name is needed"
         (is (true? (driver/can-connect? :motherduck (dissoc details :user)))))
       (testing "a bad token"
-        (is (= :password-incorrect
+        (is (= :access-token-incorrect
                (error (assoc details :password "not-a-token")))))
       (testing "a database that doesn't exist"
         (is (= :database-name-incorrect
