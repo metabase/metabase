@@ -231,7 +231,7 @@ describe("Tenants - management", () => {
       cy.findByRole("textbox", { name: "Last name" }).type("User");
       cy.findByRole("textbox", { name: "Email" }).type("test.user@email.com");
       cy.findByRole("generic", { name: "Groups" }).should("not.exist");
-      cy.findByRole("textbox", { name: "Tenant" }).click();
+      cy.findByRole("combobox", { name: "Tenant" }).click();
     });
 
     H.popover().within(() => {

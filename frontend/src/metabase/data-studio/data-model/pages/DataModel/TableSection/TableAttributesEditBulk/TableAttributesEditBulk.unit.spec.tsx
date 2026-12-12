@@ -145,10 +145,10 @@ describe("TableAttributesEditBulk", () => {
       expect(screen.getByText(/tables selected/i)).toBeInTheDocument();
     });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(screen.getByText(userName));
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue(
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue(
         userName,
       );
     });
@@ -157,7 +157,7 @@ describe("TableAttributesEditBulk", () => {
     await userEvent.click(changeSelectionButton);
 
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue("");
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("");
     });
   });
 
@@ -172,10 +172,10 @@ describe("TableAttributesEditBulk", () => {
       expect(screen.getByText(/tables selected/i)).toBeInTheDocument();
     });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(screen.getByText(userName));
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue(
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue(
         userName,
       );
     });
@@ -184,7 +184,7 @@ describe("TableAttributesEditBulk", () => {
     await userEvent.click(changeSelectionButton);
 
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue(
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue(
         userName,
       );
     });

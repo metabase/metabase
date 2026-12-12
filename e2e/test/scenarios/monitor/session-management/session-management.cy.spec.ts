@@ -174,7 +174,7 @@ describe("scenarios > monitor > session management", () => {
           sessionRow(s.signedOut).should("contain", "Signed out");
 
           cy.button("Show filters").click();
-          H.popover().findByRole("textbox", { name: "Reason" }).click();
+          H.popover().findByRole("combobox", { name: "Reason" }).click();
           cy.findByRole("option", { name: "Revoked by admin" }).click();
           H.popover().button("Apply").click();
           sessionRow(s.signedOut).should("not.exist");

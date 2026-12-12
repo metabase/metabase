@@ -7,7 +7,13 @@ import {
   setupCardParameterValuesEndpoint,
   setupParameterValuesEndpoints,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import { getParameterFieldInfo } from "metabase-lib/v1/parameters/utils/parameter-fields";
 import type {
@@ -273,6 +279,40 @@ describe("ParameterValueWidget", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
+  });
+
+  it("should close an open filter popover when another filter is clicked with all pointer and mouse events in one task", async () => {
+    const parameter: UiParameter = {
+      ...createMockParameter({ type: "number/between" }),
+      fields: [],
+    };
+    renderWithProviders(
+      <>
+        {["first", "second"].map((id) => (
+          <ParameterValueWidget
+            key={id}
+            parameter={{ ...parameter, id }}
+            value={null}
+            setValue={jest.fn()}
+            setParameterValueToDefault={jest.fn()}
+          />
+        ))}
+      </>,
+    );
+    const [first, second] = screen.getAllByTestId(
+      "parameter-value-widget-target",
+    );
+    await userEvent.click(first);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    act(() => {
+      ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(
+        (type) => second.dispatchEvent(new MouseEvent(type, { bubbles: true })),
+      );
+    });
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
   });
 
   describe("static list source with custom labels in a saved question", () => {

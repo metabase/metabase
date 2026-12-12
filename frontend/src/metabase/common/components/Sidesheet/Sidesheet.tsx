@@ -5,11 +5,9 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useState,
 } from "react";
 import { t } from "ttag";
-import { uniqueId } from "underscore";
 
 import {
   Group,
@@ -112,8 +110,6 @@ export function Sidesheet({
   actions,
   footer,
 }: SidesheetProps) {
-  const titleId = useMemo(() => uniqueId("sidesheet-title"), []);
-
   // Mantine's portal renders a commit late, so wait a frame for a sheet that mounts open to slide in.
   const [isReady, setIsReady] = useState(false);
   useEffect(() => {
@@ -189,7 +185,6 @@ export function Sidesheet({
           data-testid="sidesheet"
           data-offset={offset || undefined}
           classNames={{ content: Styles.SidesheetContent }}
-          aria-labelledby={titleId}
         >
           <Modal.Header
             className={Styles.SidesheetHeader}
@@ -199,7 +194,7 @@ export function Sidesheet({
             pb="lg"
           >
             {title && (
-              <Modal.Title pr="sm" id={titleId} fz={titleSize} lh={titleSize}>
+              <Modal.Title pr="sm" fz={titleSize} lh={titleSize}>
                 {title}
               </Modal.Title>
             )}

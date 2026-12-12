@@ -1,6 +1,5 @@
 import {
-  type ComboboxStringData,
-  getLabelsLockup,
+  type AutocompleteProps as MantineAutocompleteProps,
   getOptionsLockup,
   getParsedComboboxData,
   isOptionsGroup,
@@ -21,7 +20,7 @@ import { usePrevious } from "react-use";
 type UseAutocompleteProps = {
   value?: string;
   defaultValue?: string;
-  data?: ComboboxStringData;
+  data?: MantineAutocompleteProps["data"];
   selectFirstOptionOnChange?: boolean;
   autoSelectOnBlur?: boolean;
   openOnFocus?: boolean;
@@ -54,20 +53,23 @@ export const useAutocomplete = ({
   onOptionSubmit,
 }: UseAutocompleteProps) => {
   const parsedData = useMemo(() => getParsedComboboxData(data), [data]);
-  const optionsKey = useMemo(
+  const parsedOptions = useMemo(
     () =>
-      parsedData
-        .flatMap((item) => (isOptionsGroup(item) ? item.items : item))
-        .map((item) => item.value)
-        .join(" "),
+      parsedData.flatMap((item) => (isOptionsGroup(item) ? item.items : item)),
     [parsedData],
+  );
+  const optionsKey = useMemo(
+    () => parsedOptions.map((option) => option.value).join(" "),
+    [parsedOptions],
   );
   const { valueLockup, labelLockup } = useMemo(
     () => ({
       valueLockup: getOptionsLockup(parsedData),
-      labelLockup: getLabelsLockup(parsedData),
+      labelLockup: Object.fromEntries(
+        parsedOptions.map((option) => [option.label, option] as const),
+      ),
     }),
-    [parsedData],
+    [parsedData, parsedOptions],
   );
 
   const formatValue = useCallback(

@@ -5,7 +5,6 @@ import TextStyles from "./Text.module.css";
 export const textOverrides: MantineThemeOverride["components"] = {
   Text: Text.extend({
     defaultProps: {
-      color: "text-primary",
       size: "md",
       component: "div",
     },

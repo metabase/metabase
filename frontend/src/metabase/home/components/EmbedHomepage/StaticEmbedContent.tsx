@@ -24,7 +24,7 @@ export const StaticEmbedContent = ({
       fw="bold"
       mb="sm"
       size="lg"
-      color="text-secondary"
+      c="text-secondary"
       id="static-embed-title"
     >{t`Guest embedding`}</Text>
     <Text mb="lg">

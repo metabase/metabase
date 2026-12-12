@@ -584,7 +584,7 @@ async function chooseOperator(
 ) {
   const operatorInput = checkNotNull(
     within(sidebar)
-      .getAllByRole("textbox")
+      .getAllByRole("combobox")
       .find(
         (input) =>
           input.getAttribute("aria-haspopup") === "listbox" &&
@@ -1054,7 +1054,7 @@ describe("DashboardApp > filters", () => {
         await userEvent.clear(intervalInput);
         await userEvent.type(intervalInput, "15");
         await userEvent.click(
-          within(dropdown).getByRole("textbox", { name: "Unit" }),
+          within(dropdown).getByRole("combobox", { name: "Unit" }),
         );
         await userEvent.click(
           await screen.findByRole("option", { name: "months" }),
@@ -1088,7 +1088,7 @@ describe("DashboardApp > filters", () => {
         expect(intervalInput).toHaveValue("30");
         await userEvent.clear(intervalInput);
         await userEvent.type(intervalInput, "1");
-        const unitInput = within(dropdown).getByRole("textbox", {
+        const unitInput = within(dropdown).getByRole("combobox", {
           name: "Unit",
         });
         expect(unitInput).toHaveValue("day");

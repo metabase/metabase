@@ -949,7 +949,7 @@ describe("TablePicker", () => {
       await waitLoading();
 
       await openFilters();
-      await userEvent.click(screen.getByRole("textbox", { name: "Source" }));
+      await userEvent.click(screen.getByRole("combobox", { name: "Source" }));
 
       expect(
         screen.getByRole("option", { name: "Uploaded data" }),
@@ -1085,7 +1085,7 @@ async function openFilters() {
 async function selectFilterOption(label: string, option: string) {
   const filterForm = screen.getByTestId("table-picker-filter");
   await userEvent.click(
-    within(filterForm).getByRole("textbox", { name: label }),
+    within(filterForm).getByRole("combobox", { name: label }),
   );
   const listbox = await within(filterForm).findByRole("listbox", {
     name: label,
@@ -1097,7 +1097,7 @@ async function selectOwnerEmail() {
   const email = "owner@example.com";
   const filterForm = screen.getByTestId("table-picker-filter");
   await userEvent.type(
-    within(filterForm).getByRole("textbox", { name: "Owner" }),
+    within(filterForm).getByRole("combobox", { name: "Owner" }),
     email,
   );
   await userEvent.click(await within(filterForm).findByText(email));

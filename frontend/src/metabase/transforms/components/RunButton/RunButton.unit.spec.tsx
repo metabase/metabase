@@ -45,8 +45,8 @@ describe("RunButton", () => {
 
       expect(screen.getByTestId("run-button")).toBeEnabled();
 
-      fireEvent.mouseEnter(screen.getByTestId("run-button"));
-      act(() => jest.runAllTimers());
+      fireEvent.mouseEnter(screen.getByRole("group"));
+      await act(async () => jest.runAllTimers());
       expect(
         screen.queryByTestId("locked-transforms-hover-card"),
       ).not.toBeInTheDocument();
@@ -85,8 +85,8 @@ describe("RunButton", () => {
 
       expect(screen.getByTestId("run-button")).toBeDisabled();
 
-      fireEvent.mouseEnter(screen.getByTestId("run-button"));
-      act(() => jest.runAllTimers());
+      fireEvent.mouseEnter(screen.getByRole("group"));
+      await act(async () => jest.runAllTimers());
       expect(
         screen.getByTestId("locked-transforms-hover-card"),
       ).toBeInTheDocument();

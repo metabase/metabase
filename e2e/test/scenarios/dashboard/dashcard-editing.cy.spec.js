@@ -793,11 +793,11 @@ describe("issue 64138", () => {
   });
 
   function getMarkerIcon(index) {
-    // pick the last one so it will be on top
+    // the first marker is always an original; dateline-wrapped copies can be off-screen
     return H.getDashboardCard(index)
       .find(".leaflet-marker-icon")
       .should("have.length.gt", 0)
-      .last();
+      .first();
   }
 });
 

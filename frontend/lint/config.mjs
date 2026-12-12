@@ -75,6 +75,16 @@ const dayjsExtendRestriction = {
   message: "Register dayjs plugins in `metabase/dayjs`, not locally.",
 };
 
+// Mantine 9 removes the `color` prop from Text and Anchor (replaced by `c`).
+// Nothing (other than this rule) flags it because any HTML element accepts a
+// `color` attribute. It'd pass the typecheck and end up in the DOM but do nothing.
+const mantineTextColorPropRestriction = {
+  selector:
+    "JSXOpeningElement[name.name=/^(Text|Anchor)$/] > JSXAttribute[name.name='color']",
+  message:
+    "Use `c` instead of `color` on Text/Anchor (Mantine 9 drops `color`).",
+};
+
 const e2eRestrictedConfig = {
   paths: [
     {
@@ -219,6 +229,7 @@ const configs = [
         "error",
         unchainedTtagContextRestriction,
         dayjsExtendRestriction,
+        mantineTextColorPropRestriction,
       ],
       "no-undef": "error",
       "no-var": "warn",
@@ -618,6 +629,7 @@ const configs = [
         "error",
         unchainedTtagContextRestriction,
         dayjsExtendRestriction,
+        mantineTextColorPropRestriction,
         {
           selector: "Literal[value=/mb-base-color-/]",
           message:
@@ -673,7 +685,11 @@ const configs = [
     files: ["frontend/src/metabase/dayjs/**/*"],
     rules: {
       "no-restricted-imports": "off",
-      "no-restricted-syntax": ["error", unchainedTtagContextRestriction],
+      "no-restricted-syntax": [
+        "error",
+        unchainedTtagContextRestriction,
+        mantineTextColorPropRestriction,
+      ],
     },
   },
   {

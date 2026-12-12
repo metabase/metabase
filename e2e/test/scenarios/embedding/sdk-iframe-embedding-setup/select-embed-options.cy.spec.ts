@@ -236,14 +236,10 @@ describe(suiteTitle, () => {
     getEmbedSidebar().within(() => {
       cy.button("Next").click();
 
-      // Trigger mouseover (not mouseenter) because this HoverCard is outside a
-      // HoverCardGroup, so Mantine attaches a React onMouseEnter prop. React 18
-      // simulates onMouseEnter from mouseover events (which bubble to the React
-      // root for delegation). Native mouseenter doesn't bubble and React ignores it.
       cy.findByLabelText("Allow subscriptions")
         .closest("[data-testid=tooltip-warning]")
         .icon("info")
-        .trigger("mouseover");
+        .realHover();
     });
     H.hovercard().should(
       "contain.text",
@@ -580,7 +576,7 @@ describe(suiteTitle, () => {
       cy.findByLabelText("Allow alerts")
         .closest("[data-testid=tooltip-warning]")
         .icon("info")
-        .trigger("mouseover");
+        .realHover();
     });
     H.hovercard().should(
       "contain.text",

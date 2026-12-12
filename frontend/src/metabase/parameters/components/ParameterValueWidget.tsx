@@ -84,7 +84,7 @@ export const ParameterValueWidget = ({
   const noPopover = hasNoPopover(parameter);
   const parameterTypeIcon = getParameterIconName(parameter);
 
-  const [isOpen, { close, toggle }] = useDisclosure();
+  const [isOpen, { open, close, toggle }] = useDisclosure();
 
   const getOptionalActionIcon = () => {
     const { default: defaultValue } = parameter;
@@ -249,7 +249,7 @@ export const ParameterValueWidget = ({
     >
       <Popover
         opened={isOpen}
-        onChange={toggle}
+        onChange={(opened) => (opened ? open() : close())}
         position="bottom-start"
         trapFocus
         middlewares={{ flip: true, shift: true }}

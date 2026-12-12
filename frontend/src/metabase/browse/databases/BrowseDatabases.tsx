@@ -143,7 +143,7 @@ const AddDatabaseCard = () => (
           {t`Add a database`}
         </Title>
         <Text
-          color="inherit"
+          c="inherit"
           fz="sm"
           lh={1}
           span

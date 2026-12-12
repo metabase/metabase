@@ -33,7 +33,7 @@ export function RecentModels({
         id={skeleton ? undefined : headingId}
         fw="bold"
         fz={16}
-        color="text-primary"
+        c="text-primary"
         mb="xl"
         style={{ visibility: skeleton ? "hidden" : undefined }}
       >{t`Recents`}</Text>

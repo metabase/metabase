@@ -63,6 +63,7 @@ function SelectWrapper<Value extends string | null>(
   return (
     // @ts-expect-error -- our tighter types are better
     <MantineSelect
+      role="combobox"
       {...props}
       ref={combinedRef}
       filter={filterWithoutEmptyGroups}
