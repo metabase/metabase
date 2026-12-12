@@ -1,0 +1,83 @@
+.aiPrompt {
+  /* the prompt's padding matches the code's, so the text stays in place when the mode changes */
+  padding: 21.5px 0;
+}
+
+.root,
+.wrapper {
+  width: 100%;
+}
+
+.root .wrapper {
+  /* Mantine adds a top margin for the description, which is visually hidden here */
+  margin-top: 0;
+}
+
+.input {
+  min-height: 1.25rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--mb-color-text-primary);
+  font-family: var(--mb-default-font-family);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.25rem;
+  resize: none;
+}
+
+.isGenerating {
+  color: var(--mb-color-text-disabled);
+}
+
+.placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.key {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 1rem;
+  padding: 0 2px;
+  border-radius: var(--mantine-radius-xxs);
+  background-color: var(--mb-color-background_surface-secondary);
+  font-family: inherit;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 500;
+  line-height: 1rem;
+  vertical-align: 1px;
+}
+
+.attachment {
+  align-self: flex-start;
+  border-radius: 0.75rem;
+  background-color: var(--mb-color-background_surface-brand-strong);
+  color: var(--mb-color-text-primary-inverse);
+  cursor: pointer;
+  user-select: none;
+
+  &.isDisabled {
+    background-color: var(--mb-color-background_surface-disabled);
+    color: var(--mb-color-text-disabled);
+    cursor: default;
+  }
+}
+
+.attachmentCode {
+  overflow: hidden;
+  font-family: var(--mb-default-monospace-font-family);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.removeButton {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  color: inherit;
+}
