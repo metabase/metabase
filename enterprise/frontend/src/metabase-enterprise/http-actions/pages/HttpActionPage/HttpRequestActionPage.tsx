@@ -10,7 +10,7 @@ import {
 import { HttpParametersEditor } from "../../components/HttpParametersEditor";
 import { HttpRequestEditor } from "../../components/HttpRequestEditor";
 import { HttpResponseEditor } from "../../components/HttpResponseEditor";
-import { getParameterItems } from "../../utils";
+import { getEffectiveFailureWhen, getParameterItems } from "../../utils";
 
 import { HttpActionPageFrame } from "./HttpActionPageFrame";
 import { getHttpActionPageTabUrl } from "./tabs";
@@ -44,6 +44,7 @@ export function HttpRequestActionPage({
     values: {},
   });
   const { request, response } = definition;
+  const bodyType = request.body?.type;
 
   return (
     <HttpActionPageFrame
@@ -71,12 +72,17 @@ export function HttpRequestActionPage({
             <HttpResponseEditor
               response={response}
               inherited={service?.response}
+              isGraphqlBody={bodyType === "graphql"}
             />
           ))
           .with("test", () => (
             <HttpActionTestPanel
               actionId={action.id}
               parameters={parameters}
+              failureWhen={getEffectiveFailureWhen(
+                bodyType,
+                response?.failure_when ?? service?.response?.failure_when,
+              )}
               state={testState}
               onStateChange={setTestState}
             />

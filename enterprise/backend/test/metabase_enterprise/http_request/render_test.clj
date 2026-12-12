@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.render :as render]
+   [metabase.test :as mt]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
@@ -127,9 +128,10 @@
    (for [[url env] [["{{env.scheme}}//{{params.host}}/x" {"scheme" "https:"}]
                     ["{{env.a}}/{{params.b}}/x"          {"a" "https:/"}]]]
      [{:method "GET" :url url} {"host" "evil" "b" "evil"} {:env env} {:status-code 400 :error-code "invalid-parameters"}])
-   ;; what `request-template-errors` finds: the same host message
+   ;; what `request-template-errors` finds: the same host message, and a character an escape stands for
    [[{:method "GET" :url "https://{{params.h}}/x"} {"h" "h"} {}
-     {:error-code "invalid-parameters" :message "The scheme and host of the URL must be literal or come from variables."}]]))
+     {:error-code "invalid-parameters" :message "The scheme and host of the URL must be literal or come from variables."}]
+    [{:method "GET" :url "https://h/x?q=\uE000"} {} {} {:error-code "invalid-parameters"}]]))
 
 (deftest ^:parallel render-refusals-test
   (doseq [[request params ctx expected] render-refusals]
@@ -242,6 +244,73 @@
       (is (= "application/vnd.api+json" (:content-type rendered)))
       (is (= {"X-A" "1"} (:headers rendered))))))
 
+(def ^:private graphql-query
+  "A GraphQL query holding what a template would read: `[[String!]!]`, `}}}`, `{{` in a string literal, `\\{{` and an
+  apostrophe."
+  (str "query Issues($team: String!, $first: Int, $labels: [[String!]!]) {\n"
+       "  # don't read \\{{ as an escape\n"
+       "  issues(team: $team, first: $first, labels: $labels) {nodes {title note(default: \"{{ draft\")}}}"))
+
+(deftest ^:parallel graphql-body-test
+  (let [graphql  (fn [body]
+                   (render {:method "POST" :url "https://h/graphql" :body (assoc body :type "graphql")}
+                           {"team" "ENG" "first" 5}))
+        rendered (graphql {:query     graphql-query
+                           :variables {"team" "{{params.team}}" "first" "{{params.first}}" "after" "{{params.after}}"}})]
+    (testing "the query is sent as written, and the variables are filled in as a json body's content is"
+      (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
+             (json/decode (body-string rendered)))))
+    (testing "as JSON"
+      (is (= "application/json" (:content-type rendered))))
+    (testing "without variables, the body has none"
+      (is (= {"query" graphql-query}
+             (json/decode (body-string (graphql {:query graphql-query}))))))))
+
+(defn- commented
+  "A GraphQL query that parses, with `text` in a comment, which the parser skips and the placeholder check doesn't."
+  [text]
+  (str "# " text "\n{ a }"))
+
+(deftest ^:parallel graphql-query-test
+  (let [refusal (fn [query]
+                  (get (render/request-template-errors {:method "POST"
+                                                        :url    "https://h/graphql"
+                                                        :body   {:type "graphql" :query query}})
+                       [:body :query]))]
+    (testing "a query that names a placeholder of a known namespace is refused, pointing to variables, before it is
+              parsed; one that isn't valid GraphQL is refused with the parser's message"
+      (doseq [[query expected]
+              (concat
+               (for [text ["{{params.x}}" "{{ params.x }}" "{{user.email}}" "{{env.base}}" "{{secrets.token}}"
+                           "{{request.id}}" "{{app.slug}}" "{{action.entity_id}}" "{{{params.x}}}"
+                           "\\{{params.x}}" "[[{{params.x}}]]"]]
+                 [(commented text) :placeholder])
+               (for [text ["{{params.x" "{{x}}" "{{params}}" "{{Params.x}}" "{{paramsx.y}}" "{{foo.x}}" "{{config.team}}"
+                           "{{\"a\": 1}}"
+                           "{params.x}" "$params.x"]]
+                 [(commented text) nil])
+               [["{ a(b: \"{{params.x}}\") }"                          :placeholder]
+                ["{{params.x}}"                                        :placeholder]
+                ["query Q($l: [[String!]!]) { a(labels: $l) {b {c}}}" nil]
+                [graphql-query                                         nil]
+                ["mutation"                                            :syntax]
+                ["# only a comment"                                    :syntax]
+                ["{ a(labels: [[String!]!]) }}}"                       :syntax]])]
+        (testing (pr-str query)
+          (is (= expected (condp re-find (str (refusal query))
+                            #"Pass values as \$name through variables\." :placeholder
+                            #"^The query isn't valid GraphQL: "         :syntax
+                            nil))))))))
+
+(deftest graphql-syntax-message-locale-test
+  (testing "the parser's message is English whatever the JVM's default locale, which the site locale sets"
+    (mt/with-locale! "de"
+      (is (= "The query isn't valid GraphQL: Invalid syntax with offending token '<EOF>' at line 1 column 9"
+             (get (render/request-template-errors {:method "POST"
+                                                   :url    "https://h/graphql"
+                                                   :body   {:type "graphql" :query "mutation"}})
+                  [:body :query]))))))
+
 (deftest ^:parallel list-values-test
   (let [rendered (render {:method  "POST"
                           :url     "https://h/g/{{user.groups}}"
@@ -298,7 +367,15 @@
              (:params (render/template-names
                        {:method "POST"
                         :url    "https://h/x"
-                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}})))))
+                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}}))))
+      (testing "a graphql body: its variables, never its query"
+        (is (= #{"v"}
+               (:params (render/template-names
+                         {:method "POST"
+                          :url    "https://h/graphql"
+                          :body   {:type      "graphql"
+                                   :query     "{ a(x: \"{{params.q}}\") }"
+                                   :variables {"v" ["{{params.v}}"]}}}))))))
     (testing "nil for a template that doesn't parse or names an unknown placeholder"
       (is (nil? (render/template-names {:method "GET" :url "https://h/{{params.a"})))
       (is (nil? (render/template-names {:method "GET" :url "https://h/x" :headers {"X-A" "{{x}}"}}))))
@@ -330,6 +407,9 @@
                                                        :headers {"X A" "x" "X-B" "a\nb"}
                                                        :query   {"q" "{{user.password}}"}
                                                        :body    {:type "json" :content {"a" ["{{foo.x}}"]}}}))))))
+  (testing "a GET can't have a graphql body, as it can't have any"
+    (is (= {[:body] "A GET request can't have a body."}
+           (render/request-template-errors {:method "GET" :url "https://h/x" :body {:type "graphql" :query "{ a }"}}))))
   (testing "the scheme and host hold only literal text and {{env.*}} placeholders, with every block in but one that
             starts with /, ? or #, and a literal scheme and host are those of an http or https URL"
     (doseq [[url refused?] [["https://api.example.com/{{params.id}}"            false]
@@ -363,3 +443,79 @@
                             ["{{env.a}}/{{params.b}}/x"                         false]]]
       (testing url
         (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))))))
+
+(defn- text-body
+  "The text body that the template `content` renders to with `params`."
+  [content params]
+  (body-string (render {:method "POST" :url "https://h/x" :body {:type "text" :content content}} params)))
+
+(defn- text-body-error
+  "The save error of a text body whose template is `content`, or nil."
+  [content]
+  (get (render/request-template-errors {:method "POST" :url "https://h/x" :body {:type "text" :content content}})
+       [:body :content]))
+
+(def ^:private text-template-cases
+  "`[template expected]`: the text a text body template renders to with `{{params.n}}` 5, or `::refused` when a save
+  refuses it."
+  [;; in a run of backslashes right before a pair, each \\ is one backslash and an odd last \ makes the pair text
+   ["\\{{name}} \\[[1,2]] {{params.n}}" "{{name}} [[1,2]] 5"]
+   ["\\{{"                              "{{"]
+   ["\\\\{{params.n}}"                  "\\5"]
+   ["\\\\\\{{"                          "\\{{"]
+   ["C:\\files\\{{params.n}}"           "C:\\files{{params.n}}"]
+   ["\\}} \\]] \\[[ \\\\]]"             "}} ]] [[ \\]]"]
+   ["[[a \\]] {{params.n}}]]"           "a ]] 5"]
+   ["[[{{params.n}}\\\\]]"              "5\\"]
+   ;; backslashes before anything else stay as written
+   ["a\\b"                              "a\\b"]
+   ["a\\\\b"                            "a\\\\b"]
+   ["a\\{b"                             "a\\{b"]
+   ["\\"                                "\\"]
+   ["{{params.n}}\\"                    "5\\"]
+   ;; the escape reads the first pair after the backslashes, so it wins over the rule that only the last two of three
+   ;; or more { open a placeholder; with an even run the backslashes are text and that rule applies
+   ["\\{{{x}}"                          "{{{x}}"]
+   ["\\\\{{{params.n}}"                 "\\{5"]
+   ;; an apostrophe doesn't change how the text after it reads
+   ["Don't {{x"                         ::refused]
+   ["Do {{x"                            ::refused]
+   ["It's [[String]]"                   ::refused]
+   ["'{{x'"                             ::refused]
+   ["It's {{params.n}}"                 "It's 5"]
+   ["'{{params.n}}' \\[[it's]] '"       "'5' [[it's]] '"]
+   ;; [[...]] without a placeholder, and a lone {{ or [[, are refused; a lone }} or ]] is text, compact GraphQL's }}}
+   ;; included
+   ["[[String]]"                        ::refused]
+   ["{{"                                ::refused]
+   ["a {{b"                             ::refused]
+   ["[[a {{params.n}}"                  ::refused]
+   ["a }} b"                            "a }} b"]
+   ["a ]] b"                            "a ]] b"]
+   ["{a{b}}}"                           "{a{b}}}"]])
+
+(deftest ^:parallel text-template-test
+  (doseq [[template expected] text-template-cases]
+    (testing template
+      (if (= ::refused expected)
+        (is (some? (text-body-error template)))
+        (do (is (nil? (text-body-error template)))
+            (is (= expected (text-body template {"n" 5}))))))))
+
+(deftest ^:parallel literal-braces-in-every-string-test
+  (testing "in every template string, and an escaped placeholder names nothing"
+    (let [request  {:method  "POST"
+                    :url     "https://h/x?q=a\\[[b"
+                    :headers {"X-T" "\\{{params.x}}"}
+                    :body    {:type "json" :content {"t" "\\{{params.x}}"}}}
+          rendered (render request {})]
+      (is (= "https://h/x?q=a[[b" (:url rendered)))
+      (is (= {"X-T" "{{params.x}}"} (:headers rendered)))
+      (is (= {"t" "{{params.x}}"} (json/decode (body-string rendered))))
+      (is (= #{} (:params (render/template-names request)))))))
+
+(deftest ^:parallel code-points-refused-test
+  (testing "a template holding a character an escape stands for is refused, naming the character"
+    (doseq [[c code] [["\uE000" "U+E000"] ["\uE001" "U+E001"] ["\uE002" "U+E002"] ["\uE003" "U+E003"] ["\uE004" "U+E004"]]]
+      (testing code
+        (is (str/includes? (str (text-body-error (str "a" c "b"))) code))))))

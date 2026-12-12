@@ -107,8 +107,9 @@
 
 (mr/def ::http-action.test-run
   "What a test run of an HTTP action shows: the request as sent and, when one arrived, the raw response, and either the
-  `result` fields or, when the request failed once rendered, the `error`. A `body` is a JSON value when its
-  `content_type` is `application/json`, and its text, or nil for none, otherwise."
+  `result` fields or, when the request failed once rendered, the `error`, which names the `failure_when` condition
+  that made a success status fail by its index and path. A `body` is a JSON value when its `content_type` is
+  `application/json`, and its text, or nil for none, otherwise."
   [:map {:closed true}
    [:request  [:map {:closed true}
                [:method       :string]
@@ -124,5 +125,8 @@
                                 [:truncated    :boolean]]]
    [:result   {:optional true} [:map-of :keyword :any]]
    [:error    {:optional true} [:map {:closed true}
-                                [:message    :string]
-                                [:error-code :string]]]])
+                                [:message           :string]
+                                [:error-code        :string]
+                                [:failure-condition {:optional true} [:map {:closed true}
+                                                                      [:index :int]
+                                                                      [:path  :string]]]]]])

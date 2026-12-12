@@ -1,10 +1,11 @@
 (ns metabase-enterprise.http-actions.definition-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util
-    :refer [crm-service-eid request-discount thrown with-crm-service]]
+    :refer [crm-service-eid graphql-action request-discount thrown with-crm-service]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.test :as mt]
    [toucan2.core :as t2])
@@ -26,6 +27,11 @@
   "Paths a save refuses: one without a leading `/`, which would extend the service's host, one that starts a new
   authority, and one with a query or a fragment."
   ["chat.postMessage" "@evil.example" ".evil.example/x" "//evil.example/x" "/x?y=1" "/x#top"])
+
+(defn- refuses!
+  "Whether `action` is refused with an error under the key `k`, a keyword, or a string of the start of its name."
+  [k action]
+  (some #(if (keyword? k) (= k %) (str/starts-with? (name %) k)) (keys (errors-of! action))))
 
 (deftest validation-matrix-test
   (let [valid   (request-discount)
@@ -115,6 +121,39 @@
     (testing "the secrets and env values are the names the merged request uses"
       (is (=? {:service crm-service-eid :secrets ["other" "token"] :env ["base"]}
               (merged {:query {:key "{{secrets.other}}"}}))))))
+
+(deftest failure-when-schema-test
+  (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
+    (testing "each form of condition, and none, is accepted"
+      (doseq [conditions [[{:path "errors"}
+                           {:path "ok" :equals false}
+                           {:path "a" :equals {:b [1 "x"]}}
+                           {:path "data.projects" :absent true}]
+                          []]]
+        (is (nil? (http-actions.resolve/validate! [(with-conditions conditions)] false)))))
+    (testing "a condition that isn't one of the three forms is refused under its index"
+      (doseq [condition [{:path "a..b"} {:path "ok" :equal false} {:path "ok" :absent false}]]
+        (testing (pr-str condition)
+          (is (refuses! "http_action.response.failure_when[0]" (with-conditions [condition]))))))
+    (testing "a null equals is refused under its equals, and equals with absent under the condition"
+      (doseq [[k condition] [["http_action.response.failure_when[0].equals" {:path "ok" :equals nil}]
+                             ["http_action.response.failure_when[0]" {:path "ok" :equals false :absent true}]]]
+        (is (contains? (errors-of! (with-conditions [condition])) (keyword k)))))))
+
+(deftest graphql-body-validation-test
+  (let [valid (graphql-action {})
+        body  (fn [f & args] (apply update-in valid [:http_action :request :body] f args))]
+    (testing "a graphql body is valid"
+      (is (nil? (http-actions.resolve/validate! [valid] false))))
+    (testing "each rule refuses the body, naming where"
+      (doseq [[k action] [[:http_action.request.body.query (body assoc :query " ")]
+                          [:http_action.request.body.query (body dissoc :query)]
+                          [:http_action.request.body.variables (body assoc :variables ["{{params.team}}"])]
+                          [:http_action.request.body.content (body assoc :content {})]
+                          [:http_action.parameters (body assoc-in [:variables :x] "{{params.undeclared}}")]
+                          [:http_action.request.body.variables.x (body assoc-in [:variables :x] "{{foo.x}}")]]]
+        (testing (pr-str k)
+          (is (contains? (errors-of! action) k)))))))
 
 (deftest path-cannot-move-host-test
   (testing "a path that could move the request off the service's host is refused"

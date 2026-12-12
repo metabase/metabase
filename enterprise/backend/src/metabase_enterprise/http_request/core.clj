@@ -30,6 +30,8 @@
   render-request
   request-template-errors
   template-names]
+ [metabase-enterprise.http-request.response
+  effective-response]
  [metabase-enterprise.http-request.send
   error
   request-headers

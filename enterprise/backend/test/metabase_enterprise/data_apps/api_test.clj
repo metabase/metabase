@@ -661,21 +661,23 @@
 (deftest generate-http-actions-test
   (do-with-http-actions-app!
    (fn []
-     (let [coll-eid  (app-collection-entity-id)
-           generated (generate-http-actions :crowberto 200 coll-eid
-                                            {:requestDiscount (actions-rest.tu/request-discount-definition)
-                                             :listDeals       (list-deals-definition)})]
-       (testing "a file for each definition, named after its action, in the app's collection"
-         (is (= ["listdeals.yaml" "requestdiscount.yaml"] (map :path generated)))
-         (doseq [{:keys [contents]} generated]
-           (is (str/starts-with? contents (str "collection_id: " coll-eid "\n")))
-           (is (=? {:serdes/meta [{:model "Action"}] :type "http_action" :collection_id coll-eid}
-                   (serialization/parse-entity-yaml contents)))))
-       (testing "nothing is saved"
-         (is (not (t2/exists? :model/Action :entity_id "listdealsdefinition01"))))
-       (testing "a file is what an export writes once a pull imports it"
-         (is (= (synced-file (:id (actions-rest.tu/load-request-discount!)))
-                (:contents (second generated)))))))))
+     (actions-rest.tu/with-crm-values
+       (let [coll-eid  (app-collection-entity-id)
+             generated (generate-http-actions :crowberto 200 coll-eid
+                                              {:requestDiscount (actions-rest.tu/request-discount-definition)
+                                               :listDeals       (list-deals-definition)})]
+         (testing "a file for each definition, named after its action, in the app's collection"
+           (is (= ["listdeals.yaml" "requestdiscount.yaml"] (map :path generated)))
+           (doseq [{:keys [contents status]} generated]
+             (is (str/starts-with? contents (str "collection_id: " coll-eid "\n")))
+             (is (=? {:serdes/meta [{:model "Action"}] :type "http_action" :collection_id coll-eid}
+                     (serialization/parse-entity-yaml contents)))
+             (is (= {:status "ok" :reasons []} status))))
+         (testing "nothing is saved"
+           (is (not (t2/exists? :model/Action :entity_id "listdealsdefinition01"))))
+         (testing "a file is what an export writes once a pull imports it"
+           (is (= (synced-file (:id (actions-rest.tu/load-request-discount!)))
+                  (:contents (second generated))))))))))
 
 (deftest generate-http-actions-needs-setup-test
   (do-with-http-actions-app!

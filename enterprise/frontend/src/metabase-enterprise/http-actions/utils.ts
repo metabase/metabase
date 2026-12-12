@@ -5,7 +5,9 @@ import * as Yup from "yup";
 
 import * as Errors from "metabase/utils/errors";
 import type {
+  HttpActionBody,
   HttpActionDefinition,
+  HttpActionFailureCondition,
   HttpActionParameter,
   HttpActionRequest,
   IconName,
@@ -32,6 +34,10 @@ export const HTTP_SERVICE_ICON_NAME = "network" satisfies IconName;
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const PLACEHOLDER = /\{\{\s*([A-Za-z]+)\.([A-Za-z0-9_]+)\s*\}\}/g;
 const OPTIONAL_BLOCK = /\[\[[\s\S]*?\]\]/g;
+// a run of backslashes right before a pair, read as `escape-pass` in metabase-enterprise.http-request.render reads it
+const ESCAPED_PAIR = /(\\+)(\{\{|\}\}|\[\[|\]\])/g;
+// a private-use character, as the backend puts in place of an escaped pair, which no placeholder or block holds
+const ESCAPED_PAIR_TEXT = "\uE000";
 
 /** Whether `name` can name an HTTP action, a secret or an env value: a letter, then letters, digits and underscores. */
 function isIdentifier(name: string): boolean {
@@ -63,18 +69,34 @@ type PlaceholderNames = {
 };
 
 /**
+ * `template` as the backend's `escape-pass` reads it, with each pair that a backslash makes text, as in `\{{`, replaced
+ * by a character that is neither a pair nor part of one. In a run of backslashes right before `{{`, `}}`, `[[` or `]]`,
+ * each two are one backslash, and an odd one left makes the pair text. It reads a template once: a second pass would
+ * read the backslashes it leaves as another run.
+ */
+function hideEscapedPairs(template: string): string {
+  return template.replace(
+    ESCAPED_PAIR,
+    (_text, run: string, pair: string) =>
+      run.slice(0, Math.floor(run.length / 2)) +
+      (run.length % 2 === 1 ? ESCAPED_PAIR_TEXT : pair),
+  );
+}
+
+/**
  * The names the `{{params.*}}`, `{{secrets.*}}` and `{{env.*}}` placeholders of `templates` use, each once, in order.
- * `outsideOptionalBlocks` leaves out those inside `[[...]]` blocks, which the request leaves out when a value is
- * missing.
+ * An escaped placeholder, as `\{{params.x}}`, is text, so it uses none. `outsideOptionalBlocks` leaves out those inside
+ * `[[...]]` blocks, which the request leaves out when a value is missing.
  */
 export function scanPlaceholders(
   templates: readonly string[],
   { outsideOptionalBlocks = false } = {},
 ): PlaceholderNames {
   const placeholders = templates.flatMap((template) => {
+    const text = hideEscapedPairs(template);
     const scanned = outsideOptionalBlocks
-      ? template.replace(OPTIONAL_BLOCK, "")
-      : template;
+      ? text.replace(OPTIONAL_BLOCK, "")
+      : text;
     return Array.from(scanned.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
       namespace,
       name,
@@ -94,7 +116,10 @@ export function scanPlaceholders(
   };
 }
 
-/** The templates of `request` that can hold placeholders: its path, query and header values, and its body. */
+/**
+ * The templates of `request` that can hold placeholders: its path, query and header values, and its body, which for a
+ * GraphQL body is its variables, as its query is sent as written.
+ */
 function getRequestTemplates({
   path = "",
   query = {},
@@ -105,6 +130,7 @@ function getRequestTemplates({
     .with({ type: "json" }, ({ content }) => getJsonStrings(content))
     .with({ type: "form" }, ({ content }) => Object.values(content))
     .with({ type: "text" }, ({ content }) => [content])
+    .with({ type: "graphql" }, ({ variables }) => getJsonStrings(variables))
     .with({ type: "none" }, () => [])
     .exhaustive();
   return [
@@ -166,6 +192,42 @@ export function getParameterItems({
     parameter,
     isUsed: usedSlugs.includes(parameter.slug),
   }));
+}
+
+/** The `failure_when` of an action with a `graphql` body that sets none. */
+export const GRAPHQL_DEFAULT_FAILURE_WHEN: readonly HttpActionFailureCondition[] =
+  [{ path: "errors" }];
+
+/** The `error_message` of an action with a `graphql` body that sets none. */
+export const GRAPHQL_DEFAULT_ERROR_MESSAGE = "errors[0].message";
+
+/**
+ * The conditions that fail a success status of an action whose body has `bodyType` and whose response has
+ * `failureWhen`: its own, or the GraphQL default, as `effective-response` in metabase-enterprise.http-request.response says.
+ */
+export function getEffectiveFailureWhen(
+  bodyType: HttpActionBody["type"] | undefined,
+  failureWhen: readonly HttpActionFailureCondition[] | undefined,
+): readonly HttpActionFailureCondition[] {
+  if (failureWhen !== undefined) {
+    return failureWhen;
+  }
+  return bodyType === "graphql" ? GRAPHQL_DEFAULT_FAILURE_WHEN : [];
+}
+
+/** `condition` in words: `ok equals false`. */
+export function getFailureConditionLabel(
+  condition: HttpActionFailureCondition,
+): string {
+  const { path } = condition;
+  if ("absent" in condition) {
+    return t`${path} is missing or null`;
+  }
+  if ("equals" in condition) {
+    const value = JSON.stringify(condition.equals);
+    return t`${path} equals ${value}`;
+  }
+  return t`${path} has a value`;
 }
 
 /** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */

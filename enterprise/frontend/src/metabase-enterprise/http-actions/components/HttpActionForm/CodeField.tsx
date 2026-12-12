@@ -4,16 +4,19 @@ import { useMemo } from "react";
 import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { Card } from "metabase/ui";
 
+import { graphqlLanguage } from "./graphql-language";
+
 type CodeFieldProps = {
   value: string;
   /** The editor's accessible name. */
   label: string;
   /** How `value` is highlighted: `text` isn't. */
-  language: "json" | "text";
+  language: "json" | "graphql" | "text";
 };
 
 const EDITOR_LANGUAGES = {
   json: "json",
+  graphql: graphqlLanguage,
   text: undefined,
 } as const;
 

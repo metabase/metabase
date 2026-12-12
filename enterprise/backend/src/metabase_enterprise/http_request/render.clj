@@ -2,6 +2,7 @@
   "The `request` template of an HTTP action filled in from a context, in a single pass: each value goes in as data,
   encoded for its position, and is never parsed again. Also what a save refuses in a template."
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [medley.core :as m]
    [metabase-enterprise.http-request.schema :as http-request.schema]
@@ -14,8 +15,11 @@
    [ring.util.codec :as codec])
   (:import
    (clojure.lang ExceptionInfo)
+   (graphql.language OperationDefinition)
+   (graphql.parser InvalidSyntaxException Parser ParserEnvironment)
    (java.net URI URISyntaxException)
-   (java.nio.charset StandardCharsets)))
+   (java.nio.charset StandardCharsets)
+   (java.util Locale)))
 
 (set! *warn-on-reflection* true)
 
@@ -32,21 +36,87 @@
    :action  #{"entity_id"}})
 
 (def ^:private default-content-types
-  {:json "application/json"
-   :form "application/x-www-form-urlencoded"
-   :text "text/plain; charset=utf-8"})
+  {:json    "application/json"
+   :form    "application/x-www-form-urlencoded"
+   :text    "text/plain; charset=utf-8"
+   :graphql "application/json"})
+
+(def ^:private known-placeholder-pattern
+  "What a `graphql` query can't hold: text that names a placeholder of a known namespace, as `{{params.x}}`. The query
+  is sent as written, so such text would reach the service as braces."
+  (re-pattern (str "\\{\\{\\s*(?:" (str/join "|" (map name (keys namespace-names))) ")\\.[^{}]*\\}\\}")))
+
+;;; ---------------------------------------------------- GraphQL ---------------------------------------------------
+
+(defn- graphql-operations
+  "The type of each operation of the GraphQL document `query`, none for a document of fragments only. Throws
+  `InvalidSyntaxException`, with an English message, for one that doesn't parse or exceeds the parser's limits."
+  [^String query]
+  ;; the parser's own translations would follow the JVM's default locale, which the site locale sets, not the user's
+  (let [environment (-> (ParserEnvironment/newParserEnvironment) (.document query) (.locale Locale/ROOT) .build)]
+    (map #(.getOperation ^OperationDefinition %)
+         (.getDefinitionsOfType (Parser/parse environment) OperationDefinition))))
+
+(defn- graphql-query-error
+  "Why the `graphql` body's query `query` can't be sent, or nil: it names a known placeholder, or isn't valid GraphQL."
+  [query]
+  (if-let [named (re-find known-placeholder-pattern query)]
+    (tru "The query is sent as written, so it can''t hold {0}. Pass values as $name through variables." named)
+    (try
+      (graphql-operations query)
+      nil
+      (catch InvalidSyntaxException e
+        (tru "The query isn''t valid GraphQL: {0}" (ex-message e))))))
 
 ;;; ----------------------------------------------- Reading templates ----------------------------------------------
 
 (def ^:private invalid-parameters (partial send/error 400 "invalid-parameters"))
 
-(defn- tokens
-  "The string, placeholder and optional-block tokens of `template`. Throws a 400 for a template that doesn't parse."
+(def ^:private code-points
+  "The private-use character that each escaped pair, and every `'`, stands as while the shared parser reads a template:
+  text to it, and never part of a template."
+  {"{{" "\uE000" "}}" "\uE001" "[[" "\uE002" "]]" "\uE003" "'" "\uE004"})
+
+(def ^:private code-point-texts (set/map-invert code-points))
+
+(def ^:private code-point-pattern #"[\uE000-\uE004]")
+
+(defn- escape-pass
+  "`template` with each escaped pair, and every `'`, as one of [[code-points]]. In a run of backslashes right before
+  `{{`, `}}`, `[[` or `]]`, each `\\\\` is one backslash, and an odd last `\\` makes the first pair after the run text,
+  so `\\{{{x}}` is the text `{{{x}}`. Backslashes elsewhere stay as written."
   [template]
-  (try
-    (lib/parse-parameters template false)
-    (catch Exception e
-      (throw (invalid-parameters (tru "Invalid template {0}: {1}" (pr-str template) (ex-message e)))))))
+  (-> template
+      (str/replace #"(\\+)(\{\{|\}\}|\[\[|\]\])"
+                   (fn [[_ run pair]]
+                     (str (subs run 0 (quot (count run) 2))
+                          (if (odd? (count run)) (code-points pair) pair))))
+      ;; the shared parser reads `'` as the start or end of a SQL string, inside which a pair it can't parse is text
+      (str/replace "'" (code-points "'"))))
+
+(defn- unescape-token
+  "`token`, as the shared parser reads a template after [[escape-pass]], with each character of [[code-points]] back as
+  what it stands for."
+  [token]
+  (let [unescape #(str/replace % code-point-pattern code-point-texts)]
+    (cond
+      (string? token)                    (unescape token)
+      (lib/parsed-param? token)          (update token :k unescape)
+      (lib/parsed-optional-param? token) (update token :args #(mapv unescape-token %)))))
+
+(defn- tokens
+  "The string, placeholder and optional-block tokens of `template`, read with its escapes, as [[escape-pass]] says, and
+  without the shared parser's rule that a pair it can't parse after a `'` is text. Throws a 400 for a template that
+  doesn't parse or holds a character of [[code-points]]."
+  [template]
+  (when-let [c (re-find code-point-pattern template)]
+    (throw (invalid-parameters (tru "Invalid template {0}: it can''t hold the character {1}."
+                                    (pr-str template) (format "U+%04X" (int (first c)))))))
+  (mapv unescape-token
+        (try
+          (lib/parse-parameters (escape-pass template) false)
+          (catch Exception e
+            (throw (invalid-parameters (tru "Invalid template {0}: {1}" (pr-str template) (ex-message e))))))))
 
 (defn- placeholder
   "The namespace keyword and name of the placeholder token `token`, as `[:params \"deal_id\"]`. Throws a 400 for an
@@ -202,13 +272,14 @@
 
 (defn- template-entries
   "The `[path template]` of every template string of `request-template`: its URL, header and query values, and the
-  strings of its body's content."
+  strings of its body's content or a `graphql` body's variables, never its query."
   [{:keys [url headers query body]}]
   (filter (comp string? second)
           (concat [[[:url] url]]
                   (for [[k v] headers] [[:headers k] v])
                   (for [[k v] query] [[:query k] v])
-                  (content-entries [:body :content] (:content body)))))
+                  (content-entries [:body :content] (:content body))
+                  (content-entries [:body :variables] (:variables body)))))
 
 (defn- token-placeholders [template-tokens]
   (mapcat #(cond
@@ -313,14 +384,17 @@
 
 (mu/defn request-template-errors
   "What [[render-request]] refuses in `request-template` whatever the values, by the path of each part, or nil: a
-  template that doesn't parse or names an unknown placeholder, a GET with a body, what [[header-errors]] finds, and
-  what [[url-template-error]] refuses."
+  template that doesn't parse or names an unknown placeholder, a GET with a body, a `graphql` query that names a known
+  placeholder or isn't valid GraphQL, what [[header-errors]] finds, and what [[url-template-error]] refuses."
   [{:keys [method url headers body] :as request-template} :- ::http-request.schema/request-template]
-  (let [parse-errors (template-errors (template-entries request-template))]
+  (let [parse-errors (template-errors (template-entries request-template))
+        body-type    (body-type-key body)]
     (not-empty
      (merge
-      (when (and (= :get (method-key method)) (not= :none (body-type-key body)))
+      (when (and (= :get (method-key method)) (not= :none body-type))
         {[:body] (tru "A GET request can''t have a body.")})
+      (when-let [message (when (= :graphql body-type) (graphql-query-error (:query body)))]
+        {[:body :query] message})
       (header-errors headers)
       (when-not (contains? parse-errors [:url])
         (some->> (url-template-error url) (hash-map [:url])))
@@ -394,15 +468,30 @@
     (check-url url)
     url))
 
+(defn- fill-body
+  "`body` with its template strings filled in: by `value` in a JSON value and in a `graphql` body's variables, leaving
+  out what it makes `::missing`, by `entries` in a form, and by `text` in a text body."
+  [body value entries text]
+  (case (body-type-key body)
+    :json    (update body :content #(let [v (walk-json value %)] (when-not (= ::missing v) v)))
+    :form    (update body :content entries)
+    :text    (update body :content text)
+    :graphql (m/update-existing body :variables #(walk-json value %))
+    body))
+
 (defn- render-body
-  "`body`, of type `body-type`, filled in, as a string, or nil for no body."
-  [body-type {:keys [content]} ctx]
-  (let [value #(render-value % ctx)]
+  "`body`, of type `body-type`, filled in, as a string, or nil for no body. A `graphql` body's query goes in as written,
+  and its `variables` key only when it has variables."
+  [body-type body ctx]
+  (let [value                             #(render-value % ctx)
+        text                              #(:s (render-template (tokens %) (partial lookup ctx) raw))
+        {:keys [content query variables]} (fill-body body value #(keep-entries value %) text)]
     (case body-type
-      :none nil
-      :json (json/encode (let [v (walk-json value content)] (when-not (= ::missing v) v)))
-      :form (form-string (keep-entries value content))
-      :text (:s (render-template (tokens content) #(lookup ctx %) raw))
+      :none    nil
+      :json    (json/encode content)
+      :form    (form-string content)
+      :text    content
+      :graphql (json/encode (cond-> {"query" query} variables (assoc "variables" variables)))
       (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type)))))))
 
 (mu/defn render-request

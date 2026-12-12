@@ -18,6 +18,14 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- with-response-defaults
+  "`definition`, an effective `http_action` definition, with the response [[http-request/effective-response]] gives it:
+  the defaults of a `graphql` body for what neither the action nor its service sets."
+  [{:keys [request response] :as definition}]
+  (if-let [response (http-request/effective-response request response)]
+    (assoc definition :response response)
+    definition))
+
 (defn- not-configured
   "A 400 `not-configured` with `message`, whose `:definition-errors` are `errors`, by the key of their path."
   [message errors & {:as more}]
@@ -80,7 +88,7 @@
           merged  (merge-definition service definition)]
       (when-let [errors (not-empty (definition/errors (definition/effective-problems path merged)))]
         (throw (invalid errors)))
-      {:definition merged :env-defaults (env-defaults service)})))
+      {:definition (with-response-defaults merged) :env-defaults (env-defaults service)})))
 
 (defn resolve-action
   "What the HTTP `action` resolves to, `{:definition :env-defaults}`: its definition merged with its service's, and the
