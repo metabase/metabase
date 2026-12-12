@@ -2440,36 +2440,36 @@
   "The `entity_id` of the Library collection and of the collections Metabase creates in it."
   ["librarylibrarylibrary" "librarylibrarydatadat" "librarylibrarymetrics" "librarylibrarydashbrd"])
 
-(defn- remote-sync-setting-row
+(defn- v65-remote-sync-setting-row
   "The stored `value` and `value_with_aad` of `remote-sync-key`."
   [remote-sync-key]
   (t2/query-one {:select [:value :value_with_aad]
                  :from   [:setting]
                  :where  [:= :key remote-sync-key]}))
 
-(defn- remote-sync-setting-value
+(defn- v65-remote-sync-setting-value
   "The legacy `value` column of the setting row for `remote-sync-key`, which is ciphertext when the instance encrypted
   its settings."
   [remote-sync-key]
-  (:value (remote-sync-setting-row remote-sync-key)))
+  (:value (v65-remote-sync-setting-row remote-sync-key)))
 
-(defn- remote-sync-setting-env
+(defn- v65-remote-sync-setting-env
   "The environment value of `remote-sync-key`."
   [remote-sync-key]
   (not-empty (env/env (keyword (str "mb-" remote-sync-key)))))
 
-(defn- git-sync-url-set?
+(defn- v65-git-sync-url-set?
   "Whether a repository URL is set, in the application database or in an environment variable."
   []
   (boolean
    (some (fn [url-key]
-           (let [{:keys [value value_with_aad]} (remote-sync-setting-row url-key)]
-             (or (remote-sync-setting-env url-key)
+           (let [{:keys [value value_with_aad]} (v65-remote-sync-setting-row url-key)]
+             (or (v65-remote-sync-setting-env url-key)
                  (not (str/blank? value))
                  (not (str/blank? value_with_aad)))))
          ["remote-sync-url" "git-sync-url"])))
 
-(defn- column-exists?
+(defn- v65-column-exists?
   "Whether the application database has the column `column` in the table `table`."
   [table column]
   (t2/with-connection [^Connection conn]
@@ -2479,38 +2479,38 @@
                          (.next rs)))
                      [[table column] [(upper-case-en table) (upper-case-en column)]])))))
 
-(defn- in-library-collection?
+(defn- v65-in-library-collection?
   "Whether `table` has a row whose `collection_id` is a collection of one of the `types`."
   [table types]
   (t2/exists? table {:join  [[:collection :library_collection]
                              [:= :library_collection.id (keyword (str (name table) ".collection_id"))]]
                      :where [:in :library_collection.type types]}))
 
-(defn- library-synced?
+(defn- v65-library-synced?
   "Whether the Library collection is remote-synced, which made v65 sync the content of the Library."
   []
   (t2/exists? :collection :entity_id "librarylibrarylibrary" :is_remote_synced true))
 
-(defn- transforms-synced?
+(defn- v65-transforms-synced?
   "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case;
   an encrypted value counts as off."
   []
-  (= "true" (some-> (or (remote-sync-setting-env "remote-sync-transforms")
-                        (remote-sync-setting-value "remote-sync-transforms"))
+  (= "true" (some-> (or (v65-remote-sync-setting-env "remote-sync-transforms")
+                        (v65-remote-sync-setting-value "remote-sync-transforms"))
                     u/lower-case-en)))
 
-(defn- library-content?
+(defn- v65-library-content?
   "Whether the application database holds content that v65 synced only with the Library."
   []
   (or (t2/exists? :collection {:where [:and
                                        [:in :type library-collection-types]
                                        [:not-in :entity_id library-default-entity-ids]]})
       (t2/exists? :collection {:where [:in :namespace ["snippets" "data-actions"]]})
-      (some #(in-library-collection? % library-collection-types)
+      (some #(v65-in-library-collection? % library-collection-types)
             [:report_card :report_dashboard :document :timeline])
-      (in-library-collection? :metabase_table_user_settings ["library-data"])
-      (and (column-exists? "metabase_table" "collection_id")
-           (in-library-collection? :metabase_table ["library-data"]))
+      (v65-in-library-collection? :metabase_table_user_settings ["library-data"])
+      (and (v65-column-exists? "metabase_table" "collection_id")
+           (v65-in-library-collection? :metabase_table ["library-data"]))
       (t2/exists? :native_query_snippet)
       (t2/exists? :action {:left-join [[:collection :action_collection]
                                        [:= :action_collection.id :action.collection_id]]
@@ -2521,7 +2521,7 @@
                                         [:= :action_collection.namespace "data-actions"]]]})
       (t2/exists? :glossary)))
 
-(defn- transforms-content?
+(defn- v65-transforms-content?
   "Whether the application database holds transforms content that git integration syncs, leaving out the built-in
   transform tags and the default Python library."
   []
@@ -2535,11 +2535,11 @@
   "Whether the application database holds Library or transforms content that v65 left out of the repository and that
   git integration now syncs."
   []
-  (or (and (not (library-synced?)) (library-content?))
-      (and (not (transforms-synced?)) (transforms-content?))))
+  (or (and (not (v65-library-synced?)) (v65-library-content?))
+      (and (not (v65-transforms-synced?)) (v65-transforms-content?))))
 
 (define-migration MakeGitSyncReadWriteOverUnsyncedContent
-  (when (and (git-sync-url-set?)
+  (when (and (v65-git-sync-url-set?)
              (content-v65-did-not-sync?))
     (let [type-key (if (t2/exists? :setting :key [:in ["git-sync-url" "git-sync-type"]])
                      "git-sync-type"
