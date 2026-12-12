@@ -1,6 +1,6 @@
 (ns metabase.collections.create
   "Create-collection business logic, shared between the REST endpoint
-  (`metabase.collections-rest.api`) and other callers like the agent API. Lives in the
+  (`metabase.collections-rest.api`) and other callers. Lives in the
   `collections` module so non-REST consumers can use it without crossing the
   module-linter's non-rest -> rest barrier."
   (:require

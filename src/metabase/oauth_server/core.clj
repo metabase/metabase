@@ -2,7 +2,6 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase.agent-api.api :as agent-api]
    [metabase.api-scope.core :as api-scope]
    [metabase.mcp.core :as mcp]
    [metabase.oauth-server.db :as oauth-server.db]
@@ -35,7 +34,6 @@
   []
   (-> (sorted-set)
       (into (mcp/v2-scopes))
-      (into (agent-api/defendpoint-scopes))
       (disj "mb:full") ;; mb:full should not appear so clients don't find it; they can still register with it (e.g., CLI)
       vec))
 
@@ -45,12 +43,39 @@
   [scope]
   (every? api-scope/registered-scope? (api-scope/parse-scopes scope)))
 
-(defn registered-scopes-only
-  "The space-delimited `scope` string with every scope that is not registered via
-  [[metabase.api-scope.core/defscope]] removed, keeping the requested order, or nil when none remain."
+(defn- grantable-scope?
+  "True when `scope` is registered via [[metabase.api-scope.core/defscope]] and a token can use it. An `agent:` scope
+  qualifies only when MCP accepts it. The other `agent:` scopes gate Metabot tools, and the Agent API endpoints that
+  accepted some of them were removed in 0.67, so a client registered before then can still ask for one."
+  [scope]
+  (and (api-scope/registered-scope? scope)
+       (or (not (str/starts-with? scope "agent:"))
+           (contains? (set (mcp/v2-scopes)) scope))))
+
+(defn retired-scope?
+  "True when `scope` is registered via [[metabase.api-scope.core/defscope]] but not [[grantable-scope?]]: a scope of the
+  Agent API removed in 0.67. Clients registered before then can still hold or request one."
+  [scope]
+  (and (api-scope/registered-scope? scope)
+       (not (grantable-scope? scope))))
+
+(defn without-retired-scopes
+  "The space-delimited `scope` string without its [[retired-scope?]] scopes, keeping the order of the rest. Returns
+  `scope` unchanged when it names only retired scopes, or none, so a request for those alone is still refused as
+  before."
+  [scope]
+  (let [tokens (some-> scope str str/trim not-empty (str/split #"\s+"))
+        kept   (remove retired-scope? tokens)]
+    (if (and (seq kept) (< (count kept) (count tokens)))
+      (str/join " " kept)
+      scope)))
+
+(defn grantable-scopes-only
+  "The space-delimited `scope` string with every scope that is not [[grantable-scope?]] removed, keeping the requested
+  order, or nil when none remain."
   [scope]
   (some->> (str/split (str scope) #"\s+")
-           (filter api-scope/registered-scope?)
+           (filter grantable-scope?)
            seq
            (str/join " ")))
 
@@ -77,8 +102,8 @@
   ;;
   ;; The MCP scopes are added whatever the *registration* setting says: turning registration off blocks new clients, but
   ;; a client that registered with the baseline must still be able to step up, or its `/authorize` is a bare 400. Each
-  ;; scope still needs the user's consent. The rest of the ceiling -- the agent-API extras -- is added only while
-  ;; registration is enabled, so an admin who turned it off leaves existing clients without those.
+  ;; scope still needs the user's consent. The ceiling, [[supported-scopes]], is added only while registration is
+  ;; enabled.
   ;;
   ;; The MCP kill switch stops the MCP part of the widening: with MCP off, no surface serves those scopes.
   (reify oidc.proto/ClientStore

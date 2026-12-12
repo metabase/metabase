@@ -146,7 +146,7 @@
             unrestricted would otherwise be an empty set surviving every hop. /oauth/authorize no longer issues
             one, so these are minted straight into the store."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
-      ;; Commit the client row instead of holding `with-temp`'s rollback-only transaction open across the four HTTP
+      ;; Commit the client row instead of holding `with-temp`'s rollback-only transaction open across the two HTTP
       ;; round-trips below. The request runs on a conveyed connectable, so anything in its path that commits
       ;; implicitly -- the app DB creates its search index tables lazily, and DDL commits implicitly on H2 and MySQL
       ;; -- invalidates the savepoint and the scope exit throws instead of rolling back.
@@ -165,13 +165,7 @@
                       (is (nil? (:authenticated-via-oauth? req)))))
                   (testing "a general API endpoint answers 401"
                     (client/client :get 401 "user/current"
-                                   {:request-options {:headers {"authorization" (str "Bearer " token)}}}))
-                  (testing "an agent API endpoint that declares a scope does not serve it"
-                    ;; opt in to the deprecated Agent API, so its 403 does not mask the 401
-                    (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
-                      (client/client :post 401 "agent/v1/search"
-                                     {:request-options {:headers {"authorization" (str "Bearer " token)}}}
-                                     {:term_queries ["orders"]}))))))))))))
+                                   {:request-options {:headers {"authorization" (str "Bearer " token)}}})))))))))))
 
 (deftest non-oauth-auth-is-unaffected-by-oauth-fail-closed-test
   (testing "GHY-4542: session and API-key requests carry nil `:token-scopes` and must keep passing the scope
@@ -205,22 +199,19 @@
                            (:id (mt/user-http-request :rasta :get 200 "user/current" options))))))))))))))
 
 (deftest narrow-oauth-token-gets-insufficient-scope-challenge-test
-  (testing "GHY-4542: a narrow OAuth token reaching an agent API endpoint that declares a scope it does not hold gets
-            a 403 carrying the RFC 6750 section 3 `insufficient_scope` challenge, naming the scope that endpoint
-            requires, so the client knows to re-authorize for it"
-    ;; opt in to the deprecated Agent API, so its 403 does not mask the scope 403
-    (mt/with-temporary-setting-values [site-url "http://localhost:3000"
-                                       deprecated-agent-api-enabled? true]
+  (testing "GHY-4542: a narrow OAuth token reaching an endpoint that declares a scope it does not hold gets a 403
+            carrying the RFC 6750 section 3 `insufficient_scope` challenge, naming the scope that endpoint requires, so
+            the client knows to re-authorize for it. `GET /api/user/current` declares `data-apps:base`."
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (oauth-server.tu/with-oauth-client [client-id]
         (mt/with-model-cleanup [:model/OAuthAccessToken]
           (let [token    (str (random-uuid))
                 _        (save-access-token! token (mt/user->id :rasta) client-id
-                                             ["agent:query:execute"] (in-one-hour))
+                                             ["mb:workspace-manager"] (in-one-hour))
                 response (client/client-full-response
-                          :post 403 "agent/v1/search"
-                          {:request-options {:headers {"authorization" (str "Bearer " token)}}}
-                          {:term_queries ["orders"]})]
-            (is (= (str "Bearer error=\"insufficient_scope\", scope=\"agent:search\", "
+                          :get 403 "user/current"
+                          {:request-options {:headers {"authorization" (str "Bearer " token)}}})]
+            (is (= (str "Bearer error=\"insufficient_scope\", scope=\"data-apps:base\", "
                         "error_description=\"Insufficient scope for this operation.\"")
                    (get-in response [:headers "WWW-Authenticate"])))
             (is (= "unsupported_scope" (get-in response [:body :error])))))))))

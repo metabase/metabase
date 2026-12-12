@@ -43,12 +43,12 @@
 ;;; ──────────────────────────────────────────────────────────────────
 ;;
 ;; Five scopes a human can actually read on a consent screen, replacing the per-entity leaves below
-;; across the MCP surface. Those leaves stay declared: the agent API and Metabot's own tools still
-;; gate on them, and a token carrying one satisfies no other name, so they can never be renamed
+;; across the MCP surface. Those leaves stay declared: Metabot's own tools still gate on some of
+;; them, and a token carrying one satisfies no other name, so they can never be renamed
 ;; away. (MCP v1's UI resources still register the `agent:viz:mcp-ui:*` leaves too; that surface
 ;; goes with v1's retirement.)
 ;;
-;; The `agent:` prefix is deliberate — these gate the agent API and Metabot too, not only MCP, so an
+;; The `agent:` prefix is deliberate — these gate Metabot too, not only MCP, so an
 ;; `mcp:` prefix would both misdescribe them and strand two prefixes side by side forever.
 
 (api-scope/defscope agent-content-read "agent:content:read"
@@ -62,7 +62,7 @@
 (api-scope/defscope agent-delivery-write "agent:delivery:write"
   (deferred-tru "Set up scheduled delivery of your data to email addresses and Slack channels it chooses"))
 
-;; Question (saved cards via Agent API)
+;; Question (saved cards)
 (api-scope/defscope agent-question-create "agent:question:create"
   (deferred-tru "Create saved questions"))
 (api-scope/defscope agent-question-update "agent:question:update"
@@ -70,7 +70,7 @@
 (api-scope/defscope agent-question-execute "agent:question:execute"
   (deferred-tru "Run saved questions"))
 
-;; Metric (saved metric cards via Agent API)
+;; Metric (saved metric cards)
 (api-scope/defscope agent-metric-create "agent:metric:create"
   (deferred-tru "Create metrics"))
 (api-scope/defscope agent-metric-update "agent:metric:update"
@@ -142,7 +142,7 @@
 ;; `agent:viz:*` wildcard covers them as well).
 
 ;; Alert
-;; Gates the agent-API create-alert endpoint; v2's alert_write gates on `agent:delivery:write`.
+;; Gated the create-alert endpoint of the removed Agent API; v2's alert_write gates on `agent:delivery:write`.
 (api-scope/defscope agent-alert-create "agent:alert:create"
   (deferred-tru "Create alerts"))
 

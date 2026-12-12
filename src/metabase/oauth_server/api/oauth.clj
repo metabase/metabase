@@ -164,6 +164,9 @@
 (def ^:private not-held-scope-description
   "None of the requested scopes were granted to this refresh token. Omit scope to refresh with the original grant.")
 
+(def ^:private retired-grant-description
+  "The refresh token holds only scopes that Metabase no longer grants. Authorize again.")
+
 (defn- narrowed-away-scope-description
   "The `error_description` for an authorization or refresh request in which no requested scope is accepted by the
   resource."
@@ -189,7 +192,7 @@
        (authorization-server-metadata-url)))
 
 (defn- no-supported-scopes-description
-  "The `error_description` for an authorization request in which no requested scope is registered."
+  "The `error_description` for an authorization request in which no requested scope is grantable."
   []
   (str "None of the requested scopes are supported. Request only scopes listed in scopes_supported at "
        (authorization-server-metadata-url)))
@@ -389,6 +392,10 @@
               (not (oauth-server/all-scopes-registered? (:scope body)))
               (invalid-client-metadata-response (unsupported-scopes-description))
 
+              ;; A client that asks only for retired scopes could never be granted one.
+              (and (contains? body :scope) (every? oauth-server/retired-scope? (scope-tokens (:scope body))))
+              (invalid-client-metadata-response (unsupported-scopes-description))
+
               :else
               (try
                 ;; MCP clients frequently omit application_type, scope, and may request
@@ -404,6 +411,10 @@
                                    (assoc :application_type "native")
                                    (not (contains? body :scope))
                                    (assoc :scope (str/join " " (oauth-server/supported-scopes)))
+                                   ;; RFC 7591 lets the server register a different scope than was asked for; the
+                                   ;; response says which. Retired scopes are left out.
+                                   (contains? body :scope)
+                                   (update :scope oauth-server/without-retired-scopes)
                                    ;; Remove client_credentials grant type — tokens issued without a
                                    ;; user context are unusable for MCP (validate-bearer-token requires
                                    ;; a valid user-id).
@@ -567,9 +578,9 @@
                :error_description (error-description data invalid-token-request-description)}}))
 
 (defn- scope-to-grant
-  "The scope a parsed authorization request may be granted: its requested scopes filtered to the registered ones,
-  then narrowed to the `resource` indicator it names (none means REST). Throws `ex-info` carrying `:oauth-error` and
-  `:error-description` when the request names no scope, when none of its scopes are registered, when none of them
+  "The scope a parsed authorization request may be granted: its requested scopes filtered to the grantable ones (see
+  [[oauth-server/grantable-scopes-only]]), then narrowed to the `resource` indicator it names (none means REST). Throws `ex-info` carrying `:oauth-error` and
+  `:error-description` when the request names no scope, when none of its scopes are grantable, when none of them
   survive narrowing, or when incompatible resources are requested.
 
   Applied by the consent page, the decision endpoint, and a refresh that names a `scope`. The consent form's
@@ -591,9 +602,9 @@
         ;; honor `*` or `agent:*` as a wildcard grant, so one must never survive. Dropping rather than refusing (RFC
         ;; 6749 section 3.3) keeps a client that still holds a since-deprecated scope able to re-authorize, and the
         ;; refusal would reach a browser tab rather than the client program. Filtered before narrowing, so this filter
-        ;; does not depend on `resource`.
-        registered (or (oauth-server/registered-scopes-only (:scope parsed))
-                       (throw (ex-info "no requested scope is a registered scope"
+        ;; does not depend on `resource`. The same filter drops the scopes of the Agent API removed in 0.67.
+        registered (or (oauth-server/grantable-scopes-only (:scope parsed))
+                       (throw (ex-info "no requested scope is a grantable scope"
                                        {:oauth-error       "invalid_scope"
                                         :error-description (no-supported-scopes-description)})))]
     (or (narrow-scope-to-resource (:resource parsed) registered)
@@ -604,11 +615,11 @@
 
 (defn- with-default-mcp-resource
   "The `request` map of `:scope` and `:resource`, with the MCP server's resource indicator as its `:resource` when it
-  names none and every registered scope it asks for is an MCP scope.
+  names none and every grantable scope it asks for is an MCP scope.
   Returns the map unchanged otherwise, and when no Site URL is set."
   [request]
   (let [mcp-resource (oauth-server/mcp-resource-url)
-        scopes       (scope-tokens (oauth-server/registered-scopes-only (:scope request)))]
+        scopes       (scope-tokens (oauth-server/grantable-scopes-only (:scope request)))]
     (cond-> request
       (and (empty? (:resource request))
            mcp-resource
@@ -616,9 +627,9 @@
            (every? (set (mcp/v2-scopes)) scopes))
       ;; Some MCP clients, Microsoft Copilot Studio among them, never send `resource`. Without this, [[scope-to-grant]]
       ;; reads the request as one for a REST token and drops every MCP scope, leaving nothing to grant. A request that
-      ;; also asks for a registered non-MCP scope stays a REST request, so MCP and REST tokens stay separate. A scope
-      ;; Metabase no longer registers, such as the retired `agent:table:read`, does not count, so a request for it
-      ;; alongside MCP scopes gets the MCP resource.
+      ;; also asks for a grantable non-MCP scope stays a REST request, so MCP and REST tokens stay separate. A scope
+      ;; that is not grantable, such as the retired `agent:table:read` or a scope of the Agent API removed in 0.67, does
+      ;; not count, so a request for it alongside MCP scopes gets the MCP resource.
       (assoc :resource [mcp-resource]))))
 
 (defn- refreshable-token
@@ -662,21 +673,31 @@
     body
 
     (str/blank? scope)
-    ;; Only a token with no resource needs anything here. The token is read on every such refresh, but
-    ;; [[refreshable-token]], which authenticates the client a second time, runs only for one that needs binding. See
-    ;; the `:else` arm for why naming the resource binds the new tokens.
-    (let [body         (dissoc body :scope)
-          stored       (when (empty? resource)
-                         (some->> (not-empty refresh_token) (oidc.store/get-refresh-token (:token-store provider))))
-          ;; Not [[with-default-mcp-resource]], which looks only at the registered scopes.
-          mcp-resource (when (and stored
-                                  (empty? (:resource stored))
-                                  (seq (:scope stored))
-                                  (every? (set (mcp/v2-scopes)) (:scope stored)))
-                         (oauth-server/mcp-resource-url))]
-      (cond-> body
-        (and mcp-resource (refreshable-token provider authorization-header body))
-        (assoc :resource [mcp-resource])))
+    ;; Only a token with no resource, or one holding a retired scope, needs anything here. The token is read on every
+    ;; such refresh, but [[refreshable-token]], which authenticates the client a second time, runs only for one that
+    ;; needs a change. See the `:else` arm for why naming the resource binds the new tokens.
+    (let [body   (dissoc body :scope)
+          stored (some->> (not-empty refresh_token) (oidc.store/get-refresh-token (:token-store provider)))]
+      (if (and (some oauth-server/retired-scope? (:scope stored))
+               (refreshable-token provider authorization-header body))
+        ;; A grant that still holds a scope of the removed Agent API is refreshed as if the client had named the rest
+        ;; of it, so the `:else` arm applies its checks. A grant with nothing else left is refused with
+        ;; `invalid_grant`, which tells the client to authorize again rather than refresh into a token it cannot use.
+        (if-let [kept (seq (remove oauth-server/retired-scope? (:scope stored)))]
+          (with-refresh-scope-to-grant provider authorization-header (assoc body :scope (str/join " " kept)))
+          (throw (ex-info "the refresh token holds only retired scopes"
+                          {:oauth-error       "invalid_grant"
+                           :error-description retired-grant-description})))
+        (let [;; Not [[with-default-mcp-resource]], which looks only at the grantable scopes.
+              mcp-resource (when (and stored
+                                      (empty? resource)
+                                      (empty? (:resource stored))
+                                      (seq (:scope stored))
+                                      (every? (set (mcp/v2-scopes)) (:scope stored)))
+                             (oauth-server/mcp-resource-url))]
+          (cond-> body
+            (and mcp-resource (refreshable-token provider authorization-header body))
+            (assoc :resource [mcp-resource])))))
 
     :else
     (if-let [token-data (refreshable-token provider authorization-header body)]
@@ -705,9 +726,13 @@
   (let [_            (check-resource-indicators! (:resource query-params))
         ;; A blank scope is dropped so the provider validates the rest of the request first; the missing scope is
         ;; then reported as `invalid_scope` by [[scope-to-grant]].
+        ;; A retired scope is dropped before oidc-provider checks the request against the client's ceiling, which no
+        ;; longer holds it. [[scope-to-grant]] would drop it too, but only after that check refused the request.
         parsed       (oidc/parse-authorization-request provider
                                                        (cond-> query-params
-                                                         (str/blank? (:scope query-params)) (dissoc :scope)))
+                                                         (str/blank? (:scope query-params)) (dissoc :scope)
+                                                         (not (str/blank? (:scope query-params)))
+                                                         (update :scope oauth-server/without-retired-scopes)))
         ;; Defaulted and narrowed before signing, so the signature binds the resource and the granted scope through
         ;; the consent form round-trip. The decision endpoint takes the resource from the form without defaulting it,
         ;; and narrows again because the user can re-sign the form (see [[scope-to-grant]]). The resource goes on the

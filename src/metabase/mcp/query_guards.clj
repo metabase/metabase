@@ -1,15 +1,13 @@
-(ns metabase.agent-api.query-guards
+(ns metabase.mcp.query-guards
   "Guards that every client-reachable serialized MBQL payload must pass before execution on an
    MBQL-scoped path — whether it arrives as a fresh query, a continuation token, or a stored
    query handle. Opaque payloads could otherwise smuggle native SQL past the MBQL-only scopes
    (bypassing the execute-sql kill switch) or retain access the caller has since lost, so the
    three `!` guards run together at every such entry point.
 
-   Consumers: the agent-api execution paths (`/v2/query`, the handle and continuation-token
-   paths) run these guards directly — their former private copies are deleted — and the v2 MCP
-   tool surface joins them as the stack lands. One deliberate tightening over the old private
-   copy: native detection raw-scans the payload instead of normalize-then-inspect, so a payload
-   too malformed to normalize now fails closed instead of falling through to shape validation.
+   Consumers: the v2 MCP tools and their handle and continuation-token paths run these guards
+   directly. Native detection raw-scans the payload instead of normalize-then-inspect, so a payload
+   too malformed to normalize fails closed instead of falling through to shape validation.
 
    [[check-mcp-ui-native-query!]] is the odd one out: it guards the ordinary QP endpoints, which the
    MCP Apps iframe reaches with a credential that the endpoint scope middleware cannot narrow. It
@@ -19,8 +17,8 @@
    put on it."
   (:require
    [clojure.string :as str]
-   [metabase.agent-api.settings :as agent-api.settings]
    [metabase.api.common :as api]
+   [metabase.mcp.settings :as mcp.settings]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.util :as u]
    [metabase.util.json :as json]))
@@ -230,7 +228,7 @@
           (throw (ex-info (str "Running raw SQL requires the " metabot.scope/agent-sql-run
                                " scope, which this client was not granted.")
                           {:status-code 403}))))
-      (when-not (agent-api.settings/mcp-execute-sql-enabled)
+      (when-not (mcp.settings/mcp-execute-sql-enabled)
         (throw (ex-info (str "Running raw SQL is disabled on this instance — an admin can re-enable it "
                              "with the mcp-execute-sql-enabled setting.")
                         {:status-code 403}))))))
@@ -239,10 +237,10 @@
   "Ring middleware applying [[check-mcp-ui-native-query!]], with `check-execute-sql-allowed!`, to a route tree,
   reading the query from the request body.
 
-  It rides the route rather than the endpoints because the endpoints cannot reach it: `agent-api` already
+  It rides the route rather than the endpoints because the endpoints cannot reach it: `mcp` already
   `:uses` `query-processor`, so a call from inside `metabase.query-processor.api` would close a module cycle.
-  `api-routes` is `:uses :any` and is where the two modules legitimately meet. The same holds for the group
-  policy, which `mcp` owns and `mcp` already `:uses` `agent-api`, so `api-routes` passes it in.
+  `api-routes` is `:uses :any` and is where the two modules legitimately meet, so it also passes in the group
+  policy check.
 
   Applying it to the whole `/api/dataset` tree rather than to the two executing routes is deliberate: the
   guard is keyed on `:mcp-ui-credential`, which the session middleware attaches only for the routes on the

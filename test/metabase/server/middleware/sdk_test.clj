@@ -102,7 +102,6 @@
       nil           "api-key" "jwt" "api-key"
       "guest-embed" "api-key" nil   "guest"
       "public"      "session" nil   "public"
-      "agent-api"   "api-key" nil   "agent-api"
       "guest-embed" nil       nil   "guest"
       "metabot"     nil       nil   "metabot"
       nil           nil       "jwt" "jwt"
@@ -319,8 +318,7 @@
       "/api/public/card/1"         "public"
       "/api/embed/dashboard/42"    "guest-embed"
       "/api/preview_embed/card/1"  "guest-embed"
-      "/api/metabot/query"         "metabot"
-      "/api/agent/chat"            "agent-api"))
+      "/api/metabot/query"         "metabot"))
   (testing "route requests without header give nil *client*"
     (let [request (assoc (ring.mock/request :get "/api/public/card/1")
                          :uri "/api/public/card/1")]

@@ -462,7 +462,7 @@
   ;; A repeated query would only repeat a search, so each list is searched without repeats.
   (let [terms           (vec (distinct term-queries))
         phrases         (vec (distinct semantic-queries))
-        ;; The tool schema caps the lists too; this also covers callers that skip it, such as the Agent API.
+        ;; The tool schema caps the lists too; this also covers callers that skip it.
         _               (when (some #(> (count %) max-queries-per-list) [terms phrases])
                           (throw (ex-info (format (str "Pass at most %d keyword queries and %d semantic queries. "
                                                        "Combine related queries or drop some.")
