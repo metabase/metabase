@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.analyze.core :as analyze]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
@@ -20,16 +21,45 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
+(set! *warn-on-reflection* true)
+
 (mr/def ::future
   [:fn {:error/message "A future"} future?])
+
+(defn- compute-retrying-on-closed-connection
+  "Call `compute` and return its result, calling it once more on a connection of its own when it ran on a connection
+  inherited from the caller that has closed under it.
+  Such a call throws for the closed connection or, when a lower layer swallowed that error, returns no columns."
+  [compute]
+  (let [[result error] (try
+                         [(compute) nil]
+                         (catch Throwable e
+                           [nil e]))
+        retry?         (and (mdb/inherited-connection-closed?)
+                            (if error
+                              (mdb/closed-connection-error? error)
+                              (empty? result)))]
+    (cond
+      retry? (try
+               (mdb/call-outside-transaction compute)
+               (catch Throwable e
+                 (when error
+                   (.addSuppressed e ^Throwable error))
+                 (throw e)))
+      error  (throw error)
+      :else  result)))
 
 (mu/defn- legacy-result-metadata-future :- ::future
   [query :- ::lib-be.schema/maybe-legacy-or-empty-query]
   (future
     (try
-      ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
-      #_{:clj-kondo/ignore [:deprecated-var]}
-      (qp.metadata/legacy-result-metadata query api/*current-user-id*)
+      ;; This runs on the caller's connection, so it sees the rows of a transaction the caller has not committed yet.
+      ;; That connection closes when the transaction ends, which can happen first.
+      (compute-retrying-on-closed-connection
+       (fn []
+         ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
+         #_{:clj-kondo/ignore [:deprecated-var]}
+         (qp.metadata/legacy-result-metadata query api/*current-user-id*)))
       (catch Throwable e
         ;; a native query with a required parameter and no default can't run without a value; that's expected here
         (if (qp.error-type/missing-required-parameter? e)
