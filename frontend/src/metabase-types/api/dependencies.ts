@@ -88,6 +88,17 @@ export const DEPENDENCY_GROUP_TYPES = [
 ] as const;
 export type DependencyGroupType = (typeof DEPENDENCY_GROUP_TYPES)[number];
 
+export const DEPENDENCY_TEST_GROUP_TYPES = [
+  "transform-test",
+  "question-test",
+  "model-test",
+  "metric-test",
+  "segment-test",
+  "measure-test",
+  "action-test",
+  "test-fixture",
+] as const satisfies readonly DependencyGroupType[];
+
 export type DependencyEntry = {
   id: DependencyId;
   type: DependencyType;

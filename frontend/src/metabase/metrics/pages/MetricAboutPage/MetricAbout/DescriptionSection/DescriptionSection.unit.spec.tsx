@@ -7,7 +7,7 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import type { MetricUrls } from "metabase/common/metrics/types";
 import { Route } from "metabase/router";
-import type { Card } from "metabase-types/api";
+import type { Card, DependentsCount } from "metabase-types/api";
 import {
   createMockCard,
   createMockDatabase,
@@ -43,6 +43,7 @@ type SetupOpts = {
   role?: "admin" | "analyst" | "consumer";
   dependenciesCount?: number;
   dependentsCount?: number;
+  dependentsCountByType?: DependentsCount;
 };
 
 function setup({
@@ -50,13 +51,14 @@ function setup({
   role = "consumer",
   dependenciesCount = 0,
   dependentsCount = 0,
+  dependentsCountByType = { dashboard: dependentsCount },
 }: SetupOpts = {}) {
   setupDependencyGraphEndpoint(
     createMockDependencyGraph({
       nodes: [
         createMockCardDependencyNode({
           id: CARD_ID,
-          dependents_count: { dashboard: dependentsCount },
+          dependents_count: dependentsCountByType,
         }),
       ],
       edges: Array.from({ length: dependenciesCount }, () =>
@@ -214,6 +216,31 @@ describe("DescriptionSection", () => {
       expect(
         screen.getByTestId("metric-description-sidebar"),
       ).toHaveTextContent("3 charts use this metric");
+    });
+
+    it("counts dependent questions as charts", async () => {
+      setup({
+        role: "admin",
+        dependenciesCount: 1,
+        dependentsCountByType: { question: 2 },
+      });
+      expect(await screen.findByText("1 dependency")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("metric-description-sidebar"),
+      ).toHaveTextContent("2 charts use this metric");
+    });
+
+    it("does not count the metric's own tests as charts", async () => {
+      setup({
+        role: "admin",
+        dependenciesCount: 1,
+        dependentsCountByType: { "metric-test": 2 },
+      });
+      expect(await screen.findByText("1 dependency")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("metric-description-sidebar"),
+      ).toHaveTextContent("No charts use this metric");
+      expect(screen.queryByText("2 charts")).not.toBeInTheDocument();
     });
   });
 });
