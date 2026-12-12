@@ -143,12 +143,6 @@
     (api/check-403 (every? mi/can-write? tables))
     tables))
 
-(defn- maybe-sync-unhidden-tables!
-  [existing-tables {:keys [data_layer] :as body}]
-  ;; sync any tables that are changed from hidden to something else
-  (sync/sync-tables-in-background! (when (and (contains? body :data_layer) (not= :hidden data_layer))
-                                     (filter #(= :hidden (:data_layer %)) existing-tables))))
-
 (api.macros/defendpoint :post "/edit" :- [:map {:closed true}]
   "Bulk updating tables."
   [_route-params
@@ -176,7 +170,7 @@
         set-map         (select-keys body set-ks)]
     (when (seq set-map)
       (schema.table-user-settings/upsert-table-user-settings-for-tables! table-ids set-map)
-      (maybe-sync-unhidden-tables! existing-tables set-map)
+      (sync/sync-tables-in-background! (table/unhidden-tables existing-tables set-map))
       nil)
     {}))
 

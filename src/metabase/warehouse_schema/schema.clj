@@ -320,7 +320,7 @@
    [:is_writable             {:optional true} [:maybe :boolean]]
    [:data_authority          {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:data_source             {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
+   [:data_layer              {:optional true} ::lib.schema.common/keyword]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
    [:transform_target        {:optional true} [:maybe :boolean]]])

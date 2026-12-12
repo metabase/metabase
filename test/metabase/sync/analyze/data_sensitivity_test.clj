@@ -45,21 +45,19 @@
   (mt/with-temp [:model/Database db       {}
                  :model/Database other-db {}
                  :model/Table    hidden   {:db_id (:id db) :name "hidden_t" :data_layer :hidden}
-                 :model/Table    cruft    {:db_id (:id db) :name "cruft_t" :data_layer :hidden}
                  :model/Table    done     {:db_id (:id db) :name "done_t"}
                  :model/Table    inactive {:db_id (:id db) :name "inactive_t" :active false}
                  :model/Table    foreign  {:db_id (:id other-db) :name "foreign_t"}
                  :model/Field    _        {:table_id (:id hidden)   :name "a" :base_type :type/Text}
-                 :model/Field    _        {:table_id (:id cruft)    :name "b" :base_type :type/Text}
                  :model/Field    _        {:table_id (:id done)     :name "c" :base_type :type/Text :data_sensitivity :PUBLIC}
                  :model/Field    _        {:table_id (:id done)     :name "d" :base_type :type/Text :data_sensitivity :PII}
                  :model/Field    _        {:table_id (:id inactive) :name "e" :base_type :type/Text}
                  :model/Field    _        {:table_id (:id foreign)  :name "f" :base_type :type/Text}]
-    (testing "hidden and cruft tables with unscanned fields are selected; converged, inactive, and foreign tables are not"
-      (is (= #{(:id hidden) (:id cruft)}
+    (testing "hidden tables with unscanned fields are selected; converged, inactive, and foreign tables are not"
+      (is (= #{(:id hidden)}
              (#'sync.data-sensitivity/table-ids-with-unscanned-fields (driver.u/lib-database (:id db)) false))))
     (testing "force reselects the table whose only unlabeled field is PUBLIC"
-      (is (= #{(:id hidden) (:id cruft) (:id done)}
+      (is (= #{(:id hidden) (:id done)}
              (#'sync.data-sensitivity/table-ids-with-unscanned-fields (driver.u/lib-database (:id db)) true))))))
 
 (deftest scan-fields-for-db-converges-test
