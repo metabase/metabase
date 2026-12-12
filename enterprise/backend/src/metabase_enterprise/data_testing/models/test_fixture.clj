@@ -164,6 +164,7 @@
   {:synced-items data-testing.db/synced-test-fixture-items})
 
 (defmethod dependencies/spec :model/TestFixture [_model]
-  {:type     :test-fixture
-   :items    data-testing.dependencies/test-fixture-items
-   :named-by data-testing.dependencies/saved-tests-naming-fixtures})
+  {:type           :test-fixture
+   :items          data-testing.dependencies/test-fixture-items
+   :output-columns #{:columns}
+   :named-by       data-testing.dependencies/saved-tests-naming-fixtures})

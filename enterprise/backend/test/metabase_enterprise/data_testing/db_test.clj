@@ -179,3 +179,22 @@
           (let [selects (run-selects read)]
             (is (seq selects))
             (is (= [] (filterv #(re-find #"(?i)\bresult\b|\*" (selected-columns %)) selects)))))))))
+
+(deftest ^:synchronized active-table-ids-and-card-test-types-over-partitions-test
+  (mt/with-temp [:model/Table    {active1 :id}   {:active true}
+                 :model/Table    {active2 :id}   {:active true}
+                 :model/Table    {inactive :id}  {:active false}
+                 :model/Card     {question :id}  {:type :question}
+                 :model/Card     {model :id}     {:type :model}
+                 :model/CardTest {test1 :id}     {:card_id question}
+                 :model/CardTest {test2 :id}     {:card_id model}
+                 :model/CardTest {test3 :id}     {:card_id model}]
+    (testing "the active tables among the ids, over partitions"
+      (let [table-ids [active1 inactive active2 Integer/MAX_VALUE]]
+        (is (= #{active1 active2}
+               (data-testing.db/active-table-ids table-ids)
+               (mt/with-partition-size 2 (data-testing.db/active-table-ids table-ids))))))
+    (testing "the card type of each card test, over partitions"
+      (is (= {test1 :question test2 :model test3 :model}
+             (data-testing.db/card-types-of-card-tests [test1 test2 test3])
+             (mt/with-partition-size 2 (data-testing.db/card-types-of-card-tests [test1 test2 test3])))))))

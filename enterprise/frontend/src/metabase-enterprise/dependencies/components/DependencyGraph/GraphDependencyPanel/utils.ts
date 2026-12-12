@@ -30,7 +30,10 @@ export function getListRequest(
     id: node.id,
     type: node.type,
     "dependent-types": [type],
-    "dependent-card-types": cardType != null ? [cardType] : undefined,
+    "dependent-card-types":
+      type === "card" && cardType != null ? [cardType] : undefined,
+    "dependent-card-test-types":
+      type === "card-test" && cardType != null ? [cardType] : undefined,
     query: query,
     "include-personal-collections": filterOptions.includePersonalCollections,
     "sort-column": sortOptions.column,
@@ -44,6 +47,8 @@ export function canFilter(groupType: DependencyGroupType): boolean {
     case "card":
     case "dashboard":
     case "document":
+    case "card-test":
+    case "action-test":
       return true;
     default:
       return false;

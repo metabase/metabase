@@ -12,8 +12,10 @@ import {
 import {
   type ActionDependencyNode,
   type ActionTest,
+  type ActionTestDependencyNode,
   type CardDependencyNode,
   type CardTest,
+  type CardTestDependencyNode,
   DEPENDENCY_TYPES,
   type DashboardDependencyNode,
   type DataAppDependencyNode,
@@ -23,17 +25,21 @@ import {
   type DocumentDependencyNode,
   type MeasureDependencyNode,
   type MeasureTest,
+  type MeasureTestDependencyNode,
   type PythonLibrary,
   type SandboxDependencyNode,
   type SegmentDependencyNode,
   type SegmentTest,
+  type SegmentTestDependencyNode,
   type Session,
   type SnippetDependencyNode,
   type SourceReplacementRun,
   type SupportAccessGrant,
   type TableDependencyNode,
+  type TestFixtureDependencyNode,
   type TransformDependencyNode,
   type TransformTest,
+  type TransformTestDependencyNode,
 } from "metabase-types/api";
 
 export const ENTERPRISE_TAG_TYPES = [
@@ -64,6 +70,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "segment-test",
   "action-test",
   "measure-test",
+  "test-fixture",
   "data-test-run",
 ] as const;
 
@@ -223,6 +230,29 @@ function provideDataAppDependencyNodeTags(
   return [idTag("data-app", node.data.name)];
 }
 
+function provideSavedTestDependencyNodeTags(
+  node:
+    | TransformTestDependencyNode
+    | CardTestDependencyNode
+    | SegmentTestDependencyNode
+    | MeasureTestDependencyNode
+    | ActionTestDependencyNode,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag(node.type, node.id),
+    ...(node.data.creator != null ? provideUserTags(node.data.creator) : []),
+  ];
+}
+
+function provideTestFixtureDependencyNodeTags(
+  node: TestFixtureDependencyNode,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", node.id),
+    ...(node.data.creator != null ? provideUserTags(node.data.creator) : []),
+  ];
+}
+
 export function provideDependencyNodeTags(
   node: DependencyNode,
 ): TagDescription<EnterpriseTagType>[] {
@@ -249,6 +279,14 @@ export function provideDependencyNodeTags(
       return provideActionDependencyNodeTags(node);
     case "data-app":
       return provideDataAppDependencyNodeTags(node);
+    case "transform-test":
+    case "card-test":
+    case "segment-test":
+    case "measure-test":
+    case "action-test":
+      return provideSavedTestDependencyNodeTags(node);
+    case "test-fixture":
+      return provideTestFixtureDependencyNodeTags(node);
   }
 }
 

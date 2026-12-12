@@ -8,6 +8,14 @@ import type { Card, CardQueryType, CardType } from "./card";
 import type { Collection } from "./collection";
 import type { Dashboard } from "./dashboard";
 import type { DataApp } from "./data-app";
+import type {
+  ActionTest,
+  CardTest,
+  MeasureTest,
+  SegmentTest,
+  TransformTest,
+} from "./data-test";
+import type { DataTestRun } from "./data-test-run";
 import type { Document } from "./document";
 import type { Measure } from "./measure";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
@@ -16,6 +24,7 @@ import type { NativeQuerySnippet } from "./snippets";
 import type { SortDirection } from "./sorting";
 import type { Table, TableId } from "./table";
 import type { Transform } from "./transform";
+import type { UserId, UserInfo } from "./user";
 
 export type GetDependencyCountsRequest = {
   "breaking-types"?: DependencyType[];
@@ -45,6 +54,12 @@ export const DEPENDENCY_TYPES = [
   "measure",
   "action",
   "data-app",
+  "transform-test",
+  "card-test",
+  "segment-test",
+  "measure-test",
+  "action-test",
+  "test-fixture",
 ] as const;
 export type DependencyType = (typeof DEPENDENCY_TYPES)[number];
 
@@ -62,8 +77,27 @@ export const DEPENDENCY_GROUP_TYPES = [
   "measure",
   "action",
   "data-app",
+  "transform-test",
+  "question-test",
+  "model-test",
+  "metric-test",
+  "segment-test",
+  "measure-test",
+  "action-test",
+  "test-fixture",
 ] as const;
 export type DependencyGroupType = (typeof DEPENDENCY_GROUP_TYPES)[number];
+
+export const DEPENDENCY_TEST_GROUP_TYPES = [
+  "transform-test",
+  "question-test",
+  "model-test",
+  "metric-test",
+  "segment-test",
+  "measure-test",
+  "action-test",
+  "test-fixture",
+] as const satisfies readonly DependencyGroupType[];
 
 export type DependencyEntry = {
   id: DependencyId;
@@ -247,6 +281,104 @@ export type DataAppDependencyNode = BaseDependencyNode<
   DataAppDependencyNodeData
 >;
 
+// The backend sends `last_run` for every type of test, including measure tests.
+type SavedTestDependencyNodeData<
+  TTest extends Pick<
+    CardTest,
+    "name" | "description" | "created_at" | "creator_id"
+  >,
+> = Pick<TTest, "name" | "description" | "created_at" | "creator_id"> & {
+  creator?: UserInfo;
+  last_run?: DataTestRun | null;
+};
+
+export type TransformTestDependencyNodeData =
+  SavedTestDependencyNodeData<TransformTest> &
+    Pick<TransformTest, "transform_id"> & {
+      transform?: Pick<Transform, "id" | "name"> | null;
+    };
+
+export type DependencySubjectCollection = Pick<
+  Collection,
+  "id" | "name" | "is_personal" | "type" | "namespace"
+>;
+
+export type CardTestDependencyNodeData = SavedTestDependencyNodeData<CardTest> &
+  Pick<CardTest, "card_id"> & {
+    card?:
+      | (Pick<Card, "id" | "name" | "type"> & {
+          collection?: DependencySubjectCollection | null;
+        })
+      | null;
+  };
+
+export type SegmentTestDependencyNodeData =
+  SavedTestDependencyNodeData<SegmentTest> &
+    Pick<SegmentTest, "segment_id"> & {
+      segment?:
+        | (Pick<Segment, "id" | "name"> & {
+            table?: Pick<Table, "id" | "db_id" | "schema"> | null;
+          })
+        | null;
+    };
+
+export type MeasureTestDependencyNodeData =
+  SavedTestDependencyNodeData<MeasureTest> &
+    Pick<MeasureTest, "measure_id"> & {
+      measure?:
+        | (Pick<Measure, "id" | "name"> & {
+            table?: Pick<Table, "id" | "db_id" | "schema"> | null;
+          })
+        | null;
+    };
+
+export type ActionTestDependencyNodeData =
+  SavedTestDependencyNodeData<ActionTest> &
+    Pick<ActionTest, "action_id"> & {
+      action?:
+        | (Pick<WritebackActionBase, "id" | "name" | "model_id"> & {
+            collection?: DependencySubjectCollection | null;
+          })
+        | null;
+    };
+
+export type TestFixtureDependencyNodeData = {
+  name: string;
+  created_at: string;
+  creator_id: UserId;
+  creator?: UserInfo;
+};
+
+export type TransformTestDependencyNode = BaseDependencyNode<
+  "transform-test",
+  TransformTestDependencyNodeData
+>;
+
+export type CardTestDependencyNode = BaseDependencyNode<
+  "card-test",
+  CardTestDependencyNodeData
+>;
+
+export type SegmentTestDependencyNode = BaseDependencyNode<
+  "segment-test",
+  SegmentTestDependencyNodeData
+>;
+
+export type MeasureTestDependencyNode = BaseDependencyNode<
+  "measure-test",
+  MeasureTestDependencyNodeData
+>;
+
+export type ActionTestDependencyNode = BaseDependencyNode<
+  "action-test",
+  ActionTestDependencyNodeData
+>;
+
+export type TestFixtureDependencyNode = BaseDependencyNode<
+  "test-fixture",
+  TestFixtureDependencyNodeData
+>;
+
 export type DependencyNode =
   | TableDependencyNode
   | TransformDependencyNode
@@ -258,7 +390,13 @@ export type DependencyNode =
   | SegmentDependencyNode
   | MeasureDependencyNode
   | ActionDependencyNode
-  | DataAppDependencyNode;
+  | DataAppDependencyNode
+  | TransformTestDependencyNode
+  | CardTestDependencyNode
+  | SegmentTestDependencyNode
+  | MeasureTestDependencyNode
+  | ActionTestDependencyNode
+  | TestFixtureDependencyNode;
 
 export type AnalysisFindingErrorId = number;
 
@@ -269,7 +407,8 @@ export const ANALYSIS_FINDING_ERROR_TYPES = [
   "missing-table-alias",
   "duplicate-column",
   "syntax-error",
-  "validation-error",
+  "validation-exception-error",
+  "test-refusal",
 ] as const;
 export type AnalysisFindingErrorType =
   (typeof ANALYSIS_FINDING_ERROR_TYPES)[number];
@@ -306,6 +445,7 @@ export type ListNodeDependentsRequest = {
   type: DependencyType;
   "dependent-types"?: DependencyType[];
   "dependent-card-types"?: CardType[];
+  "dependent-card-test-types"?: CardType[];
   query?: string;
   "include-personal-collections"?: boolean;
   archived?: boolean;
@@ -340,6 +480,7 @@ export type ListBrokenGraphNodesRequest = {
   type: DependencyType;
   "dependent-types"?: DependencyType[];
   "dependent-card-types"?: CardType[];
+  "dependent-card-test-types"?: CardType[];
   "include-personal-collections"?: boolean;
   "sort-column"?: DependencySortColumn;
   "sort-direction"?: SortDirection;

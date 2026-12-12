@@ -30,7 +30,7 @@
   "Run the dependency job synchronously, processing every changed or outdated entity until there is nothing left to
   process. Use this in tests after writes and before asserting on dependency data."
   []
-  (mt/with-premium-features #{:dependencies}
+  (mt/with-additional-premium-features #{:dependencies}
     (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
@@ -108,7 +108,7 @@
   `entity-id` is current."
   [entity-type entity-id]
   (record-status-processed! :model/AnalysisFindingStatus entity-type entity-id
-                            models.analysis-finding/*current-analysis-finding-version*))
+                            (models.analysis-finding/analysis-version entity-type)))
 
 (defn do-with-immediate-hook-writes
   "Run `thunk` with the work the dependency hooks defer until commit done at once, since a test's transaction never

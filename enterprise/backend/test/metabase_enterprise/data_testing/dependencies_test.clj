@@ -159,19 +159,20 @@
         (testing "GET /graph shows a card test with its card"
           (let [{:keys [nodes]} (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
                                                       :id test-id :type "card-test")]
-            (is (=? {:data {:name "Orders test" :card {:id card-id :name "Orders card"}}}
+            (is (=? {:data {:name "Orders test" :card {:id card-id :name "Orders card" :type "question"}}}
                     (m/find-first #(= ["card-test" test-id] ((juxt :type :id) %)) nodes)))
-            (testing "and leaves tests out of the counts of the dependents of the card"
-              (is (=? {:dependents_count nil}
+            (testing "and counts the test among the dependents of the card"
+              (is (=? {:dependents_count {:question-test 1}}
                       (m/find-first #(= ["card" card-id] ((juxt :type :id) %)) nodes))))))
-        (testing "GET /graph/dependents lists a card's tests when asked for their type, and only then"
+        (testing "GET /graph/dependents lists a card's tests when asked for their type, or for no type"
           (let [dependents (fn [& params]
                              (into #{}
                                    (map (juxt :type :id))
                                    (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/dependents"
                                           :id card-id :type "card" params)))]
             (is (= #{["card-test" test-id]} (dependents :dependent-types "card-test")))
-            (is (not (contains? (dependents) ["card-test" test-id])))))
+            (is (contains? (dependents) ["card-test" test-id]))
+            (is (not (contains? (dependents :dependent-types "card") ["card-test" test-id])))))
         (testing "the lists hold a card's tests for a user who can read the card, and for no one else"
           (let [listed? #(contains? (unreferenced :rasta :query "Orders test" :types "card-test")
                                     ["card-test" test-id])]
@@ -179,11 +180,59 @@
               (is (false? (listed?)))
               (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
               (is (true? (listed?))))))
-        (testing "GET /graph/unreferenced leaves tests out unless asked for their type"
+        (testing "GET /graph/unreferenced leaves tests, which nothing uses, out unless asked for their type"
           (let [unreferenced? #(contains? (apply unreferenced :crowberto :query "Orders test" %&)
                                           ["card-test" test-id])]
             (is (false? (unreferenced?)))
             (is (true? (unreferenced? :types "card-test")))))))))
+
+(deftest ^:synchronized segment-test-node-test
+  (testing "GET /graph shows a segment test with its segment and the segment's table, under which the test's page sits"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                     :model/SegmentTest {test-id :id}    {:segment_id   segment-id
+                                                          :name         "Google test"
+                                                          :inputs
+                                                          (data-testing.test-util/google-segment-inputs-of-driver)
+                                                          :expectations
+                                                          data-testing.test-util/google-segment-expectations}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (is (= {:id    segment-id
+                  :name  "From Google"
+                  :table {:id     (mt/id :people)
+                          :db_id  (mt/id)
+                          :schema (:schema (t2/select-one :model/Table :id (mt/id :people)))}}
+                 (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                            :id test-id :type "segment-test")
+                      :nodes
+                      (m/find-first #(= ["segment-test" test-id] ((juxt :type :id) %)))
+                      :data
+                      :segment))))))))
+
+(deftest ^:synchronized measure-test-node-test
+  (testing "GET /graph shows a measure test with its measure and the measure's table, under which the test's page sits"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
+                     :model/MeasureTest {test-id :id}    {:measure_id   measure-id
+                                                          :name         "Google test"
+                                                          :inputs
+                                                          (data-testing.test-util/google-segment-inputs-of-driver)
+                                                          :expectations
+                                                          data-testing.test-util/google-measure-expectations}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (is (= {:id    measure-id
+                  :name  "Google people"
+                  :table {:id     (mt/id :people)
+                          :db_id  (mt/id)
+                          :schema (:schema (t2/select-one :model/Table :id (mt/id :people)))}}
+                 (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                            :id test-id :type "measure-test")
+                      :nodes
+                      (m/find-first #(= ["measure-test" test-id] ((juxt :type :id) %)))
+                      :data
+                      :measure))))))))
 
 (deftest hydrate-statement-count-test
   (testing "the dependencies of saved tests with rows and fixture inputs take a fixed number of app DB reads"
@@ -231,10 +280,13 @@
                   (m/find-first #(= ["test-fixture" fixture-id] ((juxt :type :id) %))
                                 (:nodes (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
                                                               :id fixture-id :type "test-fixture"))))))
-        (testing "GET /graph/unreferenced lists an unused fixture only when asked for fixtures, to its readers"
+        (testing "GET /graph/unreferenced lists a fixture no test names, when asked for fixtures or for no type, and
+                  only to a user who may read fixtures"
           (let [listed? #(contains? (apply unreferenced %1 :query "Unused fixture qx" %&) ["test-fixture" fixture-id])]
-            (is (false? (listed? :crowberto)))
+            (is (true? (listed? :crowberto)))
             (is (true? (listed? :crowberto :types "test-fixture")))
+            (is (false? (listed? :crowberto :types "card")))
+            (is (false? (listed? :rasta)))
             (is (false? (listed? :rasta :types "test-fixture")))))))))
 
 (deftest ^:synchronized unreferenced-uses-test
@@ -431,8 +483,8 @@
             (is (= #{[:card card-b] [:table (mt/id :orders)]}
                    (edges-from :card-test test-id)))))))))
 
-(deftest ^:synchronized unreferenced-default-without-hidden-types-test
-  (testing "with no hidden types, GET /graph/unreferenced still leaves tests out unless asked for their type"
+(deftest ^:synchronized unreferenced-default-leaves-out-tests-test
+  (testing "GET /graph/unreferenced leaves tests out unless asked for their type"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} {:name          "Visible card qh"
                                                     :dataset_query (data-testing.test-util/table-query :orders)}
@@ -442,13 +494,10 @@
                                                     :expectations []}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
           (deps.test/synchronously-run-dependency-job!)
-          (with-redefs-fn {#'deps.api/hidden-types #{}
-                           #'deps.api/shown-types  deps.dependency-types/dependency-types}
-            (fn []
-              (testing "controls: the card is listed by default, and the test when asked for its type"
-                (is (contains? (unreferenced :crowberto :query "qh") ["card" card-id]))
-                (is (contains? (unreferenced :crowberto :query "qh" :types "card-test") ["card-test" test-id])))
-              (is (not (contains? (unreferenced :crowberto :query "qh") ["card-test" test-id]))))))))))
+          (testing "controls: the card is listed by default, and the test when asked for its type"
+            (is (contains? (unreferenced :crowberto :query "qh") ["card" card-id]))
+            (is (contains? (unreferenced :crowberto :query "qh" :types "card-test") ["card-test" test-id])))
+          (is (not (contains? (unreferenced :crowberto :query "qh") ["card-test" test-id]))))))))
 
 (defn- graph-node
   "The node of type `entity-type` and id `id` in the response of `GET /graph` for it, as `user`."
@@ -456,8 +505,8 @@
   (m/find-first #(= [(name entity-type) id] ((juxt :type :id) %))
                 (:nodes (mt/user-http-request user :get 200 "ee/dependencies/graph" :id id :type (name entity-type)))))
 
-(deftest ^:synchronized dependents-count-of-hidden-dependents-test
-  (testing "GET /graph leaves tests out of a card's dependents_count"
+(deftest ^:synchronized dependents-count-of-tests-test
+  (testing "GET /graph counts a card's tests among its dependents, beside its other dependents"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/Card     {lone-id :id}   {:dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     {tested-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
@@ -480,11 +529,59 @@
               (is (some? mixed)))
             (testing "a card with no dependents has a null dependents_count"
               (is (nil? (:dependents_count lone))))
-            (testing "a card whose only dependent is a test has the dependents_count of a card with no dependents"
-              (is (= (contains? lone :dependents_count) (contains? tested :dependents_count)))
-              (is (nil? (:dependents_count tested))))
-            (testing "a card with a test and a question counts the question only"
-              (is (= {:question 1} (:dependents_count mixed))))))))))
+            (testing "a card whose only dependent is a test counts the test, by the card's type"
+              (is (= {:question-test 1} (:dependents_count tested))))
+            (testing "a card with a test and a question counts both"
+              (is (= {:question 1 :question-test 1} (:dependents_count mixed))))))))))
+
+(deftest ^:synchronized card-tests-by-card-type-test
+  (testing "GET /graph counts the tests of cards by the type of their card, and GET /graph/dependents lists the tests
+            of the card types it is asked for"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card     {question-id :id} {:type          :question
+                                                        :dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/Card     {model-id :id}    {:type          :model
+                                                        :dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/Card     {metric-id :id}   {:type          :metric
+                                                        :dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/CardTest {question-test :id} {:card_id      question-id
+                                                          :inputs       [(rows-input (table-ref :orders))]
+                                                          :expectations []}
+                     :model/CardTest {model-test :id}    {:card_id model-id :inputs [(rows-input (table-ref :orders))]
+                                                          :expectations []}
+                     :model/CardTest {metric-test-a :id} {:card_id metric-id :inputs [(rows-input (table-ref :orders))]
+                                                          :expectations []}
+                     :model/CardTest {metric-test-b :id} {:card_id metric-id :inputs [(rows-input (table-ref :orders))]
+                                                          :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "a table with tests of each card type counts them apart"
+            (is (= {:question-test 1 :model-test 1 :metric-test 2}
+                   (select-keys (:dependents_count (graph-node :crowberto :table (mt/id :orders)))
+                                [:card-test :question-test :model-test :metric-test]))))
+          (testing "a metric counts its tests as metric tests"
+            (is (= {:metric-test 2} (:dependents_count (graph-node :crowberto :card metric-id)))))
+          (letfn [(dependents [card-test-types]
+                    (into #{}
+                          (comp (filter (comp #{"card-test"} :type)) (map :id))
+                          (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/dependents"
+                                                :id (mt/id :orders) :type "table"
+                                                :dependent-types "card-test"
+                                                :dependent-card-test-types card-test-types)))]
+            (testing "the dependents of a table of one card type are the tests of cards of that type"
+              (is (= #{metric-test-a metric-test-b} (dependents "metric")))
+              (is (= #{question-test} (dependents "question"))))
+            (testing "the dependents of a table of several card types are the tests of cards of those types"
+              (is (= #{question-test model-test} (dependents ["question" "model"])))))
+          (testing "the card types of cards and of the cards of card tests filter apart"
+            (is (= #{["card" question-id] ["card-test" model-test]}
+                   (into #{}
+                         (comp (filter (comp #{"card" "card-test"} :type)) (map (juxt :type :id)))
+                         (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/dependents"
+                                               :id (mt/id :orders) :type "table"
+                                               :dependent-types ["card" "card-test"]
+                                               :dependent-card-types "question"
+                                               :dependent-card-test-types "model"))))))))))
 
 (deftest ^:synchronized fixture-listed-to-data-analyst-test
   (testing "with advanced permissions, GET /graph/unreferenced lists a fixture to a data analyst, not to a plain user"
@@ -841,3 +938,45 @@
                    (dependencies-on sql-test (mt/id)))))
           (is (= {:card #{card-id} :table #{} :test-fixture #{}}
                  (dependencies-on sql-test Integer/MAX_VALUE))))))))
+
+(deftest ^:synchronized deleted-card-test-uncounted-test
+  (testing "GET /graph leaves out of a card's counts a test deleted before the dependency job drops its edges"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/CardTest {test-id :id} {:card_id card-id :inputs [(rows-input (table-ref :orders))]
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "control: the card counts its test"
+            (is (= {:question-test 1} (:dependents_count (graph-node :crowberto :card card-id)))))
+          (t2/delete! :model/CardTest :id test-id)
+          (is (nil? (:dependents_count (graph-node :crowberto :card card-id)))))))))
+
+(deftest ^:synchronized card-test-node-collection-test
+  (testing "GET /graph shows a card test's card with its collection's type and namespace, which decide where it links"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Collection {coll-id :id}  {:name "Tested"}
+                     :model/Card       {card-id :id}  {:collection_id coll-id
+                                                       :dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/CardTest   {test-id :id}  {:card_id card-id :inputs [(rows-input (table-ref :orders))]
+                                                       :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (is (= {:id coll-id :name "Tested" :is_personal false :type nil :namespace nil}
+                 (get-in (graph-node :crowberto :card-test test-id) [:data :card :collection]))))))))
+
+(deftest ^:synchronized action-test-node-model-id-test
+  (testing "GET /graph shows an action test's action with its model, under which the test's page sits"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-actions [{model-id :id}      {:type          :model
+                                               :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {}]
+          (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
+                                                          :parameters   {"id" 1 "name" "Wood"}
+                                                          :inputs       [(data-testing.test-util/categories-input)]
+                                                          :expectations []}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (deps.test/synchronously-run-dependency-job!)
+              (is (=? {:id action-id :model_id model-id}
+                      (get-in (graph-node :crowberto :action-test test-id) [:data :action]))))))))))

@@ -2,6 +2,7 @@
   "The dependencies specs of the saved-test models. A saved test depends on its subject, on the tables that its inputs
   stand in for, on the test fixtures that its inputs name, and on what the SQL of its `:sql` inputs reads."
   (:require
+   [metabase-enterprise.data-testing.analysis :as data-testing.analysis]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -16,7 +17,8 @@
    [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
 
 (def ^:private test-type->entity-type
   "The entity type of each saved-test model's nodes, by the test type of the model."
@@ -169,18 +171,59 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (into [] (map :id) (queries/card-ids-for-databases-reducible database-ids)))
 
+(def ^:private upstream-analysis-columns
+  "The columns of an entity whose update can change whether the tests of any subject downstream of it could run: what
+  the subject compiles through it."
+  {:card    #{:dataset_query}
+   :segment #{:definition}
+   :measure #{:definition}})
+
+(def ^:private subject-analysis-columns
+  "The columns of a subject, by test type, whose update can change whether its tests could run, beyond what its
+  output columns mark. Any update of a subject written with its parts, such as an action, counts."
+  {;; what the tests compile, whose change can leave the card's result columns as they were
+   :card      #{:dataset_query :archived}
+   ;; what the tests compile and name the output by
+   :transform #{:source :target}
+   :segment   #{:archived}
+   :measure   #{:archived}
+   :action    #{:archived}})
+
+(mu/defn- card-test-usage-groups :- [:map-of ms/PositiveInt [:enum :question-test :model-test :metric-test]]
+  "The group each CardTest with an id in `card-test-ids` counts under among the dependents of what it depends on:
+  `:<type>-test`, from the type of its Card, so that a question's, a model's and a metric's tests count apart."
+  [card-test-ids :- [:sequential ms/PositiveInt]]
+  (update-vals (data-testing.db/card-types-of-card-tests card-test-ids) #(keyword (str (name %) "-test"))))
+
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."
-  [model                                                                               :- :keyword
-   {:keys [test-type subject-key database-columns database-columns-via] :as test-spec} :- :map]
-  {:type                    (test-type->entity-type test-type)
-   :dependent-only?         true
-   :counts-as-use-of        #{:test-fixture}
-   :subject-hydration-key   test-type
-   :items                   #(items model test-spec %)
-   :hydrate                 #(hydrate test-spec %)
-   :dependencies            saved-test-dependencies
-   :dependency-columns      #{subject-key :inputs}
-   :dependency-columns-of   {test-type database-columns}
-   :dependency-columns-via  (update-vals (or database-columns-via {}) (fn [columns] {:via test-type :columns columns}))
-   :reads-default-schema-of #(saved-tests-on-databases model test-spec %)})
+  [model     :- :keyword
+   {:keys [test-type subject-key database-columns database-columns-via refuses-archived?] :as test-spec} :- :map]
+  (cond-> {:type                    (test-type->entity-type test-type)
+           :dependent-only?         true
+           :counts-as-use-of        #{:test-fixture}
+           :subject-hydration-key   test-type
+           :items                   #(items model test-spec %)
+           :hydrate                 #(hydrate test-spec %)
+           :dependencies            saved-test-dependencies
+           :analysis-hydrate        #(data-testing.analysis/with-subjects test-spec %)
+           :analysis                #(data-testing.analysis/analysis test-spec %)
+           :analysis-version        data-testing.analysis/analysis-version
+           :analyzed?               data-testing.analysis/analyzed?
+           :dependency-columns      #{subject-key :inputs}
+           :analysis-columns        (cond-> #{subject-key :inputs :expectations :now}
+                                      (= :action test-type) (conj :parameters))
+           :dependency-columns-of   {test-type database-columns}
+           :analysis-columns-of     {test-type (subject-analysis-columns test-type)}
+           :dependency-columns-via  (update-vals (or database-columns-via {})
+                                                 (fn [columns] {:via test-type :columns columns}))
+           :reads-default-schema-of #(saved-tests-on-databases model test-spec %)
+           ;; whether actions are on is a database setting
+           :analysis-database-columns (cond-> #{:default_schema}
+                                        (= :action test-type) (conj :settings))
+           :analysis-columns-upstream upstream-analysis-columns}
+    (= :card test-type) (assoc :usage-groups card-test-usage-groups)
+    ;; the report leaves out the tests of an archived subject; only the models whose subject can be archived refuse
+    ;; edits of such tests, so a transform's tests, whose subject cannot be archived, get no clause
+    refuses-archived?   (assoc :reported-clause #(data-testing.db/subject-not-archived-clause
+                                                  (t2/model-for-automagic-hydration model test-type) subject-key %))))

@@ -46,6 +46,8 @@
                                 :description "Native SQL does not parse."}
    :validation-exception-error {:severity    :error
                                 :description "Metabase could not check the entity."}
+   :test-refusal               {:severity    :error
+                                :description "A saved test can no longer run."}
    ;; a native query whose required parameter has no default can't be tested, but is still reported
    :no-tests                   {:severity    :warning
                                 :description "A transform, model, metric, segment or measure has no tests."}})
@@ -119,7 +121,12 @@
     :validation-exception-error
     (if detail
       (str "Metabase could not check this entity: " detail)
-      "Metabase could not check this entity")))
+      "Metabase could not check this entity")
+
+    :test-refusal
+    (str "The test can no longer run"
+         (when cause (str " against " (cause-text cause)))
+         (when detail (str ": " detail)))))
 
 (mu/defn- result :- ::result
   [entity :- ::deps.findings/failed-entity
@@ -163,12 +170,12 @@
      :results  results}))
 
 (api.macros/defendpoint :post "/" :- ::report
-  "Lint report of the instance's cards, transforms, segments and measures, for superusers, leaving out archived and
-  Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when
-  traced, the entity that caused it, or, with the transforms testing feature, a warning for a testable entity with no
-  saved test. Pending analysis runs first. With `synced_only`, the report covers only the content remote sync syncs;
-  it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't run: a job is disabled or
-  Metabase is in read-only mode."
+  "Lint report of the instance's cards, transforms, segments, measures and saved tests, for superusers, leaving out
+  archived and Metabase-managed content. Each entry of `results` is one error the query analysis found, with its
+  rule and, when traced, the entity that caused it, or, with the transforms testing feature, a warning for a
+  testable entity with no saved test. Pending analysis runs first. With `synced_only`, the report covers only the
+  content remote sync syncs; it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't
+  run: a job is disabled or Metabase is in read-only mode."
   [_route-params
    _query-params
    {synced-only? :synced_only} :- [:maybe [:map {:closed true}

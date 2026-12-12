@@ -15,7 +15,10 @@ import {
 } from "metabase/current-user";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import type { Card as CardApiType } from "metabase-types/api";
+import {
+  type Card as CardApiType,
+  DEPENDENCY_TEST_GROUP_TYPES,
+} from "metabase-types/api";
 
 interface DescriptionSectionProps {
   card: CardApiType;
@@ -29,10 +32,10 @@ export function DescriptionSection({ card, urls }: DescriptionSectionProps) {
     ) && PLUGIN_DEPENDENCIES.isEnabled;
 
   const { dependentsCount, dependenciesCount } =
-    PLUGIN_DEPENDENCIES.useGetDependenciesCount({
-      id: Number(card.id),
-      type: "card",
-    });
+    PLUGIN_DEPENDENCIES.useGetDependenciesCount(
+      { id: Number(card.id), type: "card" },
+      { excludedGroupTypes: DEPENDENCY_TEST_GROUP_TYPES },
+    );
 
   const dependenciesUrl = urls.dependencies(card.id);
 

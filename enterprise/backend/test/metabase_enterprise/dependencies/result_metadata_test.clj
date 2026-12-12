@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.test :as met]
+   [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
@@ -771,7 +772,7 @@
                                                         (rename-column (infer query card) "NAME" "Changed")))
                                                     rederive!)
               status            #(t2/select-one :model/ResultMetadataStatus :entity_type :card :entity_id failing-id)]
-          (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+          (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
             (is (thrown-with-msg? Exception #"connection lost" (rederive-failing!))))
           (is (=? {:fail_count 0 :terminal false} (status)))
           (is (pending? failing-id))

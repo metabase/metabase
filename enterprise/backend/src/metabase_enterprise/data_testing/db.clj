@@ -154,6 +154,30 @@
    opts  :- ::remote-sync.schema/synced-filter-opts]
   (remote-sync/synced-fk-clause alias :measure_id :model/Measure opts))
 
+(mu/defn card-types-of-card-tests :- [:map-of ms/PositiveInt :keyword]
+  "The type of the Card of each CardTest with an id in `card-test-ids`, by the CardTest's id."
+  [card-test-ids :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched-map
+   #(into {}
+          (map (juxt :id (comp keyword :type)))
+          (t2/query {:select [:test.id :card.type]
+                     :from   [[(t2/table-name :model/CardTest) :test]]
+                     :join   [[(t2/table-name :model/Card) :card] [:= :card.id :test.card_id]]
+                     :where  [:in :test.id %]}))
+   card-test-ids))
+
+(mu/defn subject-not-archived-clause :- [:fn vector?]
+  "Whether the saved test in the table aliased `test-alias`, whose `subject-key` column holds the id of a row of
+  `subject-model`, a model with an `archived` column, names a subject that is not archived, as Honey SQL."
+  [subject-model :- :keyword
+   subject-key   :- :keyword
+   test-alias    :- :keyword]
+  [:not [:exists ^:allow-subquery {:select [1]
+                                   :from   [[(t2/table-name subject-model) :subject]]
+                                   :where  [:and
+                                            [:= :subject.id (u/qualified-key test-alias subject-key)]
+                                            [:= :subject.archived true]]}]])
+
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
   [{:keys [transform-id]} :- [:map {:closed true}
@@ -765,15 +789,15 @@
   [transform-ids :- [:sequential ::lib.schema.id/transform]]
   (app-db/select-batched #(t2/select :model/Transform :id [:in %]) transform-ids))
 
-(mu/defn database-exists?
-  "Whether a Database with `database-id` exists."
-  [database-id :- ::lib.schema.id/database]
-  (t2/exists? :model/Database :id database-id))
-
 (mu/defn active-table-exists?
   "Whether a Table with `table-id` exists and is active. Sync marks a Table inactive when its table is dropped."
   [table-id :- ::lib.schema.id/table]
   (t2/exists? :model/Table :id table-id :active true))
+
+(mu/defn active-table-ids :- [:set ::lib.schema.id/table]
+  "The ids among `table-ids` of the Tables that exist and are active."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (set (app-db/select-batched #(t2/select-pks-vec :model/Table :id [:in %] :active true) table-ids)))
 
 (mu/defn transform-test-by-entity-id :- [:maybe ::data-testing.schema/transform-test]
   "The TransformTest with `entity-id`, or nil."

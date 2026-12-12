@@ -3,13 +3,14 @@
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
-   [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.driver.util :as driver.u]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -109,6 +110,17 @@
   (fn [subject-type _subject _definition]
     subject-type))
 
+(defmulti database-checked-before-compile
+  "The id of the Database on which the current user's checks of a test of `subject`, a `subject-type`, run before its
+  query is compiled; nil when those checks run on the compiled plan's Database instead."
+  {:arglists '([subject-type subject])}
+  (fn [subject-type _subject]
+    subject-type))
+
+(mu/defmethod database-checked-before-compile :default :- [:maybe ::lib.schema.id/database]
+  [_subject-type _subject]
+  nil)
+
 (mu/defn ensure-no-parameters :- :nil
   "Throw `::data-testing.errors/parameters-not-taken`, naming `subject-type` and the parameters, when `definition`
   sets a parameter value."
@@ -202,8 +214,10 @@
   "The Database with `database-id`, if its driver can run a test. 404 when there is no such Database. Throws
   `::data-testing.errors/unsupported-driver` when its driver cannot."
   [database-id :- [:maybe ::lib.schema.id/database]]
-  (api/check-404 (some-> database-id data-testing.db/database-exists?))
-  (let [database (driver.u/lib-database database-id)
+  ;; through the metadata provider, so that a metadata-provider cache reads each Database once
+  (let [database (api/check-404 (some-> database-id
+                                        lib-be/application-database-metadata-provider
+                                        lib.metadata.protocols/database))
         driver   (keyword (:engine database))]
     (when-not (driver.u/supports? driver :transforms/testing database)
       (throw (data-testing.errors/ex
@@ -211,3 +225,22 @@
               (tru "This database ({0}) does not support tests." (name driver))
               {:driver driver})))
     database))
+
+(mu/defn check-table-testable
+  "Throws `::data-testing.errors/uncompilable-subject` with `empty-message`, `no-table-message` or `inactive-message`
+  when the `definition` of a subject has no query to test: it reads back empty, names no table, or names a table that
+  no longer exists or that sync has marked inactive (`active-table?`, a fn of a table id, says which are active)."
+  [definition       :- [:maybe :map]
+   active-table?    :- ifn?
+   empty-message    :- :string
+   no-table-message :- :string
+   inactive-message :- :string]
+  (letfn [(refuse [message]
+            (throw (data-testing.errors/ex ::data-testing.errors/uncompilable-subject message {})))]
+    (when (empty? definition)
+      (refuse empty-message))
+    (let [table-id (lib/primary-source-table-id definition)]
+      (when-not table-id
+        (refuse no-table-message))
+      (when-not (active-table? table-id)
+        (refuse inactive-message)))))

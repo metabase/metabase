@@ -2,6 +2,7 @@
   "Application database queries for the dependencies module, so the rest of the module only touches `toucan2.core` for
   model definitions, hydration methods, and transactions."
   (:require
+   [clojure.set :as set]
    [malli.util :as mut]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -50,6 +51,24 @@
    opts  :- :metabase.dependencies.items/items-opts]
   (when-let [items (:items (dependencies/spec model))]
     (some-> (items opts) (vary-meta assoc :allow-subquery true))))
+
+(mu/defn analysis-types :- [:map-of ::deps.dependency-types/dependency-types :boolean]
+  "Each entity type whose spec analyzes its entities, mapped to whether the analysis job analyzes them now."
+  []
+  (into {}
+        (keep (fn [[entity-type model]]
+                (let [{:keys [analysis analyzed?]} (dependencies/spec model)]
+                  (when analysis
+                    [entity-type (boolean (or (nil? analyzed?) (analyzed?)))]))))
+        (dependencies/type->model)))
+
+(mu/defn- finding-types :- [:set ::dependencies.schema/entity-type]
+  "The entity types whose findings the readers return: every type but those whose analysis is off now, whose findings
+  may remain stored until a batch deletes them."
+  []
+  (into #{}
+        (remove (into #{} (keep (fn [[entity-type analyzed?]] (when-not analyzed? entity-type))) (analysis-types)))
+        (keys (dependencies/type->model))))
 
 (mu/defn- visible-entities-expr :- ::funnysql.schema/expr
   "Matches entities at `entity-type-field`/`entity-id-field` of `entity-types` (nil for every type) that the user
@@ -165,26 +184,8 @@
                                            (visible-entities-expr :analyzed_entity_type :analyzed_entity_id
                                                                   {:user-id user-id :is-superuser? is-superuser?
                                                                    :is-data-analyst? is-data-analyst?}
-                                                                  nil)]})
+                                                                  (finding-types))]})
                       source-entity-ids))
-
-(mu/defn finding-errors-for-entities-with-visible-sources
-  "The AnalysisFindingErrors analyzing any of the entities `entity-type` `entity-ids`, excluding those whose source
-  entity exists but is not visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`."
-  [entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:sequential ::deps.dependency-types/entity-id]
-   {:keys [user-id is-superuser? is-data-analyst?]} :- ::dependencies.schema/visible-opts]
-  (mdb/select-batched #(t2/select :model/AnalysisFindingError
-                                  {:where [:and
-                                           [:= :analyzed_entity_type (name entity-type)]
-                                           [:in :analyzed_entity_id %]
-                                           [:or
-                                            [:= :source_entity_type nil]
-                                            (visible-entities-expr :source_entity_type :source_entity_id
-                                                                   {:user-id user-id :is-superuser? is-superuser?
-                                                                    :is-data-analyst? is-data-analyst?}
-                                                                   nil)]]})
-                      entity-ids))
 
 ;;; ------------------------------------------ Dependency item list queries -------------------------------------------
 ;;; The /graph/unreferenced and /graph/breaking endpoints union together one SELECT per entity type, each producing
@@ -260,8 +261,23 @@
                       [:and
                        [:= :afe.source_entity_id :items.entity_id]
                        [:= :afe.source_entity_type (name entity-type)]
-                       (edge-restriction-expr :afe.analyzed_entity_type :afe.analyzed_entity_id default-visible-restriction)]]
+                       (edge-restriction-expr :afe.analyzed_entity_type :afe.analyzed_entity_id
+                                              (assoc default-visible-restriction :types (finding-types)))]]
                :join-filter [:!= :afe.id nil]}))
+
+(def redacted-error-types
+  "The error types whose detail only an admin or a data analyst sees."
+  #{:test-refusal})
+
+(mu/defn- shown-detail-expr :- ::funnysql.schema/expr
+  "The `error_detail` column as the user described by `visible` is shown it: for a user who is neither an admin nor a
+  data analyst, one value for the details of each of the [[redacted-error-types]]."
+  [{:keys [is-superuser? is-data-analyst?]} :- ::dependencies.schema/visible-opts]
+  (if (or is-superuser? is-data-analyst?)
+    :error_detail
+    [:case
+     [:in :error_type (mapv name redacted-error-types)] ""
+     :else                                              :error_detail]))
 
 (mu/defn- sort-key-expr :- ::funnysql.schema/expr
   "The sort expression for `sort-column` over the `items` of `entity-type`, restricting the
@@ -273,14 +289,16 @@
   (case sort-column
     :location :items.location
     :dependents-errors ^:allow-subquery
-    {:select [[[:count [:distinct (if (= :mysql (mdb/db-type))
-                                    [:concat :error_type "-" [:coalesce :error_detail ""]]
-                                    [:composite :error_type :error_detail])]]]]
+    {:select [[[:count [:distinct (let [detail (shown-detail-expr (:visible default-visible-restriction))]
+                                    (if (= :mysql (mdb/db-type))
+                                      [:concat :error_type "-" [:coalesce detail ""]]
+                                      [:composite :error_type detail]))]]]]
      :from [(t2/table-name :model/AnalysisFindingError)]
      :where [:and
              [:= :source_entity_id :items.entity_id]
              [:= :source_entity_type (name entity-type)]
-             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id default-visible-restriction)]}
+             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id
+                                    (assoc default-visible-restriction :types (finding-types)))]}
     :dependents-with-errors ^:allow-subquery
     {:select [[[:count [:distinct (if (= :mysql (mdb/db-type))
                                     [:concat :analyzed_entity_id "-" :analyzed_entity_type]
@@ -289,7 +307,8 @@
      :where [:and
              [:= :source_entity_id :items.entity_id]
              [:= :source_entity_type (name entity-type)]
-             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id default-visible-restriction)]}
+             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id
+                                    (assoc default-visible-restriction :types (finding-types)))]}
     :items.name))
 
 (mu/defn- dependency-item-select :- [:maybe ::funnysql.schema/expr.subquery]
@@ -395,7 +414,9 @@
                                                    {:user-id user-id :is-superuser? is-superuser?
                                                     :is-data-analyst? is-data-analyst?
                                                     :include-archived-items :exclude}
-                                                   (some->> dependent-types (into #{} (map keyword))))]
+                                                   (cond->> (finding-types)
+                                                     dependent-types (set/intersection
+                                                                      (into #{} (map keyword) dependent-types))))]
                      dependent-card-types (conj [:or
                                                  [:!= :afe.analyzed_entity_type "card"]
                                                  [:in :rc.type dependent-card-types]]))}
@@ -420,19 +441,11 @@
         modelable (if-let [columns (narrow-columns entity-type)] (into [model] columns) model)]
     (mdb/select-batched #(t2/select modelable :id [:in %]) ids)))
 
-(mu/defn app-db-reachable? :- :boolean
-  "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."
-  []
-  (try
-    (boolean (mdb/can-connect-to-data-source? (mdb/data-source)))
-    (catch Exception _
-      false)))
-
 (mu/defn throw-unless-app-db-reachable! :- :nil
   "Rethrows `e` while the app DB is unreachable. A failure then says nothing about the entity it happened on, so it
   mustn't count against it."
   [e :- (ms/InstanceOfClass Throwable)]
-  (when-not (app-db-reachable?)
+  (when-not (mdb/app-db-reachable?)
     (throw e)))
 
 (mu/defn readable-entities :- [:sequential :any]
@@ -712,6 +725,14 @@
    entity-ids  :- [:set ms/PositiveInt]]
   (mark-dependents-stale! :model/AnalysisFindingStatus entity-type entity-ids))
 
+(mu/defn mark-dependents-of-type-analysis-finding-statuses-stale!
+  "Mark the AnalysisFindingStatuses of the entities of `dependent-type` directly depending on the entities
+  `entity-type` `entity-ids` stale."
+  [dependent-type :- ::dependencies.schema/entity-type
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]]
+  (mark-dependents-stale! :model/AnalysisFindingStatus entity-type entity-ids dependent-type nil))
+
 (mu/defn- current-dependencies-clause
   "Whether the dependency status of the entity of `entity-type` with `id-field` is current for the dependency logic of
   `dependency-version`, as Honey SQL."
@@ -726,20 +747,30 @@
                                       [:= :ds.stale 0]
                                       [:= :ds.analysis_version dependency-version]]}])
 
-;; A transform has no `archived` column, and a segment lives under its table rather than in a collection.
+;; A transform has no `archived` column, a segment lives under its table rather than in a collection, and a saved
+;; test has neither.
 (def ^:private reported-entity-columns
-  {:card      {:archived? true,  :collection? true}
-   :transform {:archived? false, :collection? true}
-   :segment   {:archived? true,  :collection? false}})
+  {:card           {:archived? true,  :collection? true}
+   :transform      {:archived? false, :collection? true}
+   :segment        {:archived? true,  :collection? false}
+   :transform-test {:archived? false, :collection? false}
+   :card-test      {:archived? false, :collection? false}
+   :segment-test   {:archived? false, :collection? false}
+   :measure-test   {:archived? false, :collection? false}
+   :action-test    {:archived? false, :collection? false}})
 
 (mu/defn- reported-clause
-  "Whether the entity of `entity-type` in the table aliased `table-alias` is neither archived nor internal content, as
-  Honey SQL."
+  "Whether the entity of `entity-type` in the table aliased `table-alias` is neither archived nor internal content,
+  and passes the `:reported-clause` of its spec, as Honey SQL."
   [entity-type :- (into [:enum] (keys reported-entity-columns))
    table-alias :- :keyword]
-  (cond-> [:and (mi/non-internal-filter-clause (dependencies/entity-model entity-type) table-alias)]
-    (:archived? (reported-entity-columns entity-type))
-    (conj [:= (u/qualified-key table-alias :archived) false])))
+  (let [spec-clause (:reported-clause (dependencies/entity-spec entity-type))]
+    (cond-> [:and (mi/non-internal-filter-clause (dependencies/entity-model entity-type) table-alias)]
+      (:archived? (reported-entity-columns entity-type))
+      (conj [:= (u/qualified-key table-alias :archived) false])
+
+      spec-clause
+      (conj (spec-clause table-alias)))))
 
 (mu/defn- depended-on-clause
   "Whether an entity the analysis checks, or one that such an entity expands inline, depends on the entity of
@@ -1058,6 +1089,22 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt]
   (deleted-entity-ids-with-status :model/AnalysisFindingStatus entity-type batch-size))
+
+(mu/defn analysis-finding-status-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of entities of `entity-type` that have an AnalysisFindingStatus."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt]
+  (vec (t2/select-fn-vec :entity_id [:model/AnalysisFindingStatus :entity_id]
+                         :entity_type (name entity-type)
+                         {:order-by [[:entity_id :asc]] :limit batch-size})))
+
+(mu/defn delete-analysis-findings!
+  "Delete the AnalysisFindings of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::dependencies.schema/entity-type
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   #(t2/delete! :model/AnalysisFinding :entity_type entity-type :entity_id [:in %])
+                   entity-ids))
 
 (mu/defn delete-analysis-finding-statuses!
   "Delete the AnalysisFindingStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."

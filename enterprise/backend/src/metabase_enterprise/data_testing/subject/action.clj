@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.actions.core :as actions]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]))
 
@@ -33,6 +34,12 @@
                                         (tru "The test''s parameter values do not fit the action:"))]
     (actions/query-with-parameter-values action values)))
 
+;; Compiling an impersonated user's query refuses any statement that is not a SELECT, so the user is refused before the
+;; compile, with the refusal the user of every other test gets.
+(mu/defmethod data-testing.subject/database-checked-before-compile :action :- [:maybe ::lib.schema.id/database]
+  [_subject-type action]
+  (:database_id action))
+
 (mu/defmethod data-testing.subject/subject-plan :action :- ::data-testing.subject/subject-plan
   [_subject-type
    action                :- ::data-testing.subject/action
@@ -43,9 +50,6 @@
             (tru "Only query actions can be tested.")
             {})))
   (let [database (data-testing.subject/testable-database (:database_id action))]
-    ;; Compiling an impersonated user's query refuses any statement that is not a SELECT, so the user is refused before
-    ;; the compile, with the refusal the user of every other test gets.
-    (data-testing.subject/check-not-impersonated (:id database))
     (refused-with-status-400 #(actions/check-actions-enabled action)
                              ::data-testing.errors/actions-disabled
                              (tru "Actions cannot run on the action''s database:"))

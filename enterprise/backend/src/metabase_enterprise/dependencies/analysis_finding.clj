@@ -1,9 +1,11 @@
 (ns metabase-enterprise.dependencies.analysis-finding
   "Analyzes the entities whose AnalysisFindingStatus a write marked stale, recording what each one's query no longer finds."
   (:require
+   [metabase-enterprise.dependencies.calculation :as deps.calculation]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
+   [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
    [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -21,14 +23,14 @@
 (set! *warn-on-reflection* true)
 
 (mu/defn analyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
-  "The entity types whose specs analyze their entities, in order."
+  "The entity types whose specs analyze their entities, and whose analysis is on now, in order."
   []
-  (->> (dependencies/type->model)
-       (keep (fn [[entity-type model]]
-               (when (:analysis (dependencies/spec model))
-                 entity-type)))
-       sort
-       vec))
+  (into [] (comp (filter val) (map key)) (sort (dependencies.db/analysis-types))))
+
+(mu/defn- unanalyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
+  "The entity types whose specs analyze their entities, and whose analysis is off now, in order."
+  []
+  (into [] (comp (remove val) (map key)) (sort (dependencies.db/analysis-types))))
 
 (mu/defn analyze-entity :- [:map {:closed true}
                             [:entity-type ::deps.dependency-types/dependency-types]
@@ -45,6 +47,8 @@
           results  (try (analysis entity)
                         (catch Exception e
                           (dependencies.db/throw-unless-app-db-reachable! e)
+                          (when (:retry? (ex-data e))
+                            (throw e))
                           (log/errorf "Error analyzing entity: %s" (ex-message e))
                           #{(lib/validation-exception-error (.getMessage e))}))]
       {:entity-type (dependencies/model-type model)
@@ -81,6 +85,18 @@
                 (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)
                 0))))
 
+(mu/defn- remove-unanalyzed-findings! :- nat-int?
+  "Delete the findings and AnalysisFindingStatuses of up to `batch-size` entities of each type whose analysis is off,
+  returning how many entities it cleared, so that nothing reports them and they are analyzed afresh when it is on."
+  [batch-size :- pos-int?]
+  (reduce + (for [entity-type (unanalyzed-types)
+                  :let        [ids (dependencies.db/analysis-finding-status-entity-ids entity-type batch-size)]
+                  :when       (seq ids)]
+              (t2/with-transaction [_conn]
+                (models.analysis-finding-error/delete-errors-for-entities! entity-type ids)
+                (models.analysis-finding/delete-analysis-findings! entity-type ids)
+                (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)))))
+
 (mu/defn- take-pending-statuses! :- [:map-of ::deps.dependency-types/dependency-types
                                      [:sequential ::dependencies.schema/pending-status]]
   "Up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is outdated, as
@@ -91,7 +107,7 @@
             (let [remaining (- batch-size (reduce + (map count (vals taken))))
                   statuses  (when (pos? remaining)
                               (models.analysis-finding-status/take-pending-analysis-finding-statuses!
-                               entity-type remaining models.analysis-finding/*current-analysis-finding-version*
+                               entity-type remaining (models.analysis-finding/analysis-version entity-type)
                                models.dependency/current-dependency-analysis-version opts))]
               (cond-> taken
                 (seq statuses) (assoc entity-type statuses))))
@@ -125,7 +141,7 @@
     (models.analysis-finding-status/clear-analysis-finding-statuses!
      entity-type
      (into {} (map (fn [id] [id (stale id)])) (keys analyses))
-     models.analysis-finding/*current-analysis-finding-version*))
+     (models.analysis-finding/analysis-version entity-type)))
   nil)
 
 (mu/defn analyze-batch! :- nat-int?
@@ -137,12 +153,15 @@
   ;; The cache spans the select too: reading an entity attaches a `MetadataProvider` to its query
   ;; (see `metabase.lib-be.models.transforms/transform-query`), so selecting outside the cache gives every entity in
   ;; the batch a private one.
-  (let [removed (remove-deleted-statuses! batch-size)]
+  (let [removed (+ (remove-deleted-statuses! batch-size) (remove-unanalyzed-findings! batch-size))]
     (lib-be/with-metadata-provider-cache
       (let [taken (take-pending-statuses! batch-size opts)]
         (doseq [[entity-type statuses] taken
                 :let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
-                      entities (dependencies.db/readable-entities #(dependencies.db/entities entity-type %)
+                      ;; the rows with what their analysis reads: a failure to load either counts against the row
+                      entities (dependencies.db/readable-entities #(->> (dependencies.db/entities entity-type %)
+                                                                        (deps.calculation/hydrate-entities-by
+                                                                         :analysis-hydrate entity-type))
                                                                   (set (keys stale))
                                                                   (fn [entity-id e]
                                                                     (log/errorf "Reading %s %s failed: %s"
