@@ -394,6 +394,17 @@ describe("Notebook Editor > Expression Step", () => {
       expect(getPill("new name")).toHaveFocus();
     });
 
+    it("should rename with F2 on the remove button of the column", async () => {
+      setup({ query: createOrdersQueryWithExpression("old name") });
+
+      screen.getByRole("button", { name: "Remove old name" }).focus();
+      await userEvent.keyboard("{F2}");
+
+      expect(
+        screen.getByRole("textbox", { name: "Rename old name" }),
+      ).toHaveFocus();
+    });
+
     it.each([
       ["Escape drops the new name", "new name{Escape}"],
       ["an empty name keeps the old one", "{Enter}"],
