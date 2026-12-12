@@ -10,6 +10,7 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.permissions.core :as perms]
    [metabase.query-processor :as qp]
@@ -167,6 +168,28 @@
             (is (empty? (logs)))))
         (is (zero? @compilations))
         (is (zero? @executions))))))
+
+(deftest construct-notebook-query-row-limit-reads-sandboxed-rows-test
+  (testing "a sandboxed user who builds with row_limit reads only the rows of their sandbox, as with run_query"
+    (met/with-gtaps! {:gtaps {:orders {:query (orders-sandbox-query)}}}
+      (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+      (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id api/*current-user-id*}]
+        (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+          (let [mp          (mt/metadata-provider)
+                orders      (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :orders))) (lib/count))
+                count-of    #(ffirst (mt/rows (qp/process-query orders)))
+                sandboxed   (count-of)
+                tool-names  #{"construct_notebook_query" "run_query"}
+                output      (binding [shared/*memory-atom* (atom {:tool-names      tool-names
+                                                                  :conversation-id conversation-id})]
+                              (:output (test-util/call-tool construct/construct-notebook-query-tool
+                                                            {:query       (count-query "ORDERS")
+                                                             :title       "Order count"
+                                                             :description "The number of orders."
+                                                             :row_limit   5}
+                                                            tool-names)))]
+            (is (< sandboxed (mt/with-current-user (mt/user->id :crowberto) (count-of))))
+            (is (str/includes? output (str "| Count |\n| --- |\n| " sandboxed " |")))))))))
 
 (deftest construct-tools-allow-invalid-sandbox-attribute-test
   (check-sandbox-attribute-error! {"cat" "a"} #"User attribute `cat` value `a` cannot be coerced"))

@@ -246,7 +246,7 @@ export const metabot = createSlice({
         }>,
       ) => {
         const { toolCallId, toolName, title, args } = action.payload;
-        addChainTool(convo, { id: toolCallId, name: toolName, title });
+        addChainTool(convo, { id: toolCallId, name: toolName, title, args });
         // idempotent: both tool-input-start and tool-input-available are
         // able to signal the start of a tool call
         if (convo.activeToolCalls.some((tc) => tc.id === toolCallId)) {
@@ -266,7 +266,7 @@ export const metabot = createSlice({
         }>,
       ) => {
         const { toolCallId, toolName, title, args } = action.payload;
-        addChainTool(convo, { id: toolCallId, name: toolName, title });
+        addChainTool(convo, { id: toolCallId, name: toolName, title, args });
         const existingMsg = findLastToolCallPart(convo, toolCallId);
         if (existingMsg) {
           // if toolCallStart was called (tool-input-start event is optional)

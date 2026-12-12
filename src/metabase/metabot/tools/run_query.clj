@@ -17,6 +17,7 @@
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
@@ -57,18 +58,19 @@
   (cond-> "`create_sql_query`"
     (scope/sql-execution-allowed?) (str " (pass `show_chart: false`)")))
 
-;; Every step here is offered alongside run_query, where construct_notebook_query takes `show_chart`, and
-;; [[recovery-hint]] picks `:sql-query` only when SQL execution is allowed.
+;; Every step here is offered alongside run_query, where construct_notebook_query takes `show_chart` and `row_limit`,
+;; and [[recovery-hint]] picks `:sql-query` only when SQL execution is allowed.
+;; The notebook steps use run_query too: `row_limit` exists only where run_query is offered.
 (def ^:private hint-steps
   "Map each refusal hint to a recovery step.
    [[recovery-hint]] picks the hint for most refusals."
   {:notebook-query {:uses #{"construct_notebook_query" "run_query"}
-                    :text (str "To get values, build the question with `construct_notebook_query` (pass"
-                               " `show_chart: false`), then run that query with `run_query`.")}
+                    :text (str "To get values, build the question with `construct_notebook_query` and pass `row_limit`"
+                               " (and `show_chart: false`).")}
    ;; A notebook query over the same SQL question would be refused again
    :sql-card       {:uses #{"construct_notebook_query" "run_query"}
-                    :text (str "To get values, build the question from tables with `construct_notebook_query` (pass"
-                               " `show_chart: false`), then run that query with `run_query`.")}
+                    :text (str "To get values, build the question from tables with `construct_notebook_query` and pass"
+                               " `row_limit` (and `show_chart: false`).")}
    :sql-query      {:uses #{"create_sql_query" "run_query"}
                     :text (str "To get values, write the question as SQL with `create_sql_query` (pass"
                                " `show_chart: false`), then run that query with `run_query`.")}
@@ -132,13 +134,13 @@
    :recovery [(if (= :none source)
                 (:no-values hint-steps)
                 {:uses #{"construct_notebook_query" "run_query"}
-                 :text (str "To get its values, use `construct_notebook_query` (pass `show_chart: false`) to build a"
-                            " notebook query with "
+                 :text (str "To get its values, use `construct_notebook_query` with `row_limit` (and `show_chart: false`)"
+                            " to build a notebook query with "
                             (if (= :base-table source)
                               "the metric's base table as its source"
                               (format "the %s that the metric is built on as its `source-card` (portable entity ID %s)"
                                       (name (:card-type source)) (:entity-id source)))
-                            ". Put the metric in `aggregation`, then run the query with `run_query`.")})]})
+                            ". Put the metric in `aggregation`.")})]})
 
 (tools/defrecoverable sql-not-allowed!
   "Metabot can't run SQL for the current user.
@@ -784,28 +786,63 @@
                 ;; its ID
                 :aggregate-advice? (not (contains? (shared/current-client-ids) query-id))}))
 
-(defn- run-query
-  "Run the stored query `query_id` names and return the tool's result.
-   Without `allow-non-sql?` only a SQL query runs, and any other is refused."
-  [{:keys [query_id row_limit]} allow-non-sql?]
-  (check-rows-may-reach-model!)
-  (let [{:keys [query saved-card]} (stored-query query_id allow-non-sql?)
-        runnable                   (runnable-query query_id query allow-non-sql?)]
+(defn- run-checked!
+  "[[run-for-model!]] after [[check-rows-may-reach-model!]] has passed."
+  [query-id query {:keys [saved-card row-limit allow-non-sql?]}]
+  (let [runnable (runnable-query query-id query allow-non-sql?)]
     ;; A query the conversation holds came from construct_notebook_query, which judged it, or from the user's
     ;; viewing context, which nothing judged: the rows go to the model either way. A saved question was judged
     ;; in [[saved-question]]. SQL the query holds itself is left to the SQL gates above; its structured stages,
     ;; and a notebook query over a SQL question Metabot saved, are judged like any other.
     (when (and (shared/curated-only?) (nil? saved-card))
-      (curation/check-curated-query! (str "query " query_id) (:query runnable)))
+      (curation/check-curated-query! (str "query " query-id) (:query runnable)))
     (when-not (or allow-non-sql? (:checked-sql runnable))
-      (not-sql! {:query-id query_id, :hint (recovery-hint allow-non-sql?)}))
-    (let [page                                 (execute-page! query_id runnable (or row_limit default-row-limit)
+      (not-sql! {:query-id query-id, :hint (recovery-hint allow-non-sql?)}))
+    (let [page                                 (execute-page! query-id runnable (or row-limit default-row-limit)
                                                               allow-non-sql?)
-          {:keys [output returned truncated?]} (result-output query_id page saved-card)]
+          {:keys [output returned truncated?]} (result-output query-id page saved-card)]
       {:output            output
-       :structured-output {:query-id   query_id
+       :structured-output {:query-id   query-id
                            :returned   returned
                            :truncated? truncated?}})))
+
+(defn run-for-model!
+  "Run `query`, held under `query-id`, for one page of at most `row-limit` rows (default [[default-row-limit]]).
+   First run every check that decides whether its rows may reach the model.
+   Returns `{:output :structured-output}` as `run_query` does, and throws `run_query`'s errors.
+   `saved-card` is the saved question that `query` runs, if any. Without `allow-non-sql?` only a SQL query runs."
+  [query-id query opts]
+  (check-rows-may-reach-model!)
+  (run-checked! query-id query opts))
+
+(def ^:private rows-refused-codes
+  "The codes of the refusals that say rows may not reach the model here, whatever the query."
+  #{::query-execution-off ::embedded-metabot ::no-conversation ::shared-conversation})
+
+(defn run-failure
+  "The failure of a run that threw `e`, for a tool that built the query itself, or nil when `e` is not recoverable.
+   Returns `{:text :rows-refused?}`. `:text` is what the model reads, with the recovery steps of the tools in
+   `tool-names`. `:rows-refused?` says that rows may not reach the model here at all.
+   The step to build the question with `row_limit` is left out: the build already did that."
+  [e tool-names]
+  (let [{:keys [class code] :as error} (tools.error/classify e)]
+    (when (= :recoverable class)
+      ;; Removed by value: the `:sql-card` step names the same tools, and it asks for another query.
+      {:text          (tools.error/recoverable-text
+                       (update error :recovery #(remove #{(:notebook-query hint-steps)} %))
+                       tool-names)
+       :rows-refused? (contains? rows-refused-codes code)})))
+
+(defn- run-query
+  "Run the stored query `query_id` names and return the tool's result.
+   Without `allow-non-sql?` only a SQL query runs, and any other is refused."
+  [{:keys [query_id row_limit]} allow-non-sql?]
+  ;; Checked before the lookup, so a refused call does not learn whether the ID exists.
+  (check-rows-may-reach-model!)
+  (let [{:keys [query saved-card]} (stored-query query_id allow-non-sql?)]
+    (run-checked! query_id query {:saved-card     saved-card
+                                  :row-limit      row_limit
+                                  :allow-non-sql? allow-non-sql?})))
 
 (def ^:private run-query-args
   [:map {:closed true}

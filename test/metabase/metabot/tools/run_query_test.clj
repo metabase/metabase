@@ -101,13 +101,13 @@
 
 (def ^:private notebook-query-step
   "Recover from a refusal by building a notebook query."
-  (str "To get values, build the question with `construct_notebook_query` (pass `show_chart: false`), then run that"
-       " query with `run_query`."))
+  (str "To get values, build the question with `construct_notebook_query` and pass `row_limit` (and"
+       " `show_chart: false`)."))
 
 (def ^:private sql-card-step
   "Build a notebook query from tables after a saved SQL question is refused."
-  (str "To get values, build the question from tables with `construct_notebook_query` (pass `show_chart: false`),"
-       " then run that query with `run_query`."))
+  (str "To get values, build the question from tables with `construct_notebook_query` and pass `row_limit`"
+       " (and `show_chart: false`)."))
 
 (def ^:private sql-query-step
   "Recover from a refusal by writing SQL in the SQL-only profile."
@@ -1062,10 +1062,9 @@
       (testing "a viewed metric is refused with how to query it, whatever type the client gives the item"
         (doseq [item-type ["metric" "question"]]
           (is (= (metric-refusal metric-card
-                                 (str "To get its values, use `construct_notebook_query` (pass "
+                                 (str "To get its values, use `construct_notebook_query` with `row_limit` (and "
                                       "`show_chart: false`) to build a notebook query with the metric's base table "
-                                      "as its source. Put the metric in `aggregation`, then run the query with "
-                                      "`run_query`."))
+                                      "as its source. Put the metric in `aggregation`."))
                  (run-viewing! [{:type item-type, :id metric-card}] (str metric-card))))))
       (testing "a metric over a table the user can't query offers no way to its values"
         (mt/with-no-data-perms-for-all-users!
@@ -1092,10 +1091,10 @@
                                                                :type          :metric}]
             (perms/grant-collection-read-permissions! (perms-group/all-users) open)
             (is (= (metric-refusal on-open
-                                   (str "To get its values, use `construct_notebook_query` (pass "
+                                   (str "To get its values, use `construct_notebook_query` with `row_limit` (and "
                                         "`show_chart: false`) to build a notebook query with the model that the "
                                         "metric is built on as its `source-card` (portable entity ID " entity-id
-                                        "). Put the metric in `aggregation`, then run the query with `run_query`."))
+                                        "). Put the metric in `aggregation`."))
                    (run-viewing! [{:type "metric", :id on-open}] (str on-open))))
             (testing "and offers no way to its values when they can't"
               (is (= (metric-refusal on-hidden no-values-step)
@@ -1109,10 +1108,9 @@
                                                                       (lib/aggregate (lib/count)))
                                                    :type          :metric}]
             (is (= (metric-refusal metric
-                                   (str "To get its values, use `construct_notebook_query` (pass "
+                                   (str "To get its values, use `construct_notebook_query` with `row_limit` (and "
                                         "`show_chart: false`) to build a notebook query with the metric's base table "
-                                        "as its source. Put the metric in `aggregation`, then run the query with "
-                                        "`run_query`."))
+                                        "as its source. Put the metric in `aggregation`."))
                    (run-viewing! [{:type "metric", :id metric}] (str metric)))))))
       (testing "a viewed metric the user can't read is refused like an id that names nothing"
         (mt/with-non-admin-groups-no-root-collection-perms
@@ -1567,3 +1565,25 @@
                         (call-count))))]
         (read! 2)
         (is (= (read! 2) (read! 6)))))))
+
+(deftest run-failure-keeps-only-steps-a-build-can-use-test
+  (let [failure-text (fn [throw!]
+                       (try
+                         (throw!)
+                         (catch clojure.lang.ExceptionInfo e
+                           (:text (run-query/run-failure e #{"construct_notebook_query" "run_query"})))))]
+    (testing "the step to build the same query with row_limit is left out: the build already did that"
+      (is (= "Only a single read-only SELECT statement can run, and query q-1 is not one."
+             (failure-text #(run-query/not-read-only-select! {:query-id  "q-1"
+                                                              :sql-card? false
+                                                              :problem   nil
+                                                              :hint      :notebook-query})))))
+    (testing "the step to build the question from tables stays: it is another query"
+      (doseq [throw! [#(run-query/sql-not-allowed! {:sql-card? true, :hint :sql-card})
+                      #(run-query/not-read-only-select! {:query-id  "q-1"
+                                                         :sql-card? true
+                                                         :problem   nil
+                                                         :hint      :notebook-query})]]
+        (is (str/ends-with? (failure-text throw!)
+                            (str "\nTo get values, build the question from tables with `construct_notebook_query`"
+                                 " and pass `row_limit` (and `show_chart: false`).")))))))

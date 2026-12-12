@@ -110,14 +110,34 @@ Reference items using: [name](metabase://type/id)")
   (str "To read a variant of their query without showing it, write the SQL with `create_sql_query` (pass "
        "`show_chart: false`) and run that query with `run_query`."))
 
+(defn- hidden-query-link-instruction
+  [query-id]
+  (str "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"))
+
 (defn query-hidden-instructions-for
   "Instructions for a query, SQL or notebook, that the model asked not to show the user."
   [query-id]
   (str "The user has not been shown this query.\n"
        "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
        "your answer.\n"
-       "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"
+       (hidden-query-link-instruction query-id)
        not-saved-instruction))
+
+(defn ran-query-hidden-instructions-for
+  "Instructions for a notebook query that the model asked not to show the user, and asked to run with `row_limit`.
+   With `rows?` its first rows follow the instructions; otherwise the reason it did not run follows them."
+  [query-id rows?]
+  (str "The user has not been shown this query.\n"
+       (if rows?
+         "- Its first rows are below. Give the user the values in your answer.\n"
+         "- It did not run, so you have none of its values. The reason is below.\n")
+       (hidden-query-link-instruction query-id)
+       not-saved-instruction))
+
+(def hidden-chart-shown-instruction
+  "Added to the instructions for a chart that the model asked to hide, which is shown because its rows can't reach the
+   model here."
+  "- The user was shown this chart, because its results can't be read here.")
 
 (defn add-to-dashboard-instruction
   "The line telling the model how to put the chart `chart-id` on a dashboard with `write_dashboard`."
