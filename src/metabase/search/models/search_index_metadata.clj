@@ -27,6 +27,12 @@
   "Period after which a pending table will be discarded, as it is probably corrupted."
   (t/days 1))
 
+(def ^:private missing-table-cut-off-minutes
+  "Minutes after which a pending row whose table does not exist is discarded.
+  A node creates the table just after it inserts the row, so a younger row may still get its table.
+  The same wait as for a MySQL pending table that lacks indexes, in `metabase.search.appdb.specialization.mysql`."
+  5)
+
 (defn indexes
   "The current 'pending' and 'active' indexes for the given coordinates, where they exist."
   [engine version]
@@ -83,6 +89,12 @@
    version    :- :string
    index-name :- [:or :keyword :string]]
   (search.db/delete-non-active-index-metadata! engine version (i18n/site-locale-string) (name index-name)))
+
+(mu/defn delete-pending-without-table! :- :int
+  "Delete the pending row of `index-name`, whose table does not exist, if it is older than
+  [[missing-table-cut-off-minutes]]. Returns the number of rows deleted."
+  [index-name :- [:or :keyword :string]]
+  (search.db/delete-pending-index-metadata-older-than! (name index-name) missing-table-cut-off-minutes))
 
 (mu/defn active-pending! :- [:maybe :string]
   "If there is 'pending' index, make it 'active'. Return the name of the active index, regardless."

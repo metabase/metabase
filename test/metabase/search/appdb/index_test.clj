@@ -665,6 +665,32 @@
           (is (search.index/exists? (search.index/active-table)))
           (is (search.index/exists? (#'search.index/pending-table))))))))
 
+(deftest pending-row-without-a-table-does-not-block-a-reindex-test
+  (when (search/supports-index?)
+    (with-temp-index-version "orphan-pending-row-test"
+      (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+      (search.index/reset-index!)
+      (let [active-before (search.index/active-table)
+            orphan        (search.index/gen-table-name)
+            state         (fn []
+                            {:rotated?       (not= active-before (search.index/active-table))
+                             :active-exists? (boolean (search.index/exists? (search.index/active-table)))
+                             :orphan-row?    (t2/exists? :model/SearchIndexMetadata :index_name (name orphan))})]
+        ;; As if the process died between inserting the pending row and creating its table.
+        (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) orphan)
+        (testing "a young row is kept, as another node may still be creating its table"
+          (search.index/reset-index!)
+          (is (= {:rotated? false, :active-exists? true, :orphan-row? true}
+                 (state))))
+        (testing "an old row is deleted, and a reindex rotates the index"
+          (t2/update! :model/SearchIndexMetadata
+                      {:index_name (name orphan)}
+                      ;; By the app DB's clock, as the gate is. Under a day old, or the 1-day expiry would delete it.
+                      {:created_at [:date-add [:current-timestamp] -10 :minute]})
+          (search.engine/reindex! :search.engine/appdb {})
+          (is (= {:rotated? true, :active-exists? true, :orphan-row? false}
+                 (state))))))))
+
 (deftest sweep-leaves-an-enclosing-transaction-intact-test
   (when (search/supports-index?)
     (with-temp-index-version "sweep-in-transaction-test"

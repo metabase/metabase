@@ -314,6 +314,13 @@
       (sync-tracking-atoms!)
       nil)))
 
+(defn- discard-missing!
+  "Delete the metadata of the pending index `table-name`, whose table is gone, once the row is old enough.
+  The row holds the only pending slot, so until it is deleted no new pending index can be created."
+  [table-name]
+  (when (pos? (search-index-metadata/delete-pending-without-table! table-name))
+    (log/warnf "Deleted the metadata of pending index %s, which has no table, to create it again" table-name)))
+
 (defn maybe-create-pending!
   "Create a search index table if one doesn't exist. Record and return the name of the table, regardless."
   []
@@ -326,7 +333,11 @@
             (mc/swap! indexes-component assoc :pending table-name)
             table-name))
       ;; The database is the source of truth
-      (let [pending (some-> (:pending (sync-tracking-atoms!)) discard-abandoned!)]
+      (let [indexes (sync-tracking-atoms!)
+            pending (some-> (:pending indexes) discard-abandoned!)]
+        ;; A crash or a cancelled statement after inserting a pending row and before creating its table orphans the row.
+        ;; A young row may belong to a node that is creating its table now, so only an old row is deleted.
+        (some-> (:pending/not-found indexes) discard-missing!)
         (or pending
             (let [table-name (gen-table-name)]
               (log/infof "Creating pending index %s for lang %s" table-name (i18n/site-locale-string))
