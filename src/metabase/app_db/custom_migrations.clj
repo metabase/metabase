@@ -2461,10 +2461,13 @@
 (defn- git-sync-url-set?
   "Whether a repository URL is set, in the application database or in an environment variable."
   []
-  (let [{:keys [value value_with_aad]} (remote-sync-setting-row "remote-sync-url")]
-    (boolean (or (remote-sync-setting-env "remote-sync-url")
+  (boolean
+   (some (fn [url-key]
+           (let [{:keys [value value_with_aad]} (remote-sync-setting-row url-key)]
+             (or (remote-sync-setting-env url-key)
                  (not (str/blank? value))
-                 (not (str/blank? value_with_aad))))))
+                 (not (str/blank? value_with_aad)))))
+         ["remote-sync-url" "git-sync-url"])))
 
 (defn- column-exists?
   "Whether the application database has the column `column` in the table `table`."
@@ -2538,12 +2541,15 @@
 (define-migration MakeGitSyncReadWriteOverUnsyncedContent
   (when (and (git-sync-url-set?)
              (content-v65-did-not-sync?))
-    (let [row {:value          "read-write"
-               :value_with_aad (cond-> "read-write"
-                                 (encryption/default-encryption-enabled?)
-                                 (encryption/encrypt {:aad (mdb.setting/setting-aad "remote-sync-type")}))}]
-      (if (t2/exists? :setting :key "remote-sync-type")
-        (t2/query {:update :setting :set row :where [:= :key "remote-sync-type"]})
-        (t2/query {:insert-into :setting :values [(assoc row :key "remote-sync-type")]}))
+    (let [type-key (if (t2/exists? :setting :key [:in ["git-sync-url" "git-sync-type"]])
+                     "git-sync-type"
+                     "remote-sync-type")
+          row      {:value          "read-write"
+                    :value_with_aad (cond-> "read-write"
+                                      (encryption/default-encryption-enabled?)
+                                      (encryption/encrypt {:aad (mdb.setting/setting-aad type-key)}))}]
+      (if (t2/exists? :setting :key type-key)
+        (t2/query {:update :setting :set row :where [:= :key type-key]})
+        (t2/query {:insert-into :setting :values [(assoc row :key type-key)]}))
       (t2/query {:delete-from :setting
-                 :where       [:= :key "remote-sync-auto-import"]}))))
+                 :where       [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))

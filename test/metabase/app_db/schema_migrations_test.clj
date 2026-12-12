@@ -4923,8 +4923,8 @@
           (is (true? (:collection_preview (card)))))))))
 
 (deftest data-test-run-test
-  (testing "pwaj0l..k4zf7x: transform_test_run becomes data_test_run, and the rollback restores it"
-    (impl/test-migrations ["pwaj0l" "k4zf7x"] [migrate!]
+  (testing "pwaj0l..ks9hno: transform_test_run becomes data_test_run, and the rollback restores it"
+    (impl/test-migrations ["pwaj0l" "ks9hno"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
                                                               :last_name     "Owner"
                                                               :email         "data-test-owner@test.com"
@@ -5450,7 +5450,7 @@
           (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
 
 (deftest user-settings-id-primary-key-test
-  (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
+  (impl/test-migrations ["zr3x3c" "ks9hno"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5591,8 +5591,8 @@
         (is (= {} (definition empty-one)))))))
 
 (deftest transform-tag-name-unique-test
-  (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
-    (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
+  (testing "tgn4u7 renames duplicate transform tag names and worktrees make the names unique per worktree"
+    (impl/test-migrations ["tgn4u7" "ks9hno"] [migrate!]
       (let [counter (atom 0)
             insert! (fn [tag-name]
                       (t2/insert-returning-pk! :transform_tag {:name      tag-name
@@ -5644,8 +5644,8 @@
           (is (= "no" (transforms builder-id))))))))
 
 (deftest dashboardcard-series-position-unique-test
-  (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
-    (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
+  (testing "dcs8w3 renumbers duplicate series positions and worktrees make the positions unique per dashcard and worktree"
+    (impl/test-migrations ["dcs8w3" "ks9hno"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                              :last_name   "User"
                                                              :email       "user@example.com"
@@ -6361,6 +6361,19 @@
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
              :content  :transform-tag}
             true]
+           ["an earlier beta's renamed settings become read-write"
+            {:settings {"git-sync-url" "https://example.com/repo.git" "git-sync-type" "read-only"}
+             :content :transform-tag}
+            true]
+           ["a renamed repository URL without an explicit type writes the renamed type"
+            {:settings {"git-sync-url" "https://example.com/repo.git"}
+             :content :transform-tag}
+            true]
+           ["already-synced transforms leave renamed settings read-only"
+            {:settings {"git-sync-url" "https://example.com/repo.git" "git-sync-type" "read-only"
+                        "remote-sync-transforms" "true"}
+             :content :transform-tag}
+            false]
            ["built-in transform tags and the default Python library leave the instance read-only"
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}}
             false]
@@ -6384,12 +6397,15 @@
            ["an instance without a repository URL is left alone"
             {:settings {"remote-sync-type" "read-only"}
              :content  :transform-tag}
-            false]]]
+            false]]
+          :let [prefix (if (contains? settings "git-sync-url") "git-sync" "remote-sync")
+                type-key (str prefix "-type")
+                auto-import-key (str prefix "-auto-import")]]
     (testing (str "dx32ga: " label)
       (impl/test-migrations ["dx32ga" "n1nhpj"] [migrate!]
         (is (t2/exists? :transform_tag :built_in_type [:not= nil]) "built-in tags exist")
         (is (t2/exists? :python_library :is_default true) "the default Python library exists")
-        (doseq [[k v] (assoc settings "remote-sync-auto-import" "true")]
+        (doseq [[k v] (assoc settings auto-import-key "true")]
           (t2/insert! :setting {:key k :value v}))
         (when-not (t2/exists? :collection :entity_id "librarylibrarylibrary")
           (t2/insert! :collection {:name       "Library"
@@ -6402,9 +6418,9 @@
         (some-> content (insert-unsynced-content! content-synced?))
         (migrate!)
         (is (= (if read-write?
-                 {"remote-sync-type" "read-write"}
-                 {"remote-sync-type" "read-only" "remote-sync-auto-import" "true"})
+                 {type-key "read-write"}
+                 {type-key "read-only" auto-import-key "true"})
                (t2/select-fn->fn :key :value :setting
-                                 :key [:in ["remote-sync-type" "remote-sync-auto-import"]])))
+                                 :key [:in ["remote-sync-type" "remote-sync-auto-import" "git-sync-type" "git-sync-auto-import"]])))
         (testing "the Library syncs after the safety migration on every instance"
           (is (true? (t2/select-one-fn :is_remote_synced :collection :entity_id "librarylibrarylibrary"))))))))

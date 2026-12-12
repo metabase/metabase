@@ -1,0 +1,607 @@
+# Original v66 definitions; SQL file paths are rooted for use outside the production changelog.
+databaseChangeLog:
+- changeSet:
+    id: dcs5n7
+    author: ranquild
+    comment: Add a unique index on dashboardcard_series.position and dashboardcard_id
+    changes:
+    - createIndex:
+        tableName: dashboardcard_series
+        indexName: idx_dashboardcard_series_position_dashboardcard_id
+        unique: true
+        columns:
+        - column:
+            name: position
+        - column:
+            name: dashboardcard_id
+    logicalFilePath: migrations/2026/20261116_dashboardcard_series_position_unique.yaml
+- changeSet:
+    id: oqhk3y
+    author: galdre
+    comment: Add segment_test.now
+    changes:
+    - addColumn:
+        tableName: segment_test
+        columns:
+        - column:
+            name: now
+            type: ${timestamp_type}
+            remarks: The moment the segment reads as the current time when the test compiles it, or null for the real clock
+    logicalFilePath: migrations/2026/20261120_segment_test_now.yaml
+- changeSet:
+    id: ll09w7
+    author: ranquild
+    comment: Keep one settings row per Table in metabase_table_user_settings
+    changes:
+    - addUniqueConstraint:
+        tableName: metabase_table_user_settings
+        columnNames: table_id
+        constraintName: idx_uniq_metabase_table_user_settings_table_id
+    rollback:
+    - dropUniqueConstraint:
+        tableName: metabase_table_user_settings
+        constraintName: idx_uniq_metabase_table_user_settings_table_id
+    logicalFilePath: migrations/2026/20261114_user_settings_ids.yaml
+- changeSet:
+    id: qbgtgr
+    author: ranquild
+    comment: Keep one settings row per Field in metabase_field_user_settings
+    changes:
+    - addUniqueConstraint:
+        tableName: metabase_field_user_settings
+        columnNames: field_id
+        constraintName: idx_uniq_metabase_field_user_settings_field_id
+    rollback:
+    - dropUniqueConstraint:
+        tableName: metabase_field_user_settings
+        constraintName: idx_uniq_metabase_field_user_settings_field_id
+    logicalFilePath: migrations/2026/20261114_user_settings_ids.yaml
+- changeSet:
+    id: x8rn3v
+    author: sloansparger
+    comment: Drop idx_data_test_run_test_type_test_id, a prefix of idx_data_test_run_test_start_time
+    changes:
+    - dropIndex:
+        tableName: data_test_run
+        indexName: idx_data_test_run_test_type_test_id
+    rollback:
+    - createIndex:
+        tableName: data_test_run
+        indexName: idx_data_test_run_test_type_test_id
+        columns:
+        - column:
+            name: test_type
+        - column:
+            name: test_id
+    logicalFilePath: migrations/2026/20261119_data_test_run_result.yaml
+- changeSet:
+    id: mwdy5s
+    author: ranquild
+    comment: Add index on metabase_table(is_published, db_id, collection_id)
+    changes:
+    - createIndex:
+        tableName: metabase_table
+        indexName: idx_metabase_table_published_db_id_collection_id
+        columns:
+        - column:
+            name: is_published
+        - column:
+            name: db_id
+        - column:
+            name: collection_id
+    logicalFilePath: migrations/2026/20261112_metabase_table_published_index.yaml
+- changeSet:
+    id: w3nb6y
+    author: galdre
+    comment: Index data_test_run.test_type and test_id
+    changes:
+    - createIndex:
+        tableName: data_test_run
+        indexName: idx_data_test_run_test_type_test_id
+        columns:
+        - column:
+            name: test_type
+        - column:
+            name: test_id
+    logicalFilePath: migrations/2026/20261106_data_test_run.yaml
+- changeSet:
+    id: b677rb
+    author: ranquild
+    comment: Drop the unique index idx_dashboardcard_series_position_dashboardcard_id, to create it again ending with worktree_id
+    dbms: postgresql
+    changes:
+    - sql:
+        sql: DROP INDEX idx_dashboardcard_series_position_dashboardcard_id
+    rollback:
+    - sql:
+        sql: CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("position", dashboardcard_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: u8tmbs
+    author: ranquild
+    comment: Make the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings unique per
+      worktree, ending it with worktree_id
+    dbms: postgresql
+    changes:
+    - sql:
+        sql: ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD
+          CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
+    rollback:
+    - sql:
+        sql: ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD
+          CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: gum8dg
+    author: ranquild
+    comment: Make the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings unique per
+      worktree, ending it with worktree_id
+    dbms: postgresql
+    changes:
+    - sql:
+        sql: ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD
+          CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
+    rollback:
+    - sql:
+        sql: ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD
+          CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: og176i
+    author: ranquild
+    comment: Drop the unique index idx_transform_tag_name, to create it again ending with worktree_id
+    dbms: postgresql
+    changes:
+    - sql:
+        sql: DROP INDEX idx_transform_tag_name
+    rollback:
+    - sql:
+        sql: CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: zqadkk
+    author: ranquild
+    comment: Make the unique key idx_dashboardcard_series_position_dashboardcard_id of dashboardcard_series unique per worktree,
+      ending it with worktree_id
+    dbms: mysql,mariadb
+    changes:
+    - sql:
+        sql: ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX
+          idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id, worktree_id)
+    rollback:
+    - sql:
+        sql: ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX
+          idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: wf9dlm
+    author: ranquild
+    comment: Make the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings unique per
+      worktree, ending it with worktree_id
+    dbms: mysql,mariadb
+    changes:
+    - sql:
+        sql: ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT
+          idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
+    rollback:
+    - sql:
+        sql: ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT
+          idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: h0n1na
+    author: ranquild
+    comment: Make the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings unique per
+      worktree, ending it with worktree_id
+    dbms: mysql,mariadb
+    changes:
+    - sql:
+        sql: ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT
+          idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
+    rollback:
+    - sql:
+        sql: ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT
+          idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: ductgy
+    author: ranquild
+    comment: Make the unique key idx_transform_tag_name of transform_tag unique per worktree, ending it with worktree_id
+    dbms: mysql,mariadb
+    changes:
+    - sql:
+        sql: ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name, worktree_id)
+    rollback:
+    - sql:
+        sql: ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: reca0g
+    author: ranquild
+    comment: Drop the unique index idx_dashboardcard_series_position_dashboardcard_id, to create it again ending with worktree_id
+    dbms: h2
+    changes:
+    - sql:
+        sql: DROP INDEX idx_dashboardcard_series_position_dashboardcard_id
+    rollback:
+    - sql:
+        sql: CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("POSITION", dashboardcard_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: hvaabp
+    author: ranquild
+    comment: Drop the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings, to add it
+      again ending with worktree_id
+    dbms: h2
+    changes:
+    - sql:
+        sql: ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id
+    rollback:
+    - sql:
+        sql: ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE
+          (field_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: sznjlg
+    author: ranquild
+    comment: Drop the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings, to add it
+      again ending with worktree_id
+    dbms: h2
+    changes:
+    - sql:
+        sql: ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id
+    rollback:
+    - sql:
+        sql: ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE
+          (table_id)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: f83yod
+    author: ranquild
+    comment: Drop the unique index idx_transform_tag_name, to create it again ending with worktree_id
+    dbms: h2
+    changes:
+    - sql:
+        sql: DROP INDEX idx_transform_tag_name
+    rollback:
+    - sql:
+        sql: CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: o134qi
+    author: ranquild
+    comment: Add v_worktree_table, a row of metabase_table for each worktree with the values set in its metabase_table_user_settings,
+      and its worktree_id
+    changes:
+    - sqlFile:
+        path: migrations/worktree_views/table/v1/worktree_table.sql
+        relativeToChangelogFile: false
+    rollback:
+    - sql:
+        sql: DROP VIEW v_worktree_table
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: tgq14z
+    author: ranquild
+    comment: Add v_worktree_field, a row of metabase_field for each worktree with the values set in its metabase_field_user_settings,
+      and its worktree_id; on Postgres and H2 a union of the rows whose fk_target_field_id is stored and those whose user
+      set it, so that both use an index on it, which MySQL cannot since it materializes a view with a union
+    changes:
+    - sqlFile:
+        dbms: postgresql,h2
+        path: migrations/worktree_views/field/v1/worktree_field_postgres_h2.sql
+        relativeToChangelogFile: false
+    - sqlFile:
+        dbms: mysql,mariadb
+        path: migrations/worktree_views/field/v1/worktree_field.sql
+        relativeToChangelogFile: false
+    rollback:
+    - sql:
+        sql: DROP VIEW v_worktree_field
+    logicalFilePath: migrations/2026/20261128_remote_sync_worktrees.yaml
+- changeSet:
+    id: d190qw
+    author: galdre
+    comment: Add card_test.now
+    changes:
+    - addColumn:
+        tableName: card_test
+        columns:
+        - column:
+            name: now
+            type: ${timestamp_type}
+            remarks: The moment the card reads as the current time when the test compiles it, or null for the real clock
+    logicalFilePath: migrations/2026/20261116_data_test_now.yaml
+- changeSet:
+    id: t1jz0k
+    author: galdre
+    comment: Add card_test
+    changes:
+    - createTable:
+        tableName: card_test
+        remarks: A test of a card, with fixture inputs and expectations on its result set
+        columns:
+        - column:
+            name: id
+            type: int
+            remarks: Unique ID
+            autoIncrement: true
+            constraints:
+              primaryKey: true
+              nullable: false
+        - column:
+            name: entity_id
+            type: ${entity_id.type}
+            remarks: NanoID for serdes
+            constraints:
+              nullable: false
+              unique: true
+        - column:
+            name: card_id
+            type: int
+            remarks: The card under test
+            constraints:
+              nullable: false
+        - column:
+            name: creator_id
+            type: int
+            remarks: The user who created the test
+            constraints:
+              nullable: false
+        - column:
+            name: name
+            type: ${text.type}
+            remarks: The name of the test
+            constraints:
+              nullable: false
+        - column:
+            name: description
+            type: ${text.type}
+            remarks: A description of the test
+        - column:
+            name: inputs
+            type: ${text.type}
+            remarks: JSON array of the input tables replaced with fixture data
+            constraints:
+              nullable: false
+        - column:
+            name: expectations
+            type: ${text.type}
+            remarks: JSON array of the expectations checked against the card's result set
+            constraints:
+              nullable: false
+        - column:
+            name: created_at
+            type: ${timestamp_type}
+            remarks: The timestamp this test was created
+            defaultValueComputed: current_timestamp
+            constraints:
+              nullable: false
+        - column:
+            name: updated_at
+            type: ${timestamp_type}
+            remarks: The timestamp this test was last updated
+            defaultValueComputed: current_timestamp
+            constraints:
+              nullable: false
+    logicalFilePath: migrations/2026/20261109_card_test.yaml
+- changeSet:
+    id: r5vf8m
+    author: ranquild
+    comment: Replace v_worktree_field with one SELECT on every app DB, with the stored and the user-set FK target of each
+      Field
+    changes:
+    - sqlFile:
+        path: migrations/worktree_views/field/v2/worktree_field.sql
+        relativeToChangelogFile: false
+    rollback:
+    - sql:
+        sql: DROP VIEW v_worktree_field
+    - sqlFile:
+        dbms: postgresql,h2
+        path: migrations/worktree_views/field/v1/worktree_field_postgres_h2.sql
+        relativeToChangelogFile: false
+    - sqlFile:
+        dbms: mysql,mariadb
+        path: migrations/worktree_views/field/v1/worktree_field.sql
+        relativeToChangelogFile: false
+    logicalFilePath: migrations/2026/20261207_worktree_field_view_single_select.yaml
+- changeSet:
+    id: lcbmfh
+    author: galdre
+    comment: Add segment_test
+    changes:
+    - createTable:
+        tableName: segment_test
+        remarks: A test of a segment, with fixture inputs and expectations on the rows it selects
+        columns:
+        - column:
+            name: id
+            type: int
+            remarks: Unique ID
+            autoIncrement: true
+            constraints:
+              primaryKey: true
+              nullable: false
+        - column:
+            name: entity_id
+            type: ${entity_id.type}
+            remarks: NanoID for serdes
+            constraints:
+              nullable: false
+              unique: true
+        - column:
+            name: segment_id
+            type: int
+            remarks: The segment under test
+            constraints:
+              nullable: false
+        - column:
+            name: creator_id
+            type: int
+            remarks: The user who created the test
+            constraints:
+              nullable: false
+        - column:
+            name: name
+            type: ${text.type}
+            remarks: The name of the test
+            constraints:
+              nullable: false
+        - column:
+            name: description
+            type: ${text.type}
+            remarks: A description of the test
+        - column:
+            name: inputs
+            type: ${text.type}
+            remarks: JSON array of the input tables replaced with fixture data
+            constraints:
+              nullable: false
+        - column:
+            name: expectations
+            type: ${text.type}
+            remarks: JSON array of the expectations checked against the rows the segment selects
+            constraints:
+              nullable: false
+        - column:
+            name: created_at
+            type: ${timestamp_type}
+            remarks: The timestamp this test was created
+            defaultValueComputed: current_timestamp
+            constraints:
+              nullable: false
+        - column:
+            name: updated_at
+            type: ${timestamp_type}
+            remarks: The timestamp this test was last updated
+            defaultValueComputed: current_timestamp
+            constraints:
+              nullable: false
+    logicalFilePath: migrations/2026/20261113_segment_test.yaml
+- changeSet:
+    id: t5r8wm
+    author: ranquild
+    comment: Drop the index on metabase_table(is_published, db_id, collection_id)
+    changes:
+    - dropIndex:
+        tableName: metabase_table
+        indexName: idx_metabase_table_published_db_id_collection_id
+    rollback:
+    - createIndex:
+        tableName: metabase_table
+        indexName: idx_metabase_table_published_db_id_collection_id
+        columns:
+        - column:
+            name: is_published
+        - column:
+            name: db_id
+        - column:
+            name: collection_id
+    logicalFilePath: migrations/2026/20261122_drop_table_collection_id_and_is_published.yaml
+- changeSet:
+    id: tgx7k2
+    author: ranquild
+    comment: Add a unique index on transform_tag.name
+    changes:
+    - createIndex:
+        tableName: transform_tag
+        indexName: idx_transform_tag_name
+        unique: true
+        columns:
+        - column:
+            name: name
+    logicalFilePath: migrations/2026/20261116_transform_tag_name_unique.yaml
+- changeSet:
+    id: pxrfqd
+    author: nvoxland
+    comment: Add metadata_sync_merged_hash
+    changes:
+    - createTable:
+        tableName: metadata_sync_merged_hash
+        remarks: The hashes that another instance gave for the metadata last merged into a Table of this instance
+        columns:
+        - column:
+            remarks: The Table
+            name: table_id
+            type: int
+            constraints:
+              primaryKey: true
+              nullable: false
+              referencedTableName: metabase_table
+              referencedColumnNames: id
+              foreignKeyName: fk_metadata_sync_merged_hash_table_id
+              deleteCascade: true
+        - column:
+            remarks: The hash of the Table's entry that was last merged; null when none was
+            name: tables_hash
+            type: varchar(64)
+            constraints:
+              nullable: true
+        - column:
+            remarks: The hash of the Table's links that were last merged; null when none were
+            name: links_hash
+            type: varchar(64)
+            constraints:
+              nullable: true
+        - column:
+            remarks: The hash of the Table's stats that were last merged; null when none were
+            name: stats_hash
+            type: varchar(64)
+            constraints:
+              nullable: true
+        - column:
+            remarks: The change token of the Table's app DB rows (the Table, its Fields and their settings) after the last
+              merge into them; null when none was
+            name: tables_token
+            type: varchar(254)
+            constraints:
+              nullable: true
+        - column:
+            remarks: The change token of the Table's stats (its row count and field values) after the last merge into them;
+              null when none was
+            name: stats_token
+            type: varchar(254)
+            constraints:
+              nullable: true
+    logicalFilePath: migrations/2026/20261207_add_metadata_sync_hashes.yaml
+- changeSet:
+    id: ecxoss
+    author: nvoxland
+    comment: Add metadata_sync_merged_hash.field_count
+    changes:
+    - addColumn:
+        tableName: metadata_sync_merged_hash
+        columns:
+        - column:
+            remarks: The count of the Fields in the Table's entry that was last merged, as the other instance counts them;
+              null when none was
+            name: field_count
+            type: int
+            constraints:
+              nullable: true
+    logicalFilePath: migrations/2026/20261207_add_metadata_sync_hashes.yaml
+- changeSet:
+    id: n8r4wd
+    author: ranquild
+    comment: Drop v_worktree_table, which reads visibility_type
+    changes:
+    - sql:
+        sql: DROP VIEW v_worktree_table
+    rollback:
+    - sqlFile:
+        path: migrations/worktree_views/table/v1/worktree_table.sql
+        relativeToChangelogFile: false
+    logicalFilePath: migrations/2026/20261129_drop_table_visibility_type.yaml
+- changeSet:
+    id: e7g5ua
+    author: ranquild
+    comment: Add v_worktree_table without visibility_type
+    changes:
+    - sqlFile:
+        path: migrations/worktree_views/table/v2/worktree_table.sql
+        relativeToChangelogFile: false
+    rollback:
+    - sql:
+        sql: DROP VIEW v_worktree_table
+    logicalFilePath: migrations/2026/20261129_drop_table_visibility_type.yaml
