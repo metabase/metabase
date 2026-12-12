@@ -112,9 +112,8 @@
   `results-key` in the response. If additional pages of results exist, fetches those lazily, up to a total of
   `max-list-results`."
   [endpoint response->data params]
-  ;; use default limit (page size) of 1000 instead of 100 so we don't end up making a hundred API requests for orgs
-  ;; with a huge number of channels or users.
-  (let [default-params {:limit 1000}
+  ;; Slack's `conversations.list` and `users.list` docs require a limit under 1000.
+  (let [default-params {:limit 999}
         response       (m/mapply GET endpoint (merge default-params params))
         data           (response->data response)]
     (when (seq response)
