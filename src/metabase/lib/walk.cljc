@@ -397,6 +397,11 @@
      clauses
      (range (count clauses)))))
 
+(def stage-clause-keys
+  "The keys of an MBQL stage that hold clauses, in the order [[walk-clauses-in-stage]] walks them. A join's clauses are
+  under its own `:conditions` and `:fields`."
+  [:aggregation :breakout :expressions :fields :filters :order-by])
+
 (mu/defn walk-clauses-in-stage :- [:maybe ::lib.schema/stage.mbql]
   "Walk all the clauses in a stage. Calls
 
@@ -410,7 +415,7 @@
      (fn [stage k]
        (m/update-existing stage k walk-clauses* f))
      stage
-     [:aggregation :breakout :expressions :fields :filters :order-by])))
+     stage-clause-keys)))
 
 (mu/defn walk-clauses :- ::lib.schema/query
   "Walk all the MBQL clauses in a query in a depth-first manner.

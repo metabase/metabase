@@ -87,10 +87,13 @@
     (catch Exception e
       ;; Only a permission refusal makes the source unreadable. A source that fails to preprocess for any
       ;; other reason (a missing required parameter, a malformed query, an inactive table) cannot run at all, and
-      ;; rejecting it is left to validation and execution, which report the specific problem.
-      (let [data (ex-data e)]
-        (not (or (:permissions-error? data)
-                 (= 403 (:status-code data))))))))
+      ;; rejecting it is left to validation and execution, which report the specific problem. Preprocessing wraps the
+      ;; error of a middleware (e.g. sandboxing refusing a hidden column), so look through the causes.
+      (not-any? (fn [cause]
+                  (let [data (ex-data cause)]
+                    (or (:permissions-error? data)
+                        (= 403 (:status-code data)))))
+                (u/full-exception-chain e)))))
 
 (def ^:private raw-value-template-tag-types
   "The template tag types that stand for a value and refer to no Card, snippet or Field."
