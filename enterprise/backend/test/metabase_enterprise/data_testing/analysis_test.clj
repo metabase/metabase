@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.analysis :as data-testing.analysis]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models.action-test :as action-test]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
    [metabase-enterprise.data-testing.models.test-fixture :as test-fixture]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -22,6 +23,7 @@
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [metabase.transforms.models.transform :as transform.model]
+   [metabase.util.json :as json]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -166,6 +168,35 @@
            #(transform.model/update-transforms! [{:id transform-id :source (transform-source :state "TX")}])
            #(transform.model/update-transforms! [{:id transform-id :source (transform-source)}])))))))
 
+(deftest ^:synchronized missing-database-test
+  (testing "a test whose subject's database no longer exists is reported broken, with a fixed message"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (mt/with-temp [:model/Transform     {transform-id :id} (assoc (data-testing.test-util/id-transform :people)
+                                                                        :source (transform-source))
+                         :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                                  :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                                  :expectations [{:type :empty
+                                                                                  :name "no negative ids"
+                                                                                  :sql  "SELECT * FROM public.people_summary WHERE id < 0"}]}]
+            (run-jobs!)
+            (testing "control: the test as written can run"
+              (is (= {:result true :errors #{}} (finding :transform-test test-id))))
+            ;; no write function points a transform at a database without a row
+            (t2/query {:update :transform
+                       :set    {:source (json/encode {:type  "query"
+                                                      :query {:lib/type "mbql/query" :database Integer/MAX_VALUE
+                                                              :stages   [{:lib/type "mbql.stage/native" :native "SELECT 1"}]}})}
+                       :where  [:= :id transform-id]})
+            (t2/update! :model/AnalysisFindingStatus {:entity_type "transform-test" :entity_id test-id} {:stale 1})
+            (run-jobs!)
+            (is (= {:result false
+                    :errors #{{:type   :test-refusal
+                               :detail "The subject of this test, or its database, no longer exists."
+                               :cause  [:transform transform-id]}}}
+                   (finding :transform-test test-id)))))))))
+
 (defn- people-filter
   "The definition of a segment of the people whose `field-key` is `value`."
   [field-key value]
@@ -302,6 +333,66 @@
               (run-jobs!)
               (is (= {:result true :errors #{}} (finding :card-test test-id))))))))))
 
+(deftest ^:synchronized own-expectations-edit-test
+  (testing "an edit of a test's own expectations or `now` re-analyzes it"
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
+                         :model/CardTest {test-id :id} {:card_id      card-id
+                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :expectations [no-negative-ids]}]
+            (run-jobs!)
+            (testing "control: the test as written can run"
+              (is (= {:result true :errors #{}} (finding :card-test test-id))))
+            (testing "an expectation whose SQL does not parse makes the test broken"
+              (card-test/update-card-tests! [{:id test-id :expectations [(assoc no-negative-ids :sql "SELEC FROM WHERE (")]}])
+              (run-jobs!)
+              (is (=? {:result false :errors [{:type :test-refusal :cause [:card card-id]}]}
+                      (update (finding :card-test test-id) :errors vec))))
+            (testing "restoring the expectation clears the finding"
+              (card-test/update-card-tests! [{:id test-id :expectations [no-negative-ids]}])
+              (run-jobs!)
+              (is (= {:result true :errors #{}} (finding :card-test test-id))))
+            (testing "an edit of `now` marks the test for analysis"
+              (card-test/update-card-tests! [{:id test-id :now "2026-10-13T00:00:00Z"}])
+              (is (pos? (analysis-stale :card-test test-id))))))))))
+
+(deftest ^:synchronized own-parameters-edit-test
+  (testing "an edit of an action test's parameters marks it for analysis"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {}]
+          (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
+                                                          :parameters   {"id" 1 "name" "Wood"}
+                                                          :inputs       [(data-testing.test-util/categories-input)]
+                                                          :expectations []}]
+            (mt/with-model-cleanup cleanup-models
+              (run-jobs!)
+              (testing "premise: nothing waits to be analyzed"
+                (is (zero? (analysis-stale :action-test test-id))))
+              (action-test/update-action-tests! [{:id test-id :parameters {"id" 2 "name" "Wood"}}])
+              (is (pos? (analysis-stale :action-test test-id))))))))))
+
+(deftest ^:synchronized transform-target-edit-test
+  (testing "a transform test is reported broken when its transform's target no longer names the table its expectations read"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (mt/with-temp [:model/Transform     {transform-id :id target :target} (assoc (data-testing.test-util/id-transform :people)
+                                                                                       :source (transform-source))
+                         :model/TransformTest {test-id :id}                     {:transform_id transform-id
+                                                                                 :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                                                 :expectations [{:type :empty
+                                                                                                 :name "no negative ids"
+                                                                                                 :sql  "SELECT * FROM public.people_summary WHERE id < 0"}]}]
+            (check-edit-and-restore!
+             :transform-test test-id [:transform transform-id]
+             #(str/includes? % "public.people_summary")
+             #(transform.model/update-transforms! [{:id transform-id :target (assoc target :name "people_summary_2")}])
+             #(transform.model/update-transforms! [{:id transform-id :target target}]))))))))
+
 (defn- fixture
   "A fixture named `fixture-name` with the columns named `column-names` and no rows."
   [fixture-name & column-names]
@@ -385,7 +476,7 @@
                                                    :inputs       [(data-testing.test-util/people-rows-input "id")]
                                                    :expectations [no-negative-ids]})))
                                (deps.test/synchronously-run-dependency-job!)
-                               (remove #(re-find #"table_remapping" %)
+                               (remove #(re-find #"(?i)table_remapping" %)
                                        (deps.test/app-db-statements deps.test/run-analysis-finding-job!)))]
               (statements 1)
               (is (= (count (statements 2)) (count (statements 6)))))))))))
@@ -716,7 +807,7 @@
                                                   (range n)))]
     (try
       (deps.test/synchronously-run-dependency-job!)
-      (count (remove #(re-find #"table_remapping" %)
+      (count (remove #(re-find #"(?i)table_remapping" %)
                      (deps.test/app-db-statements deps.test/run-analysis-finding-job!)))
       (finally
         (t2/delete! model :id [:in ids])))))
@@ -849,6 +940,30 @@
               (t2/delete! :model/AnalysisFindingError :analyzed_entity_type "card-test" :analyzed_entity_id test-id)
               (t2/delete! :model/AnalysisFindingStatus :entity_type "card-test" :entity_id test-id)
               (is (nil? (analyze! false))))))))))
+
+(deftest ^:synchronized app-db-blip-leaves-test-pending-test
+  (testing "a test whose subject fails to compile while the app DB is unreachable stays pending, and a later run analyzes it"
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
+                         :model/CardTest {test-id :id} {:card_id      card-id
+                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :expectations [no-negative-ids]}]
+            (deps.test/synchronously-run-dependency-job!)
+            (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess
+                                        (fn [& _] (throw (java.sql.SQLException. "Connection reset")))
+                                        mdb/can-connect-to-data-source?
+                                        (constantly false)]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Connection reset"
+                                    (deps.test/run-analysis-finding-job!))))
+            (is (nil? (finding :card-test test-id)))
+            (is (pos? (analysis-stale :card-test test-id)))
+            (testing "a run with the app DB reachable reports the test broken"
+              (deps.test/run-analysis-finding-job!)
+              (is (=? {:result false :errors [{:type :test-refusal :detail #(refusal-detail? "state" %)}]}
+                      (update (finding :card-test test-id) :errors vec)))
+              (is (zero? (analysis-stale :card-test test-id))))))))))
 
 (deftest ^:synchronized unflagged-action-refusals-test
   (testing "an action test that could not run as written is not reported broken while its database has actions off,

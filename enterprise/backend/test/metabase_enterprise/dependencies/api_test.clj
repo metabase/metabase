@@ -3078,6 +3078,66 @@
             (is (= (+ baseline increment)
                    (:breaking (monitor-counts :crowberto))))))))))
 
+(deftest ^:synchronized breaking-default-types-test
+  (testing "GET /api/ee/dependencies/graph/breaking without types lists a transform, a measure and an action that break
+           a dependent"
+    (mt/with-premium-features #{:dependencies :transforms-basic :hosting}
+      (mt/with-temp [:model/Card      {card-id :id}      {:name "Card - breakingdefaulttypes"}
+                     :model/Transform {transform-id :id} {:name "Transform - breakingdefaulttypes"}
+                     :model/Measure   {measure-id :id}   {:name "Measure - breakingdefaulttypes"}
+                     :model/Card      {dependent-id :id} {}]
+        (mt/with-actions-test-data-and-actions-enabled
+          (mt/with-actions [_                   {:type :model :dataset_query (dt.tu/table-query :categories)}
+                            {:keys [action-id]} {:name "Action - breakingdefaulttypes"}]
+            (mt/with-model-cleanup [:model/AnalysisFindingError]
+              (t2/insert! :model/AnalysisFindingError
+                          (for [[source-type source-id] [[:card card-id] [:transform transform-id]
+                                                         [:measure measure-id] [:action action-id]]]
+                            {:analyzed_entity_type :card
+                             :analyzed_entity_id   dependent-id
+                             :source_entity_type   source-type
+                             :source_entity_id     source-id
+                             :error_type           :missing-column}))
+              (is (= #{["card" card-id] ["transform" transform-id] ["measure" measure-id] ["action" action-id]}
+                     (into #{}
+                           (map (juxt :type :id))
+                           (:data (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/breaking"
+                                                        :query "breakingdefaulttypes"))))))))))))
+
+(deftest ^:synchronized breaking-sort-by-errors-counts-shown-details-test
+  (testing "GET /api/ee/dependencies/graph/breaking sorted by errors counts the test refusal details the user is shown"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card     {b-id :id} {:name "Card B - shownrefusalsort" :dataset_query (dt.tu/table-query :orders)}
+                     :model/Card     {a-id :id} {:name "Card A - shownrefusalsort" :dataset_query (dt.tu/table-query :orders)}
+                     :model/CardTest {b1-id :id} {:card_id b-id :inputs [] :expectations []}
+                     :model/CardTest {b2-id :id} {:card_id b-id :inputs [] :expectations []}
+                     :model/CardTest {a1-id :id} {:card_id a-id :inputs [] :expectations []}
+                     :model/CardTest {a2-id :id} {:card_id a-id :inputs [] :expectations []}]
+        (mt/with-model-cleanup [:model/AnalysisFinding :model/AnalysisFindingError]
+          (doseq [[test-id card-id detail] [[b1-id b-id "Fixture one no longer exists."]
+                                            [b2-id b-id "Fixture two no longer exists."]
+                                            [a1-id a-id "Fixture one no longer exists."]
+                                            [a2-id a-id "Fixture one no longer exists."]]]
+            (t2/insert! :model/AnalysisFinding {:entity_type "card-test" :entity_id test-id :result false})
+            (t2/insert! :model/AnalysisFindingError {:analyzed_entity_type "card-test"
+                                                     :analyzed_entity_id   test-id
+                                                     :source_entity_type   "card"
+                                                     :source_entity_id     card-id
+                                                     :error_type           "test-refusal"
+                                                     :error_detail         detail}))
+          (let [listed (fn [user]
+                         (map (fn [{:keys [id dependents_errors]}]
+                                [id (count (distinct (map (juxt :error_type :error_detail) dependents_errors)))])
+                              (:data (mt/user-http-request user :get 200 "ee/dependencies/graph/breaking"
+                                                           :types "card"
+                                                           :query "shownrefusalsort"
+                                                           :sort-column "dependents-errors"
+                                                           :sort-direction "desc"))))]
+            (testing "an admin, shown two details for B and one for A, sees B first"
+              (is (= [[b-id 2] [a-id 1]] (listed :crowberto))))
+            (testing "a user shown one detail for each card sees them in the order of their ids, as for a tie"
+              (is (= [[a-id 1] [b-id 1]] (listed :rasta))))))))))
+
 (deftest ^:synchronized counts-visibility-test
   (mt/with-premium-features #{:dependencies}
     (mt/with-non-admin-groups-no-root-collection-perms

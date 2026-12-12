@@ -955,3 +955,18 @@
           (deps.test/synchronously-run-dependency-job!)
           (is (= {:id coll-id :name "Tested" :is_personal false :type nil :namespace nil}
                  (get-in (graph-node :crowberto :card-test test-id) [:data :card :collection]))))))))
+
+(deftest ^:synchronized action-test-node-model-id-test
+  (testing "GET /graph shows an action test's action with its model, under which the test's page sits"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-actions [{model-id :id}      {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {}]
+          (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
+                                                          :parameters   {"id" 1 "name" "Wood"}
+                                                          :inputs       [(data-testing.test-util/categories-input)]
+                                                          :expectations []}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (deps.test/synchronously-run-dependency-job!)
+              (is (=? {:id action-id :model_id model-id}
+                      (get-in (graph-node :crowberto :action-test test-id) [:data :action]))))))))))
