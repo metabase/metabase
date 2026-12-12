@@ -22,7 +22,6 @@ const {
 const {
   OPTIMIZATION_CONFIG,
 } = require("./frontend/build/embedding-sdk/rspack/shared");
-const { BABEL_CONFIG } = require("./frontend/build/shared/rspack/babel-config");
 const { CSS_CONFIG } = require("./frontend/build/shared/rspack/css-config");
 const {
   SIDE_EFFECT_FREE_RULE,
@@ -129,12 +128,28 @@ const config = {
         exclude: /node_modules|cljs/,
         use: [
           {
-            loader: "babel-loader",
+            loader: "builtin:swc-loader",
             options: {
-              cacheDirectory: BABEL_CONFIG.cacheDirectory,
+              jsc: {
+                loose: true,
+                transform: {
+                  react: {
+                    runtime: "automatic",
+                    refresh: false,
+                  },
+                },
+                parser: {
+                  syntax: "typescript",
+                  tsx: true,
+                },
+              },
+              sourceMaps: IS_DEV_MODE,
+              minify: false,
+              env: {},
             },
           },
         ],
+        type: "javascript/auto",
       },
       {
         test: /\.(svg|png)$/,
@@ -207,12 +222,16 @@ const config = {
         ],
       },
 
-      {
-        test: /\.js$/,
-        exclude: /node_modules/,
-        enforce: "pre",
-        use: ["source-map-loader"],
-      },
+      ...(IS_DEV_MODE
+        ? [
+            {
+              test: /\.js$/,
+              exclude: /node_modules/,
+              enforce: "pre",
+              use: ["source-map-loader"],
+            },
+          ]
+        : []),
 
       {
         test: /\.svg/,

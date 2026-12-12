@@ -120,6 +120,13 @@ jobs:
           path: ${{ steps.cache-spec.outputs.cypress-path }}
           key: ${{ steps.cache-spec.outputs.cypress-key }}
           lookup-only: true
+      - name: Look up font subsets
+        id: font-subsets-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.font-subsets-path }}
+          key: ${{ steps.cache-spec.outputs.font-subsets-key }}
+          lookup-only: true
 
       # Also runs when only the Clojure CLI entry is missing: installing it is what there is to save,
       # and the pre-resolve below needs it either way.
@@ -212,7 +219,10 @@ jobs:
       # needs the node_modules this step creates. Narrowing the condition to the bun store alone would
       # leave that step with no Cypress binary to run.
       - name: Install front-end dependencies
-        if: steps.bun-lookup.outputs.cache-hit != 'true' || steps.cypress-lookup.outputs.cache-hit != 'true'
+        if: >-
+          steps.bun-lookup.outputs.cache-hit != 'true'
+          || steps.cypress-lookup.outputs.cache-hit != 'true'
+          || steps.font-subsets-lookup.outputs.cache-hit != 'true'
         uses: ./.github/actions/prepare-frontend
         with:
           apply-patches: "false"
@@ -223,6 +233,41 @@ jobs:
         with:
           path: ${{ steps.cache-spec.outputs.bun-store-path }}
           key: ${{ steps.cache-spec.outputs.bun-store-key }}
+
+      # Apply patches only after saving the bun store above so the store stays unpatched, while
+      # font-subset-loader runs against the same patched `subset-font` that uberjar builds use.
+      - name: Generate font subsets
+        if: steps.font-subsets-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          bun run patch-package
+          node -e '
+            const path = require("path");
+            const loader = require("./frontend/build/shared/rspack/loaders/font-subset-loader");
+            loader.call({
+              async: () => (err) => {
+                if (err) {
+                  console.error(err);
+                  process.exit(1);
+                }
+              },
+              getOptions: () => ({
+                fontsDir: path.resolve("frontend/fonts"),
+                outputDir: path.resolve(process.env.FONT_SUBSETS_DIR),
+              }),
+              addDependency() {},
+              addContextDependency() {},
+            });
+          '
+        env:
+          FONT_SUBSETS_DIR: ${{ steps.cache-spec.outputs.font-subsets-path }}
+
+      - name: Save font subsets
+        if: steps.font-subsets-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.font-subsets-path }}
+          key: ${{ steps.cache-spec.outputs.font-subsets-key }}
 
       # Each M2 and bun store entry is built on top of the previous one restored by prefix, so the newest
       # is a superset of the older ones on this ref. A pull request whose exact key is gone falls back to the
@@ -237,6 +282,7 @@ jobs:
           PREFIXES: |
             ${{ steps.cache-spec.outputs.m2-restore-key }}
             ${{ steps.cache-spec.outputs.bun-store-restore-key }}
+            ${{ steps.cache-spec.outputs.font-subsets-restore-key }}
         run: |
           set -euo pipefail
           for prefix in $PREFIXES; do

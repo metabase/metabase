@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 import {
@@ -10,6 +11,7 @@ import {
   restCharacters,
   subsetFace,
 } from "./fonts";
+import fontSubsetLoader from "./loaders/font-subset-loader";
 
 const FONTS_DIR = path.join(__dirname, "../../../fonts");
 const DEFAULT_FAMILY = "Lato";
@@ -204,4 +206,41 @@ describe("default family coverage", () => {
       expect(drawn.length).toBeGreaterThan(absent.length);
     },
   );
+});
+
+describe("font-subset-loader", () => {
+  it("deduplicates concurrent subsetting across compilers for the same outputDir", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "font-subset-test-"));
+    const fontsDir = path.join(tmpDir, "fonts");
+    const outputDir = path.join(tmpDir, "out");
+    const familyDir = path.join(fontsDir, "Lora");
+    fs.mkdirSync(familyDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(FONTS_DIR, "Lora", "Lora-Regular.woff2"),
+      path.join(familyDir, "Lora-Regular.woff2"),
+    );
+
+    const renameSpy = jest.spyOn(fs, "renameSync");
+    const runLoader = () =>
+      new Promise<string>((resolve, reject) => {
+        fontSubsetLoader.call({
+          async: () => (err: Error | null, result?: string) =>
+            err ? reject(err) : resolve(result ?? ""),
+          getOptions: () => ({ fontsDir, outputDir }),
+          addDependency() {},
+          addContextDependency() {},
+        });
+      });
+
+    try {
+      const [first, second] = await Promise.all([runLoader(), runLoader()]);
+      expect(first).toEqual(second);
+      expect(first).toContain("unicode-range:");
+      // One face produces 2 chunks (latin + rest). Concurrent callers should not write each twice.
+      expect(renameSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      renameSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -20,32 +20,52 @@
     "ee"  :ee
     nil   :oss))
 
+(defn- build-translations! []
+  (if (= (env/env :skip-translations) "true")
+    (do
+      (u/announce "Skipping translations (SKIP_TRANSLATIONS=true)")
+      (u/assert-file-exists (u/filename u/project-root-directory "resources" "locales.clj"))
+      (u/assert-file-exists (u/filename u/project-root-directory "resources" "i18n")))
+    (u/sh {:dir u/project-root-directory} "bin/i18n/build-translation-resources")))
+
 (defn- build-frontend! [edition]
   {:pre [(#{:oss :ee} edition)]}
-  (let [mb-edition (case edition
-                     :ee "ee"
-                     :oss "oss")]
-    (u/step (format "Build frontend with MB_EDITION=%s" mb-edition)
-      (when-not (env/env :ci)
-        (u/step "Run 'bun install' to download JavaScript dependencies"
-          (u/sh {:dir u/project-root-directory} "bun" "install")))
-      (u/step "Build frontend"
-        (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition
-                     "EMIT_BUNDLE_STATS" (or (env/env :emit-bundle-stats) "false")
-                     "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
-              "bun" "run" "build-release"))
-      (u/step "Build static viz"
-        (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition}}
-              "bun" "run" "build-release:static-viz"))
-      (u/announce "Frontend built successfully."))))
+  (if (= (env/env :skip-frontend) "true")
+    (do
+      (u/announce "Skipping frontend build (SKIP_FRONTEND=true)")
+      (u/assert-file-exists (u/filename u/project-root-directory "resources" "frontend_client" "index.html"))
+      (u/assert-file-exists (u/filename u/project-root-directory "resources" "frontend_client" "app" "dist" "lib-static-viz.bundle.js"))
+      (when (= edition :ee)
+        (u/assert-file-exists (u/filename u/project-root-directory "resources" "frontend_client" "data-app.html"))))
+    (let [mb-edition (case edition
+                       :ee "ee"
+                       :oss "oss")
+          skip-cljs? (= (env/env :skip-cljs) "true")
+          js-script  (if skip-cljs? "build-release:js" "build-release")]
+      (u/step (format "Build frontend with MB_EDITION=%s" mb-edition)
+        (when-not (env/env :ci)
+          (u/step "Run 'bun install' to download JavaScript dependencies"
+            (u/sh {:dir u/project-root-directory} "bun" "install")))
+        (when skip-cljs?
+          (u/announce "Skipping CLJS compilation (SKIP_CLJS=true)")
+          (u/assert-file-exists (u/filename u/project-root-directory "target" "cljs_release" "cljs.core.js")))
+        (u/step "Build frontend"
+          (u/sh {:dir u/project-root-directory
+                 :env {"PATH"       (env/env :path)
+                       "HOME"       (env/env :user-home)
+                       "WEBPACK_BUNDLE"   "production"
+                       "MB_EDITION" mb-edition
+                       "EMIT_BUNDLE_STATS" (or (env/env :emit-bundle-stats) "false")
+                       "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
+                "bun" "run" js-script))
+        (u/step "Build static viz"
+          (u/sh {:dir u/project-root-directory
+                 :env {"PATH"       (env/env :path)
+                       "HOME"       (env/env :user-home)
+                       "WEBPACK_BUNDLE"   "production"
+                       "MB_EDITION" mb-edition}}
+                "bun" "run" "build-release:static-viz"))
+        (u/announce "Frontend built successfully.")))))
 
 (defn- build-licenses!
   [edition]
@@ -78,7 +98,7 @@
   (u/step (format "Build uberjar with profile %s" edition)
     (if basis
       (uberjar/package! basis)
-      (uberjar/uberjar {:edition edition}))
+      (uberjar/uberjar {:edition edition, :skip-aot? (= (env/env :skip-aot) "true")}))
     (u/assert-file-exists uberjar/uberjar-filename)
     (u/announce "Uberjar built successfully.")))
 
@@ -88,7 +108,7 @@
    :version      (fn [{:keys [edition version]}]
                    (version-properties/generate-version-properties-file! edition version))
    :translations (fn [_]
-                   (u/sh {:dir u/project-root-directory} "bin/i18n/build-translation-resources"))
+                   (build-translations!))
    :frontend     (fn [{:keys [edition]}]
                    (build-frontend! edition))
    :licenses     (fn [{:keys [edition]}]
@@ -183,6 +203,8 @@
          ;; to the hidden buffer, so the build would hang waiting for an answer nobody can see. Set `INTERACTIVE=false`
          ;; to get the background compile locally.
          background-compile (when (and (not (u/interactive?))
+                                       (not= (env/env :skip-frontend) "true")
+                                       (not= (env/env :skip-aot) "true")
                                        (every? (set (map u/parse-as-keyword steps)) [:frontend :uberjar]))
                               (delay (start-background-compile! edition)))]
      (u/step (format "Running build steps for %s version %s: %s"
