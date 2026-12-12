@@ -4321,7 +4321,9 @@
            system
            util
            util.graph
-           enterprise/dependencies}
+           enterprise/dependencies
+           enterprise/http-actions
+           enterprise/http-request}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
@@ -4564,6 +4566,7 @@
    :uses #{actions
            analytics
            api
+           api-scope
            data-apps
            global-system
            lib.schema

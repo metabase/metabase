@@ -12,8 +12,13 @@ export type {
   ActionResultForUpdate,
   AnyActionResult,
   DefinedAction,
+  ExecuteHttpActionOptions,
+  HttpActionDefinition,
+  HttpActionParameters,
+  HttpActionResult,
   ImplicitActionDefinition,
   ImplicitActionKind,
   TableActionParameters,
   UseActionResult,
+  UseHttpActionResult,
 } from "./types";

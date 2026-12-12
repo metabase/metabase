@@ -9,12 +9,14 @@
    [metabase-enterprise.data-apps.generate.schema.table :as schemas.table]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
+   [metabase.serialization.core :as serialization]
    [metabase.server.middleware.security :as security]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -396,7 +398,8 @@
                                          (library-scope [_] {:data-collection-ids #{} :metric-collection-ids #{}})
                                          (metrics [_ _ _] [])
                                          (tables [_ ids] (tables-fn (schemas.table/select-tables ids)))
-                                         (library-tables [_ _ _] (map (fn [id] {:id id}) table-ids)))]
+                                         (library-tables [_ _ _] (map (fn [id] {:id id}) table-ids))
+                                         (services [_] []))]
                             (mt/with-current-user (mt/user->id :crowberto)
                               (-> (generate.schema/fetch-items source {})
                                   (generate.schema/create-schema {:generated-at "2026-01-01T00:00:00Z"
@@ -620,6 +623,104 @@
         (is (str/includes? contents "type: implicit\n"))
         (is (str/includes? contents "kind: row/update"))
         (is (str/includes? contents "- VENUES"))))))
+
+(defn- generate-http-actions
+  "`POST /api/ee/apps/generate/http-actions` as `user`, expecting `status`, for the HTTP actions `actions` in the app
+  collection with entity id `collection`."
+  [user status collection actions]
+  (mt/user-http-request user :post status "ee/apps/generate/http-actions" {:collection collection :actions actions}))
+
+(defn- app-collection-entity-id
+  "The entity id of the collection of [[actions-rest.tu/*app*]]."
+  []
+  (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id actions-rest.tu/*app*)))
+
+(defn- list-deals-definition
+  "A second HTTP action definition, [[actions-rest.tu/request-discount-definition]] under another name and entity id."
+  []
+  (assoc (actions-rest.tu/request-discount-definition) :name "listDeals" :entity_id "listdealsdefinition01"))
+
+(defn- synced-file
+  "The text of the file remote sync compares with git for the Action with `id`: its row as the remote sync object job
+  selects it, exported."
+  [id]
+  (serialization/entity-yaml
+   (first (serialization/export-batch :model/Action (t2/select (into [:model/Action] (serialization/columns :model/Action))
+                                                               :id id)))))
+
+(defn- do-with-http-actions-app!
+  "Call `f` with the data apps feature, the test CRM's service and a data app bound to [[actions-rest.tu/*app*]],
+  deleting the actions saved meanwhile."
+  [f]
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/Action]
+      (actions-rest.tu/with-crm-service
+        (actions-rest.tu/with-app
+          (f))))))
+
+(deftest generate-http-actions-test
+  (do-with-http-actions-app!
+   (fn []
+     (let [coll-eid  (app-collection-entity-id)
+           generated (generate-http-actions :crowberto 200 coll-eid
+                                            {:requestDiscount (actions-rest.tu/request-discount-definition)
+                                             :listDeals       (list-deals-definition)})]
+       (testing "a file for each definition, named after its action, in the app's collection"
+         (is (= ["listdeals.yaml" "requestdiscount.yaml"] (map :path generated)))
+         (doseq [{:keys [contents]} generated]
+           (is (str/starts-with? contents (str "collection_id: " coll-eid "\n")))
+           (is (=? {:serdes/meta [{:model "Action"}] :type "http_action" :collection_id coll-eid}
+                   (serialization/parse-entity-yaml contents)))))
+       (testing "nothing is saved"
+         (is (not (t2/exists? :model/Action :entity_id "listdealsdefinition01"))))
+       (testing "a file is what an export writes once a pull imports it"
+         (is (= (synced-file (:id (actions-rest.tu/load-request-discount!)))
+                (:contents (second generated)))))))))
+
+(deftest generate-http-actions-refuses-test
+  (do-with-http-actions-app!
+   (fn []
+     (let [coll-eid   (app-collection-entity-id)
+           definition (actions-rest.tu/request-discount-definition)]
+       (testing "a definition a save refuses is named by its export, and only it"
+         (doseq [[what refused] [["a key a definition doesn't hold" (assoc definition :public_uuid "x")]
+                                 ["one without an entity id, which a pull would give a new one each time"
+                                  (dissoc definition :entity_id)]
+                                 ["one of another type of action" (assoc definition :type "query")]
+                                 ["a name that isn't an identifier" (assoc definition :name "request discount")]
+                                 ["a key its definition doesn't declare" (assoc-in definition [:http_action :parameters 0 :hiden] true)]
+                                 ["a service the instance doesn't have"
+                                  (assoc-in definition [:http_action :service] "missingservice0000001")]]]
+           (testing what
+             (is (= [:refused]
+                    (keys (:errors (generate-http-actions :crowberto 400 coll-eid
+                                                          {:valid (list-deals-definition) :refused refused})))))))
+         (is (not (t2/exists? :model/Action :entity_id "listdealsdefinition01"))))
+       (testing "superusers only"
+         (generate-http-actions :rasta 403 coll-eid {:requestDiscount definition}))))))
+
+(deftest generate-http-actions-shared-path-test
+  (do-with-http-actions-app!
+   (fn []
+     (testing "two actions whose files would have the same path are both named"
+       (is (= #{:first :second}
+              (set (keys (:errors (generate-http-actions
+                                   :crowberto 400 (app-collection-entity-id)
+                                   {:first  (actions-rest.tu/request-discount-definition)
+                                    :second (assoc (list-deals-definition) :name "RequestDiscount")}))))))))))
+
+(deftest generate-http-actions-shared-entity-id-test
+  (do-with-http-actions-app!
+   (fn []
+     (testing "two actions with one entity id, of which an import would keep only one, are both named"
+       (is (=? {:errors {:first  #".*entity id.*"
+                         :second #".*entity id.*"}}
+               (generate-http-actions
+                :crowberto 400 (app-collection-entity-id)
+                {:first  (actions-rest.tu/request-discount-definition)
+                 :second (assoc (list-deals-definition)
+                                :entity_id (:entity_id (actions-rest.tu/request-discount-definition)))})))))))
+
 (deftest bundle-policy-and-revalidation-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}

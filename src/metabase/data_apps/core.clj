@@ -42,6 +42,16 @@
   [request]
   (= "true" (get-in request [:headers "x-metabase-data-app-dev"])))
 
+(defn admin-key-preview?
+  "Whether `request` comes from a data app's dev preview that a superuser's API key authenticates, in a request the
+  data-app scope middleware marked. A session takes precedence over a key, so a request that carries both has no
+  `:api-key-id`."
+  [request]
+  (boolean (and (:data-app-scoped? request)
+                (:api-key-id request)
+                (:is-superuser? request)
+                (data-app-dev-request? request))))
+
 (defn data-app-request?
   "Whether `request` is confined to the data-app scope: marked by the data-app scope middleware, or authorized by a token
   whose scopes, short of full access, grant it."

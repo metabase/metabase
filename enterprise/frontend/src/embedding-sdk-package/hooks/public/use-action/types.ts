@@ -10,6 +10,7 @@
  */
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
+import type { HttpActionDefinition as ApiHttpActionDefinition } from "metabase-types/api";
 
 import type {
   RowValue,
@@ -93,6 +94,10 @@ export type AnyActionResult =
  * `{ message: "Other rows refer to this row…", errors: {} }`).
  * `status` is absent for transport-layer failures (offline, aborted) where
  * no HTTP response was received.
+ * `error.data.errorCode` names the failure when the backend reports one, e.g.
+ * an HTTP action's `upstream-rejected` or `upstream-timeout`, and
+ * `error.data.upstreamStatus` is the status the action's upstream answered
+ * with, when it answered.
  *
  * @category useAction
  */
@@ -101,6 +106,8 @@ export type ActionExecuteError = {
   data: {
     message?: string;
     errors?: Record<string, string>;
+    errorCode?: string;
+    upstreamStatus?: number;
   };
   isCancelled: boolean;
 };
@@ -247,6 +254,149 @@ export type UseActionResult<
   reset: () => void;
 };
 
+// ============================================================================
+// HTTP actions
+// ----------------------------------------------------------------------------
+// An HTTP action's definition holds the keys of its YAML file. The hooks type
+// their parameters and result from it, and run it by its `entity_id`.
+// ============================================================================
+
+/** `T` with each of its arrays readonly, so that an `as const` object is one. */
+type WithReadonlyArrays<T> = T extends readonly (infer TItem)[]
+  ? readonly WithReadonlyArrays<TItem>[]
+  : T extends object
+    ? { [TKey in keyof T]: WithReadonlyArrays<T[TKey]> }
+    : T;
+
+/**
+ * An HTTP action's definition: the keys of its YAML file but `collection_id`,
+ * which the folder of the definition's file decides, with its templates as
+ * written. `http_action.service` is its service's entity id.
+ *
+ * @category useAction
+ */
+export type HttpActionDefinition = {
+  entity_id: string;
+  name: string;
+  description?: string | null;
+  type: "http_action";
+  http_action: WithReadonlyArrays<Omit<ApiHttpActionDefinition, "service">> & {
+    service: string;
+  };
+};
+
+type HttpActionValueTypes = {
+  string: string;
+  date: string;
+  datetime: string;
+  integer: number;
+  number: number;
+  boolean: boolean;
+  json: unknown;
+};
+
+/**
+ * An `enum`'s values, or the TypeScript type of the value's `type`, which a
+ * result field may be alone.
+ */
+type HttpActionValue<TSchema> = TSchema extends keyof HttpActionValueTypes
+  ? HttpActionValueTypes[TSchema]
+  : TSchema extends { values: readonly (infer TValue)[] }
+    ? TValue
+    : TSchema extends { type: infer TType extends keyof HttpActionValueTypes }
+      ? HttpActionValueTypes[TType]
+      : never;
+
+/** The parameters of `TDefinition` a caller sets: those that aren't hidden. */
+type HttpActionCallerParameter<TDefinition extends HttpActionDefinition> =
+  Exclude<
+    NonNullable<TDefinition["http_action"]["parameters"]>[number],
+    { hidden: true }
+  >;
+
+type HttpActionResultFields<TDefinition extends HttpActionDefinition> =
+  NonNullable<NonNullable<TDefinition["http_action"]["response"]>["result"]>;
+
+/** One object type in place of an intersection, as editors show it. */
+type Flatten<T> = { [TKey in keyof T]: T[TKey] };
+
+/**
+ * An HTTP action's parameters by slug, but its hidden ones, whose values are
+ * fixed: a required parameter is a required key, and any other is optional.
+ *
+ * @category useAction
+ * @notExported HttpActionValue
+ */
+export type HttpActionParameters<TDefinition extends HttpActionDefinition> =
+  Flatten<
+    {
+      [TParameter in HttpActionCallerParameter<TDefinition> as TParameter extends {
+        required: true;
+      }
+        ? TParameter["slug"]
+        : never]: HttpActionValue<TParameter>;
+    } & {
+      [TParameter in HttpActionCallerParameter<TDefinition> as TParameter extends {
+        required: true;
+      }
+        ? never
+        : TParameter["slug"]]?: HttpActionValue<TParameter>;
+    }
+  >;
+
+/**
+ * An HTTP action's result by field name, from its `response.result`. A field
+ * the upstream's response doesn't have is left out.
+ *
+ * @category useAction
+ * @notExported HttpActionValue
+ */
+export type HttpActionResult<TDefinition extends HttpActionDefinition> = {
+  -readonly [TName in keyof HttpActionResultFields<TDefinition>]?: HttpActionValue<
+    HttpActionResultFields<TDefinition>[TName]
+  >;
+};
+
+/**
+ * @category useAction
+ */
+export type ExecuteHttpActionOptions = {
+  /**
+   * The request id to send in place of the one the hook keeps, e.g. one the
+   * app stored to resubmit after a reload.
+   */
+  requestId?: string;
+};
+
+/**
+ * @interface
+ * @expand
+ * @category useAction
+ */
+export type UseHttpActionResult<TDefinition extends HttpActionDefinition> = {
+  /**
+   * Run the action with the given parameters. Resolves to its result and
+   * throws on failure, like `UseActionResult`'s `execute`.
+   *
+   * Each call sends a request id, which the action's upstream can use to
+   * tell a resubmission from a new submission. A call reuses the id of the
+   * previous call while that call runs, or after it failed, as long as the
+   * parameters are equal: a double click or a retry is the same submission.
+   * A success, other parameters or `reset()` start a new one.
+   */
+  execute: (
+    parameters: HttpActionParameters<TDefinition>,
+    options?: ExecuteHttpActionOptions,
+  ) => Promise<HttpActionResult<TDefinition> | null>;
+  isExecuting: boolean;
+  /** Last result, or `null` before the first call and after `reset()`. */
+  result: HttpActionResult<TDefinition> | null;
+  /** Last thrown error, normalized to the public `ActionExecuteError` shape, or `null`. */
+  error: ActionExecuteError | null;
+  /** Clear `result` and `error`, and start a new submission. */
+  reset: () => void;
+};
+
 /**
  * Marks an action as declared through `defineAction`. A data app's `useAction`
  * accepts only marked definitions, so an inline definition object is a
@@ -278,9 +428,18 @@ export interface UseAction {
 }
 
 /**
- * A data app's `useAction`: only a `defineAction(...)` definition.
+ * A data app's `useAction`: a `defineAction(...)` definition, or an HTTP
+ * action's definition.
  */
 export interface UseDataAppAction {
+  <TDefinition extends HttpActionDefinition>(
+    action: TDefinition | null,
+  ): UseHttpActionResult<TDefinition>;
+
+  // Last, because TypeScript reports the last overload's error for an argument
+  // that matches none: an inline definition object is then refused, at the
+  // argument, for lacking the `defineAction` mark, not at a key that an HTTP
+  // action doesn't have.
   <TDefinition extends DefinedAction & ActionDefinition>(
     action: TDefinition | null,
   ): UseActionResult<

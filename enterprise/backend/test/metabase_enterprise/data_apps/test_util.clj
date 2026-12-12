@@ -3,7 +3,9 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-studio.db :as data-studio.db]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.actions.models :as actions.models]
    [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]
@@ -11,6 +13,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions.core :as perms]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -27,6 +30,59 @@
   "The API URL of the data `app`, followed by `parts`."
   [{slug :slug} & parts]
   (str/join "/" (list* "ee/apps" slug parts)))
+
+(defn app-headers
+  "The headers with which the data app with `slug` marks its requests, or an unnamed data app when `slug` is nil."
+  [slug]
+  (cond-> {"x-metabase-client" "data-app"}
+    slug (assoc "x-metabase-client-identifier" slug)))
+
+(defn preview-headers
+  "The headers with which the dev preview of the app with `slug` marks its requests."
+  [slug]
+  (assoc (app-headers slug) "x-metabase-data-app-dev" "true"))
+
+(defn as-app
+  "Request options that mark a request as from the data app with `slug`, or from an unnamed data app when `slug` is
+  nil."
+  [slug]
+  {:request-options {:headers (app-headers slug)}})
+
+(defn do-with-api-key!
+  "Call `f` with the raw key of a new API key in the group with `group-id`, and the id of the key's user."
+  [group-id f]
+  (mt/with-model-cleanup [:model/ApiKey :model/User]
+    (let [{raw :unmasked_key key-id :id} (mt/user-http-request :crowberto :post 200 "api-key"
+                                                               {:group_id group-id :name (mt/random-name)})]
+      (f raw (t2/select-one-fn :user_id :model/ApiKey :id key-id)))))
+
+(defn do-with-admin-api-key!
+  "[[do-with-api-key!]] with a key in the admin group."
+  [f]
+  (do-with-api-key! (:id (perms/admin-group)) f))
+
+(defn do-with-viewers!
+  "Call `f` with `app` once a new group of Rasta's opens it, so Rasta can open it and Lucky can't."
+  [app f]
+  (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                 :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+    (group-access/add-groups! app [group-id])
+    (f app)))
+
+(defn do-with-app-action!
+  "Call `f` with an HTTP action whose upstream answers [[actions-rest.tu/approved]], the atom of the requests the upstream
+  got, and the data apps `:crm`, whose collection holds the action, and `:sales`, which holds none, both of which
+  Rasta can open and Lucky can't."
+  [f]
+  (actions-rest.tu/do-with-http-action!
+   (actions-rest.tu/request-discount) actions-rest.tu/approved
+   (fn [action requests]
+     (do-with-viewers!
+      actions-rest.tu/*app*
+      (fn [crm]
+        (actions-rest.tu/do-with-app
+         (fn [sales]
+           (do-with-viewers! sales (fn [_] (f action requests {:crm crm :sales sales}))))))))))
 
 (defn collection-entity-id
   "A stable resource collection entity ID for the app in `data_apps/<slug>`."

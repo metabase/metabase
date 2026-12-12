@@ -150,6 +150,42 @@
              {:where (cond-> [:and [:in :type actions.schema/http-type-names]]
                        (some? archived?) (conj [:= :archived archived?]))}))
 
+(defn unarchived-http-action-clause
+  "The condition of the unarchived HTTP actions on the columns of the Action table, or of `table`, a name or an alias of
+  it, when not nil."
+  [table]
+  (let [column #(cond->> % table (u/qualified-key table))]
+    [:and [:in (column :type) actions.schema/http-type-names] [:= (column :archived) false]]))
+
+(mu/defn unarchived-http-actions :- [:sequential [:map
+                                                  [:id            ::lib.schema.id/action]
+                                                  [:entity_id     ms/NanoIdString]
+                                                  [:name          :string]
+                                                  [:type          :keyword]
+                                                  [:collection_id [:maybe ms/PositiveInt]]]]
+  "The id, entity id, name, type, Collection id and definition of each unarchived HTTP action that `entity-ids` name."
+  [entity-ids :- [:sequential ms/NanoIdString]]
+  (app-db/select-batched #(t2/select [:model/Action :id :entity_id :name :type :collection_id :http_action]
+                                     {:where [:and [:in :entity_id %] (unarchived-http-action-clause nil)]})
+                         entity-ids))
+
+(mu/defn action-counts-by-collection :- [:map-of [:maybe ms/PositiveInt] :int]
+  "The number of unarchived Actions without a model in each of the Collections with `collection-ids`, a nil id naming
+  the data actions root."
+  [collection-ids :- [:sequential [:maybe ms/PositiveInt]]]
+  (let [ids    (vec (distinct (remove nil? collection-ids)))
+        counts (fn [where]
+                 (t2/query {:select   [:collection_id [[:count :*] :n]]
+                            :from     [(t2/table-name :model/Action)]
+                            :where    [:and [:= :archived false] [:= :model_id nil] where]
+                            :group-by [:collection_id]}))]
+    (into (zipmap collection-ids (repeat 0))
+          (map (juxt :collection_id (comp long :n)))
+          (concat (when (seq ids)
+                    (app-db/select-batched #(counts [:in :collection_id %]) ids))
+                  (when (some nil? collection-ids)
+                    (counts [:= :collection_id nil]))))))
+
 (mu/defn insert-actions!
   "Insert the Action `rows` and return the inserted instances."
   [rows :- [:sequential (mut/select-keys ::actions.schema/action.create action-columns)]]

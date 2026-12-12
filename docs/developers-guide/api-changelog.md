@@ -76,10 +76,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   - `GET /api/action` leaves HTTP actions out, unless `type` names an HTTP type, or `include-http=true` asks for
     them with the other actions. Without the Data Apps premium feature, the HTTP actions it lists have no definition.
     Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
-    `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id` answers `403`.
-  - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, and answers
-    `403` with the `error-code` `not-allowed` otherwise. Success is a `200` whose body holds only the result fields the action
-    declares. An error's body is `{message, error-code, upstream-status?, errors?}`. The codes are
+    `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id`
+    answers `403`.
+  - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, called by a
+    user who can open the app, and answers `403` with the `error-code` `not-allowed` otherwise. Success is a `200`
+    whose body holds only the result fields the action declares. An error's body is
+    `{message, error-code, upstream-status?, errors?}`. The codes are
     `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
     `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with
@@ -98,6 +100,14 @@ summary: Breaking changes to the Metabase API, listed by release.
     uses, and of the `X-Metabase-Identity` header, are `***`
     everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
     is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+  - The new `POST /api/ee/apps/generate/http-actions` takes, for superusers only, `{collection, actions}`: the entity id
+    of a data app's collection, and the HTTP actions its `metabase.http-actions.ts` defines, by export name, each with
+    the keys of its YAML file (`entity_id`, `name`, `description`, `type` and `http_action`), templates as written.
+    It answers `[{path, contents}]`, sorted by `path`: for each action, the name and text of its YAML file in the
+    collection's directory as a remote-sync export writes them once a pull reads the file, so that the next pull finds
+    it unchanged. It saves nothing. It answers `400` with `errors` by export name for each definition without
+    `entity_id`, of another type, with a key that a definition doesn't hold, or that a save would refuse, and for each
+    whose entity id or file another's would be too.
   - The new `POST /api/ee/http-action/generate-service` takes, for superusers only, `{contents}`, the text of the YAML
     file of an HTTP service, and answers `{path, contents}`: the file's path in the synced repository and its text as
     a remote-sync export writes them once a pull reads the file. It saves nothing. Text that isn't the YAML of a
@@ -123,6 +133,16 @@ summary: Breaking changes to the Metabase API, listed by release.
     service depends on each secret and env value stored under it, used or not. For a node of one of these types,
     `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` bring the dependencies of the HTTP
     actions and services up to date first, so they count a write of a service, secret or env value at once.
+  - The `src/metabase.schema.ts` file of `GET /api/ee/apps/generate/schema` has `services` in its `schema` object: the
+    entity id of each HTTP service of the instance as `{entityId}`, under the service's name in camel case, or, where
+    that can't be an identifier, a name with its id, from which the definitions of a data app's HTTP actions name their
+    services.
+  - The new `POST /api/ee/http-action/run` runs the HTTP action that `definition` defines, as
+    `POST /api/ee/apps/generate/http-actions` takes and checks each, with `parameters`, and saves nothing: a data app's
+    dev preview runs the actions its code defines before they are on the instance. It answers what
+    `POST /api/action/:id/execute` answers for the action once imported: the same status, body and errors. Only a dev
+    preview that a superuser's API key authenticates may call it; any other request is answered `403` with the
+    `error-code` `not-allowed`. Without the data apps feature it answers `402`.
 
 ## Metabase 0.66.0
 

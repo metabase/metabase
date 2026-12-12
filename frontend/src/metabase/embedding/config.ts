@@ -45,10 +45,25 @@ export function setIsStaticEmbedding() {
   EMBEDDING_CONFIG.isStaticEmbedding = true;
 }
 
+/**
+ * Makes this page's requests come from the data app `dataAppSlug`. The first
+ * call decides the app: a later call for another app, or with another `isDev`,
+ * changes nothing, and one for the same app installs the same headers again.
+ */
 export function setDataApp(
   dataAppSlug: string,
   { isDev = false }: { isDev?: boolean } = {},
 ) {
+  // The server runs the HTTP actions the named app allows, and app code can
+  // reach the SDK's props store, which `useInitData` passes here.
+  if (
+    EMBEDDING_SDK_CONFIG.isDataApp &&
+    (EMBEDDING_SDK_CONFIG.metabaseClientRequestIdentifier !== dataAppSlug ||
+      EMBEDDING_SDK_CONFIG.isDataAppDev !== isDev)
+  ) {
+    return;
+  }
+
   const sdkPackageVersion = getSdkPackageVersion();
 
   EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
