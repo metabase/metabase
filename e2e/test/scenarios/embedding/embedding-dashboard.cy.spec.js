@@ -1017,8 +1017,11 @@ describe("scenarios > embedding > dashboard appearance", () => {
       H.visitDashboard(dashboard_id);
 
       cy.intercept(
-        "GET",
-        "api/preview_embed/dashboard/*",
+        {
+          method: "GET",
+          url: "**/api/preview_embed/dashboard/*",
+          headers: { referer: "**/embed/dashboard/**" },
+        },
         cy.spy().as("previewEmbedSpy"),
       ).as("previewEmbed");
 
@@ -1160,8 +1163,11 @@ describe("scenarios > embedding > dashboard appearance", () => {
         H.visitDashboard(dashboard.id);
 
         cy.intercept(
-          "GET",
-          "api/preview_embed/dashboard/*",
+          {
+            method: "GET",
+            url: "**/api/preview_embed/dashboard/*",
+            headers: { referer: "**/embed/dashboard/**" },
+          },
           cy.spy().as("previewEmbedSpy"),
         ).as("previewEmbed");
 
@@ -1487,6 +1493,8 @@ describe("scenarios > embedding > dashboard appearance", () => {
 
       H.modal().within(() => {
         cy.findByRole("tab", { name: "Look and Feel" }).click();
+
+        H.getIframeBody().findByTestId("pivot-table").should("be.visible");
 
         cy.log("wait until we are at the night theme");
         cy.findByLabelText("Dark").click({ force: true });

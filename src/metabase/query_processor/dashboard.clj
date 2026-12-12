@@ -224,7 +224,7 @@
   See [[metabase.query-processor.card/process-query-for-card]] for more information about the various parameters."
   {:arglists '([& {:keys [dashboard dashcard card export-format parameters ignore-cache constraints middleware
                           save-last-used-parameters?]}])}
-  [& {:keys [dashboard card dashcard parameters export-format save-last-used-parameters?]
+  [& {:keys [dashboard card dashcard parameters export-format save-last-used-parameters? executed-by]
       :or   {export-format              :api
              save-last-used-parameters? true}
       :as   options}]
@@ -235,7 +235,7 @@
                       :attributes {:dashboard/id dashboard-id
                                    :dashcard/id  dashcard-id
                                    :card/id      card-id}}
-      (events/publish-event! :event/dashboard-queried {:object-id dashboard-id :user-id api/*current-user-id*})
+      (events/publish-event! :event/dashboard-queried {:object-id dashboard-id :user-id (or executed-by api/*current-user-id*)})
       ;; make sure we can read this Dashboard. Card will get read-checked later on inside
       ;; [[qp.card/process-query-for-card]]
       (api/read-check dashboard)

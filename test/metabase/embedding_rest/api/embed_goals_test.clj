@@ -8,6 +8,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.embedding-rest.api.embed-test :as embed-test]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.core :as queries]
@@ -72,11 +73,14 @@
 (defn- dashcard-goal-url [dashcard token-keys]
   (str (embed-test/dashcard-url dashcard token-keys) "/goal-values"))
 
+(defn- preview-token [resource token-keys]
+  (jwt-test/unsecured-token (merge {:resource resource :params {}} token-keys)))
+
 (defn- preview-card-goal-url [card token-keys]
-  (str "preview_embed/card/" (embed-test/card-token card token-keys) "/goal-values"))
+  (str "preview_embed/card/" (preview-token {:question (:id card)} token-keys) "/goal-values"))
 
 (defn- preview-dashcard-goal-url [dashcard token-keys]
-  (str "preview_embed/dashboard/" (embed-test/dash-token (:dashboard_id dashcard) token-keys)
+  (str "preview_embed/dashboard/" (preview-token {:dashboard (:dashboard_id dashcard)} token-keys)
        "/dashcard/" (:id dashcard) "/card/" (:card_id dashcard) "/goal-values"))
 
 (deftest card-and-dashcard-goal-values-test
@@ -236,7 +240,7 @@
                      :model/Card card (main-card goal-id {:tenant "locked"})]
         (let [token-keys {:_embedding_params {:tenant "locked"} :params {:tenant 7}}]
           (is (= [[10]] (mt/rows (mt/user-http-request :crowberto :get 202
-                                                       (str "preview_embed/card/" (embed-test/card-token card token-keys)
+                                                       (str "preview_embed/card/" (preview-token {:question (:id card)} token-keys)
                                                             "/query")))))
           (is (= withheld
                  (get-in (mt/user-http-request :crowberto :get 202 (preview-card-goal-url card token-keys))
