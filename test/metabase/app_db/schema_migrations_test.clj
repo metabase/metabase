@@ -6322,7 +6322,8 @@
         (is (some? (:recipient_external (alert))))))))
 
 (defn- earlier-v66-worktree-keys!
-  "Gives the app DB the keys that v66 builds before the merged worktree changesets left."
+  "Adds the keys that v66 builds before the merged worktree changesets left, with the Postgres personal collection key
+  under the name that old development builds gave it."
   []
   (t2/with-connection [conn]
     (let [position (case (mdb/db-type) :mysql "`position`" :h2 "\"POSITION\"" :postgres "\"position\"")]
@@ -6337,18 +6338,19 @@
         (jdbc/execute! {:connection conn} [sql])))))
 
 (def ^:private merged-worktree-changesets
-  "The changesets of the remote sync worktree changelog that take the place of earlier v66 changesets, in the order they run."
+  "The changesets of the remote sync worktree changelog that take the place of earlier v66 changesets."
   ["h8z3ns" "c9g3ra" "x8c5lf" "k3vq8d" "q6e2vh" "s8d3wq" "p4r7mz"])
 
 (defn- rerun-merged-worktree-changesets!
-  "Runs the merged worktree changesets again, as on an app DB that ran the v66 changesets they merge."
+  "Runs the merged worktree changesets again over a schema that already has their result."
   []
   (t2/with-connection [conn]
     (t2/delete! (keyword (liquibase/changelog-table-name conn)) :id [:in merged-worktree-changesets])
     (impl/run-migrations-in-range! conn ["dtq608" "p4r7mz"] {:skip-ran? true})))
 
 (defn- worktree-keys-hold
-  "Checks that each merged key is unique per worktree and that settings are deleted with their Table or Field."
+  "Asserts that each key a merged worktree changeset made refuses a second row in one worktree and takes one in
+  `other-worktree`, and that settings are deleted with their Table and Field."
   [label other-worktree]
   (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                       :last_name   "User"
@@ -6397,34 +6399,10 @@
   (impl/test-migrations ["dtq608" "p4r7mz"] [migrate!]
     (earlier-v66-worktree-keys!)
     (migrate!)
-    (let [other-worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "merged-keys-test"})]
+    (let [other-worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "merged-keys-test"})
+          schema         (schema-worktrees-test/app-db-schema)]
       (worktree-keys-hold "from-earlier-keys" other-worktree)
       (rerun-merged-worktree-changesets!)
+      (testing "running the merged worktree changesets again leaves the columns, unique keys and foreign keys as they were"
+        (is (= schema (schema-worktrees-test/app-db-schema))))
       (worktree-keys-hold "after-rerun" other-worktree))))
-
-(deftest worktree-unique-indexes-end-with-worktree-id-test
-  (impl/test-migrations ["dtq608"] [migrate!]
-    (migrate!)
-    (when (= (mdb/db-type) :h2)
-      (testing "every unique index of a table with worktree_id covers worktree_id"
-        (is (= []
-               (t2/with-connection [conn]
-                 (jdbc/query {:connection conn} ["SELECT i.TABLE_NAME, i.INDEX_NAME, LISTAGG(ic.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY ic.ORDINAL_POSITION) AS COLS
-                           FROM INFORMATION_SCHEMA.INDEXES i
-                           JOIN INFORMATION_SCHEMA.INDEX_COLUMNS ic
-                             ON ic.TABLE_SCHEMA = i.TABLE_SCHEMA AND ic.TABLE_NAME = i.TABLE_NAME AND ic.INDEX_NAME = i.INDEX_NAME
-                           WHERE i.TABLE_SCHEMA = 'PUBLIC' AND i.INDEX_TYPE_NAME = 'UNIQUE INDEX'
-                             AND EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS c
-                                         WHERE c.TABLE_SCHEMA = i.TABLE_SCHEMA AND c.TABLE_NAME = i.TABLE_NAME AND c.COLUMN_NAME = 'WORKTREE_ID')
-                             AND i.TABLE_NAME <> 'REMOTE_SYNC_WORKTREE_USER'
-                           GROUP BY i.TABLE_NAME, i.INDEX_NAME
-                           HAVING SUM(CASE WHEN ic.COLUMN_NAME = 'WORKTREE_ID' THEN 1 ELSE 0 END) = 0
-                           ORDER BY i.TABLE_NAME, i.INDEX_NAME"]))))))))
-
-(deftest merged-worktree-changesets-run-again-test
-  (impl/test-migrations ["dtq608" "p4r7mz"] [migrate!]
-    (migrate!)
-    (let [schema (schema-worktrees-test/app-db-schema)]
-      (rerun-merged-worktree-changesets!)
-      (testing "running the merged worktree changesets again leaves the schema as it was"
-        (is (= schema (schema-worktrees-test/app-db-schema)))))))

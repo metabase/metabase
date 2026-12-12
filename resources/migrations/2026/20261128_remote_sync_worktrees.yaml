@@ -3,9 +3,10 @@
 ## column, but for sandboxes and permissions, which are shared across worktrees like data permissions. Their unique
 ## keys are unique per worktree, what is in a Collection is deleted with it, and the rows and logs of a worktree are
 ## deleted with it. Each changeset runs one statement, since MySQL commits each DDL statement, so that an upgrade that
-## stops part way resumes where it stopped.
-## A changeset that takes the place of several earlier ones runs one statement per database, or several that each check
-## the schema first, so that it runs again from the start.
+## stops part way resumes where it stopped. A changeset that takes the place of several earlier ones runs several
+## statements, which can all run again: each one checks the schema first, or works on what an earlier statement of the
+## changeset dropped. Its rollback undoes its work only when the earlier changeset leaves the changelog with it, so that
+## a rollback to an earlier v66 build keeps that build's schema.
 
 databaseChangeLog:
   - changeSet:
