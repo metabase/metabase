@@ -1,6 +1,7 @@
 (ns metabase-enterprise.sandbox.models.sandbox-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase-enterprise.sandbox.models.sandbox-test]}}}}}}
   (:require
+   [clojure.set :as set]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase-enterprise.sandbox.models.sandbox :as sandboxes]
@@ -305,7 +306,10 @@
             (guarded-changes []
               [["query"           {:dataset_query (mt/mbql-query venues {:limit 1})}]
                ["result metadata" {:result_metadata (venues-cols "ID" "NAME" "LATITUDE")}]
-               ["archive"         {:archived true}]])]
+               ["archive"         {:archived true}]
+               ["type -> model"   {:type :model}]
+               ["type -> metric"  {:type "metric"}]
+               ["entity id"       {:entity_id (u/generate-nano-id)}]])]
       (testing "a non-admin is refused"
         (with-card-policy
           (fn [{:keys [card]}]
@@ -333,6 +337,87 @@
           (fn [{:keys [other]}]
             (mt/with-test-user :rasta
               (is (true? (update-check other {:dataset_query (mt/mbql-query venues {:limit 1})}))))))))))
+
+(deftest only-admins-pass-update-check-on-sandbox-source-card-for-every-column-test
+  (mt/with-premium-features #{:sandboxes}
+    (with-card-policy
+      (fn [{:keys [card]}]
+        (let [card (t2/select-one :model/Card :id (:id card))]
+          (mt/with-temp [:model/Collection coll {}]
+            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll)
+            (testing "a non-admin may still change what does not touch what a sandbox reads"
+              (mt/with-test-user :rasta
+                (doseq [[change-name changes] [["name"                   {:name (mt/random-name)}]
+                                               ["description"            {:description "new"}]
+                                               ["display"                {:display :bar}]
+                                               ["visualization settings" {:visualization_settings {:table.pivot false}}]
+                                               ["collection"             {:collection_id (:id coll)}]
+                                               ["collection position"    {:collection_position 1}]
+                                               ["parameters"             {:parameters [{:id "p", :type :category, :name "P", :slug "p"}]}]
+                                               ["cache ttl"              {:cache_ttl 10}]]]
+                  (testing change-name
+                    (is (true? (api/update-check card changes)))))))
+            (testing "a non-admin may send admin-only columns back unchanged, in the form an API client uses"
+              (mt/with-test-user :rasta
+                (is (keyword? (:type card)))
+                (is (keyword? (:query_type card)))
+                (is (true? (api/update-check card {:name       (mt/random-name)
+                                                   :type       (name (:type card))
+                                                   :query_type (name (:query_type card))})))
+                (testing "but not with a new value in string form"
+                  (doseq [changes [{:type "model"} {:type "metric"} {:query_type "native"}]]
+                    (testing changes
+                      (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg
+                                            (api/update-check card changes))))))))))))))
+
+(deftest only-admins-move-sandbox-source-card-into-a-container-test
+  (mt/with-premium-features #{:sandboxes}
+    (mt/with-temp [:model/Dashboard dashboard {}
+                   :model/Document  document  {}]
+      (testing "a non-admin may not move a policy Card into a Dashboard or a Document, whose delete would delete it"
+        (with-card-policy
+          (fn [{:keys [card other]}]
+            (let [card  (t2/select-one :model/Card :id (:id card))
+                  other (t2/select-one :model/Card :id (:id other))]
+              (mt/with-test-user :rasta
+                (doseq [changes [{:dashboard_id (:id dashboard)} {:document_id (:id document)}]]
+                  (testing changes
+                    (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (api/update-check card changes)))
+                    (testing "but may move an unrelated Card"
+                      (is (true? (api/update-check other changes)))))))
+              (mt/with-test-user :crowberto
+                (testing "an admin may"
+                  (is (true? (api/update-check card {:dashboard_id (:id dashboard)})))))))))
+      (testing "a non-admin may move a policy Card out of a Dashboard or a Document"
+        (with-card-policy
+          (fn [{:keys [card]}]
+            (doseq [[container changes] [[{:dashboard_id (:id dashboard)} {:dashboard_id nil}]
+                                         [{:document_id (:id document)} {:document_id nil}]]]
+              (testing changes
+                (let [card (merge (t2/select-one :model/Card :id (:id card)) container)]
+                  (mt/with-test-user :rasta
+                    (is (true? (api/update-check card (assoc changes :collection_id nil))))))))))))))
+
+(deftest non-admin-may-revert-a-rename-of-a-sandbox-source-card-test
+  (testing "a non-admin may revert a policy Card to a revision that differs only in its name"
+    (mt/with-premium-features #{:sandboxes}
+      (with-card-policy
+        (fn [{:keys [card]}]
+          (let [card-id    (:id card)
+                push!      (fn [creation?]
+                             (revisions.tu/push-revision! {:object       (t2/select-one :model/Card :id card-id)
+                                                           :entity       :model/Card
+                                                           :id           card-id
+                                                           :user-id      (mt/user->id :crowberto)
+                                                           :is-creation? creation?}))
+                _          (push! true)
+                first-id   (t2/select-one-fn :id :model/Revision :model "Card" :model_id card-id)]
+            (t2/update! :model/Card :id card-id {:name "Renamed"})
+            (push! false)
+            (mt/user-http-request :rasta :post 200 "revision/revert" {:entity      :card
+                                                                      :id          card-id
+                                                                      :revision_id first-id})
+            (is (= (:name card) (t2/select-one-fn :name :model/Card :id card-id)))))))))
 
 (deftest only-admins-change-sandbox-source-card-through-every-write-path-test
   (mt/with-premium-features #{:sandboxes}
@@ -406,6 +491,12 @@
          (fn [{:keys [nested-card]}]
            (mt/with-test-user :rasta
              (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (update-check nested-card)))))))
+      (testing "a non-admin is refused the type of the nested Card"
+        (do-with-snippet-policy!
+         (fn [{:keys [nested-card]}]
+           (mt/with-test-user :rasta
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg
+                                   (api/update-check (t2/select-one :model/Card :id (:id nested-card)) {:type :model})))))))
       (testing "an admin may change it"
         (do-with-snippet-policy!
          (fn [{:keys [nested-card]}]
@@ -420,6 +511,7 @@
               [["content"                       outer {:content "1 = 1"}]
                ["name"                          outer {:name (mt/random-name)}]
                ["archive"                       outer {:archived true}]
+               ["entity id"                     outer {:entity_id (u/generate-nano-id)}]
                ["content of the nested snippet" inner {:content "2 = 2"}]])]
       (testing "a non-admin is refused"
         (do-with-snippet-policy!
@@ -518,6 +610,7 @@
             (guarded-changes [{:keys [inner outer]}]
               [["definition"                       outer {:definition (price-above 4)}]
                ["archive"                          outer {:archived true}]
+               ["table"                            outer {:table_id (mt/id :checkins)}]
                ["definition of the nested segment" inner {:definition (price-above 4)}]])]
       (testing "a non-admin is refused"
         (with-segment-policy
@@ -591,7 +684,8 @@
             (guarded-changes [{:keys [segment measure]}]
               [["definition of the nested segment" :model/Segment segment {:definition (price-above 3)}]
                ["definition"                       :model/Measure measure {:definition (sum-of-price 2)}]
-               ["archive"                          :model/Measure measure {:archived true}]])]
+               ["archive"                          :model/Measure measure {:archived true}]
+               ["table"                            :model/Measure measure {:table_id (mt/id :checkins)}]])]
       (testing "a non-admin is refused"
         (with-measure-policy
           (fn [policy]
@@ -678,6 +772,127 @@
                                               {:name            "Renamed"
                                                :result_metadata (:result_metadata served)}))))
           (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names))))))))
+
+(deftest non-admin-may-save-a-policy-card-as-the-frontend-sends-it-test
+  (testing "a non-admin may rename a policy Card by sending back the whole Card, as the frontend does"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
+        (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
+        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id (:id &group))
+              served  (select-keys (mt/user-http-request :crowberto :get 200 (str "card/" card-id))
+                                   [:name :description :display :type :dataset_query :visualization_settings
+                                    :parameters :parameter_mappings :collection_id :collection_position
+                                    :result_metadata :cache_ttl :archived])]
+          (is (= "Renamed"
+                 (:name (mt/user-http-request :rasta :put 200 (str "card/" card-id) (assoc served :name "Renamed")))))
+          (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names)))
+          (testing "the whole Card with a changed query is still refused"
+            (is (= forbidden-message
+                   (mt/user-http-request :rasta :put 403 (str "card/" card-id)
+                                         (assoc served :dataset_query (lib/limit (venues-query) 1))))))
+          (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names))))))))
+
+(deftest non-admin-cannot-change-the-type-or-container-of-a-policy-card-through-the-api-test
+  (testing "a non-admin who curates the policy Card cannot turn it into a model or metric, or move it into a Dashboard"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
+        (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
+        (mt/with-temp [:model/Dashboard dashboard {}]
+          (let [card-id   (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id (:id &group))
+                card      #(t2/select-one [:model/Card :type :dashboard_id] :id card-id)]
+            (doseq [changes [{:type "model"} {:type "metric"} {:dashboard_id (:id dashboard)}]]
+              (testing changes
+                (is (= forbidden-message
+                       (mt/user-http-request :rasta :put 403 (str "card/" card-id) changes)))
+                (is (=? {:type :question, :dashboard_id nil} (card)))))
+            (testing "the non-admin may still make cosmetic edits"
+              (is (=? {:name "Renamed", :description "new", :display "bar", :collection_position 2}
+                      (mt/user-http-request :rasta :put 200 (str "card/" card-id)
+                                            {:name                   "Renamed"
+                                             :description            "new"
+                                             :display                "bar"
+                                             :visualization_settings {:table.pivot false}
+                                             :collection_position    2}))))
+            (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names)))
+            (testing "an admin may move it into the Dashboard"
+              (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:dashboard_id (:id dashboard)})
+              (is (=? {:dashboard_id (:id dashboard)} (card))))
+            (testing "and the non-admin may move it back out, to a Collection"
+              (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:dashboard_id nil, :collection_id nil})
+              (is (=? {:dashboard_id nil} (card))))
+            (testing "an admin may change the type"
+              (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:type "model"})
+              (is (=? {:type :model} (card))))))))))
+
+(def ^:private card-columns-only-an-admin-may-change
+  "The Card columns only an admin may change on a Card in the sandbox dependency set; the guard refuses every column
+  outside its allow-list, so this list only records the decision for each column."
+  #{;; what the sandbox reads
+    :dataset_query :result_metadata :legacy_query :dataset_query_metrics_v2_migration_backup :card_schema :query_type
+    ;; what the Card is, and what it is built on
+    :type :database_id :table_id :source_card_id
+    ;; its lifecycle: archiving it, or deleting the Dashboard or Document it is saved in, removes it
+    :archived :archived_directly :dashboard_id :document_id
+    ;; identity and worktree, which a sandbox shares with every worktree's Cards only from the default one
+    :id :entity_id :creator_id :created_at :worktree_id})
+
+(def ^:private snippet-columns-only-an-admin-may-change
+  #{:content :template_tags :name :archived :archived_directly :id :entity_id :creator_id :created_at :worktree_id})
+
+(def ^:private segment-columns-only-an-admin-may-change
+  #{:definition :table_id :archived :id :entity_id :creator_id :created_at :worktree_id})
+
+(def ^:private measure-columns-only-an-admin-may-change
+  #{:definition :table_id :archived :id :entity_id :creator_id :created_at :worktree_id})
+
+;; The guard refuses any column not in an allow-list, so a forgotten new column is refused, which is safe but makes
+;; non-admin edits that set it fail with a 403. This test makes each new column get a deliberate decision instead.
+(deftest every-policy-dependency-column-is-classified-test
+  (testing "every column of a policy dependency is one a non-admin may change or one only an admin may change"
+    (mt/with-temp [:model/Card              card    {}
+                   :model/NativeQuerySnippet snippet {}
+                   :model/Segment           segment {}
+                   :model/Measure           measure {}]
+      (doseq [[model id allowed refused]
+              [[:model/Card (:id card)
+                @#'sandboxes/card-columns-a-non-admin-may-change card-columns-only-an-admin-may-change]
+               [:model/NativeQuerySnippet (:id snippet)
+                @#'sandboxes/snippet-columns-a-non-admin-may-change snippet-columns-only-an-admin-may-change]
+               [:model/Segment (:id segment)
+                @#'sandboxes/segment-columns-a-non-admin-may-change segment-columns-only-an-admin-may-change]
+               [:model/Measure (:id measure)
+                @#'sandboxes/measure-columns-a-non-admin-may-change measure-columns-only-an-admin-may-change]]]
+        (testing model
+          (let [columns (set (keys (t2/select-one (t2/table-name model) :id id)))]
+            (testing "a new column must be added to the columns a non-admin may change in `metabase-enterprise.sandbox.models.sandbox`, or to those only an admin may change in this namespace"
+              (is (= #{} (set/difference columns allowed refused))))
+            (testing "no column is in both lists"
+              (is (= #{} (set/intersection allowed refused))))
+            (testing "the admin-only list names only columns that exist"
+              (is (= #{} (set/difference refused columns))))))))))
+
+(deftest non-admins-may-still-make-cosmetic-changes-to-a-segment-measure-or-snippet-test
+  (mt/with-premium-features #{:sandboxes}
+    (with-segment-policy
+      (fn [{:keys [outer]}]
+        (with-table-writer!
+          (fn []
+            (is (true? (api/update-check (t2/select-one :model/Segment :id (:id outer))
+                                         {:name (mt/random-name), :description "new", :caveats "c"
+                                          :points_of_interest "p", :show_in_getting_started true})))))))
+    (with-measure-policy
+      (fn [{:keys [measure]}]
+        (with-table-writer!
+          (fn []
+            (is (true? (api/update-check (t2/select-one :model/Measure :id (:id measure))
+                                         {:name (mt/random-name), :description "new"})))))))
+    (do-with-snippet-policy!
+     (fn [{:keys [outer]}]
+       (mt/with-test-user :rasta
+         (let [snippet (t2/select-one :model/NativeQuerySnippet :id (:id outer))]
+           (is (true? (api/update-check snippet {:description "new"})))
+           (testing "and may send the name back unchanged"
+             (is (true? (api/update-check snippet {:name (:name snippet), :description "new"}))))))))))
 
 (deftest running-a-policy-card-with-drifted-metadata-as-a-non-admin-test
   (testing "a non-admin running a policy Card whose stored metadata has drifted gets results, but the QP's metadata

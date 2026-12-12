@@ -31,6 +31,7 @@
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
@@ -158,6 +159,40 @@
                    cards)
         (select-keys [:card :snippet :segment :measure]))))
 
+;; The columns a non-admin may change on an entity in the sandbox dependency set. Every other column is refused, so a
+;; new column is refused until it is added here. A sandbox reads only a Card's query and result metadata, but other
+;; code treats a Card differently by its `:type` (model persistence and metadata, metric semantics), by what it is built
+;; on, and by the Dashboard or Document it is saved in (deleting one deletes its Cards).
+(def ^:private card-columns-a-non-admin-may-change
+  #{;; presentation
+    :name :description :display :visualization_settings
+    ;; placement in a Collection
+    :collection_id :collection_position :collection_preview
+    ;; filters for running the Card itself; a Card used as a source does not apply them
+    :parameters :parameter_mappings
+    ;; caching of the Card's own results; cache keys include sandbox filters
+    :cache_ttl :cache_invalidated_at
+    ;; static embedding and public links, which only an admin changes
+    :enable_embedding :embedding_params :embedding_type :public_uuid :public_uuid_prefix :made_public_by_id
+    ;; metric dimensions, reconciled when they are read; queries that use the Card do not read them
+    :dimensions :dimension_mappings
+    ;; bookkeeping
+    :view_count :last_used_at :initially_published_at :updated_at :metabase_version
+    :metabot_conversation_id :metabot_chart_id
+    ;; not columns: the caller vouches for the `:result_metadata` it sends, which is itself checked, and the tab of the
+    ;; dashcard of a Dashboard question
+    :verified-result-metadata? :dashboard_tab_id})
+
+;; Snippets are spliced in by name, so `:name` is not one of them.
+(def ^:private snippet-columns-a-non-admin-may-change
+  #{:description :collection_id :updated_at})
+
+(def ^:private segment-columns-a-non-admin-may-change
+  #{:name :description :caveats :points_of_interest :show_in_getting_started :updated_at})
+
+(def ^:private measure-columns-a-non-admin-may-change
+  #{:name :description :dimensions :dimension_mappings :updated_at})
+
 (defn- non-admin-affects-sandboxing-with-any?
   "Whether the current user is a non-admin and one of the `entity-kind` (`:card`, `:snippet`, `:segment`, or `:measure`)
   entities with `ids` is in the sandbox dependency set, which is computed once for all of them."
@@ -203,20 +238,79 @@
   [card-id]
   (not (non-admin-affects-sandboxing? :card card-id)))
 
+(defn- non-admin?
+  "Whether the current user is a user and not an admin. Server-side writes run with no user bound."
+  []
+  (boolean (and api/*current-user-id* (not api/*is-superuser?*))))
+
+(defn- as-stored
+  "`v` as column `k` of `model` reads back from the app DB, through the column's `:in` and `:out` transforms."
+  [model k v]
+  (let [{:keys [in out]} (get (t2/transforms model) k)]
+    (some-> v
+            (cond-> in in)
+            (cond-> out out))))
+
+(defn- value-changes?
+  "Whether `v` is a new value for column `k` of `instance`, a stored `model` row, so that an unchanged value in another
+  form, such as `\"question\"` for a stored `:question`, does not count. A column `instance` lacks counts as a change,
+  and so does a value whose transforms throw."
+  [model instance k v]
+  (or (not (contains? instance k))
+      (try
+        (not= (get instance k) (as-stored model k v))
+        (catch Exception e
+          (log/debugf e "Counting a value of %s %s as a change: its transforms threw" model k)
+          true))))
+
+(defn- leaves-container?
+  "Whether setting `k` to `v` takes a Card out of the Dashboard or Document it is saved in, which a non-admin may do:
+  only a Card that stays in one is deleted with it."
+  [k v]
+  (and (contains? #{:dashboard_id :document_id} k) (nil? v)))
+
+(defn- changes-a-guarded-column?
+  "Whether `changes` give a column of `instance`, a stored `model` row, that is not in `allowed-columns` a new value."
+  [model allowed-columns instance changes]
+  (boolean (some (fn [[k v]]
+                   (and (not (allowed-columns k))
+                        (not (leaves-container? k v))
+                        (value-changes? model instance k v)))
+                 changes)))
+
+(defn- ids-with-guarded-changes
+  "The ids of the `model` rows of `instance-changes`, `[stored-row changes]` pairs, whose changes give a column outside
+  `allowed-columns` a new value."
+  [model allowed-columns instance-changes]
+  (into [] (keep (fn [[instance changes]]
+                   (when (changes-a-guarded-column? model allowed-columns instance changes)
+                     (:id instance))))
+        instance-changes))
+
+(defn- sandboxes-allow-updates?
+  "Whether sandboxing lets the current user apply to each `entity-kind` `model` row of `instance-changes`,
+  `[stored-row changes]` pairs, its changes: only an admin may give a column outside `allowed-columns` a new value on
+  one in the sandbox dependency set. The cheap user check runs first, so admins and server-side writes pay nothing."
+  [entity-kind model allowed-columns instance-changes]
+  (not (and (non-admin?)
+            (non-admin-affects-sandboxing-with-any?
+             entity-kind
+             (ids-with-guarded-changes model allowed-columns instance-changes)))))
+
 (defenterprise sandboxes-allow-card-update?
-  "Whether sandboxing lets the current user apply `changes`, the `:dataset_query`, `:archived` or `:result_metadata` of
-  a Card that really change, to a Card: only an admin may change them on one in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply `changes` to `card`: only an admin may give a column outside
+  [[card-columns-a-non-admin-may-change]] a new value on one in the sandbox dependency set, apart from taking it out
+  of its Dashboard or Document."
   :feature :sandboxes
-  [{card-id :id} changes]
-  (not (and (some #(contains? changes %) [:dataset_query :archived :result_metadata])
-            (non-admin-affects-sandboxing? :card card-id))))
+  [card changes]
+  (sandboxes-allow-updates? :card :model/Card card-columns-a-non-admin-may-change [[card changes]]))
 
 (defenterprise sandboxes-allow-cards-update?
-  "Whether sandboxing lets the current user change the `:dataset_query`, `:archived` or `:result_metadata` of every one
-  of `cards`: only an admin may when one of them is in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply to each Card of `card-changes`, `[card changes]` pairs, its changes,
+  as [[sandboxes-allow-card-update?]] answers for one, with the sandbox dependency set computed once."
   :feature :sandboxes
-  [cards]
-  (not (non-admin-affects-sandboxing-with-any? :card (keep :id cards))))
+  [card-changes]
+  (sandboxes-allow-updates? :card :model/Card card-columns-a-non-admin-may-change card-changes))
 
 (defenterprise sandboxes-allow-card-delete?
   "Whether sandboxing lets the current user delete a Card: only an admin may delete one in the sandbox dependency set."
@@ -225,36 +319,34 @@
   (not (non-admin-affects-sandboxing? :card card-id)))
 
 (defenterprise sandboxes-allow-snippet-update?
-  "Whether sandboxing lets the current user apply `changes` to a snippet: only an admin may change the `:content`,
-  `:name` or `:archived` of one in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply `changes` to `snippet`: only an admin may give a column outside
+  [[snippet-columns-a-non-admin-may-change]] a new value on one in the sandbox dependency set."
   :feature :sandboxes
-  [{snippet-id :id} changes]
-  (not (and (some #(contains? changes %) [:content :name :archived])
-            (non-admin-affects-sandboxing? :snippet snippet-id))))
+  [snippet changes]
+  (sandboxes-allow-updates? :snippet :model/NativeQuerySnippet snippet-columns-a-non-admin-may-change
+                            [[snippet changes]]))
 
 (defenterprise sandboxes-allow-snippets-update?
-  "Whether sandboxing lets the current user apply `changes` to every one of `snippets`: only an admin may change the
-  `:content`, `:name` or `:archived` of one in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply `changes` to every one of `snippets`, as
+  [[sandboxes-allow-snippet-update?]] answers for one, with the sandbox dependency set computed once."
   :feature :sandboxes
   [snippets changes]
-  (not (and (some #(contains? changes %) [:content :name :archived])
-            (non-admin-affects-sandboxing-with-any? :snippet (keep :id snippets)))))
+  (sandboxes-allow-updates? :snippet :model/NativeQuerySnippet snippet-columns-a-non-admin-may-change
+                            (mapv #(vector % changes) snippets)))
 
 (defenterprise sandboxes-allow-segment-update?
-  "Whether sandboxing lets the current user apply `changes` to a Segment: only an admin may change the `:definition`
-  or `:archived` of one in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply `changes` to `segment`: only an admin may give a column outside
+  [[segment-columns-a-non-admin-may-change]] a new value on one in the sandbox dependency set."
   :feature :sandboxes
-  [{segment-id :id} changes]
-  (not (and (some #(contains? changes %) [:definition :archived])
-            (non-admin-affects-sandboxing? :segment segment-id))))
+  [segment changes]
+  (sandboxes-allow-updates? :segment :model/Segment segment-columns-a-non-admin-may-change [[segment changes]]))
 
 (defenterprise sandboxes-allow-measure-update?
-  "Whether sandboxing lets the current user apply `changes` to a Measure: only an admin may change the `:definition`
-  or `:archived` of one in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply `changes` to `measure`: only an admin may give a column outside
+  [[measure-columns-a-non-admin-may-change]] a new value on one in the sandbox dependency set."
   :feature :sandboxes
-  [{measure-id :id} changes]
-  (not (and (some #(contains? changes %) [:definition :archived])
-            (non-admin-affects-sandboxing? :measure measure-id))))
+  [measure changes]
+  (sandboxes-allow-updates? :measure :model/Measure measure-columns-a-non-admin-may-change [[measure changes]]))
 
 ;;; ----------------------------------------------- Permissions graph ------------------------------------------------
 
