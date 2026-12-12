@@ -75,7 +75,8 @@
           (is (= (take 2 (sort (t2/select-fn-vec :entity_id :model/AnalysisFindingStatus :entity_type "card")))
                  (dependencies.db/analysis-finding-status-entity-ids :card 2))))
         (testing "deletes sum their counts over partitions"
-          (is (= 3 (mt/with-partition-size 2 (models.analysis-finding-error/delete-errors-for-entities! :card card-ids))))
+          (is (= 3 (mt/with-partition-size 2
+                     (models.analysis-finding-error/delete-errors-for-entities! :card card-ids))))
           (is (= 3 (mt/with-partition-size 2 (models.analysis-finding/delete-analysis-findings! :card card-ids))))
           (is (= 3 (mt/with-partition-size 2
                      (models.analysis-finding-status/delete-analysis-finding-statuses! :card card-ids))))
