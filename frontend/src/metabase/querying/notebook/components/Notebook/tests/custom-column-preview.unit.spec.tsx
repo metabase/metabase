@@ -1,5 +1,7 @@
+import { QueryStatus } from "@reduxjs/toolkit/query";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import { useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
@@ -7,12 +9,15 @@ import {
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import { Api } from "metabase/api";
+import { type Deferred, defer } from "metabase/utils/promise";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import {
@@ -212,7 +217,7 @@ function createDataset(cols: DatasetColumn[], rows: RowValues[]) {
 
 type SetupOpts = {
   query: Lib.Query;
-  getDataset: () => Dataset;
+  getDataset: () => Dataset | Promise<Dataset>;
   database?: Database;
   metadata?: Lib.JsMetadata;
 };
@@ -223,25 +228,44 @@ function setup({
   database = createSampleDatabase(),
   metadata = SAMPLE_METADATA,
 }: SetupOpts) {
-  const updateQuestion = jest.fn<Promise<void>, [Question]>();
+  const updateQuestion = jest.fn<void, [Question]>();
   setupDatabasesEndpoints([database]);
   setupAdhocQueryEndpoint(() => getDataset());
   mockGetBoundingClientRect();
 
-  renderWithProviders(
-    <Notebook
-      question={new Question(createMockCard(), metadata).setQuery(query)}
-      reportTimezone="UTC"
-      isDirty={false}
-      isRunnable={false}
-      isResultDirty={false}
-      hasVisualizeButton={false}
-      runQuestionQuery={async () => undefined}
-      updateQuestion={updateQuestion}
-    />,
-  );
+  function StatefulNotebook() {
+    const [question, setQuestion] = useState(() =>
+      new Question(createMockCard(), metadata).setQuery(query),
+    );
+    return (
+      <Notebook
+        question={question}
+        reportTimezone="UTC"
+        isDirty={false}
+        isRunnable={false}
+        isResultDirty={false}
+        hasVisualizeButton={false}
+        runQuestionQuery={async () => undefined}
+        updateQuestion={async (question) => {
+          updateQuestion(question);
+          setQuestion(question);
+        }}
+      />
+    );
+  }
 
-  return { updateQuestion };
+  const { store } = renderWithProviders(<StatefulNotebook />);
+
+  /** Waits until the app has handled every answered request, as a late response needs. */
+  async function waitForSettledRequests() {
+    const hasPendingQuery = () =>
+      Object.values(store.getState()[Api.reducerPath].queries).some(
+        (query) => query?.status === QueryStatus.pending,
+      );
+    await waitFor(() => expect(hasPendingQuery()).toBe(false));
+  }
+
+  return { updateQuestion, waitForSettledRequests };
 }
 
 function isDatasetQuery(value: unknown): value is DatasetQuery {
@@ -275,7 +299,7 @@ function getPreviewBodyRows() {
 }
 
 describe("Notebook > custom column preview", () => {
-  it("should preview a Run with the row key, the inputs and the calculated columns, and show the first 10 rows", async () => {
+  it("should preview a Run with the row key, the inputs and the calculated columns, and show 10 of the candidate rows", async () => {
     const candidateRows = Array.from({ length: 25 }, (_, index) => [
       index + 1,
       index,
@@ -526,7 +550,485 @@ describe("Notebook > custom column preview", () => {
         await screen.findByTestId("custom-column-preview"),
       ).findByText("Could not fetch preview"),
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("custom-column-preview")).queryByRole(
+        "button",
+        { name: "Refresh" },
+      ),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
     expect(screen.getByTestId("step-expression-0-0")).toBeInTheDocument();
+  });
+});
+
+const ORDERS_PREVIEW_COLUMNS = [
+  createFieldColumn(ORDERS.ID, "ID", "ID"),
+  createFieldColumn(ORDERS.TAX, "TAX", "Tax"),
+  createExpressionColumn("Tax plus one"),
+  createExpressionColumn("Double subtotal"),
+];
+
+function createOrdersPreviewDataset(
+  firstId: number,
+  cols = ORDERS_PREVIEW_COLUMNS,
+) {
+  return createDataset(
+    cols,
+    [0, 1, 2].map((index) => [
+      firstId + index,
+      ...cols.slice(1).map((_, colIndex) => index * (colIndex + 1)),
+    ]),
+  );
+}
+
+/** Answers preview requests one by one, when the test decides. */
+function createPreviewResponses() {
+  const responses: Deferred<Dataset>[] = [];
+  return {
+    getDataset: () => {
+      const response = defer<Dataset>();
+      responses.push(response);
+      return response.promise;
+    },
+    getCount: () => responses.length,
+    respond: async (index: number, dataset: Dataset) => {
+      await waitFor(() => expect(responses.length).toBeGreaterThan(index));
+      await act(async () => {
+        responses[index].resolve(dataset);
+        await fetchMock.callHistory.flush(true);
+      });
+    },
+  };
+}
+
+function getShownIds() {
+  return getPreviewBodyRows().map(
+    (row) => within(row).getAllByTestId("cell-data")[0].textContent,
+  );
+}
+
+async function getFormulaInput() {
+  return screen.findByTestId("custom-expression-query-editor");
+}
+
+async function runFormula(formula: string) {
+  const input = await getFormulaInput();
+  await userEvent.clear(input);
+  await userEvent.click(input);
+  await userEvent.paste(formula);
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+}
+
+async function typeInFormula(text: string) {
+  await userEvent.type(await getFormulaInput(), text);
+}
+
+function getPreviewStatus() {
+  return within(screen.getByTestId("custom-column-preview")).getByRole(
+    "status",
+  );
+}
+
+function getLastDoubleSubtotalParts() {
+  const query = getPreviewQueries().at(-1);
+  expect(query).toBeDefined();
+  const expression =
+    query &&
+    Lib.expressions(query, 0).find(
+      (clause) =>
+        Lib.displayInfo(query, 0, clause).displayName === "Double subtotal",
+    );
+  expect(expression).toBeDefined();
+  return query && expression ? Lib.expressionParts(query, 0, expression) : null;
+}
+
+function getRefreshButton() {
+  return within(screen.getByTestId("custom-column-preview")).getByRole(
+    "button",
+    { name: "Refresh" },
+  );
+}
+
+describe("Notebook > custom column preview > sample", () => {
+  it("should show the same rows in the same order when the same result loads again", async () => {
+    setup({
+      query: createOrdersQuery(),
+      getDataset: () =>
+        createDataset(
+          ORDERS_PREVIEW_COLUMNS,
+          Array.from({ length: 40 }, (_, index) => [
+            index + 1,
+            index,
+            index % 4,
+            (index % 3) * 2,
+          ]),
+        ),
+    });
+    const previewButton = within(
+      screen.getByTestId("step-expression-0-0"),
+    ).getByTestId("step-preview-button");
+
+    await userEvent.click(previewButton);
+    await screen.findByTestId("custom-column-preview-table");
+    const firstIds = getShownIds();
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(previewButton);
+    await waitFor(() => expect(getPreviewQueries()).toHaveLength(2));
+    await screen.findByTestId("custom-column-preview-table");
+
+    expect(firstIds).toHaveLength(10);
+    expect(getShownIds()).toEqual(firstIds);
+  });
+});
+
+describe("Notebook > custom column preview > refresh", () => {
+  it("should dim the rows when the draft changes, and run the draft on Refresh", async () => {
+    const responses = createPreviewResponses();
+    const { updateQuestion } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
+
+    const currentTable = screen.getByTestId("custom-column-preview-table");
+
+    await typeInFormula(" + 1");
+    expect(
+      await screen.findByTestId("custom-column-preview-outdated"),
+    ).toBeInTheDocument();
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getPreviewStatus()).toHaveTextContent("The preview is out of date");
+    // the same scroll container stays, so a wide table keeps its scroll position
+    expect(screen.getByTestId("custom-column-preview-table")).toBe(
+      currentTable,
+    );
+    expect(
+      within(currentTable).getByRole("table", { hidden: true }),
+    ).toHaveAttribute("inert");
+
+    await userEvent.click(getRefreshButton());
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("custom-column-preview-outdated"),
+      ).toHaveAttribute("aria-busy", "true"),
+    );
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getPreviewStatus()).toHaveTextContent("Loading…");
+    await responses.respond(1, createOrdersPreviewDataset(101));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
+    expect(getPreviewStatus()).toHaveTextContent("");
+    expect(screen.getByTestId("custom-column-preview")).toHaveFocus();
+    expect(getLastDoubleSubtotalParts()).toMatchObject({
+      operator: "+",
+      args: [expect.objectContaining({ operator: "*" }), 1],
+    });
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should keep the last rows dimmed while a run loads, and ignore its response after the draft changes", async () => {
+    const responses = createPreviewResponses();
+    const { waitForSettledRequests } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+
+    await runFormula("[Tax plus one] * 4");
+    await waitFor(() => expect(responses.getCount()).toBe(2));
+    expect(
+      screen.getByTestId("custom-column-preview-outdated"),
+    ).toHaveAttribute("aria-busy", "true");
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+
+    await typeInFormula(" + 1");
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitForSettledRequests();
+
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getRefreshButton()).toBeEnabled();
+  });
+
+  it("should keep the preview stale after the formula is deleted, and ignore a pending response", async () => {
+    const responses = createPreviewResponses();
+    const { waitForSettledRequests } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    await runFormula("[Tax plus one] * 4");
+    await userEvent.clear(await getFormulaInput());
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitForSettledRequests();
+
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(getRefreshButton()).toBeEnabled();
+  });
+
+  it("should show the newest run when an older response arrives last", async () => {
+    const responses = createPreviewResponses();
+    const { waitForSettledRequests } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await runFormula("[Tax plus one] * 4");
+    await responses.respond(1, createOrdersPreviewDataset(201));
+    await waitFor(() => expect(getShownIds()).toEqual(["201", "202", "203"]));
+    await responses.respond(0, createOrdersPreviewDataset(101));
+    await waitForSettledRequests();
+
+    expect(getShownIds()).toEqual(["201", "202", "203"]);
+  });
+
+  it("should show the last Run again when the preview opens after it was hidden", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await responses.respond(1, createOrdersPreviewDataset(101));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
+    expect(getLastDoubleSubtotalParts()).toMatchObject({
+      operator: "*",
+      args: [expect.anything(), 3],
+    });
+  });
+
+  it("should keep a hidden preview hidden when the draft is discarded", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(await getFormulaInput());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("custom-expression-query-editor"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+  });
+
+  it("should keep a preview that was opened again after a hide open when the draft is discarded", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    const getPreviewButton = () =>
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      );
+
+    await userEvent.click(getPreviewButton());
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(1, createOrdersPreviewDataset(101));
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(getPreviewButton());
+    await responses.respond(2, createOrdersPreviewDataset(201));
+    await waitFor(() => expect(getShownIds()).toEqual(["201", "202", "203"]));
+    await userEvent.click(await getFormulaInput());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("custom-expression-query-editor"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+  });
+
+  it("should reuse a pending request when the draft changes back to the same formula", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await waitFor(() => expect(responses.getCount()).toBe(1));
+    await typeInFormula(" + 1");
+    await screen.findByTestId("custom-column-preview-outdated");
+    await typeInFormula("{Backspace}{Backspace}{Backspace}{Backspace}");
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("custom-column-preview-outdated"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(responses.getCount()).toBe(1);
+    await responses.respond(0, createOrdersPreviewDataset(1));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["1", "2", "3"]));
+    expect(responses.getCount()).toBe(1);
+  });
+
+  it("should keep the draft after a failed run, and retry from the keyboard with the focus kept in the preview", async () => {
+    const responses = createPreviewResponses();
+    const { updateQuestion } = setup({
+      query: createOrdersQuery(),
+      getDataset: responses.getDataset,
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+    await runFormula("[Tax plus one] * 4");
+    await responses.respond(
+      1,
+      createMockDataset({ error: "The query took too long." }),
+    );
+
+    expect(
+      await within(screen.getByTestId("custom-column-preview")).findByRole(
+        "alert",
+      ),
+    ).toHaveTextContent("The query took too long.");
+    expect(await getFormulaInput()).toHaveValue("[Tax plus one] * 4");
+
+    act(() => getRefreshButton().focus());
+    await userEvent.keyboard("{Enter}");
+    await responses.respond(2, createOrdersPreviewDataset(101));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(screen.getByTestId("custom-column-preview")).toHaveFocus();
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should dim the rows when the draft column is renamed after a Run, and show the new name on Refresh", async () => {
+    const responses = createPreviewResponses();
+    const createNewColumnDataset = (name: string, firstId: number) =>
+      createOrdersPreviewDataset(firstId, [
+        ...ORDERS_PREVIEW_COLUMNS,
+        createExpressionColumn(name),
+      ]);
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add a custom column" }),
+    );
+    await runFormula("[Tax] * 3");
+    await responses.respond(0, createNewColumnDataset("Tax * 3", 1));
+    expect(await getPreviewHeaders()).toContain("Tax * 3");
+
+    await userEvent.dblClick(
+      within(screen.getByRole("group", { name: "Tax * 3" })).getByText(
+        "Tax * 3",
+      ),
+    );
+    const nameInput = screen.getByRole("textbox", { name: "Rename Tax * 3" });
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Triple tax{Enter}");
+    expect(
+      await screen.findByTestId("custom-column-preview-outdated"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(getRefreshButton());
+    await responses.respond(1, createNewColumnDataset("Triple tax", 101));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(await getPreviewHeaders()).toContain("Triple tax");
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should dim the rows after a column is renamed, and load the renamed column on Refresh", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    await screen.findByTestId("custom-column-preview-table");
+
+    await userEvent.dblClick(
+      within(screen.getByRole("group", { name: "Tax plus one" })).getByText(
+        "Tax plus one",
+      ),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Tax plus one" }),
+      " v2{Enter}",
+    );
+
+    expect(
+      await screen.findByTestId("custom-column-preview-outdated"),
+    ).toBeInTheDocument();
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(responses.getCount()).toBe(1);
+
+    await userEvent.click(getRefreshButton());
+    await responses.respond(
+      1,
+      createOrdersPreviewDataset(101, [
+        createFieldColumn(ORDERS.ID, "ID", "ID"),
+        createFieldColumn(ORDERS.TAX, "TAX", "Tax"),
+        createExpressionColumn("Tax plus one v2"),
+        createExpressionColumn("Double subtotal"),
+      ]),
+    );
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(await getPreviewHeaders()).toContain("Tax plus one v2");
   });
 });

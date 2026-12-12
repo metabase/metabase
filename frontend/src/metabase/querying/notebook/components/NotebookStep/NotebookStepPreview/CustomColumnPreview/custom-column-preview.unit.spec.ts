@@ -286,7 +286,7 @@ describe("getCustomColumnPreview with saved question joins", () => {
 });
 
 describe("getCustomColumnPreviewData", () => {
-  it("should order the result columns as inputs then calculated columns, drop other columns, and show the first rows", () => {
+  it("should order the result columns as inputs then calculated columns, drop other columns, and show a sample of the rows", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
         {
@@ -381,5 +381,52 @@ describe("getCustomColumnPreviewData", () => {
     expect(
       getCustomColumnPreviewData(getPreview(query, 0), cols, [[1, 2]]),
     ).toBeNull();
+  });
+
+  it("should sample rows that show different calculated values when the first rows all show one", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [SUBTOTAL_PLUS_TAX, DOUBLE_SUBTOTAL_PLUS_TAX],
+        },
+      ],
+    });
+    const preview = getPreview(query, 0);
+    const cols = [
+      createMockColumn({
+        id: ORDERS.ID,
+        name: "ID",
+        display_name: "ID",
+        field_ref: ["field", ORDERS.ID, null],
+        source: "fields",
+      }),
+      createMockColumn({
+        name: "Subtotal plus tax",
+        display_name: "Subtotal plus tax",
+        field_ref: ["expression", "Subtotal plus tax"],
+        source: "fields",
+      }),
+      createMockColumn({
+        name: "Double",
+        display_name: "Double",
+        field_ref: ["expression", "Double"],
+        source: "fields",
+      }),
+    ];
+    // the first 150 rows give one outcome, the last 50 give three others
+    const rows = Array.from({ length: 200 }, (_, index) => {
+      const outcome = index < 150 ? 0 : (index % 3) + 1;
+      return [index + 1, outcome, outcome * 2];
+    });
+
+    const data = checkNotNull(getCustomColumnPreviewData(preview, cols, rows));
+    const outcomes = new Set(data.rows.map((row) => row[data.calculatedStart]));
+
+    expect(data.rows.length).toBeLessThanOrEqual(PREVIEW_ROWS_LIMIT);
+    expect(outcomes).toEqual(new Set([0, 1, 2, 3]));
+    expect(getCustomColumnPreviewData(preview, cols, rows)?.rows).toEqual(
+      data.rows,
+    );
   });
 });

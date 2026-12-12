@@ -1,80 +1,90 @@
 import cx from "classnames";
-import { type ReactNode, useMemo } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { t } from "ttag";
 
-import { Flex, Loader, Text } from "metabase/ui";
-import type { RawSeries } from "metabase-types/api";
+import { useGetAdhocQueryQuery } from "metabase/api";
+import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
+import { Box, Flex } from "metabase/ui";
+import * as Lib from "metabase-lib";
+import type Question from "metabase-lib/v1/Question";
 
-import type { QuestionResultLoaderChildrenProps } from "../QuestionResultLoader";
-import { PREVIEW_BOX_CLASS_NAME, getPreviewErrorMessage } from "../utils";
+import { PREVIEW_BOX_CLASS_NAME } from "../utils";
 
 import S from "./CustomColumnPreview.module.css";
-import { PreviewTable } from "./PreviewTable";
-import {
-  type CustomColumnPreviewSpec,
-  getCustomColumnPreviewData,
-} from "./custom-column-preview";
+import { PreviewContentView } from "./PreviewContentView";
+import type { CustomColumnPreviewSpec } from "./custom-column-preview";
+import { getContent, getLoadedContent } from "./preview-content";
+import type { PreviewContent, PreviewResult } from "./types";
 
-type CustomColumnPreviewProps = Pick<
-  QuestionResultLoaderChildrenProps,
-  "rawSeries" | "result" | "error"
-> & {
+type CustomColumnPreviewProps = {
   preview: CustomColumnPreviewSpec;
+  question: Question;
+  isStale: boolean;
+  onRefresh: () => void;
 };
 
-type PreviewContent =
-  | { type: "loading" }
-  | { type: "error"; message: string }
-  | { type: "empty" }
-  | { type: "table"; series: RawSeries; calculatedStart: number };
-
+/**
+ * The last result stays, dimmed, while the preview is stale or loading. A stale preview
+ * keeps its request, so the same query can use it again, but its response doesn't show.
+ */
 export function CustomColumnPreview({
   preview,
-  rawSeries,
-  result,
-  error,
+  question,
+  isStale,
+  onRefresh,
 }: CustomColumnPreviewProps) {
-  const content = useMemo<PreviewContent>(() => {
-    const errorMessage = getPreviewErrorMessage(error, result);
-    if (errorMessage !== null) {
-      return { type: "error", message: errorMessage };
+  const jsQuery = useMemo(() => Lib.toJsQuery(preview.query), [preview.query]);
+  const { currentData, error, isFetching, refetch } =
+    useGetAdhocQueryQuery(jsQuery);
+  const loadedContent = useMemo(
+    () => getLoadedContent(preview, question, currentData ?? null, error),
+    [preview, question, currentData, error],
+  );
+
+  const [lastResult, setLastResult] = useState<PreviewResult | null>(null);
+  const isNewResult =
+    !isStale &&
+    loadedContent !== null &&
+    loadedContent.type !== "error" &&
+    loadedContent !== lastResult;
+  if (isNewResult) {
+    setLastResult(loadedContent);
+  }
+
+  const content = getContent(isStale, isFetching, loadedContent, lastResult);
+  const isBusy = content.type === "loading" || content.type === "stale";
+  const boxRef = useRef<HTMLDivElement>(null);
+  // the refresh and retry buttons go away when the rows load, which drops their focus
+  const isFocusReturnPendingRef = useRef(false);
+  const withFocusReturn = (action: () => void) => () => {
+    isFocusReturnPendingRef.current =
+      boxRef.current?.contains(document.activeElement) ?? false;
+    action();
+  };
+  useEffect(() => {
+    if (isBusy || !isFocusReturnPendingRef.current) {
+      return;
     }
-    if (rawSeries === null || result === null) {
-      return { type: "loading" };
+    isFocusReturnPendingRef.current = false;
+    if (document.activeElement === document.body) {
+      boxRef.current?.focus();
     }
-    const data = getCustomColumnPreviewData(
-      preview,
-      result.data.cols,
-      result.data.rows,
-    );
-    if (data === null) {
-      return { type: "error", message: t`Could not fetch preview` };
-    }
-    if (data.rows.length === 0) {
-      return { type: "empty" };
-    }
-    const [{ card, data: resultData }] = rawSeries;
-    const { cols, rows } = data;
-    return {
-      type: "table",
-      series: [
-        {
-          card,
-          data: {
-            ...resultData,
-            cols,
-            rows,
-            results_metadata: { columns: cols },
-          },
-        },
-      ],
-      calculatedStart: data.calculatedStart,
-    };
-  }, [preview, rawSeries, result, error]);
+  }, [content.type, isBusy]);
 
   return (
-    <PreviewBox>
-      <PreviewContentView content={content} />
+    <PreviewBox ref={boxRef} status={getStatusText(content)}>
+      <PreviewContentView
+        content={content}
+        onRefresh={withFocusReturn(onRefresh)}
+        onRetry={withFocusReturn(refetch)}
+      />
     </PreviewBox>
   );
 }
@@ -83,50 +93,50 @@ export function CustomColumnPreviewError() {
   return (
     <PreviewBox>
       <PreviewContentView
-        content={{ type: "error", message: t`Could not fetch preview` }}
+        content={{
+          type: "error",
+          message: t`Could not fetch preview`,
+          isRetryable: false,
+        }}
       />
     </PreviewBox>
   );
 }
 
-function PreviewBox({ children }: { children: ReactNode }) {
+type PreviewBoxProps = {
+  ref?: Ref<HTMLDivElement>;
+  status?: string;
+  children: ReactNode;
+};
+
+function PreviewBox({ ref, status, children }: PreviewBoxProps) {
   return (
     <Flex
+      ref={ref}
       className={cx(S.root, PREVIEW_BOX_CLASS_NAME)}
       direction="column"
+      tabIndex={-1}
       data-testid="custom-column-preview"
     >
+      <Box
+        component="span"
+        role="status"
+        className={visuallyHidden.visuallyHidden}
+      >
+        {status}
+      </Box>
       {children}
     </Flex>
   );
 }
 
-function PreviewContentView({ content }: { content: PreviewContent }) {
+function getStatusText(content: PreviewContent) {
   switch (content.type) {
+    case "stale":
+      return t`The preview is out of date`;
     case "loading":
-      return (
-        <Flex align="center" justify="center" p="xl">
-          <Loader size="xl" />
-        </Flex>
-      );
-    case "error":
-      return (
-        <Text c="feedback-negative" fz="sm" px="md" py="sm">
-          {content.message}
-        </Text>
-      );
-    case "empty":
-      return (
-        <Text c="text-secondary" fz="sm" px="md" py="sm">
-          {t`No results`}
-        </Text>
-      );
-    case "table":
-      return (
-        <PreviewTable
-          series={content.series}
-          calculatedStart={content.calculatedStart}
-        />
-      );
+      return t`Loading…`;
+    default:
+      return "";
   }
 }
