@@ -19,6 +19,10 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private max-response-logs
+  "How many of the newest buffered log events `GET /logs` returns."
+  250)
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -27,7 +31,8 @@
   "Logs."
   []
   (perms/check-has-application-permission :monitoring)
-  (logger/messages))
+  ;; `seq`: an empty buffer gives a response with no body (204), not an empty list
+  (seq (take max-response-logs (logger/messages))))
 
 (defn- all-namespace-names
   []

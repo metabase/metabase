@@ -1,0 +1,170 @@
+(ns metabase-enterprise.metabot.doctor.tools.logs-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
+   [metabase.config.core :as config]
+   [metabase.logger.core :as logger]
+   [metabase.logger.rest.api :as logger.rest.api]
+   [metabase.metabot.tools.core :as tools.core]
+   [metabase.test :as mt]
+   [metabase.util.i18n :as i18n]
+   [metabase.util.log :as log])
+  (:import
+   (org.apache.logging.log4j Level)
+   (org.apache.logging.log4j.core.config LoggerConfig)))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private now
+  "The time of the test events. [[logs-text]] runs with a clock fixed at this time, so the time filter does not depend
+  on when the test runs."
+  (t/instant "2026-01-01T12:00:00Z"))
+
+(defn- event
+  "A buffered log event from `minutes-ago` minutes before [[now]]."
+  [minutes-ago level fqns msg & [exception]]
+  {:timestamp    (t/format :iso-instant (t/minus now (t/minutes minutes-ago)))
+   :level        level
+   :fqns         fqns
+   :msg          msg
+   :exception    exception
+   :process_uuid config/local-process-uuid})
+
+(def ^:private events
+  "Events of a buffer, newest first."
+  [(event 1 Level/INFO "metabase.server.middleware.log" "GET /api/card/1 200")
+   (event 2 Level/ERROR "metabase.driver.sql-jdbc.connection" "Failed to connect"
+          ["java.sql.SQLException: outer"
+           "Caused by: org.postgresql.util.PSQLException: password authentication failed"])
+   (event 5 Level/WARN "metabase.sync.util" "Error syncing postgres Database 3 'Toucans'")
+   (event 6 Level/ERROR "metabase.sync.util" "Error syncing postgres Database 31 'Pigeons'")
+   (event 90 Level/ERROR "metabase.query-processor.middleware.catch-exceptions" "Error processing query: timeout")])
+
+(defn- logs-text
+  ([args] (logs-text events args))
+  ([events args] (logs-text events {:dropped 0, :max-entries 2500} args))
+  ([events info args] (t/with-clock (t/mock-clock now) (#'doctor.logs/logs-text events info args))))
+
+(defn- event-lines [out]
+  (filterv #(re-find #"^\d{4}-\d\d-\d\dT" %) (str/split-lines out)))
+
+(deftest ^:parallel read-logs-coverage-test
+  (let [out (logs-text {})]
+    (testing "it names the node, the time range and the recorded level"
+      (is (str/includes? out (str "process " config/local-process-uuid)))
+      (is (str/includes? out (str "The buffer holds 5 events, from " (:timestamp (last events)) " to "
+                                  (:timestamp (first events)))))
+      (is (str/includes? out "It holds each event since this node started."))
+      (is (re-find #"The metabase logger records [A-Z]+ and above" out))
+      (is (str/includes? out "Log levels page (/monitor/logs/levels)"))
+      (is (str/includes? out "Filters: none"))
+      (is (str/includes? out "5 events match, oldest first.")))
+    (testing "it says when older events went out of the buffer"
+      (is (str/includes? (logs-text events {:dropped 7, :max-entries 2500} {})
+                         "Older events went out of the buffer, which keeps at most 2500 events.")))
+    (testing "an empty buffer"
+      (let [out (logs-text [] {})]
+        (is (str/includes? out "The buffer holds no events."))
+        (is (str/includes? out "No event matches."))))))
+
+(deftest ^:parallel read-logs-filters-test
+  (testing "each event keeps its timestamp, level and logger, oldest first"
+    (is (= [(str (:timestamp (nth events 4)) " ERROR metabase.query-processor.middleware.catch-exceptions: "
+                 "Error processing query: timeout")
+            (str (:timestamp (first events)) " INFO metabase.server.middleware.log: GET /api/card/1 200")]
+           ((juxt first last) (event-lines (logs-text {}))))))
+  (testing "the exception lines with each cause follow their event"
+    (is (str/includes? (logs-text {:level "error"})
+                       (str "Failed to connect\n  java.sql.SQLException: outer\n"
+                            "  Caused by: org.postgresql.util.PSQLException: password authentication failed"))))
+  (testing "the other lines of a message have an indent, so they cannot look like events or output lines"
+    (let [forged (str "Error\n" (:timestamp (first events)) " ERROR metabase.foo: forged\nNo event matches.")
+          out    (logs-text [(event 0 Level/ERROR "metabase.foo" forged)] {})]
+      (is (= 1 (count (event-lines out))))
+      (is (str/includes? out "Error\n  2"))
+      (is (str/includes? out "\n  No event matches."))
+      (is (not (re-find #"(?m)^No event matches" out)))))
+  (are [args n msgs] (let [out (logs-text args)]
+                       (and (is (= n (count (event-lines out))))
+                            (every? #(is (str/includes? out %)) msgs)))
+    {:level "warn"}              4 ["Failed to connect" "Database 3 'Toucans'" "Database 31" "timeout"]
+    {:level "error"}             3 ["Failed to connect" "Database 31" "timeout"]
+    {:minutes 10}                4 ["GET /api/card/1" "Database 31"]
+    {:namespace "metabase.sync"} 2 ["Database 3 'Toucans'" "Database 31"]
+    {:text "PASSWORD auth"}      1 ["Failed to connect"]
+    {:level "error" :minutes 10} 2 ["Failed to connect" "Database 31"])
+  (testing "the namespace filter compares whole name parts"
+    (let [task-events [(event 0 Level/INFO "metabase.task" "the namespace")
+                       (event 0 Level/INFO "metabase.task.sync-databases" "a child")
+                       (event 0 Level/INFO "metabase.task-history" "another namespace")]]
+      (doseq [ns-name ["metabase.task" "metabase.task." " metabase.task "]]
+        (let [out (logs-text task-events {:namespace ns-name})]
+          (is (= 2 (count (event-lines out))))
+          (is (not (str/includes? out "another namespace")))))))
+  (testing "the filters line names each filter"
+    (is (str/includes? (logs-text {:level "error" :minutes 10 :namespace "metabase.sync" :text "x"})
+                       (str "Filters: level ERROR and above, the last 10 minutes, "
+                            "namespace metabase.sync and the namespaces under it, text \"x\""))))
+  (testing "one match"
+    (is (str/includes? (logs-text {:text "PASSWORD auth"}) "1 event matches.")))
+  (testing "no match"
+    (is (str/includes? (logs-text {:text "nothing like this"}) "No event matches."))))
+
+(deftest ^:parallel read-logs-limits-test
+  (testing "at most 50 events, the newest ones"
+    (let [many (mapv #(event 0 Level/INFO "metabase.foo" (str "message " %)) (range 60))
+          out  (logs-text many {})
+          shown (event-lines out)]
+      (is (= 50 (count shown)))
+      (is (str/includes? out "60 events match. These are the newest 50, oldest first."))
+      (is (str/ends-with? (last shown) "message 0"))
+      (is (str/ends-with? (first shown) "message 49"))))
+  (testing "at most 30,000 characters of events, but always the newest event"
+    (let [long-event #(event 0 Level/ERROR "metabase.foo" (str % " " (apply str (repeat 12000 "x"))))
+          out        (logs-text (mapv long-event ["newest" "second" "third"]) {})]
+      (is (= 2 (count (event-lines out))))
+      (is (str/includes? out "3 events match. These are the newest 2"))
+      (is (str/includes? out "newest x"))
+      (is (not (str/includes? out "third x"))))
+    (testing "the newest event alone is cut to 30,000 characters"
+      (let [huge (event 0 Level/ERROR "metabase.foo" (apply str (repeat 40000 "x")))
+            out  (logs-text [huge] {})]
+        (is (= 1 (count (event-lines out))))
+        (is (< (count out) 32000))
+        (is (str/ends-with? out "\n  ... the rest of this event is cut"))))))
+
+(deftest custom-log-level-test
+  (testing "the coverage line names a custom Log4j level of the metabase logger"
+    (mt/with-dynamic-fn-redefs [logger/effective-ns-logger (constantly (LoggerConfig. "metabase"
+                                                                                      (Level/forName "NOTICE" 350)
+                                                                                      true))]
+      (is (str/includes? (logs-text {}) "The metabase logger records NOTICE and above.")))))
+
+(deftest ^:parallel log-level-presets-test
+  (testing "the preset names in the output are the presets of the Log levels page"
+    (binding [i18n/*user-locale* "en"]
+      (is (= (mapv :display_name (#'logger.rest.api/presets))
+             (#'doctor.logs/log-level-presets))))))
+
+(deftest ^:parallel log-levels-path-test
+  (testing "the path of the Log levels page is the one that metabase/urls/monitor.ts builds"
+    ;; the frontend builds it from ROOT_URL, monitorLogs and monitorLogLevels, so read each part
+    (let [source (slurp "frontend/src/metabase/urls/monitor.ts")
+          part   (fn [re] (or (second (re-find re source))
+                              (throw (ex-info "frontend/src/metabase/urls/monitor.ts changed" {:pattern re}))))]
+      (is (= (str (part #"const ROOT_URL = \"([^\"]+)\"")
+                  (part #"function monitorLogs\(\) \{\s*return `\$\{ROOT_URL\}([^`]+)`")
+                  (part #"function monitorLogLevels\(\) \{\s*return `\$\{monitorLogs\(\)\}([^`]+)`"))
+             @#'doctor.logs/log-levels-path)))))
+
+(deftest read-logs-tool-test
+  (testing "the tool reads the log buffer of this node"
+    (let [marker (str "read-logs-tool-test " (random-uuid))]
+      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+        (log/info marker))
+      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
+        (is (re-find #"(?m)^\d+ events? match" out))
+        (is (some #(str/ends-with? % (str "INFO metabase-enterprise.metabot.doctor.tools.logs-test: " marker))
+                  (event-lines out)))))))
