@@ -2440,42 +2440,44 @@
   "The `entity_id` of the Library collection and of the collections Metabase creates in it."
   ["librarylibrarylibrary" "librarylibrarydatadat" "librarylibrarymetrics" "librarylibrarydashbrd"])
 
-(defn- v65-remote-sync-setting-row
-  "The stored `value` and `value_with_aad` of `remote-sync-key`."
-  [remote-sync-key]
+(defn- v65-git-sync-setting-row
+  "The stored `value` and `value_with_aad` of `setting-key`."
+  [setting-key]
   (t2/query-one {:select [:value :value_with_aad]
                  :from   [:setting]
-                 :where  [:= :key remote-sync-key]}))
+                 :where  [:= :key setting-key]}))
 
-(defn- v65-remote-sync-setting-value
-  "The legacy `value` column of the setting row for `remote-sync-key`, which is ciphertext when the instance encrypted
+(defn- v65-git-sync-setting-value
+  "The legacy `value` column of the setting row for `setting-key`, which is ciphertext when the instance encrypted
   its settings."
-  [remote-sync-key]
-  (:value (v65-remote-sync-setting-row remote-sync-key)))
+  [setting-key]
+  (:value (v65-git-sync-setting-row setting-key)))
 
-(defn- v65-remote-sync-setting-env
-  "The environment value of `remote-sync-key`."
-  [remote-sync-key]
-  (not-empty (env/env (keyword (str "mb-" remote-sync-key)))))
+(defn- v65-git-sync-setting-env
+  "The environment value of `setting-key`."
+  [setting-key]
+  (not-empty (env/env (keyword (str "mb-" setting-key)))))
 
 (defn- v65-git-sync-url-set?
   "Whether a repository URL is set, in the application database or in an environment variable."
   []
   (boolean
    (some (fn [url-key]
-           (let [{:keys [value value_with_aad]} (v65-remote-sync-setting-row url-key)]
-             (or (v65-remote-sync-setting-env url-key)
+           (let [{:keys [value value_with_aad]} (v65-git-sync-setting-row url-key)]
+             (or (v65-git-sync-setting-env url-key)
                  (not (str/blank? value))
                  (not (str/blank? value_with_aad)))))
          ["remote-sync-url" "git-sync-url"])))
 
 (defn- v65-column-exists?
-  "Whether the application database has the column `column` in the table `table`."
+  "Whether `table`.`column` exists in the connection's catalog and schema."
   [table column]
   (t2/with-connection [^Connection conn]
-    (let [metadata (.getMetaData conn)]
+    (let [metadata (.getMetaData conn)
+          catalog  (.getCatalog conn)
+          schema   (.getSchema conn)]
       (boolean (some (fn [[t c]]
-                       (with-open [rs (.getColumns metadata nil nil t c)]
+                       (with-open [rs (.getColumns metadata catalog schema t c)]
                          (.next rs)))
                      [[table column] [(upper-case-en table) (upper-case-en column)]])))))
 
@@ -2495,8 +2497,8 @@
   "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case;
   an encrypted value counts as off."
   []
-  (= "true" (some-> (or (v65-remote-sync-setting-env "remote-sync-transforms")
-                        (v65-remote-sync-setting-value "remote-sync-transforms"))
+  (= "true" (some-> (or (v65-git-sync-setting-env "remote-sync-transforms")
+                        (v65-git-sync-setting-value "remote-sync-transforms"))
                     u/lower-case-en)))
 
 (defn- v65-library-content?
