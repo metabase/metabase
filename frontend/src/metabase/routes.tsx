@@ -175,6 +175,11 @@ const trashCollectionLanding = () =>
     Component: TrashCollectionLanding,
   }));
 
+const bookmarksPage = () =>
+  import(/* webpackChunkName: "bookmarks" */ "metabase/browse/bookmarks").then(
+    ({ BookmarksPage }) => ({ Component: BookmarksPage }),
+  );
+
 const userCollectionList = () =>
   import(
     /* webpackChunkName: "user-collection-list" */ "metabase/common/components/UserCollectionList"
@@ -304,6 +309,7 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
               // Send historical /archive route to trash - can remove in v52
               { path: "archive", element: redirect("../trash") },
               { path: "trash", lazy: trashCollectionLanding },
+              { path: "bookmarks", lazy: bookmarksPage },
 
               ...getEntityIdRoutes(),
 

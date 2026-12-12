@@ -1,3 +1,4 @@
+import { qualityCheckList } from "metabase/data-studio/quality-checks/urls";
 import * as Urls from "metabase/urls";
 
 type TabName =
@@ -9,6 +10,7 @@ type TabName =
   | "actions"
   | "data-apps"
   | "transforms"
+  | "quality-checks"
   | "dependencies"
   | "schema-viewer"
   | "glossary"
@@ -43,6 +45,8 @@ export const getCurrentTab = (pathname: string): TabName => {
       return "library";
     case pathname.startsWith(Urls.transformList()):
       return "transforms";
+    case pathname.startsWith(qualityCheckList()):
+      return "quality-checks";
     case pathname.startsWith(Urls.dataStudioData()):
       return "data";
     case pathname.startsWith(Urls.dataStudioSettings()):

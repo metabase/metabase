@@ -9,6 +9,7 @@ import {
   getUserIsAdmin,
   useUserKeyValue,
 } from "metabase/current-user";
+import { qualityCheckList } from "metabase/data-studio/quality-checks/urls";
 import { useDataStudioSettings } from "metabase/data-studio/settings/hooks/use-data-studio-settings";
 import { AreaLayout } from "metabase/nav/components/AreaLayout";
 import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
@@ -80,6 +81,13 @@ export function DataStudioLayout() {
             showLabel={isNavbarOpened}
           />
         )}
+        <AreaLayoutTab
+          label={t`Quality checks`}
+          icon="verified"
+          to={qualityCheckList()}
+          isSelected={currentTab === "quality-checks"}
+          showLabel={isNavbarOpened}
+        />
       </AreaLayoutTabGroup>
 
       <AreaLayoutTabGroup label={t`Library`} showLabel={isNavbarOpened}>
