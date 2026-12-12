@@ -2,6 +2,7 @@
   "Common utility functions and utilities for the bigquery-cloud-sdk driver and related namespaces."
   (:require
    [malli.core :as mc]
+   [metabase.driver.bigquery-cloud-sdk.aws-web-identity :as bigquery.aws]
    [metabase.driver.connection :as driver.conn]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -11,9 +12,10 @@
    [metabase.util.performance :as perf]
    [metabase.warehouses.models.database :as database])
   (:import
-   (com.google.auth.oauth2 GoogleCredentials ServiceAccountCredentials)
+   (com.google.auth.oauth2 AwsCredentials GoogleCredentials ServiceAccountCredentials)
    (com.google.cloud ServiceOptions)
    (java.io ByteArrayInputStream IOException)
+   (java.net URI)
    (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
@@ -48,6 +50,29 @@
   {:pre [(map? db-details) (seq service-account-json)]}
   (service-account-json->service-account-credential service-account-json))
 
+(def ^:private aws-regional-credential-verification-url
+  "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15")
+
+(defn- validate-aws-credential-config!
+  "Throws unless the AWS credential configuration `config` sends the request signed with the server's AWS credentials
+  only to Google's token exchange, and signs it for AWS's own `GetCallerIdentity`."
+  [config]
+  (let [universe-domain (or (perf/not-empty (get config "universe_domain")) "googleapis.com")
+        token-url       (get config "token_url")
+        verification    (perf/get-in config ["credential_source" "regional_cred_verification_url"])]
+    (when-not (when-let [^URI uri (when (string? token-url) (u/ignore-exceptions (URI. token-url)))]
+                (and (= "https" (.getScheme uri))
+                     (nil? (.getRawUserInfo uri))
+                     (= -1 (.getPort uri))
+                     (= (str "sts." universe-domain) (.getHost uri))))
+      (throw (ex-info (tru "An AWS credential configuration file must exchange its token at https://sts.{0}."
+                           universe-domain)
+                      {:type :invalid-credential-config})))
+    (when-not (or (nil? verification) (= aws-regional-credential-verification-url verification))
+      (throw (ex-info (tru "An AWS credential configuration file must verify credentials at {0}."
+                           aws-regional-credential-verification-url)
+                      {:type :invalid-credential-config})))))
+
 (defn credential-config-json->credentials
   "Returns `GoogleCredentials` (not scoped) for a credential configuration file: the JSON that
   `GOOGLE_APPLICATION_CREDENTIALS` could point at, most usefully an `external_account` one for Workload Identity
@@ -65,12 +90,18 @@
     (when (perf/some #(and (map? %) (contains? % "executable")) (tree-seq coll? seq config))
       (throw (ex-info (tru "Credential configuration files with an executable credential source are not supported.")
                       {:type :invalid-credential-config})))
-    (try
-      (GoogleCredentials/fromStream (ByteArrayInputStream. (.getBytes credential-config-json StandardCharsets/UTF_8)))
-      (catch IOException e
-        (throw (ex-info (tru "Could not read the credential configuration file: {0}" (ex-message e))
-                        {:type :invalid-credential-config}
-                        e))))))
+    (when (bigquery.aws/aws-credential-config? config)
+      (validate-aws-credential-config! config))
+    (let [creds (try
+                  (GoogleCredentials/fromStream
+                   (ByteArrayInputStream. (.getBytes credential-config-json StandardCharsets/UTF_8)))
+                  (catch IOException e
+                    (throw (ex-info (tru "Could not read the credential configuration file: {0}" (ex-message e))
+                                    {:type :invalid-credential-config}
+                                    e))))]
+      (if (and (instance? AwsCredentials creds) (bigquery.aws/applies? config))
+        (bigquery.aws/with-web-identity-role creds config)
+        creds))))
 
 (defn- application-default-credentials
   ^GoogleCredentials []
@@ -86,14 +117,12 @@
 
 (mu/defn database-details->credentials
   "Returns `GoogleCredentials` (not scoped) for `details`, from whichever source :auth-mode names."
-  ^GoogleCredentials [{:keys [service-account-json #_credential-config-json] :as details}
+  ^GoogleCredentials [{:keys [service-account-json credential-config-json] :as details}
                       :- :metabase.lib.schema.common/database-details]
   (case (:auth-mode details)
     ;; default here if auth-mode isn't set for backwards-compatibility
     ("service-account" nil) (service-account-json->service-account-credential service-account-json)
-    ;; this is currently disabled in metabase-plugin.yaml because we haven't been
-    ;; able to confirm it actually works.
-    ;; "credential-config" (credential-config-json->credentials credential-config-json)
+    "credential-config" (credential-config-json->credentials credential-config-json)
     "application-default" (application-default-credentials)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
