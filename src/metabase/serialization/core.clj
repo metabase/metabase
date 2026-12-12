@@ -59,7 +59,9 @@
   key-of
   log-str
   model-of
-  restore-identity]
+  restore-identity
+  too-new?
+  too-new-message]
  [serialization.export
   export
   export-batch
@@ -91,6 +93,7 @@
   legal-top-level-paths
   parse-entity-yaml
   read-resources
+  reserve-file-paths!
   resolve-storage-paths
   resource-files
   serialization-sorted-map

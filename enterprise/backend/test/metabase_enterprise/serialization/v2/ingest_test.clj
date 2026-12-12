@@ -1,10 +1,13 @@
 (ns metabase-enterprise.serialization.v2.ingest-test
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.models.card-test]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.ingest :as ingest]
    [metabase.serialization.core :as serialization]
+   [metabase.test :as mt]
    [metabase.util.yaml :as yaml]))
 
 (set! *warn-on-reflection* true)
@@ -79,6 +82,52 @@
              (vec (ingest/ingest-list ingestable))))
       (is (= [{:file "broken.yaml"}]
              (map ex-data (ingest/ingest-errors ingestable)))))))
+
+(deftest ingest-skips-entities-too-new-test
+  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+    (io/make-parents dump-dir "collections" "fake")
+    (doseq [[file entity] {"current.yaml" {:entity_id "currentcurrentcurrent" :serdes/meta [{:model "CardTest"}]}
+                           "newer.yaml"   {:entity_id   "newernewernewernewer0"
+                                           :serdes/meta [{:model "CardTest" :schema_version 1}]}
+                           "future.yaml"  {:entity_id   "futurefuturefuture000"
+                                           :serdes/meta [{:model "FutureTest" :schema_version 1}]}
+                           "unknown.yaml" {:entity_id "unknownunknownunknown" :serdes/meta [{:model "FutureTest"}]}
+                           "string.yaml"  {:entity_id   "stringstringstring000"
+                                           :serdes/meta [{:model "CardTest" :schema_version "1"}]}}]
+      (spit (io/file dump-dir "collections" file) (yaml/generate-string entity)))
+    (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.ingest :warn]]
+      (let [ingestable (ingest/ingest-yaml dump-dir)]
+        (testing "an entity of a newer schema version than its model's is skipped, as is a versioned one of an unknown
+                  model; an unversioned one of a known model is not"
+          (is (= [[:model/CardTest "currentcurrentcurrent"]]
+                 (vec (ingest/ingest-list ingestable)))))
+        (testing "an unversioned entity of an unknown model, and one whose schema version is not a number, are errors"
+          (is (= #{{:file "unknown.yaml"} {:file "string.yaml"}}
+                 (set (map ex-data (ingest/ingest-errors ingestable))))))
+        (testing "a warning names each skipped file by its path, its model and both versions"
+          (is (= #{(str "Skipping collections/newer.yaml: it is CardTest schema version 1, "
+                        "and this Metabase reads up to 0")
+                   (str "Skipping collections/future.yaml: it is FutureTest schema version 1, "
+                        "and this Metabase reads up to 0")}
+                 (into #{} (comp (map :message) (filter #(str/starts-with? % "Skipping"))) (messages)))))))))
+
+(deftest ingest-refuses-entity-made-too-new-after-listing-test
+  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+    (io/make-parents dump-dir "collections" "fake")
+    (let [file       (io/file dump-dir "collections" "test.yaml")
+          entity     {:entity_id "currentcurrentcurrent" :serdes/meta [{:model "CardTest"}]}
+          _          (spit file (yaml/generate-string entity))
+          ingestable (ingest/ingest-yaml dump-dir)
+          ks         (vec (ingest/ingest-list ingestable))]
+      (testing "an entity listed at its model's version loads"
+        (is (=? [{:entity_id "currentcurrentcurrent"}] (ingest/ingest-many ingestable ks))))
+      (testing "an entity whose file changed to a newer schema version after the listing is refused, naming the file"
+        (spit file (yaml/generate-string (assoc entity :serdes/meta [{:model "CardTest" :schema_version 1}])))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unable to ingest file"
+                              (ingest/ingest-many ingestable ks)))
+        (is (= "test.yaml changed during the import to a schema version newer than this Metabase reads"
+               (try (ingest/ingest-many ingestable ks)
+                    (catch Exception e (ex-message (ex-cause e))))))))))
 
 (def ^:private plugin-files
   "The resource files a custom viz plugin's YAML lists."

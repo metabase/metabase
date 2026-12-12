@@ -9,6 +9,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -45,6 +46,31 @@
             (str/join ", " (map #(remote-sync.merge/label % (get docs %)) referrers))
             (name model)
             (if (sequential? ref) (str/join "." ref) ref))))))
+
+(defn stranded-paths
+  "The paths of those of the `skipped` files, the `{:path :key :entity}` that [[content/tree-documents]] gives, whose
+  entities depend on an entity of a synced model that neither the documents `docs` nor the `skipped` files hold and not
+  every instance has, such as a test whose card is deleted. A file whose model this instance does not know, or whose
+  dependencies it cannot read, is never stranded."
+  [docs skipped]
+  (let [synced?  (set (remote-sync/synced-models))
+        known    (filterv :key skipped)
+        present? (into (set (keys docs)) (map :key) known)
+        escapes  (transduce (map (fn [[model files]]
+                                   (try
+                                     (serialization/import-escapes {model (mapv :entity files)})
+                                     (catch Exception e
+                                       (log/warn e "Keeping skipped files whose dependencies this Metabase cannot read")
+                                       {}))))
+                            (completing #(merge-with into %1 %2))
+                            {}
+                            (group-by (comp first :key) known))
+        missing  (into {}
+                       (filter (fn [[[model ref :as k]]] (and (some? ref) (synced? model) (not (present? k)))))
+                       escapes)
+        built-in (built-in-keys (keys missing))
+        gone     (into #{} (comp (remove (comp built-in key)) (mapcat val)) missing)]
+    (into [] (comp (filter (comp gone :key)) (map :path)) known)))
 
 (defn- unsynced-rows
   "The rows of `model` with the primary keys `pks` that not every instance has, by primary key."

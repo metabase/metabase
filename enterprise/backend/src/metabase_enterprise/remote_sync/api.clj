@@ -55,15 +55,18 @@
 
 (defn- compare-local-documents
   "Calls `f` with three arguments: `repo`, the documents of the tree of the last sync (none when `repo` lacks the
-  version of the last sync), and the documents of the synced content of the app DB. Returns what `f` returns."
+  version of the last sync), and the documents of the synced content of the app DB, both without the entities whose
+  files that tree skips as [[serialization/too-new?]] for this instance. Returns what `f` returns."
   [repo f]
   (let [base-version (tasks/base-version)
         known?       #(protocol/has-version? repo base-version)]
     (when (and base-version (not (known?)))
       (protocol/fetch! repo))
     (sync/retry-when-changed
-     #(let [ours (content/local-documents)]
-        (f repo (content/tree-documents repo (when (and base-version (known?)) base-version) ours) ours)))))
+     #(let [ours    (content/local-documents)
+            base    (content/tree-documents repo (when (and base-version (known?)) base-version) ours)
+            skipped (content/skipped-keys base)]
+        (f repo (apply dissoc (:documents base) skipped) (apply dissoc ours skipped))))))
 
 (defn- dirty?
   "Whether the synced content of the app DB changed since the last sync; always false when the repository keeps no

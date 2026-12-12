@@ -1,7 +1,9 @@
 (ns metabase.serialization.entity
   "Rows of a model as entities and back, by its spec, and the model and ref of an entity.
 
-  An entity's `:serdes/meta` names only its model, `[{:model \"Card\"}]`. Its ref, which other entities refer to it
+  An entity's `:serdes/meta` names its model and, when the model's spec declares one, the lowest schema version that
+  reads the entity:
+  `[{:model \"Card\"}]`, or `[{:model \"Card\" :schema_version 2}]`. Its ref, which other entities refer to it
   by, comes from its own keys: the exported values of its spec's identity columns, like the entity id of a Card, the
   name of a Database, or the `[db-name schema table-name]` of a Table."
   (:require
@@ -12,19 +14,71 @@
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
-   [metabase.util.malli.humanize :as mu.humanize]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.humanize :as mu.humanize]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
-(defn meta-of
-  "The `:serdes/meta` of an entity of `model`."
+(defn- schema-version
+  "The `:schema-version` of the spec of `model`, 0 when it has none or `model` has no spec."
   [model]
-  [{:model (name model)}])
+  (or (:schema-version (serialization.spec/spec model)) 0))
+
+(defn- legible-version
+  "The lowest of the versions of the `:version-schemas` of the spec of `model` whose schema `entity`, normalized by the
+  spec's `:schema`, matches; else the model's schema version."
+  [model entity]
+  (let [{:keys [schema version-schemas]} (serialization.spec/spec model)]
+    (or (when (seq version-schemas)
+          (let [normalized (lib/normalize schema entity)]
+            (some (fn [[version version-schema]] (when (mr/validate version-schema normalized) version))
+                  (sort-by key version-schemas))))
+        (schema-version model))))
+
+(defn- versioned-meta
+  "The `:serdes/meta` of an entity of `model` at schema `version`, which it leaves out when 0."
+  [model version]
+  [(cond-> {:model (name model)}
+     (pos? version) (assoc :schema_version version))])
+
+(defn meta-of
+  "The `:serdes/meta` of an entity of `model`: with the schema version of `model` when its spec declares one, or, given
+  the exported `entity`, with the lowest version that reads it (see [[legible-version]]). Version 0 is not written."
+  ([model]
+   (versioned-meta model (schema-version model)))
+  ([model entity]
+   (versioned-meta model (legible-version model entity))))
 
 (defn model-of
   "The model of `entity`, named by its `:serdes/meta`."
   [entity]
   (some->> entity :serdes/meta last :model (keyword "model")))
+
+(defn- schema-version-of
+  "The `schema_version` in the `:serdes/meta` of `entity`, 0 when it has none. Throws when it is not a positive
+  integer."
+  [entity]
+  (let [version (-> entity :serdes/meta last :schema_version)]
+    (cond
+      (nil? version)     0
+      (pos-int? version) version
+      :else              (throw (ex-info (format "The schema_version of %s is %s, not a positive integer"
+                                                 (-> entity :serdes/meta last :model) (pr-str version))
+                                         {:schema_version version})))))
+
+(mu/defn too-new? :- :boolean
+  "Whether the `schema_version` of `entity` is greater than the schema version of its model on this instance, which is
+  0 when the model's spec declares none or this instance does not know the model: a versioned entity of an unknown
+  model is too new, an unversioned one is not. Throws when `schema_version` is not a positive integer."
+  [entity :- :map]
+  (> (schema-version-of entity) (schema-version (model-of entity))))
+
+(defn too-new-message
+  "The warning that an import or a sync skips the [[too-new?]] `entity` of the file at `path`."
+  [path entity]
+  (format "Skipping %s: it is %s schema version %d, and this Metabase reads up to %d"
+          path (-> entity :serdes/meta last :model) (schema-version-of entity) (schema-version (model-of entity))))
 
 (declare entity-ref)
 
@@ -124,13 +178,16 @@
                                :when (not (:import-only? (serialization.spec/parent child-model)))]
                            [k (serialize-children model child-model store rows)]))
         exported (fn [i row]
-                   (reduce (fn [entity [k values]]
-                             (let [v (nth values i)]
-                               (cond-> entity
-                                 (exported? defaults k v) (assoc k v))))
-                           (-> (into {} (filter (fn [[k v]] (exported? defaults k v))) (select-keys row (serialization.spec/copy-columns model)))
-                               (assoc :serdes/meta (meta-of model)))
-                           columns))]
+                   (let [entity (reduce (fn [entity [k values]]
+                                          (let [v (nth values i)]
+                                            (cond-> entity
+                                              (exported? defaults k v) (assoc k v))))
+                                        (-> (into {}
+                                                  (filter (fn [[k v]] (exported? defaults k v)))
+                                                  (select-keys row (serialization.spec/copy-columns model)))
+                                            (assoc :serdes/meta (meta-of model)))
+                                        columns)]
+                     (assoc entity :serdes/meta (meta-of model entity))))]
     (vec (map-indexed exported rows))))
 
 (defn deserialize-entities

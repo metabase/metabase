@@ -34,6 +34,17 @@
   [file]
   (serialization/parse-entity-yaml (slurp file)))
 
+(defn- loaded-entity
+  "The entity of the YAML file `file`, whose listing found it not [[serialization/too-new?]], throwing when it now is:
+  the file changed during the import."
+  [^File file]
+  (let [entity (ingest-file file)]
+    (when (serialization/too-new? entity)
+      (throw (ex-info (format "%s changed during the import to a schema version newer than this Metabase reads"
+                              (.getName file))
+                      {:file (.getName file)})))
+    entity))
+
 (defn- ingestible-file?
   "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
   #41567)."
@@ -42,11 +53,15 @@
        (serialization/entity-file-path? (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))))
 
 (defn- file-key!
-  "Parses `file` and returns the `[model ref]` key of its entity, or nil on parse failure, recording the exception in
-  the `errors` atom."
-  [^File file errors]
+  "Parses `file`, in the directory `root-dir`, and returns the `[model ref]` key of its entity; nil when the entity is
+  [[serialization/too-new?]] for this instance, and nil when reading it throws, after recording the exception in the
+  `errors` atom."
+  [^File root-dir ^File file errors]
   (try
-    (serialization/key-of (ingest-file file))
+    (let [entity (ingest-file file)]
+      (if (serialization/too-new? entity)
+        (log/warn (serialization/too-new-message (str (.relativize (.toPath root-dir) (.toPath file))) entity))
+        (serialization/key-of entity)))
     (catch Exception e
       (log/warn (u/strip-error e "Error reading file during ingestion"))
       (let [file-name (.getName file)]
@@ -62,7 +77,7 @@
   (let [errors (atom [])]
     {:entities (into {} (for [^File file (file-seq root-dir)
                               :when (ingestible-file? root-dir file)
-                              :let  [k (file-key! file errors)]
+                              :let  [k (file-key! root-dir file errors)]
                               :when k]
                           [k file]))
      :errors   @errors}))
@@ -90,7 +105,7 @@
                   {:serdes/meta [{:model "Setting"}] :key id :value (get settings kw-id)}))
               (when-let [file (get @cache k)]
                 (try
-                  (serialization/read-resources (ingest-file file)
+                  (serialization/read-resources (loaded-entity file)
                                                 (fn [path]
                                                   (let [^File resource (apply io/file (.getParentFile ^File file) (serialization/resource-path-segments path))]
                                                     (when (.isFile resource)

@@ -4,6 +4,16 @@
   A spec is a map of:
 
   - `:schema`, the schema of an exported entity; dev and test check every export against it.
+  - `:schema-version`, optional, a positive integer written into the `:serdes/meta` of each exported entity as
+    `schema_version`. An import skips, with a warning, an entity whose version is greater than its model's on the
+    importing instance (0 when its spec declares none, or the instance does not know the model). Raise it when an
+    older Metabase would reject the new shape, or load it and drop data. The spec of a child model stored in its
+    parent's file may not declare one: such entities have no `:serdes/meta` of their own, so a change to a child's
+    shape raises its parent's version.
+  - `:version-schemas`, optional with `:schema-version`, a map from each older version that an export may write,
+    0 included, to the schema of an entity that version reads, closed, so that it matches no entity holding what
+    the version cannot read. An export writes the lowest version whose schema the entity, normalized by `:schema`,
+    matches, and no version for 0, so that an older Metabase reads every entity it can; else `:schema-version`.
   - `:copy`, the columns exported and imported as they are.
   - `:skip`, the columns that are not serialized (`:id`, `:created_at` and `:updated_at` never are).
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
@@ -91,30 +101,49 @@
    [:order        {:optional true} ifn?]
    [:import-only? {:optional true} :boolean]])
 
+(defn- version-schemas-below-schema-version?
+  "Whether every version of the `:version-schemas` of `spec` is below its `:schema-version`, which it then has."
+  [{:keys [schema-version version-schemas]}]
+  (or (empty? version-schemas)
+      (and schema-version (every? #(< % schema-version) (keys version-schemas)))))
+
+(defn- nested-child-with-schema-version?
+  "Whether `spec` is of a child model whose entities are stored in their parent's file, and declares a
+  `:schema-version`, which such entities do not store."
+  [{:keys [parent] :as spec}]
+  (and (some? (:schema-version spec)) parent (not (:import-only? parent))))
+
 (mr/def ::spec
   "The serialization spec of a model."
-  [:map {:closed true}
-   [:schema              some?]
-   [:copy                {:optional true} [:sequential :keyword]]
-   [:skip                {:optional true} [:sequential :keyword]]
-   [:transform           {:optional true} [:map-of :keyword ::transform]]
-   [:defaults            {:optional true} [:map-of :keyword :boolean]]
-   [:identity            {:optional true} [:sequential {:min 1} :keyword]]
-   [:children            {:optional true} [:map-of :keyword :keyword]]
-   [:parent              {:optional true} ::parent]
-   [:storage-paths       {:optional true} fn?]
-   [:resource-paths      {:optional true} fn?]
-   [:export-dependencies {:optional true} fn?]
-   [:import-dependencies {:optional true} fn?]
-   [:loaded-entities     {:optional true} fn?]
-   [:before-load         {:optional true} fn?]
-   [:after-load          {:optional true} fn?]
-   [:insert!             fn?]
-   [:update!             fn?]
-   [:delete!             fn?]
-   [:entity-ref          {:optional true} fn?]
-   [:rows-by-refs        {:optional true} fn?]
-   [:rows-by-parent-pks  {:optional true} fn?]])
+  [:and
+   [:map {:closed true}
+    [:schema              some?]
+    [:schema-version      {:optional true} pos-int?]
+    [:version-schemas     {:optional true} [:map-of nat-int? some?]]
+    [:copy                {:optional true} [:sequential :keyword]]
+    [:skip                {:optional true} [:sequential :keyword]]
+    [:transform           {:optional true} [:map-of :keyword ::transform]]
+    [:defaults            {:optional true} [:map-of :keyword :boolean]]
+    [:identity            {:optional true} [:sequential {:min 1} :keyword]]
+    [:children            {:optional true} [:map-of :keyword :keyword]]
+    [:parent              {:optional true} ::parent]
+    [:storage-paths       {:optional true} fn?]
+    [:resource-paths      {:optional true} fn?]
+    [:export-dependencies {:optional true} fn?]
+    [:import-dependencies {:optional true} fn?]
+    [:loaded-entities     {:optional true} fn?]
+    [:before-load         {:optional true} fn?]
+    [:after-load          {:optional true} fn?]
+    [:insert!             fn?]
+    [:update!             fn?]
+    [:delete!             fn?]
+    [:entity-ref          {:optional true} fn?]
+    [:rows-by-refs        {:optional true} fn?]
+    [:rows-by-parent-pks  {:optional true} fn?]]
+   [:fn {:error/message "a child stored in its parent's file has no :schema-version; raise its parent's"}
+    (complement nested-child-with-schema-version?)]
+   [:fn {:error/message ":version-schemas holds only versions below :schema-version"}
+    version-schemas-below-schema-version?]])
 
 (defn spec-of
   "The serialization spec of `model`, throwing when it has none."
