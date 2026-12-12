@@ -3,6 +3,7 @@
   (:require
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.app-db.core :as mdb]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.users.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -42,6 +43,32 @@
   "Every service of the worktree this thread works in, in name order."
   []
   (t2/select :model/HttpService {:order-by [[:name :asc]]}))
+
+(mu/defn builtin-services :- [:sequential ::http-request.schema/service]
+  "The built-in services of the worktree this thread works in."
+  []
+  (t2/select :model/HttpService :builtin [:not= nil]))
+
+(mu/defn custom-service-names-ignoring-case :- [:set :string]
+  "Those of `lower-names` that a service of the worktree this thread works in that isn't built in has as its name, both
+  lower-cased."
+  [lower-names :- [:sequential :string]]
+  (into #{}
+        (map (comp u/lower-case-en :name))
+        (mdb/select-batched #(t2/select [:model/HttpService :name] {:where [:and [:in [:lower :name] %] [:= :builtin nil]]})
+                            lower-names)))
+
+(mu/defn synced-services-clause :- [:fn vector?]
+  "The clause over the HttpService table aliased `alias` selecting the services remote sync syncs, all but the built-in
+  ones."
+  [alias :- :keyword
+   _opts :- ::remote-sync.schema/synced-filter-opts]
+  [:= (u/qualified-key alias :builtin) nil])
+
+(mu/defn builtin-services-clause :- [:fn vector?]
+  "The clause over the HttpService table aliased `alias` selecting the built-in services every instance has."
+  [alias :- :keyword]
+  [:not= (u/qualified-key alias :builtin) nil])
 
 (mu/defn synced-service-items :- [:sequential ::http-request.schema/service.synced-item]
   "The services with `ids`, as remote sync lists them."
@@ -115,6 +142,14 @@
   (mdb/with-all-worktrees-scope
     (into #{} (map :entity_id) (mdb/select-batched #(t2/select [:model/HttpService :entity_id] :entity_id [:in %])
                                                    entity-ids))))
+
+(mu/defn ids-without-service :- [:sequential ms/PositiveInt]
+  "The ids of the rows of `model` whose service no worktree has."
+  [model :- Model]
+  (mdb/with-all-worktrees-scope
+    (mapv :id (t2/select [model :id] {:where [:not-in :service_entity_id
+                                              ^:allow-subquery {:select [:entity_id]
+                                                                :from   [(t2/table-name :model/HttpService)]}]}))))
 
 (mu/defn ids-of-services :- [:sequential ms/PositiveInt]
   "The ids of the rows of `model` that belong to a service whose entity id is one of `entity-ids`."

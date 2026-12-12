@@ -146,6 +146,10 @@
   "The name of an HTTP service, unique ignoring case in its worktree."
   [:string {:min 1 :max 254}])
 
+(mr/def ::service.builtin
+  "The key of a built-in service, the name of its file."
+  [:re #"\A[a-z][a-z0-9_]*\z"])
+
 (mr/def ::service.secret
   "The details of a secret of a service, which only add to what its actions and request use: a description, and the
   origins the form that sets it starts with."
@@ -189,6 +193,7 @@
    [:entity_id   {:optional true} ms/NanoIdString]
    [:name        {:optional true} ::service.name]
    [:description {:optional true} [:maybe :string]]
+   [:builtin     {:optional true} [:maybe ::service.builtin]]
    [:secrets     {:optional true} [:maybe [:sequential :map]]]
    [:env         {:optional true} [:maybe [:sequential :map]]]
    [:request     {:optional true} :map]

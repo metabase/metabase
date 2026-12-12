@@ -73,6 +73,15 @@
   [user list-path item-name]
   (some #(when (= item-name (:name %)) %) (mt/user-http-request user :get 200 list-path)))
 
+(defn- do-with-builtin-service!
+  "Call `f` with a built-in service, as the API returns it."
+  [f]
+  (mt/with-temp [:model/HttpService service {:name    "Built-in Mail"
+                                             :builtin "builtin_mail"
+                                             :secrets [{:name "mail_token"}]
+                                             :request {:url "https://mail.example"}}]
+    (f (mt/user-http-request :crowberto :get 200 (path service)))))
+
 (defn- do-with-remote-sync!
   "Call `thunk` with remote sync on, of `sync-type`."
   [sync-type thunk]
@@ -83,38 +92,45 @@
 
 (deftest definition-routes-gone-test
   (testing "only an import writes a service's definition: no route creates, changes or deletes one"
-    (with-service! [service]
-      (mt/user-http-request :crowberto :post 404 "ee/http-service" (assoc service-body :name "Other"))
-      (is (not (t2/exists? :model/HttpService :name "Other")))
-      (is (false? (:can_write (mt/user-http-request :crowberto :get 200 (path service)))))
-      (is (false? (:can_write (listed :crowberto "ee/http-service" (:name service)))))
-      (mt/user-http-request :crowberto :put 404 (path service) {:name "Renamed"})
-      (mt/user-http-request :crowberto :delete 404 (path service))
-      (is (= (:name service) (t2/select-one-fn :name :model/HttpService :id (:id service)))))))
+    (with-service! [custom]
+      (do-with-builtin-service!
+       (fn [builtin]
+         (mt/user-http-request :crowberto :post 404 "ee/http-service" (assoc service-body :name "Other"))
+         (is (not (t2/exists? :model/HttpService :name "Other")))
+         (doseq [service [custom builtin]]
+           (testing (:name service)
+             (is (false? (:can_write (mt/user-http-request :crowberto :get 200 (path service)))))
+             (is (false? (:can_write (listed :crowberto "ee/http-service" (:name service)))))
+             (mt/user-http-request :crowberto :put 404 (path service) {:name "Renamed"})
+             (mt/user-http-request :crowberto :delete 404 (path service))
+             (is (= (:name service) (t2/select-one-fn :name :model/HttpService :id (:id service)))))))))))
 
 (deftest values-stay-writable-test
-  (testing "an admin sets the secrets and env values of a service, wherever remote sync keeps synced content"
-    (with-service! [service]
-      (doseq [sync-type [:read-write :read-only]]
-        (testing sync-type
-          (do-with-remote-sync!
-           sync-type
-           (fn []
-             (let [{secret-id :id} (mt/user-http-request :crowberto :post 200 (path service "secret")
-                                                         (assoc secret-body :name "other_token"))
-                   {env-id :id}    (mt/user-http-request :crowberto :post 200 (path service "env")
-                                                         {:name "other_url" :value "https://other.example.com"})]
-               (is (=? {:allowed_hosts ["https://new.example.com"]}
-                       (mt/user-http-request :crowberto :put 200 (path service "secret" secret-id)
-                                             {:value "token-456" :allowed_hosts ["https://new.example.com"]})))
-               (is (= "token-456" (stored-value (:entity_id service) "other_token")))
-               (is (=? {:value "https://changed.example.com"}
-                       (mt/user-http-request :crowberto :put 200 (path service "env" env-id)
-                                             {:value "https://changed.example.com"})))
-               (mt/user-http-request :crowberto :delete 204 (path service "secret" secret-id))
-               (mt/user-http-request :crowberto :delete 204 (path service "env" env-id))
-               (is (not (t2/exists? :model/HttpRequestSecret :id secret-id)))
-               (is (not (t2/exists? :model/HttpRequestEnv :id env-id)))))))))))
+  (testing "an admin sets the secrets and env values of any service, wherever remote sync keeps synced content"
+    (with-service! [custom]
+      (do-with-builtin-service!
+       (fn [builtin]
+         (doseq [service   [custom builtin]
+                 sync-type [:read-write :read-only]]
+           (testing (str (:name service) ", " sync-type)
+             (do-with-remote-sync!
+              sync-type
+              (fn []
+                (let [{secret-id :id} (mt/user-http-request :crowberto :post 200 (path service "secret")
+                                                            (assoc secret-body :name "other_token"))
+                      {env-id :id}    (mt/user-http-request :crowberto :post 200 (path service "env")
+                                                            {:name "other_url" :value "https://other.example.com"})]
+                  (is (=? {:allowed_hosts ["https://new.example.com"]}
+                          (mt/user-http-request :crowberto :put 200 (path service "secret" secret-id)
+                                                {:value "token-456" :allowed_hosts ["https://new.example.com"]})))
+                  (is (= "token-456" (stored-value (:entity_id service) "other_token")))
+                  (is (=? {:value "https://changed.example.com"}
+                          (mt/user-http-request :crowberto :put 200 (path service "env" env-id)
+                                                {:value "https://changed.example.com"})))
+                  (mt/user-http-request :crowberto :delete 204 (path service "secret" secret-id))
+                  (mt/user-http-request :crowberto :delete 204 (path service "env" env-id))
+                  (is (not (t2/exists? :model/HttpRequestSecret :id secret-id)))
+                  (is (not (t2/exists? :model/HttpRequestEnv :id env-id)))))))))))))
 
 (deftest status-test
   (with-service! [service]
