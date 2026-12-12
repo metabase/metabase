@@ -5515,7 +5515,7 @@
         (is (not (t2/exists? :metabase_field_user_settings :field_id field-1)))))))
 
 (deftest osi-ai-context-id-primary-key-test
-  (impl/test-migrations ["xdt6kw" "rcp0pz"] [migrate!]
+  (impl/test-migrations ["xdt6kw" "ks9hno"] [migrate!]
     (let [row (fn [entity-type local-id]
                 {:entity_type     entity-type
                  :entity_local_id local-id
@@ -5755,7 +5755,7 @@
                    (mapv #(t2/select-one-fn :archived_directly table :id %) ids)))))))))
 
 (deftest drop-table-transform-id-test
-  (impl/test-migrations ["nqeyec" "p7c3vn"] [migrate!]
+  (impl/test-migrations ["nqeyec" "ks9hno"] [migrate!]
     (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                           :last_name   "User"
                                                           :email       "user@example.com"
@@ -5808,7 +5808,7 @@
                (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
 
 (deftest drop-table-collection-id-and-is-published-test
-  (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
+  (impl/test-migrations ["t5r8wm" "ks9hno"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
