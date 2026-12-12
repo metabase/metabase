@@ -6,6 +6,7 @@
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.registry :as registry]
@@ -498,6 +499,46 @@
   (testing "GHY-4137: engine-results passes the engine's total through unchanged"
     (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx] (with-meta [{:id 1 :type "question"}] {:total 30}))]
       (is (= 30 (:total (engine-results {} ["question" "dashboard"] nil 20 0)))))))
+
+(deftest engine-results-records-mcp-operation-test
+  (let [seen-caller (atom nil)
+        outcomes    (fn [system]
+                      (into {}
+                            (for [outcome ["success" "error"]]
+                              [outcome (mt/metric-value system :metabase-search/operations
+                                                        {:caller "mcp", :outcome outcome})])))]
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [ctx]
+                                                          (reset! seen-caller (:telemetry-caller ctx))
+                                                          (with-meta [] {:total 0}))]
+        (engine-results {:term_queries ["orders"]} ["question"] nil 20 0))
+      (testing "a failure after the search, while adding collection paths, is still an error"
+        (mt/with-dynamic-fn-redefs [metabot.search/search               (constantly (with-meta [{:collection {:id 1}}]
+                                                                                               {:total 1}))
+                                    mcp.db/collection-id->name+location (fn [_] (throw (ex-info "lookup failed" {})))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lookup failed"
+                                (engine-results {:term_queries ["orders"]} ["question"] nil 20 0)))))
+      (is (= :mcp @seen-caller))
+      (is (= {"success" 1.0, "error" 1.0}
+             (outcomes system)))
+      (is (= 2.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
+
+(deftest invalid-fields-fail-before-searching-test
+  (mt/with-prometheus-system! [_ system]
+    (let [searched? (atom false)]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx]
+                                                          (reset! searched? true)
+                                                          (with-meta [] {:total 0}))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (doseq [[args error] [[{:term_queries ["orders"], :fields ["no_such_field"]}
+                                 #"Unknown field path \"no_such_field\""]
+                                [{:term_queries ["orders"], :fields ["name"], :response_format "detailed"}
+                                 #"not both"]]]
+            (let [{:keys [result]} (registry/call-tool #{"agent:content:read"} "test-session" "search" args)]
+              (is (:isError result))
+              (is (re-find error (-> result :content first :text)))))))
+      (is (false? @searched?))
+      (is (= 0.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
 
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks

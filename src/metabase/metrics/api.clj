@@ -84,7 +84,7 @@
                            include-orphaned? :- :boolean]
   (api/read-check (metrics.db/metric-card id))
   (metrics/sync-dimensions! :metadata/metric [id])
-  (cond-> (-> (metrics.db/metric-card id)
+  (cond-> (-> (first (metrics/with-dimensions [(metrics.db/metric-card id)]))
               metrics.perms/filter-dimensions-for-user
               (update :dimensions #(or % []))
               (update :dimension_mappings #(or % [])))
@@ -362,8 +362,9 @@
   :- [:map
       [:added   [:sequential :map]]
       [:addable [:sequential :map]]]
-  "List a metric's curated dimensions, and (when `with-addable=true`) the columns still available to
-  add, grouped by source table. Both can be filtered with a `query` name substring."
+  "List a metric's dimensions: the list it stores, or its default list when it stores none. With
+  `with-addable=true`, also list the columns that can still be added, grouped by source table. Both lists leave out
+  what the current user may not see, and both can be filtered with a `query` name substring."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    {:keys [query with-addable include-orphaned]} :- [:map {:closed true}
                                                      [:query            {:optional true} [:maybe :string]]

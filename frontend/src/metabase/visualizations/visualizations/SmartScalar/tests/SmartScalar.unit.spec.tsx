@@ -1,11 +1,9 @@
 import userEvent from "@testing-library/user-event";
 
 import {
-  act,
   mockTextOverflow,
   renderWithProviders,
   screen,
-  waitFor,
   within,
 } from "__support__/ui";
 import { DateTimeColumn, NumberColumn } from "__support__/visualizations";
@@ -601,6 +599,27 @@ describe("SmartScalar", () => {
       expect(within(title).getByLabelText("star icon")).toBeInTheDocument();
     });
 
+    it("should keep the title on one line on a large card", () => {
+      const rows = [
+        ["2019-10-01T00:00:00", 100],
+        ["2019-11-01T00:00:00", 120],
+      ];
+      const insights = createMockInsights([{ unit: "month", col: "Count" }]);
+
+      renderWithProviders(
+        <Visualization
+          rawSeries={series({ rows, insights, name: "Revenue" })}
+          width={800}
+          height={400}
+          showTitle
+        />,
+      );
+
+      const title = screen.getByText("Revenue");
+      expect(title).toHaveAttribute("data-truncate", "end");
+      expect(title).not.toHaveAttribute("data-line-clamp");
+    });
+
     it("should not show a trend symbol for several comparisons in the query builder", () => {
       const rows = [
         ["2019-10-01T00:00:00", 100],
@@ -662,30 +681,29 @@ describe("SmartScalar", () => {
       },
     );
 
-    it("should show the description for a single compact comparison", async () => {
-      setupCompactTrend({ comparisonCount: 1 });
-      await userEvent.hover(screen.getByLabelText("info icon"));
-      await waitFor(() =>
-        expect(screen.getByText("Monthly revenue")).toBeVisible(),
-      );
-    });
-
-    it.each([2, 3])(
-      "should show %s compact comparisons and hide the info icon",
+    it.each([1, 2, 3])(
+      "should show the description on card hover with %s compact comparisons",
       async (count) => {
         setupCompactTrend({ comparisonCount: count });
-        expect(screen.getByText("Revenue")).toBeVisible();
-        expect(screen.getByText("+20%")).toBeVisible();
-        expect(screen.queryByLabelText("info icon")).not.toBeInTheDocument();
-        expect(screen.getByText(`+${count - 1}`)).toBeVisible();
-        await userEvent.hover(screen.getByTestId("scalar-previous-value"));
-        const tooltip = await screen.findByRole("tooltip");
-        await waitFor(() =>
-          expect(within(tooltip).getByText("vs. previous month")).toBeVisible(),
+        await userEvent.hover(screen.getByTestId("scalar-root"));
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          /^Monthly revenue$/,
         );
-        expect(within(tooltip).getByText("vs. Oct")).toBeVisible();
       },
     );
+
+    it.each([2, 3])("should show %s compact comparisons", async (count) => {
+      setupCompactTrend({ comparisonCount: count });
+      expect(screen.getByText("Revenue")).toBeVisible();
+      expect(screen.getByText("+20%")).toBeVisible();
+      expect(screen.getByText(`+${count - 1}`)).toBeVisible();
+      await userEvent.hover(screen.getByTestId("scalar-previous-value"));
+      const panel = await screen.findByRole("tooltip", {
+        name: /vs\. previous month/,
+      });
+      expect(panel).not.toHaveAttribute("data-replaced");
+      expect(within(panel).getByText("vs. Oct")).toBeVisible();
+    });
 
     it("should not show a hover panel for a single fully-displayed comparison", async () => {
       const rows = [
@@ -758,7 +776,7 @@ describe("SmartScalar", () => {
       ).toBeInTheDocument();
     });
 
-    it("should move keyboard focus from the title to the description and the comparison panel and back", async () => {
+    it("should open the description from the focused card and move keyboard focus to the title and the comparison panel and back", async () => {
       const rows = [
         ["2019-09-01T00:00:00", 200],
         ["2019-10-01T00:00:00", 50],
@@ -789,27 +807,25 @@ describe("SmartScalar", () => {
       const titleLink = within(screen.getByTestId("scalar-title")).getByTestId(
         "legend-label",
       );
-      act(() => titleLink.focus());
 
-      // the next tab stop is the description icon, which opens its tooltip
       await userEvent.tab();
-      expect(titleLink).not.toHaveFocus();
-      expect(screen.getByTestId("scalar-previous-value")).not.toHaveFocus();
-      expect(
-        within(await screen.findByRole("tooltip")).getByText(
-          "Trend keyboard description",
-        ),
-      ).toBeInTheDocument();
+      expect(screen.getByTestId("scalar-root")).toHaveFocus();
+      const descriptionTooltip = await screen.findByRole("tooltip", {
+        name: "Trend keyboard description",
+      });
+
+      await userEvent.tab();
+      expect(titleLink).toHaveFocus();
+      expect(descriptionTooltip).not.toHaveAttribute("data-replaced");
 
       await userEvent.tab();
       expect(screen.getByTestId("scalar-previous-value")).toHaveFocus();
-      await waitFor(() =>
-        expect(
-          within(screen.getByRole("tooltip")).getByText("vs. previous month"),
-        ).toBeInTheDocument(),
-      );
+      const panel = await screen.findByRole("tooltip", {
+        name: /vs\. previous month/,
+      });
+      expect(panel).not.toHaveAttribute("data-replaced");
+      expect(descriptionTooltip).toHaveAttribute("data-replaced");
 
-      await userEvent.tab({ shift: true });
       await userEvent.tab({ shift: true });
       expect(titleLink).toHaveFocus();
     });

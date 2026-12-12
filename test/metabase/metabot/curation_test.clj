@@ -230,3 +230,17 @@
         (is (= #{} (metabot.curation/curated-ids [["card" card]])))
         (t2/update! :model/Collection :id root {:type "library-metrics"})
         (is (= #{["card" card]} (metabot.curation/curated-ids [["card" card]])))))))
+
+(deftest ^:parallel doctor-is-exempt-from-curation-test
+  (let [metabot {:use_verified_content true}]
+    (testing "the doctor's tools and its search reach content that is not curated"
+      (is (false? (metabot.curation/curated-only? metabot :doctor)))
+      (is (false? (metabot.curation/curated-search? metabot "doctor"))))
+    (testing "the other exempt profiles still search only curated content"
+      (is (false? (metabot.curation/curated-only? metabot :sql)))
+      (is (true? (metabot.curation/curated-search? metabot "sql"))))
+    (testing "a profile that is not exempt reaches only curated content"
+      (is (true? (metabot.curation/curated-only? metabot :internal)))
+      (is (true? (metabot.curation/curated-search? metabot "internal"))))
+    (testing "without use_verified_content, nothing is limited"
+      (is (false? (metabot.curation/curated-search? {} "internal"))))))

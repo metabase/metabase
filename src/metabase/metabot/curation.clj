@@ -28,19 +28,33 @@
 
 ;;; ----- Session -----
 
-(def curation-exempt-profiles
-  "Profiles whose tools aren't restricted by `use_verified_content`. The nlq profile discovers data through the
-  Library index, which carries its own scope; `nlq-fallback` serves the same profile with general search. The sql
-  profile writes SQL, which the product decision leaves outside the rule, and reads raw tables' columns to do it."
-  #{:nlq :nlq-fallback :sql})
+(def ^:private curation-exemptions
+  "What `use_verified_content` does not restrict for each profile: `:tools` (its tools reach content that isn't curated,
+  and its search and recent views still hold only curated content) or `:all` (its search and recent views too). A
+  profile that isn't here is restricted everywhere. The nlq profile discovers data through the Library index, which
+  carries its own scope; `nlq-fallback` serves the same profile with general search. The sql profile writes SQL, which
+  the product decision leaves outside the rule, and reads raw tables' columns to do it. The doctor troubleshoots
+  content for a superuser, and the content that fails is often not curated."
+  {:nlq          :tools
+   :nlq-fallback :tools
+   :sql          :tools
+   :doctor       :all})
+
+(defn- exemption [metabot profile-id]
+  (when (:use_verified_content metabot)
+    (get curation-exemptions (some-> profile-id name keyword) :none)))
 
 (defn curated-only?
   "Whether a Metabot tool running for the Metabot row `metabot` under `profile-id` may only reach curated content:
-  the Metabot has `use_verified_content` on and the profile isn't in [[curation-exempt-profiles]]."
+  the Metabot has `use_verified_content` on and the profile has no exemption (see [[curation-exemptions]])."
   [metabot profile-id]
-  (boolean
-   (and (:use_verified_content metabot)
-        (not (contains? curation-exempt-profiles (some-> profile-id name keyword))))))
+  (= :none (exemption metabot profile-id)))
+
+(defn curated-search?
+  "Whether a Metabot search for the Metabot row `metabot` under `profile-id` returns only curated content: the Metabot
+  has `use_verified_content` on and the profile's search is not exempt (see [[curation-exemptions]])."
+  [metabot profile-id]
+  (contains? #{:none :tools} (exemption metabot profile-id)))
 
 ;;; ----- Curation signals -----
 

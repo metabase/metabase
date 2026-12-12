@@ -2,9 +2,10 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.permissions-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
    [metabase.metrics.permissions :as metrics.perms]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.metric :as permissions.metric]
@@ -38,13 +39,6 @@
   "Extract the set of group display_names from a seq of wire-form (snake_case) dimensions."
   [dims]
   (into #{} (map #(get-in % [:group :display_name])) dims))
-
-(defn- persist-full-dimension-set!
-  [metric]
-  (let [{:keys [dimensions dimension-mappings]}
-        (metrics/compute-full-dimension-set (:entity_id metric) (:dataset_query metric))]
-    (t2/update! :model/Card :id (:id metric)
-                {:dimensions dimensions, :dimension_mappings dimension-mappings})))
 
 ;;; ------------------------------------------------- Field Visibility Tests -------------------------------------------------
 
@@ -100,7 +94,7 @@
     (mt/with-temp [:model/Card metric {:name          "Orders Count"
                                        :type          :metric
                                        :dataset_query (mt/mbql-query orders {:aggregation [[:count]]})}]
-      (persist-full-dimension-set! metric)
+      (metrics.tu/store-every-reachable-dimension! (:id metric))
       ;; Establish dimensions as superuser first (sync happens on first read)
       (let [all-dims    (metric-dimensions :crowberto (:id metric))
             all-groups  (dimension-group-names all-dims)]
@@ -123,12 +117,77 @@
               (is (contains? filtered-groups "Orders"))
               (is (contains? filtered-groups "Product")))))))))
 
+(defn- wire-source-field-id
+  "The field id of the first source of a wire-form dimension."
+  [dimension]
+  (-> dimension :sources first :field-id))
+
+(defn- addable-people-columns
+  "The names of the PEOPLE columns that `user-kw` gets in the `addable` part of the metric's dimension list."
+  [user-kw metric-id]
+  (let [people-field-ids (t2/select-pks-set :model/Field :table_id (mt/id :people))]
+    (into #{}
+          (comp (mapcat :dimensions)
+                (filter #(contains? people-field-ids (wire-source-field-id %)))
+                (map :name))
+          (:addable (mt/user-http-request user-kw :get 200 (str "metric/" metric-id "/dimension")
+                                          :with-addable true)))))
+
+(defn- orders-joining-products-count-query
+  "An MBQL 5 query counting ORDERS, with an explicit join of PRODUCTS."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/join (lib/join-clause (lib.metadata/table mp (mt/id :products))
+                                   [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                           (lib.metadata/field mp (mt/id :products :id)))]))
+        (lib/aggregate (lib/count)))))
+
+(deftest addable-dimensions-exclude-tables-without-view-data-test
+  (testing "The addable columns of GET /api/metric/:id/dimension leave out tables the user cannot view"
+    (mt/with-temp [:model/Card metric {:name          "Orders Count"
+                                       :type          :metric
+                                       :dataset_query (metrics.tu/count-metric-query :orders)}]
+      (testing "control: with PEOPLE unrestricted, its columns, reached through ORDERS.USER_ID, can be added"
+        (is (contains? (addable-people-columns :rasta (:id metric)) "EMAIL")))
+      (mt/with-no-data-perms-for-all-users!
+        (doseq [table [:orders :products]]
+          (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/view-data :unrestricted)
+          (data-perms/set-table-permission! (perms-group/all-users) (mt/id table)
+                                            :perms/create-queries :query-builder))
+        (testing "with PEOPLE blocked, none of its columns are addable"
+          (is (= #{} (addable-people-columns :rasta (:id metric)))))
+        (testing "an admin still gets them"
+          (is (contains? (addable-people-columns :crowberto (:id metric)) "EMAIL")))))))
+
+(deftest default-dimensions-exclude-joined-table-without-view-data-test
+  (testing "A metric that stores no dimensions leaves out, for the user, the columns of an explicitly joined table
+            they cannot view"
+    (mt/with-temp [:model/Card metric {:name          "Orders Count"
+                                       :type          :metric
+                                       :dataset_query (orders-joining-products-count-query)}]
+      (let [products-field-ids (t2/select-pks-set :model/Field :table_id (mt/id :products))
+            products-dims      (fn [user-kw]
+                                 (filterv #(contains? products-field-ids (wire-source-field-id %))
+                                          (metric-dimensions user-kw (:id metric))))]
+        (testing "control: rasta with every table unrestricted sees the PRODUCTS columns"
+          (is (seq (products-dims :rasta))))
+        (mt/with-no-data-perms-for-all-users!
+          (doseq [table [:orders :people]]
+            (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/view-data :unrestricted)
+            (data-perms/set-table-permission! (perms-group/all-users) (mt/id table)
+                                              :perms/create-queries :query-builder))
+          (testing "with PRODUCTS blocked, rasta sees none of its columns"
+            (is (= [] (products-dims :rasta))))
+          (testing "the list is still not stored"
+            (is (=? {:dimensions nil} (metrics.tu/stored-dimension-list (:id metric))))))))))
+
 (deftest superuser-sees-all-dimensions-test
   (testing "Superuser bypasses all permission filtering"
     (mt/with-temp [:model/Card metric {:name          "Orders Count"
                                        :type          :metric
                                        :dataset_query (mt/mbql-query orders {:aggregation [[:count]]})}]
-      (persist-full-dimension-set! metric)
+      (metrics.tu/store-every-reachable-dimension! (:id metric))
       (mt/with-no-data-perms-for-all-users!
         ;; Even with all perms revoked for all-users group, crowberto (superuser) sees everything
         (let [dims   (metric-dimensions :crowberto (:id metric))
@@ -161,7 +220,7 @@
     (mt/with-temp [:model/Card metric {:name          "Orders Count"
                                        :type          :metric
                                        :dataset_query (mt/mbql-query orders {:aggregation [[:count]]})}]
-      (persist-full-dimension-set! metric)
+      (metrics.tu/store-every-reachable-dimension! (:id metric))
       ;; Establish dimensions as superuser
       (let [all-response (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric)))
             ;; Find a dimension from the Product group (FK-joined from Products table)

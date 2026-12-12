@@ -220,12 +220,20 @@
 ;;; --------------------------------------- visible-tables-filter-clause tests ---------------------------------------
 
 (defn- fetch-visible-table-ids
-  "Fetches visible table IDs using `perms/visible-tables-filter-clause`."
+  "Fetches visible table IDs using `perms/visible-tables-filter-clause`, checking that the grant-set form and the
+  EXISTS form agree."
   [db-id user-info permission-mapping table-id-field]
-  (t2/select-pks-set [:model/Table]
-                     {:where [:and [:= :db_id db-id]
-                              (perms/visible-tables-filter-clause table-id-field user-info permission-mapping
-                                                                  {:active-only? false, :include-published-via-collection? false})]}))
+  (let [fetch  (fn [use-grant-sets?]
+                 (t2/select-pks-set [:model/Table]
+                                    {:where [:and [:= :db_id db-id]
+                                             (perms/visible-tables-filter-clause
+                                              table-id-field user-info permission-mapping
+                                              {:active-only?                      false
+                                               :include-published-via-collection? false
+                                               :use-grant-sets?                   use-grant-sets?})]}))
+        exists (fetch false)]
+    (is (= exists (fetch true)) "the grant-set form keeps the same tables as the EXISTS form")
+    exists))
 
 (defn- superuser-info
   "Returns user-info map for a superuser."

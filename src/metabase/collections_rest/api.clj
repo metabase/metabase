@@ -73,16 +73,12 @@
   By default, admin users will see all collections. To hide other user's collections pass in
   `?exclude-other-user-collections=true`.
 
-  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
-
-  If `authority-level` is given, return only the Collections with that authority level, each with its
-  `effective_ancestors`; the list then leaves out the Root Collection."
+  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}
+   {:keys [archived exclude-other-user-collections namespace personal-only]}
    :- [:map {:closed true}
        [:archived                       {:default false} [:maybe ms/BooleanValue]]
-       [:authority-level                {:optional true} [:maybe collection/AuthorityLevel]]
        [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
        [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
        [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
@@ -96,12 +92,9 @@
                                                                                #{nil})
                                              :shallow                        false
                                              :personal-only                  personal-only
-                                             :authority-level                authority-level
                                              :include-library?               true}) collections
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
-    (cond-> collections
-      authority-level (t2/hydrate :effective_ancestors))
-    (if (or archived personal-only authority-level)
+    (if (or archived personal-only)
       collections
       (let [root (root-collection namespace)]
         (cond->> collections
