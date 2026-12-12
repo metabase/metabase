@@ -153,7 +153,7 @@
 (def dynamic-schema-version
   "Code version of dynamic schema (the index_<provider>_<model>_<dims> index tables). If higher than what's found in
   db dynamic schema migration will be attempted."
-  8)
+  9)
 
 (defn- alter-index-tables!
   "Run `alter-fn` against each existing index table whose `index_version` is below `target-version`, then bump those
@@ -469,6 +469,58 @@
                                  [:in :model ["card" "dataset" "metric" "dashboard"]]
                                  [:in :collection_id (vec chunk)]]}))))))))
 
+(defn- document-curation-collection-ids
+  "The ids of the Collections that make a document curated: `:official` and `:remote-synced` ones as vectors, and
+  `:library`, a map of the id of each Collection in a Library tree to its root's type.
+  Throws outside tests if the appdb lookup fails."
+  []
+  (try
+    {:official      (vec (semantic-search.db/official-collection-ids))
+     :remote-synced (vec (semantic-search.db/remote-synced-collection-ids))
+     ;; Library types are hardcoded: migrations are frozen snapshots.
+     :library       (library-root-type-by-collection-id ["library" "library-data" "library-metrics"])}
+    (catch Exception e
+      (when-not config/is-test?
+        (throw e))
+      (log/warnf "Skipping semantic document curation backfill — appdb unavailable (test): %s" (ex-message e))
+      {:official [] :remote-synced [] :library {}})))
+
+(defn- curate-document-rows!
+  "Migration 9: set `curated` on the document rows of official, remote-synced and Library collections, as the document
+  search spec now indexes `official_collection` and `is_remote_synced` for them.
+  Documents were curated only by Library membership, which rows indexed before `root_collection_type` existed lack, so
+  the Library sweep also fills a missing `root_collection_type`.
+  Both the `curated` column (used for filtering) and `legacy_input` (from which results are reconstructed) change.
+  An empty (freshly migrated, not-yet-populated) index table is skipped, since ingestion populates it."
+  [tx index-metadata]
+  (let [;; resolved lazily so the appdb lookups only run once a non-empty index table is found
+        ids (delay (document-curation-collection-ids))]
+    (alter-index-tables!
+     tx index-metadata 9
+     (fn [execute! table-name]
+       (let [kw-tbl      (keyword table-name)
+             set-curated (fn [set-map]
+                           (assoc set-map
+                                  :curated      true
+                                  :legacy_input [:jsonb_set legacy-input-object
+                                                 ^:allow-raw-sql [:inline "{curated}"]
+                                                 [:cast ^:allow-raw-sql [:inline "true"] :jsonb]]))
+             curate!     (fn [collection-ids set-map extra-where]
+                           (doseq [chunk (partition-all 5000 collection-ids)]
+                             (execute! {:update kw-tbl
+                                        :set    (set-curated set-map)
+                                        :where  (cond-> [:and
+                                                         [:= :model "document"]
+                                                         [:in :collection_id (vec chunk)]]
+                                                  extra-where (conj extra-where))})))]
+         (when-not (index-empty? execute! kw-tbl)
+           (curate! (:official @ids) {:official_collection true} nil)
+           (curate! (:remote-synced @ids) {:is_remote_synced true} nil)
+           (doseq [[root-type entries] (group-by val (:library @ids))]
+             (curate! (map key entries)
+                      {:root_collection_type root-type}
+                      [:= :root_collection_type nil]))))))))
+
 (defn migrate-dynamic-schema!
   "Migrate runtime-managed schema, i.e. the schema of the `index_...` index tables. Migration author is responsible for
   removing leftovers if necessary."
@@ -481,10 +533,12 @@
   ;; migration 6: replace the B-tree index on content with a hash index
   ;; migration 7: stop counting authoritative tables as curated
   ;; migration 8: add the is_remote_synced column to index tables
+  ;; migration 9: curate the document rows of official, remote-synced and Library collections
   (add-personal-owner-id-column! tx index-metadata)
   (add-collection-type-and-data-layer-columns! tx index-metadata)
   (add-root-collection-type-column! tx index-metadata)
   (add-data-authority-and-curated-columns! tx index-metadata)
   (replace-content-btree-with-hash-index! tx index-metadata)
   (uncurate-authoritative-tables! tx index-metadata)
-  (add-is-remote-synced-column! tx index-metadata))
+  (add-is-remote-synced-column! tx index-metadata)
+  (curate-document-rows! tx index-metadata))

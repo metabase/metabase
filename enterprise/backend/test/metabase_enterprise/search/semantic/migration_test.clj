@@ -636,6 +636,51 @@
                                                     :quoted true)
                                         {:builder-fn jdbc.rs/as-unqualified-maps}))))))))))
 
+(deftest migration-9-curates-document-rows-test
+  (testing "migration 9 curates the document rows of official, remote-synced and Library collections"
+    (mt/with-premium-features #{:semantic-search}
+      (semantic.tu/with-test-db! {:mode :mock-initialized}
+        (mt/with-temp [:model/Collection {lib-id :id}      {:name "Library" :type collection/library-collection-type :location "/"}
+                       :model/Collection {data-id :id}     {:name     "Data"
+                                                            :type     collection/library-data-collection-type
+                                                            :location (str "/" lib-id "/")}
+                       :model/Collection {official :id}    {:authority_level :official}
+                       :model/Collection {synced :id}      {:is_remote_synced true}
+                       :model/Collection {normal :id}      {}]
+          (let [pgvector       (semantic.env/get-pgvector-datasource!)
+                index-metadata (semantic.env/get-index-metadata)
+                meta-tbl       (keyword (:metadata-table-name index-metadata))
+                kw-tbl         (keyword (active-index-table-name! pgvector index-metadata))
+                rows           [["document" "999981" official]
+                                ["document" "999982" synced]
+                                ["document" "999983" data-id]
+                                ["document" "999984" normal]
+                                ["card"     "999985" official]]]
+            (doseq [[model model-id collection-id] rows]
+              (insert-index-row! pgvector kw-tbl {:model         [:inline model]
+                                                  :model_id      [:inline model-id]
+                                                  :collection_id [:inline collection-id]
+                                                  :curated       [:inline false]
+                                                  :legacy_input  [:cast [:inline (json/encode {:curated false})] :jsonb]}))
+            (jdbc/execute! pgvector (sql/format {:update meta-tbl :set {:index_version 8}}))
+            (semantic.core/init! (semantic.tu/mock-documents) nil)
+            (is (= {"999981" [true true false nil true]
+                    "999982" [false true true nil true]
+                    "999983" [false true false "library" true]
+                    "999984" [false false false nil false]
+                    "999985" [false false false nil false]}
+                   (into {}
+                         (map (juxt :model_id (juxt (comp boolean :official_collection) :curated (comp boolean :is_remote_synced)
+                                                    :root_collection_type
+                                                    (comp :curated json/decode+kw str :legacy_input))))
+                         (jdbc/execute! pgvector
+                                        (sql/format {:select [:model_id :official_collection :curated :is_remote_synced
+                                                              :root_collection_type :legacy_input]
+                                                     :from   [kw-tbl]
+                                                     :where  [:in :model_id (mapv second rows)]}
+                                                    :quoted true)
+                                        {:builder-fn jdbc.rs/as-unqualified-maps}))))))))))
+
 (deftest official-collection-dashboard-ids-test
   (testing "Migration 5 backfills official-only dashboards (official_collection is new on the spec, so
             existing index rows lack it)"

@@ -44,8 +44,8 @@
 
   The signals above are populated at ingestion by the search specs, so a NEW signal must also be added to the spec
   of each model that carries it (cards in metabase.queries.search, dashboards in metabase.dashboards.models.dashboard,
-  tables in metabase.warehouse-schema.models.table) and to metabase.search.spec attr-types, and reaches existing rows
-  only on reindex / via the migration above. Only cards and dashboards carry `is_remote_synced`."
+  documents in metabase.documents.models.document, tables in metabase.warehouse-schema.models.table) and to metabase.search.spec attr-types, and reaches existing rows
+  only on reindex / via the migration above. Only cards, dashboards and documents carry `is_remote_synced`."
   [{:keys [model verified official_collection is_remote_synced is_published root_collection_type data_layer]}]
   ;; No feature gate: the index stores this result at ingestion, and a signal stays set after its feature is gone
   ;; (an official or remote-synced collection keeps its flag), so the stored flag can count content that the
