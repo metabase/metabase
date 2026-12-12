@@ -1,4 +1,4 @@
-## Remote sync always syncs the Library
+## Git integration always syncs the Library
 
 databaseChangeLog:
   - changeSet:

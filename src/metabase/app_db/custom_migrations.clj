@@ -28,6 +28,7 @@
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
    [metabase.app-db.custom-migrations.reserve-at-symbol-user-attributes :as reserve-at-symbol-user-attributes]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
+   [metabase.app-db.db :as app-db.db]
    [metabase.app-db.quartz]
    [metabase.app-db.setting :as mdb.setting]
    [metabase.config.core :as config]
@@ -2441,11 +2442,10 @@
   ["librarylibrarylibrary" "librarylibrarydatadat" "librarylibrarymetrics" "librarylibrarydashbrd"])
 
 (defn- git-sync-setting-key
-  "The key that the setting row `remote-sync-key` has now: its `git-sync-*` key once the changeset that renames the
-  settings has run, and `remote-sync-key` before or when the rename leaves it."
+  "The key under which the v65 setting `remote-sync-key` is stored now: its `git-sync-*` name once `tes70v` has run,
+  and `remote-sync-key` before that or when `tes70v` does not rename it."
   [remote-sync-key]
-  (if (t2/exists? (if (= :postgres (mdb.connection/db-type)) :databasechangelog :DATABASECHANGELOG)
-                  :id "tes70v" :author "ranquild")
+  (if (app-db.db/changelog-by-id (mdb.connection/db-type) "tes70v")
     (get remote-sync-setting-renames remote-sync-key remote-sync-key)
     remote-sync-key))
 
@@ -2458,8 +2458,8 @@
                  :where  [:= :key (git-sync-setting-key remote-sync-key)]}))
 
 (defn- git-sync-setting-value
-  "The value of the git integration setting `remote-sync-key`, one stored unencrypted in the legacy `value` column, as
-  every setting whose `:encryption` is `:no` is."
+  "The legacy `value` column of the setting row for `remote-sync-key`, which is ciphertext when the instance encrypted
+  its settings."
   [remote-sync-key]
   (:value (git-sync-setting-row remote-sync-key)))
 
@@ -2477,12 +2477,6 @@
     (boolean (or (git-sync-setting-env "remote-sync-url")
                  (not (str/blank? value))
                  (not (str/blank? value_with_aad))))))
-
-(defn- git-sync-type
-  "The `remote-sync-type` that the application database stores, as a string, `read-only` when it stores none."
-  []
-  (or (not-empty (git-sync-setting-value "remote-sync-type"))
-      "read-only"))
 
 (defn- column-exists?
   "Whether the application database has the column `column` in the table `table`."
@@ -2507,25 +2501,33 @@
   (t2/exists? :collection :entity_id "librarylibrarylibrary" :is_remote_synced true))
 
 (defn- transforms-synced?
-  "Whether the v65 setting `remote-sync-transforms` is on, which made v65 sync transforms."
+  "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true` in any case; an
+  encrypted value counts as off."
   []
-  (= "true" (or (git-sync-setting-env "remote-sync-transforms")
-                (git-sync-setting-value "remote-sync-transforms"))))
+  (= "true" (some-> (or (git-sync-setting-env "remote-sync-transforms")
+                        (git-sync-setting-value "remote-sync-transforms"))
+                    u/lower-case-en)))
 
 (defn- library-content?
-  "Whether the application database holds content that git integration syncs with the Library."
+  "Whether the application database holds content that v65 synced only with the Library."
   []
   (or (t2/exists? :collection {:where [:and
                                        [:in :type library-collection-types]
                                        [:not-in :entity_id library-default-entity-ids]]})
-      (t2/exists? :collection :namespace "snippets")
+      (t2/exists? :collection {:where [:in :namespace ["snippets" "data-actions"]]})
       (some #(in-library-collection? % library-collection-types)
             [:report_card :report_dashboard :document :timeline])
       (in-library-collection? :metabase_table_user_settings ["library-data"])
       (and (column-exists? "metabase_table" "collection_id")
            (in-library-collection? :metabase_table ["library-data"]))
       (t2/exists? :native_query_snippet)
-      (t2/exists? :action :model_id nil)
+      (t2/exists? :action {:left-join [[:collection :action_collection]
+                                       [:= :action_collection.id :action.collection_id]]
+                           :where     [:and
+                                       [:= :action.model_id nil]
+                                       [:or
+                                        [:= :action.collection_id nil]
+                                        [:= :action_collection.namespace "data-actions"]]]})
       (t2/exists? :glossary)))
 
 (defn- transforms-content?
@@ -2547,7 +2549,6 @@
 
 (define-migration MakeGitSyncReadWriteOverUnsyncedContent
   (when (and (git-sync-url-set?)
-             (= "read-only" (git-sync-type))
              (content-v65-did-not-sync?))
     (let [type-key (git-sync-setting-key "remote-sync-type")
           row      {:value          "read-write"

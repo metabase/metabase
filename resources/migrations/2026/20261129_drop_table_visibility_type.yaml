@@ -46,7 +46,22 @@ databaseChangeLog:
             relativeToChangelogFile: true
       rollback:
         - sql:
-            sql: DROP VIEW v_worktree_table
+            dbms: postgresql
+            splitStatements: false
+            sql: >-
+              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'o134qi' AND author = 'ranquild')
+              THEN DROP VIEW IF EXISTS v_worktree_table; END IF; END $$
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              SET @ddl = (SELECT IF(COUNT(*) = 0, 'DROP VIEW IF EXISTS v_worktree_table', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'o134qi' AND AUTHOR = 'ranquild');
+              PREPARE ddl FROM @ddl;
+              EXECUTE ddl;
+              DEALLOCATE PREPARE ddl
+        - sql:
+            dbms: h2
+            sql: >-
+              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP VIEW IF EXISTS v_worktree_table' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'o134qi' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: y3m7qp

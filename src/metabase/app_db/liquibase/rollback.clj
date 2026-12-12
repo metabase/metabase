@@ -174,21 +174,27 @@
                                             change-listener)
     @error-ids))
 
-(defn- log-unreversible-rows!
-  "Log the rows in `changesets-to-drop` that have no changeset in this changelog to reverse them. Their bookkeeping
-  is cleared with their deployment regardless, so any schema change they made stays behind -- worth calling out.
-  The legacy-version-tracking marker is bookkeeping only and is expected here."
+(defn- unreversible-rows
+  "The rows in `changesets-to-drop` that have no changeset in this changelog to reverse them, but for the
+  legacy-version-tracking marker, which is bookkeeping only."
   [^Liquibase liquibase changesets-to-drop]
-  (let [known      (changelog-keys liquibase)
-        orphan-ids (->> changesets-to-drop
-                        (remove known)
-                        (remove (fn [[filename]] (versions/legacy-version-tracking-marker? {:filename filename})))
-                        (map peek)
-                        sort)]
-    (when (seq orphan-ids)
+  (let [known (changelog-keys liquibase)]
+    (->> changesets-to-drop
+         (remove known)
+         (remove (fn [[filename]] (versions/legacy-version-tracking-marker? {:filename filename}))))))
+
+(defn- delete-unreversible-rows!
+  "Delete the [[unreversible-rows]] of `changesets-to-drop` before any changeset is reversed, so that a changeset that
+  took the place of removed ones sees in its rollback whether the changeset it replaced stays in the changelog, and so
+  whether to undo its work. Any schema change they made stays behind, which is logged."
+  [conn ^Liquibase liquibase changelog-table changesets-to-drop]
+  (let [rows (unreversible-rows liquibase changesets-to-drop)]
+    (doseq [[filename author id] rows]
+      (app-db.db/delete-changelog-row! conn (versions/table-key changelog-table) filename author id))
+    (when (seq rows)
       (log/infof (str "The following changelog rows were cleared by the rollback but could not be reversed because this "
                       "changelog does not contain them; any schema changes they made remain in place: %s")
-                 (str/join ", " orphan-ids)))))
+                 (str/join ", " (sort (map peek rows)))))))
 
 (defn- reassign-changeset-rows!
   "Move the retained (re-run) `changeset-keys` onto `deployment-id` -- the deployment being rolled back to -- so they
@@ -235,7 +241,8 @@
       (log/infof "Rolling back app database schema to %s" target)
       (if (and (empty? changesets-to-drop) (empty? changesets-to-retain))
         (log/info "No changesets to roll back")
-        (let [error-ids (when (seq changesets-to-drop)
+        (let [_         (delete-unreversible-rows! conn liquibase changelog-table changesets-to-drop)
+              error-ids (when (seq changesets-to-drop)
                           (run-liquibase-rollback! liquibase lb-db changesets-to-drop))]
           ;; If any changeset failed to reverse, do NOT clear the deployments' history. Doing so would leave the
           ;; changelog claiming a rollback that only partly happened, and would drop the `legacy-version-tracking`
@@ -250,7 +257,6 @@
             (log/infof "Not reversing %d re-run (runOnChange/force) changeset(s) that predate the rollback target: %s"
                        (count changesets-to-retain) (str/join ", " (sort (map peek changesets-to-retain))))
             (reassign-changeset-rows! conn changelog-table changesets-to-retain boundary-deployment))
-          (log-unreversible-rows! liquibase changesets-to-drop)
           (delete-deployment-rows! conn changelog-table deployments-to-drop)
           (versions/forget-first-runs! conn changesets-to-drop)
           (versions/record-schema-marker! lb-db)))

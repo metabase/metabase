@@ -444,8 +444,9 @@
                       "transactional DDL: the transaction rollback really does leave the database unchanged")
                   (is (re-find #"may (already )?have been committed" (ex-message e))
                       "auto-committing DDL: the error must not claim the database is unchanged"))))
-            (testing "the deployment's history is left alone, so the changelog does not claim a rollback that failed"
-              (is (has-changeset? conn ct "c67"))
+            (testing "the row of a changeset this changelog lacks is cleared before the reversal, as it is never reversed"
+              (is (not (has-changeset? conn ct "c67"))))
+            (testing "the deployment's version is left alone, so the changelog does not claim a rollback that failed"
               (is (has-changeset? conn ct "v67.legacy-version-tracking"))
               (is (= 67 (versions/latest-applied-major-version conn db))
                   "older binaries still see 67 -- the schema really is still at 67"))))))))

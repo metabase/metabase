@@ -1,6 +1,7 @@
 ## Keep the serialized YAML of each entity that remote sync syncs, so a sync compares it without exporting the app DB.
 ## The dependencies module marks a row stale when a write changes what the entity's YAML holds, and its job exports
-## the entity again. Rolling back the creation of the table brings back the empty table of earlier versions.
+## the entity again. Rolling back its creation brings back the empty table of earlier versions, unless the earlier
+## changeset that dropped that table stays in the changelog.
 
 databaseChangeLog:
   - changeSet:
@@ -160,6 +161,24 @@ databaseChangeLog:
                   name: model_type
               - column:
                   name: model_id
+        - sql:
+            dbms: postgresql
+            splitStatements: false
+            sql: >-
+              DO $$ BEGIN IF EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'idq4ap' AND author = 'ranquild') THEN
+              DROP TABLE remote_sync_object;
+              END IF; END $$
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              SET @ddl = (SELECT IF(COUNT(*) > 0, 'DROP TABLE remote_sync_object', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'idq4ap' AND AUTHOR = 'ranquild');
+              PREPARE ddl FROM @ddl;
+              EXECUTE ddl;
+              DEALLOCATE PREPARE ddl
+        - sql:
+            dbms: h2
+            sql: >-
+              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP TABLE remote_sync_object' WHERE EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'idq4ap' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: 8g1ebo
