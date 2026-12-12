@@ -20,25 +20,15 @@
 
 (set! *warn-on-reflection* true)
 
-(mu/defn- analysis-types :- [:map-of ::deps.dependency-types/dependency-types :boolean]
-  "Each entity type whose spec analyzes its entities, mapped to whether the analysis job analyzes them now."
-  []
-  (into {}
-        (keep (fn [[entity-type model]]
-                (let [{:keys [analysis analyzed?]} (dependencies/spec model)]
-                  (when analysis
-                    [entity-type (boolean (or (nil? analyzed?) (analyzed?)))]))))
-        (dependencies/type->model)))
-
 (mu/defn analyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
   "The entity types whose specs analyze their entities, and whose analysis is on now, in order."
   []
-  (into [] (comp (filter val) (map key)) (sort (analysis-types))))
+  (into [] (comp (filter val) (map key)) (sort (dependencies.db/analysis-types))))
 
 (mu/defn- unanalyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
   "The entity types whose specs analyze their entities, and whose analysis is off now, in order."
   []
-  (into [] (comp (remove val) (map key)) (sort (analysis-types))))
+  (into [] (comp (remove val) (map key)) (sort (dependencies.db/analysis-types))))
 
 (mu/defn analyze-entity :- [:map {:closed true}
                             [:entity-type ::deps.dependency-types/dependency-types]

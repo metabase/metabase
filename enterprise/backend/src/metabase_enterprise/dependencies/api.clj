@@ -417,7 +417,7 @@
   not read, so a user who is neither admin nor data analyst sees a fixed detail in its place."
   [finding-error :- ::analysis-finding-error/analysis-finding-error]
   (cond-> finding-error
-    (and (= :test-refusal (keyword (:error_type finding-error)))
+    (and (contains? dependencies.db/redacted-error-types (keyword (:error_type finding-error)))
          (not (or api/*is-superuser?* (api/entitled-data-analyst?))))
     (assoc :error_detail (tru "This test can no longer run as written. An admin or a data analyst can see why."))))
 

@@ -2,6 +2,7 @@
   "Application database queries for the dependencies module, so the rest of the module only touches `toucan2.core` for
   model definitions, hydration methods, and transactions."
   (:require
+   [clojure.set :as set]
    [malli.util :as mut]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -50,6 +51,24 @@
    opts  :- :metabase.dependencies.items/items-opts]
   (when-let [items (:items (dependencies/spec model))]
     (some-> (items opts) (vary-meta assoc :allow-subquery true))))
+
+(mu/defn analysis-types :- [:map-of ::deps.dependency-types/dependency-types :boolean]
+  "Each entity type whose spec analyzes its entities, mapped to whether the analysis job analyzes them now."
+  []
+  (into {}
+        (keep (fn [[entity-type model]]
+                (let [{:keys [analysis analyzed?]} (dependencies/spec model)]
+                  (when analysis
+                    [entity-type (boolean (or (nil? analyzed?) (analyzed?)))]))))
+        (dependencies/type->model)))
+
+(mu/defn- finding-types :- [:set ::dependencies.schema/entity-type]
+  "The entity types whose findings the readers return: every type but those whose analysis is off now, whose findings
+  may remain stored until a batch deletes them."
+  []
+  (into #{}
+        (remove (into #{} (keep (fn [[entity-type analyzed?]] (when-not analyzed? entity-type))) (analysis-types)))
+        (keys (dependencies/type->model))))
 
 (mu/defn- visible-entities-expr :- ::funnysql.schema/expr
   "Matches entities at `entity-type-field`/`entity-id-field` of `entity-types` (nil for every type) that the user
@@ -165,7 +184,7 @@
                                            (visible-entities-expr :analyzed_entity_type :analyzed_entity_id
                                                                   {:user-id user-id :is-superuser? is-superuser?
                                                                    :is-data-analyst? is-data-analyst?}
-                                                                  nil)]})
+                                                                  (finding-types))]})
                       source-entity-ids))
 
 (mu/defn finding-errors-for-entities-with-visible-sources
@@ -260,8 +279,23 @@
                       [:and
                        [:= :afe.source_entity_id :items.entity_id]
                        [:= :afe.source_entity_type (name entity-type)]
-                       (edge-restriction-expr :afe.analyzed_entity_type :afe.analyzed_entity_id default-visible-restriction)]]
+                       (edge-restriction-expr :afe.analyzed_entity_type :afe.analyzed_entity_id
+                                              (assoc default-visible-restriction :types (finding-types)))]]
                :join-filter [:!= :afe.id nil]}))
+
+(def redacted-error-types
+  "The error types whose detail only an admin or a data analyst sees."
+  #{:test-refusal})
+
+(mu/defn- shown-detail-expr :- ::funnysql.schema/expr
+  "The `error_detail` column as the user described by `visible` is shown it: for a user who is neither an admin nor a
+  data analyst, one value for the details of each of the [[redacted-error-types]]."
+  [{:keys [is-superuser? is-data-analyst?]} :- ::dependencies.schema/visible-opts]
+  (if (or is-superuser? is-data-analyst?)
+    :error_detail
+    [:case
+     [:in :error_type (mapv name redacted-error-types)] ""
+     :else                                              :error_detail]))
 
 (mu/defn- sort-key-expr :- ::funnysql.schema/expr
   "The sort expression for `sort-column` over the `items` of `entity-type`, restricting the
@@ -273,14 +307,16 @@
   (case sort-column
     :location :items.location
     :dependents-errors ^:allow-subquery
-    {:select [[[:count [:distinct (if (= :mysql (mdb/db-type))
-                                    [:concat :error_type "-" [:coalesce :error_detail ""]]
-                                    [:composite :error_type :error_detail])]]]]
+    {:select [[[:count [:distinct (let [detail (shown-detail-expr (:visible default-visible-restriction))]
+                                    (if (= :mysql (mdb/db-type))
+                                      [:concat :error_type "-" [:coalesce detail ""]]
+                                      [:composite :error_type detail]))]]]]
      :from [(t2/table-name :model/AnalysisFindingError)]
      :where [:and
              [:= :source_entity_id :items.entity_id]
              [:= :source_entity_type (name entity-type)]
-             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id default-visible-restriction)]}
+             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id
+                                    (assoc default-visible-restriction :types (finding-types)))]}
     :dependents-with-errors ^:allow-subquery
     {:select [[[:count [:distinct (if (= :mysql (mdb/db-type))
                                     [:concat :analyzed_entity_id "-" :analyzed_entity_type]
@@ -289,7 +325,8 @@
      :where [:and
              [:= :source_entity_id :items.entity_id]
              [:= :source_entity_type (name entity-type)]
-             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id default-visible-restriction)]}
+             (edge-restriction-expr :analyzed_entity_type :analyzed_entity_id
+                                    (assoc default-visible-restriction :types (finding-types)))]}
     :items.name))
 
 (mu/defn- dependency-item-select :- [:maybe ::funnysql.schema/expr.subquery]
@@ -395,7 +432,9 @@
                                                    {:user-id user-id :is-superuser? is-superuser?
                                                     :is-data-analyst? is-data-analyst?
                                                     :include-archived-items :exclude}
-                                                   (some->> dependent-types (into #{} (map keyword))))]
+                                                   (cond->> (finding-types)
+                                                     dependent-types (set/intersection
+                                                                      (into #{} (map keyword) dependent-types))))]
                      dependent-card-types (conj [:or
                                                  [:!= :afe.analyzed_entity_type "card"]
                                                  [:in :rc.type dependent-card-types]]))}
