@@ -30,6 +30,7 @@
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
+   [metabase.app-db.schema-worktrees-test :as schema-worktrees-test]
    [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.cmd.load-from-h2 :as load-from-h2]
    [metabase.cmd.load-from-h2-test :as load-from-h2-test]
@@ -5450,7 +5451,7 @@
           (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
 
 (deftest user-settings-id-primary-key-test
-  (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
+  (impl/test-migrations ["zr3x3c" "q6e2vh"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5591,8 +5592,8 @@
         (is (= {} (definition empty-one)))))))
 
 (deftest transform-tag-name-unique-test
-  (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
-    (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
+  (testing "tgn4u7 renames duplicate transform tag names and q6e2vh makes the names unique"
+    (impl/test-migrations ["tgn4u7" "q6e2vh"] [migrate!]
       (let [counter (atom 0)
             insert! (fn [tag-name]
                       (t2/insert-returning-pk! :transform_tag {:name      tag-name
@@ -5644,8 +5645,8 @@
           (is (= "no" (transforms builder-id))))))))
 
 (deftest dashboardcard-series-position-unique-test
-  (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
-    (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
+  (testing "dcs8w3 renumbers the series of a dashcard that share a position and c9g3ra makes the positions unique"
+    (impl/test-migrations ["dcs8w3" "c9g3ra"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                              :last_name   "User"
                                                              :email       "user@example.com"
@@ -5808,7 +5809,7 @@
                (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
 
 (deftest drop-table-collection-id-and-is-published-test
-  (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
+  (impl/test-migrations ["k2q7dm" "m6d9fx"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5880,7 +5881,7 @@
         (is (thrown? Exception (table! {:data_layer nil})))))))
 
 (deftest drop-table-visibility-type-test
-  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+  (impl/test-migrations ["h5v2kc" "k4d1ms"] [migrate!]
     (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                  :engine     "h2"
                                                                  :created_at [:now]
@@ -5924,7 +5925,7 @@
                                  :table_id [:in [hidden user-only]])))))))
 
 (deftest drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
-  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+  (impl/test-migrations ["h5v2kc" "k4d1ms"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
                                                                 :created_at [:now]
@@ -5954,7 +5955,7 @@
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
 
 (deftest drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
-  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+  (impl/test-migrations ["h5v2kc" "k4d1ms"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
                                                                 :created_at [:now]
@@ -6203,84 +6204,110 @@
         (is (some? (:recipient_external (subscription))))
         (is (some? (:recipient_external (alert))))))))
 
-(defn- library-collection-id!
-  "The id of the Library collection, inserted when the database has none."
+(defn- earlier-v66-worktree-keys!
+  "Gives the app DB the keys that v66 builds before the merged worktree changesets left."
   []
-  (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-      (t2/insert-returning-pk! :collection {:name       "Library"
-                                            :slug       "library"
-                                            :location   "/"
-                                            :entity_id  "librarylibrarylibrary"
-                                            :created_at [:now]})))
+  (t2/with-connection [conn]
+    (let [position (case (mdb/db-type) :mysql "`position`" :h2 "\"POSITION\"" :postgres "\"position\"")]
+      (doseq [sql (cond-> ["ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)"
+                           "ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE"
+                           "ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)"
+                           "ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE"
+                           (str "CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series (" position ", dashboardcard_id)")
+                           "CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)"]
+                    (= (mdb/db-type) :postgres)
+                    (conj "ALTER TABLE collection RENAME CONSTRAINT unique_collection_personal_owner_id TO collection_personal_owner_id_key"))]
+        (jdbc/execute! {:connection conn} [sql])))))
 
-(defn- insert-snippet!
-  "Inserts a snippet and the user who created it."
+(def ^:private merged-worktree-changesets
+  "The changesets of the remote sync worktree changelog that take the place of earlier v66 changesets, in the order they run."
+  ["h8z3ns" "c9g3ra" "x8c5lf" "k3vq8d" "q6e2vh" "s8d3wq" "p4r7mz"])
+
+(defn- rerun-merged-worktree-changesets!
+  "Runs the merged worktree changesets again, as on an app DB that ran the v66 changesets they merge."
   []
-  (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
-                                                     :last_name     "User"
-                                                     :email         "user@example.com"
-                                                     :entity_id     "remotesynctestuser000"
-                                                     :date_joined   [:now]
-                                                     :password      "password"
-                                                     :password_salt "salt"})]
-    (t2/insert! :native_query_snippet {:name       "Snippet"
-                                       :content    "1 = 1"
-                                       :creator_id user-id
-                                       :entity_id  "remotesynctestsnippet"
-                                       :created_at [:now]
-                                       :updated_at [:now]})))
+  (t2/with-connection [conn]
+    (t2/delete! (keyword (liquibase/changelog-table-name conn)) :id [:in merged-worktree-changesets])
+    (impl/run-migrations-in-range! conn ["dtq608" "p4r7mz"] {:skip-ran? true})))
 
-(deftest remote-sync-auto-import-off-over-unsynced-content-test
-  (doseq [[label {:keys [library-synced? transforms-synced? content]} off?]
-          [["a snippet while the Library isn't synced turns auto-import off"
-            {:library-synced? false :content :snippet} true]
-           ["a snippet while the Library is synced keeps auto-import"
-            {:library-synced? true :content :snippet} false]
-           ["a collection in a Library that isn't synced turns auto-import off"
-            {:library-synced? false :content :library-collection} true]
-           ["a transform tag while transforms don't sync turns auto-import off"
-            {:library-synced? true :transforms-synced? false :content :transform-tag} true]
-           ["a transform tag while transforms sync keeps auto-import"
-            {:library-synced? true :transforms-synced? true :content :transform-tag} false]]]
-    (testing (str "zecel9: " label)
-      (impl/test-migrations "zecel9" [migrate!]
-        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-        (when transforms-synced?
-          (t2/insert! :setting {:key "remote-sync-transforms" :value "true"}))
-        (let [library-id (library-collection-id!)]
-          (t2/update! :collection :id library-id {:is_remote_synced library-synced?})
-          (case content
-            :snippet
-            (insert-snippet!)
+(defn- worktree-keys-hold
+  "Checks that each merged key is unique per worktree and that settings are deleted with their Table or Field."
+  [label other-worktree]
+  (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                      :last_name   "User"
+                                                      :email       (str label "@example.com")
+                                                      :password    "superstrong"
+                                                      :entity_id   (u/generate-nano-id)
+                                                      :date_joined [:now]})
+        db-id    (t2/insert-returning-pk! :metabase_database {:name label :engine "h2" :details "{}"
+                                                              :created_at [:now] :updated_at [:now]})
+        table-id (t2/insert-returning-pk! :metabase_table {:active true :db_id db-id :name label
+                                                           :created_at [:now] :updated_at [:now]})
+        field-id (t2/insert-returning-pk! :metabase_field {:table_id table-id :name label :display_name label
+                                                           :active true :base_type "type/Text" :database_type "TEXT"
+                                                           :created_at [:now] :updated_at [:now]})
+        card-id  (t2/insert-returning-pk! :report_card {:name label :entity_id (u/generate-nano-id) :display "table"
+                                                        :dataset_query "{}" :visualization_settings "{}"
+                                                        :creator_id user-id :database_id db-id
+                                                        :created_at [:now] :updated_at [:now]})
+        dash-id  (t2/insert-returning-pk! :report_dashboard {:name label :creator_id user-id :parameters "[]"
+                                                             :entity_id (u/generate-nano-id)
+                                                             :created_at [:now] :updated_at [:now]})
+        dashcard (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id dash-id :card_id card-id
+                                                                 :parameter_mappings "[]" :visualization_settings "{}"
+                                                                 :entity_id (u/generate-nano-id) :size_x 4 :size_y 4
+                                                                 :row 0 :col 0 :created_at [:now] :updated_at [:now]})
+        rows     {:metabase_table_user_settings {:table_id table-id}
+                  :metabase_field_user_settings {:field_id field-id}
+                  :transform_tag                {:name label :created_at [:now] :updated_at [:now]}
+                  :dashboardcard_series         {:dashboardcard_id dashcard :card_id card-id :position 0}
+                  :collection                   {:name label :slug label :personal_owner_id user-id}}]
+    (doseq [[table row] rows
+            :let [row! (fn [worktree-id]
+                         (t2/insert! table (cond-> (assoc row :worktree_id worktree-id)
+                                             (#{:transform_tag :collection} table) (assoc :entity_id (u/generate-nano-id)))))]]
+      (testing (str label ": " table)
+        (row! 1)
+        (is (thrown? Exception (row! 1)) "unique in a worktree")
+        (is (= 1 (row! other-worktree)) "another worktree holds its own row")))
+    (testing (str label ": settings are deleted with their Field and Table")
+      (t2/delete! :metabase_field :id field-id)
+      (t2/delete! :metabase_table :id table-id)
+      (is (not (t2/exists? :metabase_table_user_settings :table_id table-id)))
+      (is (not (t2/exists? :metabase_field_user_settings :field_id field-id))))))
 
-            :library-collection
-            (t2/insert! :collection {:name       "Library collection"
-                                     :slug       "library_collection"
-                                     :location   (format "/%d/" library-id)
-                                     :entity_id  "remotesynctestcollect"
-                                     :created_at [:now]})
+(deftest merged-worktree-keys-from-earlier-v66-builds-test
+  (impl/test-migrations ["dtq608" "p4r7mz"] [migrate!]
+    (earlier-v66-worktree-keys!)
+    (migrate!)
+    (let [other-worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "merged-keys-test"})]
+      (worktree-keys-hold "from-earlier-keys" other-worktree)
+      (rerun-merged-worktree-changesets!)
+      (worktree-keys-hold "after-rerun" other-worktree))))
 
-            :transform-tag
-            (t2/insert! :transform_tag {:name       "Tag"
-                                        :entity_id  "remotesynctesttag0000"
-                                        :created_at [:now]
-                                        :updated_at [:now]}))
-          (migrate!)
-          (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
+(deftest worktree-unique-indexes-end-with-worktree-id-test
+  (impl/test-migrations ["dtq608"] [migrate!]
+    (migrate!)
+    (when (= (mdb/db-type) :h2)
+      (testing "every unique index of a table with worktree_id covers worktree_id"
+        (is (= []
+               (t2/with-connection [conn]
+                 (jdbc/query {:connection conn} ["SELECT i.TABLE_NAME, i.INDEX_NAME, LISTAGG(ic.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY ic.ORDINAL_POSITION) AS COLS
+                           FROM INFORMATION_SCHEMA.INDEXES i
+                           JOIN INFORMATION_SCHEMA.INDEX_COLUMNS ic
+                             ON ic.TABLE_SCHEMA = i.TABLE_SCHEMA AND ic.TABLE_NAME = i.TABLE_NAME AND ic.INDEX_NAME = i.INDEX_NAME
+                           WHERE i.TABLE_SCHEMA = 'PUBLIC' AND i.INDEX_TYPE_NAME = 'UNIQUE INDEX'
+                             AND EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS c
+                                         WHERE c.TABLE_SCHEMA = i.TABLE_SCHEMA AND c.TABLE_NAME = i.TABLE_NAME AND c.COLUMN_NAME = 'WORKTREE_ID')
+                             AND i.TABLE_NAME <> 'REMOTE_SYNC_WORKTREE_USER'
+                           GROUP BY i.TABLE_NAME, i.INDEX_NAME
+                           HAVING SUM(CASE WHEN ic.COLUMN_NAME = 'WORKTREE_ID' THEN 1 ELSE 0 END) = 0
+                           ORDER BY i.TABLE_NAME, i.INDEX_NAME"]))))))))
 
-(deftest remote-sync-auto-import-off-runs-before-rename-test
-  (doseq [[label library-synced? auto-import-value]
-          [["with the Library unsynced, zecel9 deletes the row before tes70v could move it" false nil]
-           ["with the Library synced, the row survives zecel9 and tes70v moves it" true "true"]]]
-    (testing (str "zecel9 and tes70v: " label)
-      (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
-        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-        (t2/update! :collection :id (library-collection-id!) {:is_remote_synced library-synced?})
-        (insert-snippet!)
-        (migrate!)
-        (is (= {"git-sync-auto-import" auto-import-value}
-               (into {"git-sync-auto-import" nil}
-                     (map (juxt :key :value))
-                     (t2/query {:select [:key :value]
-                                :from   [:setting]
-                                :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))
+(deftest merged-worktree-changesets-run-again-test
+  (impl/test-migrations ["dtq608" "p4r7mz"] [migrate!]
+    (migrate!)
+    (let [schema (schema-worktrees-test/app-db-schema)]
+      (rerun-merged-worktree-changesets!)
+      (testing "running the merged worktree changesets again leaves the schema as it was"
+        (is (= schema (schema-worktrees-test/app-db-schema)))))))

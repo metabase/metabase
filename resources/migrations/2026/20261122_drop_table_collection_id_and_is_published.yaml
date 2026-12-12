@@ -2,24 +2,19 @@
 
 databaseChangeLog:
   - changeSet:
-      id: t5r8wm
+      id: k2q7dm
       author: ranquild
-      comment: Drop the index on metabase_table(is_published, db_id, collection_id)
+      comment: Drop the index on metabase_table(is_published, db_id, collection_id) where an earlier build created it
+      preConditions:
+        - onFail: MARK_RAN
+        - indexExists:
+            tableName: metabase_table
+            indexName: idx_metabase_table_published_db_id_collection_id
       changes:
         - dropIndex:
             tableName: metabase_table
             indexName: idx_metabase_table_published_db_id_collection_id
       rollback:
-        - createIndex:
-            tableName: metabase_table
-            indexName: idx_metabase_table_published_db_id_collection_id
-            columns:
-              - column:
-                  name: is_published
-              - column:
-                  name: db_id
-              - column:
-                  name: collection_id
 
   - changeSet:
       id: b3q6yj

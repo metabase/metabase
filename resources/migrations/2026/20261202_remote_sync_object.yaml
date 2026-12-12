@@ -4,6 +4,84 @@
 
 databaseChangeLog:
   - changeSet:
+      id: y9f4lb
+      author: ranquild
+      comment: Drop the remote_sync_object of earlier versions, which tracked the sync state of each entity, to create the one that keeps their YAML
+      preConditions:
+        - onFail: MARK_RAN
+        - tableExists:
+            tableName: remote_sync_object
+        - columnExists:
+            tableName: remote_sync_object
+            columnName: model_type
+      changes:
+        - dropTable:
+            tableName: remote_sync_object
+      rollback:
+        - createTable:
+            tableName: remote_sync_object
+            remarks: The sync state of the entities remote sync tracks
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: model_type
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_id
+                  type: int
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status_changed_at
+                  type: ${timestamp_type}
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_name
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_collection_id
+                  type: int
+              - column:
+                  name: model_display
+                  type: varchar(50)
+              - column:
+                  name: model_table_id
+                  type: int
+              - column:
+                  name: model_table_name
+                  type: varchar(255)
+              - column:
+                  name: file_path
+                  type: ${text.type}
+              - column:
+                  name: content_hash
+                  type: ${text.type}
+        - createIndex:
+            tableName: remote_sync_object
+            indexName: idx_remote_sync_object_model_lookup
+            columns:
+              - column:
+                  name: model_type
+              - column:
+                  name: model_id
+
+  - changeSet:
       id: ieqgfs
       author: ranquild
       comment: Create remote_sync_object

@@ -12,17 +12,3 @@ databaseChangeLog:
             class: metabase.app_db.custom_migrations.RenumberDuplicateDashboardCardSeriesPositions
       rollback:
 
-  - changeSet:
-      id: dcs5n7
-      author: ranquild
-      comment: Add a unique index on dashboardcard_series.position and dashboardcard_id
-      changes:
-        - createIndex:
-            tableName: dashboardcard_series
-            indexName: idx_dashboardcard_series_position_dashboardcard_id
-            unique: true
-            columns:
-              - column:
-                  name: position
-              - column:
-                  name: dashboardcard_id
