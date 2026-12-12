@@ -35,6 +35,7 @@
    [metabase.metabot.tools.resources :as resources]
    [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
@@ -3717,6 +3718,40 @@
           (testing "no notes without warnings"
             (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
                                     "Notebook editing notes")))))))))
+
+(deftest warned-query-held-back-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [safe-query {:lib/type "mbql/query"
+                        :stages   [{:lib/type     "mbql.stage/mbql"
+                                    :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                    :aggregation  [["count" {}]]
+                                    :limit        1}]}
+            run (fn [query offered readable?]
+                  (mt/with-dynamic-fn-redefs [shared/tool-offered? offered
+                                              tools.run-query/results-readable? (constantly readable?)]
+                    (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart true} {})))]
+        (testing "A safe rewrite delays delivery when create_chart can still show the original"
+          (let [result (run safe-query #{"create_chart"} false)
+                output (tools/render-text (:output result))]
+            (is (=? {:data-parts (symbol "nil #_\"key is not present.\"")} result))
+            (is (= 1 (count (re-seq #"The user has not been shown this query" output))))
+            (is (str/includes? output "Follow the safe rewrite notes"))
+            (is (str/includes? output "If you keep this query"))
+            (is (str/includes? output "call `create_chart`"))
+            (is (not (str/includes? output "run_query")))
+            (is (not (str/includes? output "Don't build the query again")))))
+        (testing "The held query offers run_query when results are readable"
+          (is (str/includes? (tools/render-text (:output (run safe-query #{"create_chart" "run_query"} true)))
+                             "call `run_query`")))
+        (testing "A query with no safe rewrite is delivered immediately"
+          (doseq [query [(assoc-in safe-query [:stages 0 :limit] 0)
+                         (query-data (smallest-order-query "min"))]]
+            (is (=? {:data-parts [some?]}
+                    (run query #{"create_chart"} false)))))
+        (testing "Without create_chart, the query is delivered immediately"
+          (is (=? {:data-parts [some?]}
+                  (run safe-query #{} false))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"

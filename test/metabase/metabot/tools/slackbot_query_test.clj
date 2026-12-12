@@ -151,6 +151,33 @@
               (is (str/includes? (:output result) "future tense"))
               (is (not (str/includes? (:output result) "source-table"))))))))))
 
+(deftest slackbot-tool-replaces-test
+  (testing "Only a query with a safe rewrite prompts the model to pass `replaces`"
+    (let [fake-query {:lib/type :mbql/query :database 1 :stages [{:source-table 10}]}
+          query      {:lib/type "mbql/query"
+                      :stages   [{:lib/type     "mbql.stage/mbql"
+                                  :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                  :aggregation  [["count" {}]]}]}
+          call-with  (fn [warnings rewrite? args]
+                       (with-repr-stub!
+                         (fn [_external-query & _]
+                           {:structured-output (cond-> {:query-id "q-2" :query fake-query :result-columns []}
+                                                 warnings (assoc :notebook-warnings warnings)
+                                                 rewrite? (assoc :notebook-rewrite? true))})
+                         #(call (merge {:reasoning "r" :query query} args))))]
+      (testing "a query with a safe rewrite"
+        (let [result (call-with ["The notebook has no control for stages[1].fields. Safe rewrite: remove this clause."]
+                                true {})]
+          (is (=? {:query_id "q-2"} (get-in result [:data-parts 0 :data])))
+          (is (str/includes? (:output result) "pass `replaces` `q-2`"))))
+      (testing "a warning without a safe rewrite"
+        (is (not (str/includes? (:output (call-with ["The notebook cannot edit this join."] false {})) "replaces"))))
+      (testing "a query with no warnings"
+        (is (not (str/includes? (:output (call-with nil false {})) "replaces"))))
+      (testing "a rewrite"
+        (is (=? {:query_id "q-2" :replaces "q-1"}
+                (get-in (call-with nil false {:replaces "q-1"}) [:data-parts 0 :data])))))))
+
 (deftest slackbot-tool-no-optional-fields-test
   (testing (str "When title/display are absent, the adhoc_viz data part omits them (doesn't\n"
                 "include them with nil values) but the link is still built and returned.")

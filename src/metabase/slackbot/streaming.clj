@@ -560,27 +560,34 @@
     (catch Exception post-e
       (log/errorf "Failed to post visualization error: %s" (ex-message post-e)))))
 
+(defn- prefetched-viz-blocks [{:keys [^Future future filename title link]}]
+  (let [output         (.get future)
+        resolved-title (or (:card-name output) title)
+        filename       (or (some-> resolved-title (u/slugify {:max-length 80})) filename)]
+    (viz-output->blocks output filename resolved-title link)))
+
 (defn- collect-viz-blocks
-  "Wait for all in-flight visualization futures and return blocks to include in stop-stream.
-   Returns {:blocks [...], :errors [Exception ...]}.
-   For saved cards (static_viz), uses the actual card name as the title."
+  "Return blocks and errors in message order. Only a visualization that produced blocks supersedes an earlier one."
   [prefetched-viz]
-  (reduce
-   (fn [{:keys [blocks errors] :as acc} [idx {:keys [^Future future filename title link]}]]
-     (try
-       (let [output         (.get future)
-             resolved-title (or (:card-name output) title)
-             filename       (or (some-> resolved-title (u/slugify {:max-length 80})) filename)]
-         (assoc acc :blocks (into blocks (viz-output->blocks output filename resolved-title link))))
-       (catch ExecutionException e
-         (let [cause (or (.getCause e) e)]
-           (log/errorf "Visualization future %d failed: %s" idx (ex-message cause))
-           {:blocks blocks :errors (conj errors cause)}))
-       (catch Exception e
-         (log/errorf "Visualization future %d failed: %s" idx (ex-message e))
-         {:blocks blocks :errors (conj errors e)})))
-   {:blocks [] :errors []}
-   (sort-by first prefetched-viz)))
+  ;; A replacement is a later part. Resolve it first so a failed query or upload can fall back to the earlier part.
+  (let [{:keys [blocks errors]}
+        (reduce
+         (fn [{:keys [superseded] :as acc} [idx {:keys [^Future future query-id replaces] :as viz}]]
+           (if (contains? superseded query-id)
+             (do
+               (.cancel future true)
+               ;; If C supersedes B and B supersedes A, C also supersedes A.
+               (cond-> acc replaces (update :superseded conj replaces)))
+             (try
+               (cond-> (update acc :blocks conj (prefetched-viz-blocks viz))
+                 replaces (update :superseded conj replaces))
+               (catch Exception e
+                 (let [cause (if (instance? ExecutionException e) (or (.getCause e) e) e)]
+                   (log/errorf "Visualization %d failed: %s" idx (ex-message cause))
+                   (update acc :errors conj cause))))))
+         {:blocks (), :errors (), :superseded #{}}
+         (sort-by first > prefetched-viz))]
+    {:blocks (into [] cat blocks), :errors (vec errors)}))
 
 (defn- ensure-stream-started!
   "Ensure the Slack stream has been started, attempting once if not already tried."
@@ -621,17 +628,20 @@
     {:title title :filename filename :link link}))
 
 (defn- make-viz-prefetch-callback
-  "Create an `:on-data` callback that submits visualization rendering work eagerly."
+  "Create an `:on-data` callback that submits visualization work and records any earlier query it replaces."
   [prefetched-viz]
   (fn [idx content]
     (when (viz-data-types (:type content))
       (let [{:keys [title filename link]} (viz-metadata content)
+            {:keys [query_id replaces]}    (:value content)
             task (bound-fn* #(generate-viz-output content))]
         (swap! prefetched-viz assoc idx
                {:future   (.submit viz-prefetch-executor ^Callable task)
                 :filename filename
                 :title    title
-                :link     link})))))
+                :link     link
+                :query-id query_id
+                :replaces replaces})))))
 
 (defn- cancel-prefetched-viz!
   "Cancel any in-flight visualization futures."
@@ -665,7 +675,7 @@
    - `:tools-streamed?` — atom, true once any tool progress (a task update) has reached the stream
    - `:stream-state` — atom holding `{:stream_ts :channel}` once started, nil before
    - `:slack-writer` — agent; callers should `(await slack-writer)` before stopping the stream
-   - `:prefetched-viz` — atom holding `{index -> {:future Future :filename str :title str :link str}}` for in-flight visualizations"
+   - `:prefetched-viz` — atom holding in-flight visualization futures and their metadata, keyed by part index"
   [client {:keys [channel thread-ts team-id user-id]}]
   (let [stream-state      (atom nil)
         stream-attempted? (atom false)

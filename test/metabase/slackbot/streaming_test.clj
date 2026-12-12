@@ -1431,3 +1431,45 @@
       (request-flush! true)
       (await slack-writer)
       (is (= 2 (count @append-calls)) "Force flush should bypass throttle"))))
+
+(deftest viz-prefetch-replacement-test
+  (let [prefetch (atom {})
+        on-data  (#'slackbot.streaming/make-viz-prefetch-callback prefetch)
+        viz      (fn [id replaces] {:type "adhoc_viz" :value {:query_id id :title id :replaces replaces}})]
+    (doseq [failure [:query :upload nil]]
+      (testing (str "Replacement failure: " (pr-str failure))
+        (reset! prefetch {})
+        (mt/with-dynamic-fn-redefs [slackbot.streaming/generate-viz-output
+                                    (fn [{{:keys [query_id]} :value}]
+                                      (case (when (= query_id "rewrite") failure)
+                                        :query  (throw (ex-info "query failed" {}))
+                                        :upload {:type :image, :content (byte-array [0])}
+                                        {:type :table, :content []}))
+                                    channel.slack/upload-file!
+                                    (fn [& _] (throw (ex-info "upload failed" {})))]
+          (try
+            (on-data 1 (viz "original" nil))
+            (on-data 2 (viz "unrelated" nil))
+            (on-data 3 (viz "rewrite" "original"))
+            (is (= [1 2 3] (sort (keys @prefetch))))
+            (let [{:keys [blocks errors]} (#'slackbot.streaming/collect-viz-blocks @prefetch)]
+              (is (= (if failure ["original" "unrelated"] ["unrelated" "rewrite"])
+                     (mapv #(get-in % [:text :text]) blocks)))
+              (is (= (if failure [(str (name failure) " failed")] []) (mapv ex-message errors))))
+            (finally
+              (#'slackbot.streaming/cancel-prefetched-viz! prefetch))))))))
+
+(deftest viz-prefetch-replacement-chain-test
+  (let [prefetch (atom {})
+        on-data  (#'slackbot.streaming/make-viz-prefetch-callback prefetch)
+        viz      (fn [id replaces] {:type "adhoc_viz" :value {:query_id id :title id :replaces replaces}})]
+    (mt/with-dynamic-fn-redefs [slackbot.streaming/generate-viz-output (constantly {:type :table, :content []})]
+      (try
+        (on-data 1 (viz "original" nil))
+        (on-data 2 (viz "first rewrite" "original"))
+        (on-data 3 (viz "final rewrite" "first rewrite"))
+        (let [{:keys [blocks errors]} (#'slackbot.streaming/collect-viz-blocks @prefetch)]
+          (is (= ["final rewrite"] (mapv #(get-in % [:text :text]) blocks)))
+          (is (empty? errors)))
+        (finally
+          (#'slackbot.streaming/cancel-prefetched-viz! prefetch))))))
