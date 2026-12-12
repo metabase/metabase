@@ -158,6 +158,24 @@
              (query-perms/required-perms-for-query
               (query-with-source-card card)))))))
 
+(deftest ^:parallel card-plus-extension-requires-view-data-test
+  (testing "required-perms for a Card-sourced query extended with joins / CTEs / set-ops must include :perms/view-data"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :checkins)))}]
+      (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+            card-q   (lib/query mp (lib.metadata/card mp card-id))
+            venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+        (testing "join to another table"
+          (let [q (lib/join card-q (lib/join-clause venues-q [(lib/= 1 1)]))]
+            (is (contains? (query-perms/required-perms-for-query q) :perms/view-data))))
+        (testing "root CTE"
+          (let [q (lib/join card-q (lib/join-clause (lib/wrap-as-cte venues-q "v") [(lib/= 1 1)]))]
+            (is (contains? (query-perms/required-perms-for-query q) :perms/view-data))))
+        (testing "set-operation"
+          (let [q (lib/wrap-as-cte (lib/union-all [venues-q venues-q]) "u")]
+            (is (contains? (query-perms/required-perms-for-query q) :perms/view-data))))))))
+
 (deftest ^:parallel nested-native-query-test
   (testing (str "doesn't matter if it's a NATIVE query as the source; you should still just need read perms for the "
                 "Card's collection")

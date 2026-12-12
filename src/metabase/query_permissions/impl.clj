@@ -350,18 +350,31 @@
     (native-perms nil)
     {:perms/create-queries {0 :query-builder}}))
 
+(defn- bare-card-run?
+  "True when `query` is just asking to run a Card as published: it has one stage whose only operational key is
+  `:source-card`, no `:ctes`. `:limit` is tolerated because preprocessing (`add-default-userland-constraints`)
+  adds it to otherwise-bare card runs and it can only restrict output."
+  [{:keys [stages ctes]}]
+  (let [stage (first stages)]
+    (and (= (count stages) 1)
+         (empty? ctes)
+         (:source-card stage)
+         (empty? (filter #(and (simple-keyword? %) (not (#{:source-card :limit} %))) (keys stage))))))
+
 (defn- mbql-required-perms
   [query {:keys [throw-exceptions? already-preprocessed? resolved-source-ids id->card]}]
   (let [query (->mbql5 query)]
     (try
-      ;; if we are using a Card as our source, our perms are that Card's (i.e. that Card's Collection's) read perms
-      (if-let [source-card-id (lib/primary-source-card-id query)]
+      ;; Shortcut only when the query is a bare Card run (same semantics as `/api/card/:id/query`). A query
+      ;; that references a Card at stage 0 but layers extensions on top (joins, filters, CTEs, etc.) still
+      ;; needs data perms for those extensions, so it falls through to the full resolver below.
+      (if-let [source-card-id (and (bare-card-run? query) (lib/primary-source-card-id query))]
         (do
           (if id->card
             (found-card id->card source-card-id)
             (card-instance source-card-id))
           {:source-card-ids #{source-card-id}})
-        ;; otherwise if there's no source card then calculate perms based on the Tables referenced in the query
+        ;; otherwise calculate perms based on the Tables and Cards referenced anywhere in the query
         (resolved-source-ids->required-perms
          (or resolved-source-ids
              (preprocessed->resolved-source-ids (cond-> query
