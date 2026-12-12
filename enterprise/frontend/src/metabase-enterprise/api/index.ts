@@ -31,6 +31,9 @@ export {
   useGetMeasureTestQuery,
   useListMeasureTestsQuery,
   useRunMeasureTestMutation,
+  useCreateMeasureTestMutation,
+  useUpdateMeasureTestMutation,
+  useDeleteMeasureTestMutation,
 } from "./measure-test";
 export * from "./segment-test";
 export * from "./session-management";
@@ -38,5 +41,6 @@ export * from "./support-access-grants";
 export * from "./table";
 export * from "./tags";
 export * from "./tenants";
+export * from "./test-fixture";
 export * from "./transform-test";
 export * from "./upload-management";
