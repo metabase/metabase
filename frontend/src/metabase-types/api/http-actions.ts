@@ -1,7 +1,6 @@
 import type {
   ActionExecutionResult,
   ExecuteActionRequest,
-  ParametersForActionExecution,
   WritebackAction,
   WritebackActionId,
   WritebackParameter,
@@ -66,7 +65,29 @@ type ByType<TFields> = {
 type HttpActionScalarParameter = HttpActionParameterBase &
   ByType<HttpScalarParameterFields>;
 
-export type HttpActionParameter = HttpActionScalarParameter;
+/** What each item of a list parameter is: its type and that type's limits. */
+export type HttpActionListItems = ByType<{
+  [K in Exclude<keyof HttpScalarParameterFields, "boolean">]: Omit<
+    HttpScalarParameterFields[K],
+    "default"
+  >;
+}>;
+
+export type HttpActionParameter =
+  | HttpActionScalarParameter
+  | (HttpActionParameterBase & {
+      type: "list";
+      items: HttpActionListItems;
+      min_items?: number;
+      /** At most 100 items without it. */
+      max_items?: number;
+      default?: HttpParameterListValue;
+    });
+
+export type HttpActionListItemType = HttpActionListItems["type"];
+
+/** The value of a list parameter. A test's input keeps text that a number item couldn't convert as it was typed. */
+export type HttpParameterListValue = (string | number)[];
 
 export type HttpActionResultFieldType =
   | "string"
@@ -180,7 +201,11 @@ export type HttpActionPreview =
   | { type: "skip" };
 
 /** A read of an HTTP action that caches. Its key is the action and the parameters. */
-export type QueryHttpActionRequest = Omit<ExecuteActionRequest, "requestId"> & {
+export type QueryHttpActionRequest = Omit<
+  ExecuteActionRequest,
+  "requestId" | "parameters"
+> & {
+  parameters: HttpActionTestParameters;
   /** Skips the server's stored result and stores a new one, for a superuser only. */
   fresh?: boolean;
   /** In a data app's dev preview, the saved action doesn't run. */
@@ -196,7 +221,7 @@ export type QueryHttpActionPagesRequest = QueryHttpActionRequest & {
     lastPage: ActionExecutionResult,
     pages: ActionExecutionResult[],
     pageParams: Record<string, unknown>[],
-  ) => ParametersForActionExecution | null | undefined;
+  ) => HttpActionTestParameters | null | undefined;
   /** Skips the results the frontend keeps, but not the server's. */
   skipMemory?: boolean;
 };
@@ -211,7 +236,7 @@ export type HttpActionRead = {
 
 export type HttpActionTestParameters = Record<
   string,
-  string | number | boolean | null
+  string | number | boolean | null | HttpParameterListValue
 >;
 
 export type TestHttpActionRequest = {

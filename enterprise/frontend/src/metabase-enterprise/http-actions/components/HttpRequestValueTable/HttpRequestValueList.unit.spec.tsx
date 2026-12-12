@@ -260,6 +260,12 @@ describe("HttpRequestValueList", () => {
         within(await findRow("erp_url")).getByText("Default: erp.acme.com"),
       ).toBeInTheDocument();
       expect(
+        within(await findRow("erp_url")).getByText("Default in use"),
+      ).toBeInTheDocument();
+      expect(
+        within(await findRow("crm_base_url")).getByText("Set"),
+      ).toBeInTheDocument();
+      expect(
         within(await findRow("billing_url")).getByText("Not set"),
       ).toBeInTheDocument();
     });

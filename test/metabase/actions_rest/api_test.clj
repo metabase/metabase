@@ -149,7 +149,13 @@
                           action))))
           (testing "Should not be allowed to get the action without permission on the model"
             (is (= "You don't have permissions to do that."
-                   (mt/user-http-request :rasta :get 403 (format "action/%d" action-id))))))))))
+                   (mt/user-http-request :rasta :get 403 (format "action/%d" action-id))))))
+        (testing "An archived query or implicit action is not found"
+          (mt/with-actions [{query-id :action-id}    {:archived true}
+                            {implicit-id :action-id} {:type :implicit :kind "row/update" :archived true}]
+            (doseq [id [query-id implicit-id]]
+              (is (= "Not found." (mt/user-http-request :crowberto :get 404 (format "action/%d" id))))
+              (is (= "Not found." (mt/user-http-request :rasta :get 404 (format "action/%d" id)))))))))))
 
 (deftest action-model-db-disagree-test
   (let [cross-db-action (fn cross-db-action [model-id other-db-id]

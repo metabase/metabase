@@ -1,0 +1,24 @@
+collection_id: U6nFIuNdfNoGKXe39FJZ6
+description: Read a page of a deal's activity from the echo endpoint, which answers with the page it was asked for
+entity_id: 5qArm5qgPsmgkiR2ut_Ee
+http_action:
+  parameters:
+  - min: 1
+    required: true
+    slug: page
+    type: integer
+  request:
+    method: GET
+    path: /echo/deals/42/activity
+    query:
+      page: '{{params.page}}'
+  response:
+    result:
+      page:
+        path: query.page
+        type: string
+  service: crmservicehttpaction1
+name: listDealActivity
+type: http_action
+serdes/meta:
+- model: Action

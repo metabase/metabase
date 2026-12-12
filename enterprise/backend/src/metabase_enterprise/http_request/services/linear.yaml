@@ -1,0 +1,23 @@
+# Linear's GraphQL API, which every action of it reaches at /graphql with a GraphQL body. Linear takes a personal API
+# key as it is: `Bearer` goes only before an OAuth token. A GraphQL answer with `errors` fails by default, with the
+# first error's message. Linear refuses a query over 10,000 complexity points, and a page of nodes costs about 35 points
+# a node with a few connections each: an action keeps its pages within that. Reads keep a result for 5 minutes, as
+# Linear allows 2,500 requests an hour for a key, which every viewer of an app shares; an action that writes, a
+# mutation, sets `cache: false`.
+entity_id: 912P1K0v8o8pu4tx42FtX
+name: Linear
+description: Linear's GraphQL API, called with a personal API key
+secrets:
+  - name: linear_api_key
+    description: A personal API key with Read permission, from Settings > Account > Security & Access in Linear. Calls see what its user can see
+    allowed_hosts: [https://api.linear.app]
+env:
+  - name: linear_api_url
+    description: The API root
+    default: https://api.linear.app
+request:
+  url: "{{env.linear_api_url}}/graphql"
+  headers:
+    Authorization: "{{secrets.linear_api_key}}"
+response:
+  cache: { ttl_seconds: 300 }

@@ -7,7 +7,7 @@ import {
 } from "./index";
 
 type SetupOpts = {
-  parameter: Pick<HttpActionParameterFields, "type" | "values">;
+  parameter: Pick<HttpActionParameterFields, "type" | "values" | "items">;
   value?: HttpParameterValue;
   maxLength?: number;
 };
@@ -30,6 +30,14 @@ describe("ParameterValueField", () => {
     const input = screen.getByLabelText("Due");
     expect(input).toHaveAttribute("type", "date");
     expect(input).toHaveValue("2026-01-31");
+  });
+
+  it("says an empty list is empty", () => {
+    setup({
+      parameter: { type: "list", items: { type: "integer" } },
+      value: [],
+    });
+    expect(screen.getByPlaceholderText("Empty list")).toBeEnabled();
   });
 
   it("shows a date and time with a zone offset", () => {

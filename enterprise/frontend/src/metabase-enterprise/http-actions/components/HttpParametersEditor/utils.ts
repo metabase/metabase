@@ -2,7 +2,9 @@ import { t } from "ttag";
 
 import type { HttpParameterType } from "../HttpParameterInputs";
 
-const PARAMETER_TYPE_LABELS: Record<HttpParameterType, () => string> = {
+type ScalarParameterType = Exclude<HttpParameterType, "list">;
+
+const PARAMETER_TYPE_LABELS: Record<ScalarParameterType, () => string> = {
   string: () => t`String`,
   integer: () => t`Integer`,
   number: () => t`Number`,
@@ -12,6 +14,6 @@ const PARAMETER_TYPE_LABELS: Record<HttpParameterType, () => string> = {
   enum: () => t`Enum`,
 };
 
-export function getParameterTypeLabel(type: HttpParameterType): string {
+export function getParameterTypeLabel(type: ScalarParameterType): string {
   return PARAMETER_TYPE_LABELS[type]();
 }

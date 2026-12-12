@@ -3,8 +3,9 @@ import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
 const { H } = cy;
 
 const SERVICE_NAME = "CRM";
-const ACTION_NAME = "requestDiscount";
-const ACTION_PATH = "/api/v2/deals/{{params.deal_id}}/discounts";
+const GET_DEAL_NAME = "getDeal";
+const GET_DEAL_PATH = "/api/v2/deals/{{params.deal_id}}";
+const SLACK_ACTION_NAME = "postDealUpdate";
 
 const APP_ACTIONS_PATH = "/data-studio/apps/deal-desk/actions";
 
@@ -22,11 +23,12 @@ describe("scenarios > data studio > HTTP actions", () => {
     H.shutdownHttpActionsTestBackend();
   });
 
-  it("shows synced actions and their service read-only, needing setup until this instance sets the service's values, and tests the saved action", () => {
+  it("shows an app's synced actions and their service read-only, needing setup until this instance sets the service's values, and tests the saved actions", () => {
     enableJwtAuth();
     H.updateSetting("http-request-identity-allowed-origins", [
       H.HTTP_ACTIONS_TEST_BACKEND_URL,
     ]);
+    H.createHttpActionsSlackEchoValues();
     // read-write, so that only HTTP actions being read-only keeps them from changing
     H.syncHttpActionsRepository({
       message: "Add the Deal desk app and the HTTP actions",
@@ -35,12 +37,12 @@ describe("scenarios > data studio > HTTP actions", () => {
 
     cy.log("the action needs its service's values, and its pages only show it");
     cy.visit(APP_ACTIONS_PATH);
-    getActionRow(ACTION_NAME).should("contain", "Needs setup").click();
+    getActionRow(GET_DEAL_NAME).should("contain", "Needs setup").click();
     cy.findByTestId("http-action-page").within(() => {
       cy.findByRole("alert", { name: "Managed in git" }).should("be.visible");
       cy.findByRole("region", { name: "Request" })
-        .should("contain", "POST")
-        .and("contain", ACTION_PATH);
+        .should("contain", "GET")
+        .and("contain", GET_DEAL_PATH);
       cy.findByRole("region", { name: "Headers" })
         .should("contain", "Authorization")
         .and("contain", "From the service");
@@ -60,8 +62,11 @@ describe("scenarios > data studio > HTTP actions", () => {
 
     cy.findByRole("tab", { name: "Response" }).click();
     cy.findByRole("region", { name: "Result" })
-      .should("contain", "request_id")
-      .and("contain", "String");
+      .should("contain", "amount")
+      .and("contain", "Integer");
+    cy.findByRole("region", { name: "Cache" })
+      .should("contain", "5m")
+      .and("contain", "From the service");
 
     cy.log("its service's definition is read-only too, under Services");
     cy.findByRole("tab", { name: "Definition" }).click();
@@ -106,14 +111,13 @@ describe("scenarios > data studio > HTTP actions", () => {
 
     cy.log("then the action can run, and its Test tab runs it as saved");
     cy.visit(APP_ACTIONS_PATH);
-    getActionRow(ACTION_NAME)
+    getActionRow(GET_DEAL_NAME)
       .should("be.visible")
       .and("not.contain", "Needs setup")
       .click();
     cy.findByRole("tab", { name: "Test" }).click();
     cy.findByTestId("http-action-test-panel").within(() => {
       cy.findByLabelText(/Deal/).type("42");
-      cy.findByLabelText(/Discount/).type("10");
       cy.findByRole("button", { name: /Send/ }).click();
     });
     cy.wait("@testAction").then(({ request }) => {
@@ -123,20 +127,48 @@ describe("scenarios > data studio > HTTP actions", () => {
     cy.findByRole("region", { name: "Request" })
       .should(
         "contain",
-        `POST ${H.HTTP_ACTIONS_TEST_BACKEND_URL}/api/v2/deals/42/discounts`,
+        `GET ${H.HTTP_ACTIONS_TEST_BACKEND_URL}/api/v2/deals/42`,
       )
       .and("contain", "Bearer ***")
       .and("not.contain", H.HTTP_ACTIONS_CRM_API_TOKEN);
     cy.findByRole("region", { name: "What the app gets" })
       .findByTestId("http-action-test-body")
-      .should("contain", '"status": "approved"');
+      .should("contain", '"name": "Deal 42"');
     H.getHttpActionsTestBackendRequests({
-      method: "POST",
-      path: "/api/v2/deals/42/discounts",
+      method: "GET",
+      path: "/api/v2/deals/42",
     }).then((calls) => {
       expect(calls).to.have.length(1);
       expect(calls[0]).to.deep.nested.include({
         "headers.authorization": `Bearer ${H.HTTP_ACTIONS_CRM_API_TOKEN}`,
+      });
+    });
+
+    cy.log(
+      "an action of the built-in Slack service runs on this instance's values too",
+    );
+    H.DataStudio.breadcrumbs().findByRole("link", { name: "Actions" }).click();
+    getActionRow(SLACK_ACTION_NAME).click();
+    cy.findByRole("tab", { name: "Test" }).click();
+    cy.findByTestId("http-action-test-panel").within(() => {
+      cy.findByLabelText(/Text/).type("Deployed");
+      cy.findByRole("button", { name: /Send/ }).click();
+    });
+    cy.wait("@testAction");
+    cy.findByRole("region", { name: "Request" })
+      .should(
+        "contain",
+        `POST ${H.HTTP_ACTIONS_TEST_BACKEND_URL}/echo/chat.postMessage`,
+      )
+      .and("not.contain", H.HTTP_ACTIONS_SLACK_BOT_TOKEN);
+    H.getHttpActionsTestBackendRequests({
+      method: "POST",
+      path: "/echo/chat.postMessage",
+    }).then((posts) => {
+      expect(posts).to.have.length(1);
+      expect(posts[0]).to.deep.nested.include({
+        "headers.authorization": `Bearer ${H.HTTP_ACTIONS_SLACK_BOT_TOKEN}`,
+        body: { channel: H.HTTP_ACTIONS_SLACK_CHANNEL, text: "Deployed" },
       });
     });
   });

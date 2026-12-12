@@ -5,6 +5,9 @@
 // These fixtures never run.
 // --------
 
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the test fixtures the specs share
+import { TAG_ISSUES } from "embedding-sdk-bundle/test/mocks/http-action";
+
 import { defineHttpAction } from "../define-http-action";
 import type { HttpActionParameters, HttpActionResult } from "../types";
 import { useAction, useDataAppAction } from "../use-action";
@@ -55,6 +58,7 @@ export const listTasks = defineHttpAction({
         values: ["open", "done"],
         required: true,
       },
+      { slug: "ids", type: "list", items: { type: "integer" } },
       {
         slug: "include_archived",
         type: "boolean",
@@ -74,7 +78,10 @@ export type GithubLatestReleaseParameters = Expect<
 >;
 
 export type ListTasksParameters = Expect<
-  Equal<HttpActionParameters<typeof listTasks>, { status: "open" | "done" }>
+  Equal<
+    HttpActionParameters<typeof listTasks>,
+    { status: "open" | "done"; ids?: readonly number[] }
+  >
 >;
 
 export type GithubLatestReleaseResult = Expect<
@@ -230,5 +237,22 @@ function SdkTypeContract() {
   return useAction(EVERY_TYPE);
 }
 
+function ListTypeContract() {
+  const { execute } = useDataAppAction(TAG_ISSUES);
+  const kinds = ["bug"] as const;
+
+  void execute({ ids: [1, 2], kinds: ["bug"] });
+  void execute({ ids: [], kinds });
+  // @ts-expect-error a list of integers holds numbers
+  void execute({ ids: [1, "x"] });
+  // @ts-expect-error a list parameter is a list, not a single value
+  void execute({ ids: 1 });
+  // @ts-expect-error a list of enum values holds only those values
+  void execute({ ids: [1], kinds: ["story"] });
+  // @ts-expect-error `ids` is required
+  void execute({ kinds: ["bug"] });
+}
+
 void TypeContract;
 void SdkTypeContract;
+void ListTypeContract;

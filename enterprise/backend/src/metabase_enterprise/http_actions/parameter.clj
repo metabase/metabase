@@ -18,6 +18,10 @@
   "The most characters a string parameter without a `max_length` takes."
   65536)
 
+(def ^:private max-list-items
+  "The most items a list parameter without a `max_items` takes."
+  100)
+
 (defn- parses? [^DateTimeFormatter formatter value]
   (try
     (.parse formatter ^String value)
@@ -26,8 +30,9 @@
       false)))
 
 (defn value-error
-  "What is wrong with `value`, which isn't nil, as a value of the typed `parameter`, or nil."
-  [{param-type :type lower :min upper :max :keys [max_length values]} value]
+  "What is wrong with `value`, which isn't nil, as a value of the typed `parameter`, or nil. The items of a list are
+  checked as values of its `items`, a null item too, and the first item that fails is the one the message names."
+  [{param-type :type lower :min upper :max :keys [max_length values items min_items max_items]} value]
   (let [range-error #(cond
                        (and lower (< value lower)) (tru "This value must be at least {0}." (str lower))
                        (and upper (> value upper)) (tru "This value must be at most {0}." (str upper)))]
@@ -44,30 +49,57 @@
       "datetime" (when-not (and (string? value) (parses? DateTimeFormatter/ISO_DATE_TIME value))
                    (tru "This value must be an ISO 8601 date and time."))
       "enum"     (when-not (some #{value} values)
-                   (tru "This value must be one of {0}." (str/join ", " values))))))
+                   (tru "This value must be one of {0}." (str/join ", " values)))
+      "list"     (if-not (sequential? value)
+                   (tru "This value must be a list.")
+                   (let [limit (or max_items max-list-items)]
+                     (cond
+                       (> (count value) limit)
+                       (tru "This list can hold at most {0} items." (str limit))
+
+                       (and min_items (< (count value) min_items))
+                       (tru "This list must hold at least {0} items." (str min_items))
+
+                       :else
+                       (first (keep-indexed (fn [i item]
+                                              (when-let [message (value-error items item)]
+                                                (tru "Item {0}: {1}" (str (inc i)) message)))
+                                            value))))))))
 
 (defn parameter-problems
   "The problems, `[path message]`, of the typed `parameter` at `path` that its schema doesn't check: hidden without a
-  `default`, which leaves it no value."
-  [path {:keys [hidden] :as parameter}]
-  (when (and hidden (not (contains? parameter :default)))
-    [[path (tru "A hidden parameter needs a default.")]]))
+  `default`, which leaves it no value; a `min_items` more than its `max_items`, or than the most a list holds without
+  one, so that no value could hold enough items; and a `default` that its own limits and values refuse."
+  [path {:keys [hidden default min_items max_items] :as parameter}]
+  (concat
+   (when (and hidden (not (contains? parameter :default)))
+     [[path (tru "A hidden parameter needs a default.")]])
+   (when (and min_items (> min_items (or max_items max-list-items)))
+     [[(conj path :min_items) (if max_items
+                                (tru "min_items can''t be more than max_items.")
+                                (tru "min_items can''t be more than {0} without max_items." (str max-list-items)))]])
+   (when-let [message (and (some? default) (value-error parameter default))]
+     [[(conj path :default) message]])))
 
 (defenterprise computed-parameters
   "The `:parameters` of an Action with the `http_action` definition `http-action-map`: one for each typed parameter that
-  isn't hidden, its id the slug, its name the slug humanized by default, an enum taking its values from a static list."
+  isn't hidden, its id the slug, its name the slug humanized by default, an enum taking its values from a static list,
+  a list the type of its items and several values."
   :feature :data-apps
   [{:keys [parameters]}]
   (into []
         (comp (remove :hidden)
-              (map (fn [{:keys [slug required values] param-type :type param-name :name}]
-                     (let [value-type (u/qualified-name param-type)]
+              (map (fn [{:keys [slug required items] param-type :type param-name :name :as parameter}]
+                     (let [list?      (= "list" (u/qualified-name param-type))
+                           value-type (u/qualified-name (if list? (:type items) param-type))
+                           values     (:values (if list? items parameter))]
                        (cond-> {:id       slug
                                 :slug     slug
                                 :name     (or param-name (u.humanization/name->human-readable-name :simple slug))
                                 :type     (:mb (http-actions.schema/parameter-types value-type))
                                 :target   [:variable [:template-tag slug]]
                                 :required (boolean required)}
+                         list?                 (assoc :isMultiSelect true)
                          (= "enum" value-type) (assoc :values_source_type   :static-list
                                                       :values_source_config {:values values}))))))
         parameters))
@@ -81,13 +113,14 @@
   (if (nil? value)
     (when required (tru "This value is required."))
     (or (value-error parameter value)
-        (when (and (= "" value) (path-slugs slug))
+        (when (and (or (= "" value) (and (sequential? value) (= "" (str/join "," value)))) (path-slugs slug))
           (tru "This value can''t be empty, as it goes in the URL''s path.")))))
 
 (defn request-values
   "The values of the typed `parameters` of a definition by slug, those of `request-parameters` with defaults filled in,
-  a nil one counting as none; `path-slugs` are the slugs in the URL's path, which refuse an empty string. Throws a 400
-  `not-configured` for a hidden parameter's wrong fixed value, else a 400 `invalid-parameters` with `:errors` by slug."
+  a nil one counting as none; `path-slugs` are the slugs in the URL's path, which refuse an empty string, an empty list
+  or `[\"\"]`. Throws a 400 `not-configured` for a hidden parameter's wrong fixed value, else a 400
+  `invalid-parameters` with `:errors` by slug."
   [parameters request-parameters path-slugs]
   (let [slugs    (into #{} (map :slug) parameters)
         unknown  (into {}

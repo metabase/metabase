@@ -175,7 +175,7 @@ describe("HttpRequestValuePage", () => {
   describe.each(KINDS)("the $kind page", (kind) => {
     const pageUrl = `${kind.listUrl}/1`;
 
-    it("creates one from a name that Set value fills in, with only the Definition tab, and opens its page", async () => {
+    it("creates one from a name that a row of the list fills in, with only the Definition tab, and opens its page", async () => {
       const { router } = setup({
         initialRoute: `${kind.listUrl}/new?name=${kind.newName}`,
       });

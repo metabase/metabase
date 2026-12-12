@@ -22,10 +22,19 @@ export const HTTP_ACTIONS_TEST_BACKEND_URL = "http://127.0.0.1:4600";
 /** The Bearer token its CRM endpoints accept. */
 export const HTTP_ACTIONS_CRM_API_TOKEN = "crm-test-token";
 
+/** A Slack bot token, which the echo endpoint takes in Slack's place. */
+export const HTTP_ACTIONS_SLACK_BOT_TOKEN = "xoxb-test-token";
+
+/** The Slack channel the fixtures post to. */
+export const HTTP_ACTIONS_SLACK_CHANNEL = "C0123456789";
+
 export const REQUEST_DISCOUNT_ENTITY_ID = "2cfpNUk0Pb5sItOz4jVAg";
 
 /** The entity id of the CRM service of `services/crm.yaml`, which the fixture actions call. */
 export const HTTP_ACTIONS_CRM_SERVICE_ENTITY_ID = "crmservicehttpaction1";
+
+/** The key of the built-in Slack service, which `postdealupdate.yaml` calls. */
+const SLACK_BUILTIN = "slack";
 
 const PROJECT_ROOT = Cypress.config("projectRoot");
 
@@ -43,27 +52,55 @@ export const shutdownHttpActionsTestBackend = () =>
  * service comes with [[syncHttpActionsRepository]].
  */
 export function createHttpActionsCrmValues() {
-  cy.request<HttpService[]>("GET", "/api/ee/http-service").then(
-    ({ body: services }) => {
-      const service = services.find(
-        ({ entity_id }) => entity_id === HTTP_ACTIONS_CRM_SERVICE_ENTITY_ID,
-      );
-      if (service === undefined) {
-        throw new Error("The CRM service isn't synced yet");
-      }
+  findHttpService(
+    ({ entity_id }) => entity_id === HTTP_ACTIONS_CRM_SERVICE_ENTITY_ID,
+  ).then((service) => {
+    createHttpRequestSecret({
+      serviceId: service.id,
+      name: "crm_api_token",
+      value: HTTP_ACTIONS_CRM_API_TOKEN,
+      allowed_hosts: [HTTP_ACTIONS_TEST_BACKEND_URL],
+    });
+    createHttpRequestEnv({
+      serviceId: service.id,
+      name: "crm_base_url",
+      value: HTTP_ACTIONS_TEST_BACKEND_URL,
+    });
+  });
+}
+
+/** Points the built-in Slack service at the test backend's echo endpoint, with a bot token it can send there. */
+export function createHttpActionsSlackEchoValues() {
+  findHttpService(({ builtin }) => builtin === SLACK_BUILTIN).then(
+    (service) => {
       createHttpRequestSecret({
         serviceId: service.id,
-        name: "crm_api_token",
-        value: HTTP_ACTIONS_CRM_API_TOKEN,
+        name: "slack_bot_token",
+        value: HTTP_ACTIONS_SLACK_BOT_TOKEN,
         allowed_hosts: [HTTP_ACTIONS_TEST_BACKEND_URL],
       });
       createHttpRequestEnv({
         serviceId: service.id,
-        name: "crm_base_url",
-        value: HTTP_ACTIONS_TEST_BACKEND_URL,
+        name: "slack_api_url",
+        value: `${HTTP_ACTIONS_TEST_BACKEND_URL}/echo`,
       });
     },
   );
+}
+
+/** The first service `isMatch` accepts; fails when there is none. */
+function findHttpService(
+  isMatch: (service: HttpService) => boolean,
+): Cypress.Chainable<HttpService> {
+  return cy
+    .request<HttpService[]>("GET", "/api/ee/http-service")
+    .then(({ body: services }) => {
+      const service = services.find(isMatch);
+      if (service === undefined) {
+        throw new Error("No such service");
+      }
+      return service;
+    });
 }
 
 /**
