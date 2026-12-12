@@ -6331,20 +6331,8 @@
                                               :created_at    [:now]
                                               :updated_at    [:now]})))
 
-(defn- record-setting-rename!
-  "Inserts the changelog row of `tes70v`, as a v66 build that renamed the git integration settings leaves it."
-  []
-  (let [clog       (keyword (liquibase/changelog-table-name (mdb/data-source)))
-        last-order (:orderexecuted (t2/select-one clog {:order-by [[:orderexecuted :desc]]}))]
-    (t2/insert! clog [{:id            "tes70v"
-                       :author        "ranquild"
-                       :filename      "2026/20261208_rename_remote_sync_settings_to_git_sync.yaml"
-                       :dateexecuted  [:now]
-                       :orderexecuted (inc last-order)
-                       :exectype      "EXECUTED"}])))
-
 (deftest git-sync-read-write-over-unsynced-content-test
-  (doseq [[label {:keys [settings content library-synced? content-synced? renamed?]} read-write?]
+  (doseq [[label {:keys [settings content library-synced? content-synced?]} read-write?]
           [["a user transform tag makes a read-only instance read-write"
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
              :content  :transform-tag}
@@ -6372,11 +6360,6 @@
            ["a read-write instance stays read-write, with auto-import back to its default"
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
              :content  :transform-tag}
-            true]
-           ["settings already under their git-sync keys are read and written under those keys"
-            {:settings {"git-sync-url" "https://example.com/repo.git" "git-sync-type" "read-only"}
-             :content  :transform-tag
-             :renamed? true}
             true]
            ["built-in transform tags and the default Python library leave the instance read-only"
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}}
@@ -6406,9 +6389,7 @@
       (impl/test-migrations ["dx32ga" "n1nhpj"] [migrate!]
         (is (t2/exists? :transform_tag :built_in_type [:not= nil]) "built-in tags exist")
         (is (t2/exists? :python_library :is_default true) "the default Python library exists")
-        (when renamed?
-          (record-setting-rename!))
-        (doseq [[k v] (assoc settings (if renamed? "git-sync-auto-import" "remote-sync-auto-import") "true")]
+        (doseq [[k v] (assoc settings "remote-sync-auto-import" "true")]
           (t2/insert! :setting {:key k :value v}))
         (when-not (t2/exists? :collection :entity_id "librarylibrarylibrary")
           (t2/insert! :collection {:name       "Library"
@@ -6420,13 +6401,10 @@
         (t2/update! :collection {:entity_id "librarylibrarylibrary"} {:is_remote_synced (boolean library-synced?)})
         (some-> content (insert-unsynced-content! content-synced?))
         (migrate!)
-        (let [settings* (t2/select-fn->fn :key :value :setting
-                                          :key [:in ["git-sync-type" "git-sync-auto-import"
-                                                     "remote-sync-type" "remote-sync-auto-import"]])
-              type-key (if renamed? "git-sync-type" "remote-sync-type")
-              auto-import-key (if renamed? "git-sync-auto-import" "remote-sync-auto-import")]
-          (if read-write?
-            (is (= {type-key "read-write"} settings*))
-            (is (= {type-key "read-only" auto-import-key "true"} settings*))))
+        (is (= (if read-write?
+                 {"remote-sync-type" "read-write"}
+                 {"remote-sync-type" "read-only" "remote-sync-auto-import" "true"})
+               (t2/select-fn->fn :key :value :setting
+                                 :key [:in ["remote-sync-type" "remote-sync-auto-import"]])))
         (testing "the Library syncs after the safety migration on every instance"
           (is (true? (t2/select-one-fn :is_remote_synced :collection :entity_id "librarylibrarylibrary"))))))))

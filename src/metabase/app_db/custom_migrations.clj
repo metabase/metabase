@@ -28,7 +28,6 @@
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
    [metabase.app-db.custom-migrations.reserve-at-symbol-user-attributes :as reserve-at-symbol-user-attributes]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
-   [metabase.app-db.db :as app-db.db]
    [metabase.app-db.quartz]
    [metabase.app-db.setting :as mdb.setting]
    [metabase.config.core :as config]
@@ -2441,40 +2440,29 @@
   "The `entity_id` of the Library collection and of the collections Metabase creates in it."
   ["librarylibrarylibrary" "librarylibrarydatadat" "librarylibrarymetrics" "librarylibrarydashbrd"])
 
-(defn- git-sync-setting-key
-  "The key under which the v65 setting `remote-sync-key` is stored now: its `git-sync-*` name once `tes70v` has run,
-  and `remote-sync-key` before that or when `tes70v` does not rename it."
-  [remote-sync-key]
-  (if (app-db.db/changelog-by-id (mdb.connection/db-type) "tes70v")
-    (get remote-sync-setting-renames remote-sync-key remote-sync-key)
-    remote-sync-key))
-
-(defn- git-sync-setting-row
-  "The `value` and `value_with_aad` of the setting row of the git integration setting `remote-sync-key`, under its
-  current key."
+(defn- remote-sync-setting-row
+  "The stored `value` and `value_with_aad` of `remote-sync-key`."
   [remote-sync-key]
   (t2/query-one {:select [:value :value_with_aad]
                  :from   [:setting]
-                 :where  [:= :key (git-sync-setting-key remote-sync-key)]}))
+                 :where  [:= :key remote-sync-key]}))
 
-(defn- git-sync-setting-value
+(defn- remote-sync-setting-value
   "The legacy `value` column of the setting row for `remote-sync-key`, which is ciphertext when the instance encrypted
   its settings."
   [remote-sync-key]
-  (:value (git-sync-setting-row remote-sync-key)))
+  (:value (remote-sync-setting-row remote-sync-key)))
 
-(defn- git-sync-setting-env
-  "The value of the git integration setting `remote-sync-key` from an environment variable under either key."
+(defn- remote-sync-setting-env
+  "The environment value of `remote-sync-key`."
   [remote-sync-key]
-  (let [env-key #(keyword (str "mb-" %))]
-    (not-empty (or (env/env (env-key (get remote-sync-setting-renames remote-sync-key remote-sync-key)))
-                   (env/env (env-key remote-sync-key))))))
+  (not-empty (env/env (keyword (str "mb-" remote-sync-key)))))
 
 (defn- git-sync-url-set?
   "Whether a repository URL is set, in the application database or in an environment variable."
   []
-  (let [{:keys [value value_with_aad]} (git-sync-setting-row "remote-sync-url")]
-    (boolean (or (git-sync-setting-env "remote-sync-url")
+  (let [{:keys [value value_with_aad]} (remote-sync-setting-row "remote-sync-url")]
+    (boolean (or (remote-sync-setting-env "remote-sync-url")
                  (not (str/blank? value))
                  (not (str/blank? value_with_aad))))))
 
@@ -2504,8 +2492,8 @@
   "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case;
   an encrypted value counts as off."
   []
-  (= "true" (some-> (or (git-sync-setting-env "remote-sync-transforms")
-                        (git-sync-setting-value "remote-sync-transforms"))
+  (= "true" (some-> (or (remote-sync-setting-env "remote-sync-transforms")
+                        (remote-sync-setting-value "remote-sync-transforms"))
                     u/lower-case-en)))
 
 (defn- library-content?
@@ -2550,13 +2538,12 @@
 (define-migration MakeGitSyncReadWriteOverUnsyncedContent
   (when (and (git-sync-url-set?)
              (content-v65-did-not-sync?))
-    (let [type-key (git-sync-setting-key "remote-sync-type")
-          row      {:value          "read-write"
-                    :value_with_aad (cond-> "read-write"
-                                      (encryption/default-encryption-enabled?)
-                                      (encryption/encrypt {:aad (mdb.setting/setting-aad type-key)}))}]
-      (if (t2/exists? :setting :key type-key)
-        (t2/query {:update :setting :set row :where [:= :key type-key]})
-        (t2/query {:insert-into :setting :values [(assoc row :key type-key)]}))
+    (let [row {:value          "read-write"
+               :value_with_aad (cond-> "read-write"
+                                 (encryption/default-encryption-enabled?)
+                                 (encryption/encrypt {:aad (mdb.setting/setting-aad "remote-sync-type")}))}]
+      (if (t2/exists? :setting :key "remote-sync-type")
+        (t2/query {:update :setting :set row :where [:= :key "remote-sync-type"]})
+        (t2/query {:insert-into :setting :values [(assoc row :key "remote-sync-type")]}))
       (t2/query {:delete-from :setting
-                 :where       [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))
+                 :where       [:= :key "remote-sync-auto-import"]}))))
