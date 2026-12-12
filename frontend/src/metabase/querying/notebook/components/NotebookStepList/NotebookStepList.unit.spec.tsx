@@ -20,6 +20,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { NotebookProvider } from "../Notebook/context";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
 
 import { NotebookStepList } from "./NotebookStepList";
 
@@ -48,12 +49,14 @@ function setup(
 
   renderWithProviders(
     <NotebookProvider>
-      <NotebookStepList
-        question={question}
-        reportTimezone={reportTimezone}
-        updateQuestion={jest.fn()}
-        {...opts}
-      />
+      <NotebookEditorProvider>
+        <NotebookStepList
+          question={question}
+          reportTimezone={reportTimezone}
+          updateQuestion={jest.fn()}
+          {...opts}
+        />
+      </NotebookEditorProvider>
     </NotebookProvider>,
     {
       storeInitialState: state,
@@ -81,11 +84,13 @@ function setupWithQuestionUpdates({ query }: SetupWithQuestionUpdatesOpts) {
 
     return (
       <NotebookProvider>
-        <NotebookStepList
-          question={question}
-          reportTimezone="UTC"
-          updateQuestion={handleUpdateQuestion}
-        />
+        <NotebookEditorProvider>
+          <NotebookStepList
+            question={question}
+            reportTimezone="UTC"
+            updateQuestion={handleUpdateQuestion}
+          />
+        </NotebookEditorProvider>
       </NotebookProvider>
     );
   }

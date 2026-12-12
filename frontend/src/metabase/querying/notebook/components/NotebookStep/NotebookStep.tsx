@@ -3,19 +3,20 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { ExpandingContent } from "metabase/common/components/ExpandingContent";
-import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
-import { Box, Flex } from "metabase/ui";
+import { Box } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 
 import type {
   NotebookStep as INotebookStep,
   NotebookStepAction,
 } from "../../types";
+import { useNotebookEditor } from "../NotebookEditorProvider";
 
 import { NotebookActionButton } from "./NotebookActionButton";
 import S from "./NotebookStep.module.css";
 import { NotebookStepPreview } from "./NotebookStepPreview";
+import { useStepPreview } from "./use-step-preview";
 import { getStepConfig } from "./utils";
 
 function hasLargeButton(action: NotebookStepAction) {
@@ -41,8 +42,13 @@ export function NotebookStep({
   updateQuery,
   readOnly = false,
 }: NotebookStepProps) {
-  const [isPreviewOpen, { turnOn: openPreview, turnOff: closePreview }] =
-    useToggle(false);
+  const preview = useStepPreview(step);
+  const { activeEditor, closeEditor, runAfterDiscard } = useNotebookEditor();
+  const hasActiveEditor = activeEditor?.stepId === step.id;
+  const previewStep = useMemo(
+    () => ({ ...step, previewQuery: preview.previewQuery }),
+    [step, preview.previewQuery],
+  );
 
   const actionButtons = useMemo(() => {
     const actions = [];
@@ -81,20 +87,29 @@ export function NotebookStep({
   }, [step.actions, isLastStep, openStep]);
 
   const handleClickRevert = useCallback(() => {
-    if (step.revert) {
-      const reverted = step.revert(
-        step.query,
-        step.stageIndex,
-        step.itemIndex ?? undefined,
-      );
-      updateQuery(reverted);
+    const { revert } = step;
+    if (revert == null) {
+      return;
     }
-  }, [step, updateQuery]);
+    const removeStep = () =>
+      updateQuery(
+        revert(step.query, step.stageIndex, step.itemIndex ?? undefined),
+      );
+    if (hasActiveEditor) {
+      runAfterDiscard(() => {
+        closeEditor();
+        removeStep();
+      });
+    } else {
+      removeStep();
+    }
+  }, [step, hasActiveEditor, updateQuery, runAfterDiscard, closeEditor]);
 
   const { title, color, Step, StepHeader } = getStepConfig(step.type);
 
-  const canPreview = step.previewQuery != null && !readOnly;
-  const hasPreviewButton = !isPreviewOpen && canPreview;
+  const canPreview = preview.previewQuery != null && !readOnly;
+  const hasPreviewButton = !preview.isOpen && canPreview;
+  const hasInlineEditor = step.type === "expression";
   const canRevert = step.revert != null && !readOnly;
 
   return (
@@ -110,8 +125,10 @@ export function NotebookStep({
           />
         </Box>
 
-        <Flex align="center">
-          <Box flex={`1 1 ${(11 / 12) * 100}%`} maw="75rem">
+        <Box
+          className={cx(S.StepRow, { [S.withInlineEditor]: hasInlineEditor })}
+        >
+          <Box className={S.StepContent}>
             <Step
               step={step}
               query={step.query}
@@ -121,10 +138,11 @@ export function NotebookStep({
               isLastOpened={isLastOpened}
               reportTimezone={reportTimezone}
               readOnly={readOnly}
+              draftPreview={preview.draftPreview}
             />
           </Box>
           {!readOnly && (
-            <Box flex={`1 1 ${(1 / 12) * 100}%`}>
+            <Box className={S.PreviewColumn}>
               <Box
                 className={cx(S.PreviewButton, {
                   [S.noPreviewButton]: !hasPreviewButton,
@@ -133,15 +151,19 @@ export function NotebookStep({
                 icon="play"
                 title={t`Preview`}
                 color={"text-disabled"}
-                onClick={openPreview}
+                onClick={preview.open}
                 data-testid="step-preview-button"
               />
             </Box>
           )}
-        </Flex>
+        </Box>
 
-        {canPreview && isPreviewOpen && (
-          <NotebookStepPreview step={step} onClose={closePreview} />
+        {canPreview && preview.isOpen && (
+          <NotebookStepPreview
+            key={preview.key}
+            step={previewStep}
+            onClose={preview.close}
+          />
         )}
 
         {actionButtons.length > 0 && !readOnly && (

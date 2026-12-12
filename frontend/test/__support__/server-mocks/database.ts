@@ -156,6 +156,10 @@ export function setupDatabaseSettingsAvailableEndpoint(
   );
 }
 
+export function setupDatabaseEndpointError(databaseId: Database["id"]) {
+  fetchMock.get(`path:/api/database/${databaseId}`, { status: 500 });
+}
+
 export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
 }

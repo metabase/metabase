@@ -77,3 +77,7 @@
   color: var(--mb-color-core-brand);
   font-weight: 700;
 }
+
+.documentationIcon {
+  margin: 0.25rem 0.5rem;
+}

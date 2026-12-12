@@ -272,6 +272,7 @@ export type GenerateCustomExpressionRequest = {
   metrics?: GenerateCustomExpressionReference[] | null;
   measures?: GenerateCustomExpressionReference[] | null;
   table_name?: string | null;
+  source?: string | null;
   metabot_id: string;
   database_id: DatabaseId;
 };

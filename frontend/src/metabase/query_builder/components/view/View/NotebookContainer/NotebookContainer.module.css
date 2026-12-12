@@ -1,0 +1,10 @@
+.sidePanelOverlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 100%;
+  box-shadow: var(--mantine-shadow-sm);
+  /* above the resize handle of the native preview */
+  z-index: 6;
+}

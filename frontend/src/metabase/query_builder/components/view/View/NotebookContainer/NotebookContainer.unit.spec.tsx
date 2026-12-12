@@ -5,6 +5,7 @@ import {
   setupNativeDatasetEndpoint,
   setupNativeQuerySnippetEndpoints,
   setupUpdateSettingEndpoint,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { setupCardDashboardsEndpoint } from "__support__/server-mocks/card";
 import {
@@ -78,6 +79,7 @@ const setup = ({
   setupUpdateSettingEndpoint();
   setupNativeDatasetEndpoint();
   setupNativeQuerySnippetEndpoints();
+  setupUserMetabotPermissionsEndpoint();
   setupCardDashboardsEndpoint(CARD.id, []);
 
   const state = createMockState({

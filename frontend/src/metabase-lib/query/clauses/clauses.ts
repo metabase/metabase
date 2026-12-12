@@ -53,6 +53,7 @@ const WINDOW = defineClauses(
         {
           name: t`rowOffset`,
           type: "number",
+          literal: true,
           description: t`Row number relative to the current row, for example \`-1\` for the previous row or \`1\` for the next row.`,
           example: -1,
         },
@@ -342,6 +343,7 @@ const CONVERSION = defineClauses(
         {
           name: t`mode`,
           type: "string",
+          literal: true,
           description: t`The mode indicating the format. One of: \`"simple"\`, \`"iso"\`, \`"simpleBytes"\`, \`"isoBytes"\`, \`"unixSeconds"\`, \`"unixMilliseconds"\`, \`"unixMicroseconds"\`, \`"unixNanoseconds"\`. Default is \`"iso"\`.`,
           optional: true,
         },
@@ -462,6 +464,7 @@ const STRING = defineClauses(
         {
           name: t`delimiter`,
           type: "string",
+          literal: true,
           description: t`The pattern describing where each split should occur.`,
           example: ",",
         },
@@ -489,6 +492,7 @@ const STRING = defineClauses(
         {
           name: t`collation`,
           type: "string",
+          literal: true,
           description: t`The collation specification, like \`"en-ci"\` for case-insensitive English.`,
           example: t`en-ci-ai`,
         },
@@ -510,6 +514,7 @@ const STRING = defineClauses(
         {
           name: t`regular_expression`,
           type: "string",
+          literal: true,
           description: t`The regular expression to match.`,
           example: "[0-9]+",
         },
@@ -575,12 +580,14 @@ const STRING = defineClauses(
         {
           name: t`find`,
           type: "string",
+          literal: true,
           description: t`The text to find.`,
           example: t`Enormous`,
         },
         {
           name: t`replace`,
           type: "string",
+          literal: true,
           description: t`The text to use as the replacement.`,
           example: t`Gigantic`,
         },
@@ -714,6 +721,7 @@ const STRING = defineClauses(
         {
           name: "caseSensitivity",
           type: "string",
+          literal: true,
           description: t`Optional. Set to \`"case-insensitive"\` to perform a case-insensitive match.`,
           example: "case-insensitive",
           template: '"case-insensitive"',
@@ -754,6 +762,7 @@ const STRING = defineClauses(
           example: "case-insensitive",
           template: '"case-insensitive"',
           type: "string",
+          literal: true,
           optional: true,
         },
       ],
@@ -788,6 +797,7 @@ const STRING = defineClauses(
         {
           name: "caseSensitivity",
           type: "string",
+          literal: true,
           description: t`Optional. Set to \`"case-insensitive"\` to perform a case-insensitive match.`,
           example: "case-insensitive",
           template: '"case-insensitive"',
@@ -828,6 +838,7 @@ const STRING = defineClauses(
           example: "case-insensitive",
           template: '"case-insensitive"',
           type: "string",
+          literal: true,
           optional: true,
         },
       ],
@@ -918,12 +929,14 @@ const DATE = defineClauses(
         {
           name: t`number`,
           type: "number",
+          literal: true,
           description: t`Period of interval, where negative values are back in time. Must be an integer.`,
           example: 7,
         },
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Type of interval like ${"day"}, ${"month"}, ${"year"}.`,
           example: "day",
         },
@@ -945,12 +958,14 @@ const DATE = defineClauses(
         {
           name: t`number`,
           type: "number",
+          literal: true,
           description: t`Period of interval, where negative values are back in time. Must be an integer.`,
           example: -1,
         },
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Type of interval like ${"day"}, ${"month"}, ${"year"}.`,
           example: "month",
         },
@@ -971,24 +986,28 @@ const DATE = defineClauses(
         {
           name: t`value`,
           type: "number",
+          literal: true,
           description: t`Period of the interval, where negative numbers go back in time.`,
           example: -20,
         },
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Type of interval like ${"day"}, ${"month"}, ${"year"}.`,
           example: "month",
         },
         {
           name: t`offsetValue`,
           type: "number",
+          literal: true,
           description: t`The initial interval period to start from, where negative values are back in time.`,
           example: -10,
         },
         {
           name: t`offsetUnit`,
           type: "string",
+          literal: true,
           description: t`Type of interval like ${"day"}, ${"month"}, ${"year"}.`,
           example: "year",
         },
@@ -1003,12 +1022,14 @@ const DATE = defineClauses(
         {
           name: t`number`,
           type: "number",
+          literal: true,
           description: t`Period of interval, where negative values are back in time. Must be an integer.`,
           example: -30,
         },
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Type of interval like ${"day"}, ${"month"}, ${"year"}.`,
           example: "day",
         },
@@ -1072,6 +1093,7 @@ const DATE = defineClauses(
         {
           name: t`mode`,
           type: "string",
+          literal: true,
           optional: true,
           description:
             // TODO: This is the only place that's not easy to replace the application name.
@@ -1186,6 +1208,7 @@ const DATE = defineClauses(
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Choose from: ${"year"}, ${"quarter"}, ${"month"}, ${"week"}, ${"day"}, ${"hour"}, ${"minute"}, or ${"second"}.`,
           example: "month",
         },
@@ -1207,12 +1230,14 @@ const DATE = defineClauses(
         {
           name: t`amount`,
           type: "number",
+          literal: true,
           description: t`The number of units to be added. Must be an integer.`,
           example: 1,
         },
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Choose from: ${"year"}, ${"quarter"}, ${"month"}, ${"week"}, ${"day"}, ${"hour"}, ${"minute"}, ${"second"}, or ${"millisecond"}.`,
           example: "month",
         },
@@ -1234,12 +1259,14 @@ const DATE = defineClauses(
         {
           name: t`amount`,
           type: "number",
+          literal: true,
           description: t`The number of units to be subtracted. Must be an integer.`,
           example: 1,
         },
         {
           name: t`unit`,
           type: "string",
+          literal: true,
           description: t`Choose from: ${"year"}, ${"quarter"}, ${"month"}, ${"week"}, ${"day"}, ${"hour"}, ${"minute"}, ${"second"}, or ${"millisecond"}.`,
           example: "month",
         },
@@ -1289,12 +1316,14 @@ const DATE = defineClauses(
         {
           name: t`target`,
           type: "string",
+          literal: true,
           description: t`The timezone you want to assign to your column.`,
           example: "Asia/Ho_Chi_Minh",
         },
         {
           name: t`source`,
           type: "string",
+          literal: true,
           description: t`The current time zone. Only required for timestamps with no time zone.`,
           optional: true,
           example: "UTC",

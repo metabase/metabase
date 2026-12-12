@@ -1,113 +1,44 @@
-import { readFileSync } from "fs";
-import { join } from "path";
-
 import userEvent from "@testing-library/user-event";
-import Ajv from "ajv";
 import { useState } from "react";
 
-import { createMockMetadata } from "__support__/metadata";
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import {
   act,
+  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
-import type * as Analytics from "metabase/analytics";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import {
-  DEFAULT_TEST_QUERY,
-  SAMPLE_PROVIDER,
-  createMetadataProvider,
-} from "metabase-lib/test-helpers";
-import type { Database } from "metabase-types/api";
-import { COMMON_DATABASE_FEATURES } from "metabase-types/api/mocks";
-import {
-  ORDERS,
   ORDERS_ID,
   PRODUCTS_ID,
-  SAMPLE_DB_ID,
-  createOrdersProductIdField,
-  createOrdersTable,
-  createPeopleTable,
-  createProductsTable,
-  createReviewsTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../test-utils";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
 
 import { ExpressionStep } from "./ExpressionStep";
 
-// `metabase/analytics` is auto-mocked for every test (see `__support__/mocks`).
-// Reached via requireMock because the lint rule forbids importing
-// `trackSchemaEvent` outside analytics files.
-const { trackSchemaEvent } =
-  jest.requireMock<typeof Analytics>("metabase/analytics");
-
-interface SetupOpts {
+type SetupOpts = {
   query?: Lib.Query;
-  database?: Database;
-}
+  isLastOpened?: boolean;
+  readOnly?: boolean;
+};
 
 function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
-  database = createSampleDatabase(),
+  isLastOpened = false,
+  readOnly = false,
 }: SetupOpts = {}) {
-  const updateQuery = jest.fn();
-
-  const initialStep = createMockNotebookStep({
-    type: "expression",
-    query,
-  });
-
-  function getRecentQuery(): Lib.Query {
-    expect(updateQuery).toHaveBeenCalledWith(expect.anything());
-    const [recentQuery] = updateQuery.mock.lastCall;
-    return recentQuery;
-  }
-
-  setupDatabaseEndpoints(database);
-
-  // Feeds each updated query back into the step, as the notebook does, so a
-  // committed expression is part of the query the next popover sees.
-  function ExpressionStepWithState() {
-    const [step, setStep] = useState(initialStep);
-    const handleUpdateQuery = async (query: Lib.Query) => {
-      updateQuery(query);
-      setStep({ ...step, query });
-    };
-
-    return (
-      <ExpressionStep
-        step={step}
-        // @ts-expect-error unit test
-        color="#93A1AB"
-        stageIndex={step.stageIndex}
-        query={step.query}
-        updateQuery={handleUpdateQuery}
-        isLastOpened={false}
-        reportTimezone="UTC"
-      />
-    );
-  }
-
-  renderWithProviders(<ExpressionStepWithState />);
-
-  return { getRecentQuery };
-}
-
-interface SetupWithQueryUpdatesOpts {
-  query: Lib.Query;
-}
-
-function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
   const onQueryChange = jest.fn<void, [Lib.Query]>();
-
   setupDatabaseEndpoints(createSampleDatabase());
 
+  // feeds each updated query back into the step, as the notebook does
   function ExpressionStepWithQueryUpdates() {
     const [currentQuery, setCurrentQuery] = useState(query);
     const step = createMockNotebookStep({
@@ -127,13 +58,18 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
         stageIndex={step.stageIndex}
         query={step.query}
         updateQuery={handleUpdateQuery}
-        isLastOpened={false}
+        isLastOpened={isLastOpened}
+        readOnly={readOnly}
         reportTimezone="UTC"
       />
     );
   }
 
-  renderWithProviders(<ExpressionStepWithQueryUpdates />);
+  renderWithProviders(
+    <NotebookEditorProvider>
+      <ExpressionStepWithQueryUpdates />
+    </NotebookEditorProvider>,
+  );
 
   function getRecentQuery(): Lib.Query {
     expect(onQueryChange).toHaveBeenCalled();
@@ -148,25 +84,67 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     );
   }
 
-  return { getRecentQuery, getRecentExpressionNames };
+  return { onQueryChange, getRecentQuery, getRecentExpressionNames };
 }
 
-async function addExpression({
-  formula,
-  name,
-}: {
-  formula: string;
-  name: string;
-}) {
-  await userEvent.click(screen.getByRole("img", { name: "add icon" }));
-
+async function runAndApply(formula: string) {
   const input = await screen.findByTestId("custom-expression-query-editor");
+  await userEvent.clear(input);
   await userEvent.type(input, formula);
-  await act(async () => {
-    input.blur();
-  });
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() =>
+    expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+  );
+}
 
-  await userEvent.type(screen.getByTestId("expression-name"), `${name}{enter}`);
+async function renameExpression(name: string, nextName: string) {
+  await userEvent.dblClick(screen.getByText(name));
+  const input = await screen.findByRole("textbox", { name: `Rename ${name}` });
+  await userEvent.clear(input);
+  await userEvent.type(input, `${nextName}{Enter}`);
+}
+
+function getPill(name: string) {
+  return screen.getByRole("group", { name });
+}
+
+function getAddButton() {
+  return screen.getByRole("button", { name: "Add a custom column" });
+}
+
+function queryAddButton() {
+  return screen.queryByRole("button", { name: "Add a custom column" });
+}
+
+async function addExpression(formula: string) {
+  await userEvent.click(getAddButton());
+  await runAndApply(formula);
+}
+
+function createOrdersQueryWithExpression(name: string) {
+  return createOrdersQueryWithExpressions([name]);
+}
+
+function createOrdersQueryWithExpressions(names: string[]) {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: names.map((name) => ({
+          name,
+          value: {
+            type: "operator",
+            operator: "+",
+            args: [
+              { type: "literal", value: 1 },
+              { type: "literal", value: 1 },
+            ],
+          },
+        })),
+      },
+    ],
+  });
 }
 
 function createProductsQueryWithExpressionReferences() {
@@ -178,6 +156,29 @@ function createProductsQueryWithExpressionReferences() {
           { name: "Foo", value: { type: "column", name: "PRICE" } },
           { name: "Bar", value: { type: "column", name: "Foo" } },
           { name: "Quu", value: { type: "column", name: "Bar" } },
+        ],
+      },
+    ],
+  });
+}
+
+function createProductsQueryWithCompoundReferences() {
+  const doubled = (name: string) => ({
+    type: "operator" as const,
+    operator: "*" as const,
+    args: [
+      { type: "column" as const, name },
+      { type: "literal" as const, value: 2 },
+    ],
+  });
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: PRODUCTS_ID },
+        expressions: [
+          { name: "Foo", value: { type: "column", name: "PRICE" } },
+          { name: "Bar", value: doubled("Foo") },
+          { name: "Quu", value: doubled("Bar") },
         ],
       },
     ],
@@ -220,150 +221,89 @@ function createProductsQueryWithInExpression() {
 }
 
 describe("Notebook Editor > Expression Step", () => {
-  it("should handle adding expression", async () => {
-    const { getRecentQuery } = setup();
+  it("should add a custom column named after its formula", async () => {
+    const { getRecentExpressionNames } = setup();
 
-    await userEvent.click(screen.getByRole("img", { name: "add icon" }));
+    await addExpression("1 + 1");
 
-    const input = await screen.findByTestId("custom-expression-query-editor");
-    await userEvent.type(input, "1 + 1");
-    await act(async () => {
-      input.blur();
-    });
-
-    await userEvent.type(
-      screen.getByTestId("expression-name"),
-      "new expression{enter}",
-    );
-
-    const recentQuery = getRecentQuery();
-    const expressions = Lib.expressions(recentQuery, 0);
-    expect(expressions).toHaveLength(1);
-    expect(Lib.displayInfo(recentQuery, 0, expressions[0]).displayName).toBe(
-      "new expression",
-    );
+    expect(getRecentExpressionNames()).toEqual(["1 + 1"]);
+    expect(screen.getByText("1 + 1")).toBeInTheDocument();
   });
 
-  it("should handle updating existing expression", async () => {
-    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
-      stages: [
-        {
-          source: {
-            type: "table",
-            id: ORDERS_ID,
-          },
-          expressions: [
-            {
-              name: "old name",
-              value: {
-                type: "operator",
-                operator: "+",
-                args: [
-                  { type: "literal", value: 1 },
-                  { type: "literal", value: 1 },
-                ],
-              },
-            },
-          ],
-        },
-      ],
+  it("should open the editor for a new column when the step is the last one opened", async () => {
+    setup({ isLastOpened: true });
+
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Untitled")).toBeInTheDocument();
+  });
+
+  it("should keep a custom name when the formula changes", async () => {
+    const { getRecentQuery, getRecentExpressionNames } = setup({
+      query: createOrdersQueryWithExpression("old name"),
     });
-    const { getRecentQuery } = setup({ query });
 
     await userEvent.click(screen.getByText("old name"));
+    await runAndApply("2 + 2");
 
-    const nameField = screen.getByTestId("expression-name");
-    await userEvent.clear(nameField);
-    await userEvent.type(nameField, "new name{enter}");
-
+    expect(getRecentExpressionNames()).toEqual(["old name"]);
     const recentQuery = getRecentQuery();
-    const expressions = Lib.expressions(recentQuery, 0);
-    expect(expressions).toHaveLength(1);
-    expect(Lib.displayInfo(recentQuery, 0, expressions[0]).displayName).toBe(
-      "new name",
-    );
+    const [expression] = Lib.expressions(recentQuery, 0);
+    expect(Lib.expressionParts(recentQuery, 0, expression)).toMatchObject({
+      operator: "+",
+      args: [2, 2],
+    });
   });
 
-  it("should handle removing existing expression", async () => {
-    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
-      stages: [
-        {
-          source: {
-            type: "table",
-            id: ORDERS_ID,
-          },
-          expressions: [
-            {
-              name: "expression name",
-              value: {
-                type: "operator",
-                operator: "+",
-                args: [
-                  { type: "literal", value: 1 },
-                  { type: "literal", value: 1 },
-                ],
-              },
-            },
-          ],
-        },
-      ],
-    });
-    const { getRecentQuery } = setup({ query });
-
-    const expressionItem = screen.getByText("expression name");
-    const closeIcon = within(expressionItem).getByRole("img", {
-      name: "close icon",
+  it("should rename a column named after its formula when the formula changes", async () => {
+    const { getRecentExpressionNames } = setup({
+      query: createOrdersQueryWithExpression("1 + 1"),
     });
 
-    await userEvent.click(closeIcon);
+    await userEvent.click(screen.getByText("1 + 1"));
+    await runAndApply("2 + 2");
+
+    expect(getRecentExpressionNames()).toEqual(["2 + 2"]);
+  });
+
+  it("should remove a custom column", async () => {
+    const { getRecentQuery } = setup({
+      query: createOrdersQueryWithExpression("expression name"),
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove expression name" }),
+    );
 
     expect(Lib.expressions(getRecentQuery(), 0)).toHaveLength(0);
   });
 
   it("should handle expressions named as existing columns (metabase#39508)", async () => {
-    const { getRecentQuery } = setup();
+    const { getRecentExpressionNames } = setup();
 
-    await userEvent.click(screen.getByRole("img", { name: "add icon" }));
+    await addExpression("[[Total]");
 
-    const input = await screen.findByTestId("custom-expression-query-editor");
-    await userEvent.type(input, "1 + 1");
-    await act(async () => {
-      input.blur();
-    });
-    await userEvent.type(screen.getByTestId("expression-name"), "Total{enter}");
-
-    const recentQuery = getRecentQuery();
-    const expressions = Lib.expressions(recentQuery, 0);
-    expect(expressions).toHaveLength(1);
-    expect(Lib.displayInfo(recentQuery, 0, expressions[0]).displayName).toBe(
-      "Total (1)",
-    );
+    expect(getRecentExpressionNames()).toEqual(["Total (1)"]);
   });
 
   it("should append indexes to duplicate custom expression names (metabase#12104)", async () => {
-    const { getRecentExpressionNames } = setupWithQueryUpdates({
+    const { getRecentExpressionNames } = setup({
       query: Lib.createTestQuery(SAMPLE_PROVIDER, {
         stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
       }),
     });
 
-    await addExpression({ formula: "[[Category]", name: "EXPR" });
-    expect(await screen.findByText("EXPR")).toBeInTheDocument();
-    expect(getRecentExpressionNames()).toEqual(["EXPR"]);
+    await addExpression("1 + 1");
+    await addExpression("1 + 1");
+    await addExpression("1 + 1");
 
-    await addExpression({ formula: "[[Category]", name: "EXPR" });
-    expect(await screen.findByText("EXPR (1)")).toBeInTheDocument();
-    expect(getRecentExpressionNames()).toEqual(["EXPR", "EXPR (1)"]);
-
-    await addExpression({ formula: "[[Category]", name: "EXPR" });
-    expect(await screen.findByText("EXPR (2)")).toBeInTheDocument();
-    expect(screen.getByText("EXPR")).toBeInTheDocument();
-    expect(screen.getByText("EXPR (1)")).toBeInTheDocument();
     expect(getRecentExpressionNames()).toEqual([
-      "EXPR",
-      "EXPR (1)",
-      "EXPR (2)",
+      "1 + 1",
+      "1 + 1 (1)",
+      "1 + 1 (2)",
     ]);
+    expect(screen.getByText("1 + 1 (2)")).toBeInTheDocument();
   });
 
   it.each([
@@ -377,37 +317,24 @@ describe("Notebook Editor > Expression Step", () => {
 
       await userEvent.click(screen.getByText(expressionName));
 
-      const editor = await screen.findByTestId(
-        "custom-expression-query-editor",
-      );
-      await waitFor(() => expect(editor).toHaveValue(expectedFormula));
-      expect(screen.getByTestId("expression-name")).toHaveValue(expressionName);
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toHaveValue(expectedFormula);
     },
   );
+
   it("should replace an `in` custom column with `notIn` in place, keeping its name", async () => {
-    const { getRecentQuery, getRecentExpressionNames } = setupWithQueryUpdates({
+    const { getRecentQuery, getRecentExpressionNames } = setup({
       query: createProductsQueryWithInExpression(),
     });
 
     await userEvent.click(screen.getByText("InColumn"));
-    const input = await screen.findByTestId("custom-expression-query-editor");
-    await waitFor(() =>
-      expect(input).toHaveValue('in("Gadget", [Vendor], [Category])'),
-    );
-    await userEvent.clear(input);
-    await userEvent.type(input, 'notIn("Gadget", [[Vendor], [[Category])');
-    await act(async () => {
-      input.blur();
-    });
-    expect(screen.getByTestId("expression-name")).toHaveValue("InColumn");
-    const updateButton = screen.getByRole("button", { name: "Update" });
-    await waitFor(() => expect(updateButton).toBeEnabled());
-    await userEvent.click(updateButton);
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toHaveValue('in("Gadget", [Vendor], [Category])');
+    await runAndApply('notIn("Gadget", [[Vendor], [[Category])');
 
     expect(getRecentExpressionNames()).toEqual(["Price plus one", "InColumn"]);
-    expect(screen.getByText("Price plus one")).toBeInTheDocument();
-    expect(screen.getByText("InColumn")).toBeInTheDocument();
-
     const recentQuery = getRecentQuery();
     const [otherExpression, inColumnExpression] = Lib.expressions(
       recentQuery,
@@ -424,488 +351,467 @@ describe("Notebook Editor > Expression Step", () => {
       args: [expect.anything(), 1],
     });
   });
-});
 
-describe("Notebook Editor > Expression Step > shortcuts", () => {
-  // The sample database on H2 supports the regex features that the email and
-  // URL extractions need. Product ID is a URL column so it offers the URL
-  // extractions.
-  const SHORTCUTS_DATABASE = createSampleDatabase({
-    features: [...COMMON_DATABASE_FEATURES, "regex/lookaheads-and-lookbehinds"],
-    tables: [
-      createOrdersTable({
-        fields: createOrdersTable().fields?.map((field) =>
-          field.id === ORDERS.PRODUCT_ID
-            ? createOrdersProductIdField({ semantic_type: "type/URL" })
-            : field,
-        ),
-      }),
-      createPeopleTable(),
-      createProductsTable(),
-      createReviewsTable(),
-    ],
-  });
+  describe("renaming", () => {
+    it("should rename a column on double-click, and keep the formulas that use it working", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createProductsQueryWithCompoundReferences(),
+      });
 
-  const SHORTCUTS_PROVIDER = createMetadataProvider({
-    metadata: createMockMetadata({ databases: [SHORTCUTS_DATABASE] }),
-  });
+      await renameExpression("Foo", "Base price");
 
-  function createOrdersQuery() {
-    return Lib.createTestQuery(SHORTCUTS_PROVIDER, DEFAULT_TEST_QUERY);
-  }
-
-  function createAggregatedOrdersQuery() {
-    return Lib.createTestQuery(SHORTCUTS_PROVIDER, {
-      stages: [
-        {
-          source: { type: "table", id: ORDERS_ID },
-          aggregations: [{ type: "operator", operator: "count", args: [] }],
-        },
-      ],
+      expect(getRecentExpressionNames()).toEqual(["Base price", "Bar", "Quu"]);
+      await userEvent.click(screen.getByText("Bar"));
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toHaveValue("[Base price] * 2");
     });
-  }
 
-  beforeEach(() => {
-    jest.mocked(trackSchemaEvent).mockClear();
-  });
+    it("should start renaming with the caret after the name", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createOrdersQueryWithExpression("old name"),
+      });
 
-  function setupShortcuts(query = createOrdersQuery()) {
-    return setup({ query, database: SHORTCUTS_DATABASE });
-  }
+      await userEvent.dblClick(screen.getByText("old name"));
+      await userEvent.keyboard(" 2{Enter}");
 
-  async function openNewExpression() {
-    await userEvent.click(screen.getByRole("img", { name: "add icon" }));
-  }
+      expect(getRecentExpressionNames()).toEqual(["old name 2"]);
+    });
 
-  function getEditorValue() {
-    return screen.getByTestId<HTMLTextAreaElement>(
-      "custom-expression-query-editor",
-    ).value;
-  }
+    it("should rename with F2, and return the focus to the column", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createOrdersQueryWithExpression("old name"),
+      });
 
-  /**
-   * The column list renders section headers and items as siblings, so find
-   * the item that follows the header of its group.
-   */
-  function getColumnOption(groupName: string, columnName: string) {
-    const rows = screen.getAllByTestId(
-      /^(list-section-header|dimension-list-item)$/,
-    );
-    let currentGroup: string | null = null;
-    for (const row of rows) {
-      if (row.getAttribute("data-testid") === "list-section-header") {
-        currentGroup = row.textContent;
-      } else if (
-        currentGroup === groupName &&
-        row.getAttribute("aria-label") === columnName
-      ) {
-        return row;
-      }
-    }
-    throw new Error(`Could not find ${groupName} → ${columnName}`);
-  }
+      getPill("old name").focus();
+      await userEvent.keyboard("{F2}");
+      const input = screen.getByRole("textbox", { name: "Rename old name" });
+      expect(input).toHaveFocus();
+      await userEvent.clear(input);
+      await userEvent.type(input, "new name{Enter}");
 
-  function expectValidQuestionEvent(event: unknown) {
-    // `question` events are sent with schema version 1-0-6, see
-    // `metabase/analytics/event.ts`.
-    const schema: unknown = JSON.parse(
-      readFileSync(
-        join(
-          __dirname,
-          "../../../../../../..",
-          "snowplow/iglu-client-embedded/schemas/com.metabase/question/jsonschema/1-0-6",
-        ),
-        "utf-8",
-      ),
-    );
-    if (typeof schema !== "object" || schema == null) {
-      throw new Error("Invalid schema");
-    }
-    // Iglu schemas use their own meta-schema and keywords.
-    const validate = new Ajv({ strict: false, validateSchema: false }).compile(
-      schema,
-    );
-    expect(validate(event)).toBe(true);
-  }
-
-  describe("extract columns", () => {
-    async function extractColumn(
-      groupName: string,
-      columnName: string,
-      extractionName: string,
-    ) {
-      await userEvent.click(
-        await screen.findByRole("button", { name: /Extract columns/ }),
-      );
-      await userEvent.click(
-        within(getColumnOption(groupName, columnName)).getByText(columnName),
-      );
-      await userEvent.click(
-        within(screen.getByTestId("expression-editor")).getByRole("button", {
-          name: new RegExp(`^${extractionName}`),
-        }),
-      );
-    }
+      expect(getRecentExpressionNames()).toEqual(["new name"]);
+      expect(getPill("new name")).toHaveFocus();
+    });
 
     it.each([
-      ["User", "Email", "Domain", "domain([User → Email])"],
-      ["User", "Email", "Host", "host([User → Email])"],
-      ["Orders", "Created At", "Hour of day", "hour([Created At])"],
-      ["Orders", "Created At", "Day of month", "day([Created At])"],
-      ["Orders", "Created At", "Day of week", "dayName(weekday([Created At]))"],
-      [
-        "Orders",
-        "Created At",
-        "Month of year",
-        "monthName(month([Created At]))",
-      ],
-      [
-        "Orders",
-        "Created At",
-        "Quarter of year",
-        "quarterName(quarter([Created At]))",
-      ],
-      ["Orders", "Created At", "Year", "year([Created At])"],
-      ["Orders", "Product ID", "Domain", "domain([Product ID])"],
-      ["Orders", "Product ID", "Subdomain", "subdomain([Product ID])"],
-      ["Orders", "Product ID", "Host", "host([Product ID])"],
-    ])(
-      "should use the %s → %s %s extraction",
-      async (groupName, columnName, extractionName, expression) => {
-        setupShortcuts();
-        await openNewExpression();
-        await extractColumn(groupName, columnName, extractionName);
+      ["Escape drops the new name", "new name{Escape}"],
+      ["an empty name keeps the old one", "{Enter}"],
+    ])("should keep the name when %s", async (_, keys) => {
+      const { onQueryChange } = setup({
+        query: createOrdersQueryWithExpression("old name"),
+      });
 
-        expect(getEditorValue()).toBe(expression);
-        expect(screen.getByTestId("expression-name")).toHaveValue(
-          extractionName,
+      await userEvent.dblClick(screen.getByText("old name"));
+      const input = screen.getByRole("textbox", { name: "Rename old name" });
+      await userEvent.clear(input);
+      await userEvent.type(input, keys);
+
+      expect(onQueryChange).not.toHaveBeenCalled();
+      expect(getPill("old name")).toHaveFocus();
+    });
+
+    it("should keep a changed name when the name field loses the focus", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createOrdersQueryWithExpression("old name"),
+      });
+
+      await userEvent.dblClick(screen.getByText("old name"));
+      await userEvent.keyboard(" 2");
+      await userEvent.click(document.body);
+
+      expect(getRecentExpressionNames()).toEqual(["old name 2"]);
+    });
+
+    it("should remove a column while its name is being changed, without renaming the next column", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createOrdersQueryWithExpressions(["first", "second"]),
+      });
+
+      await userEvent.dblClick(screen.getByText("first"));
+      await userEvent.keyboard(" 2");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Remove first" }),
+      );
+      expect(getRecentExpressionNames()).toEqual(["second"]);
+
+      await userEvent.click(document.body);
+      expect(getRecentExpressionNames()).toEqual(["second"]);
+    });
+
+    it.each([
+      ["second", "first", ["second 2", "third"]],
+      ["first", "third", ["first 2", "second"]],
+    ])(
+      "should rename %s and remove %s when the other column is removed during the rename",
+      async (renamedName, removedName, expectedNames) => {
+        const { getRecentExpressionNames } = setup({
+          query: createOrdersQueryWithExpressions(["first", "second", "third"]),
+        });
+
+        await userEvent.dblClick(screen.getByText(renamedName));
+        await userEvent.keyboard(" 2");
+        await userEvent.click(
+          screen.getByRole("button", { name: `Remove ${removedName}` }),
         );
+        expect(getRecentExpressionNames()).toEqual(expectedNames);
+
+        await userEvent.click(document.body);
+        expect(getRecentExpressionNames()).toEqual(expectedNames);
       },
     );
 
-    it("should suffix the name when the same extraction is added again", async () => {
-      const { getRecentQuery } = setupShortcuts();
-
-      await openNewExpression();
-      await extractColumn("Orders", "Created At", "Hour of day");
-      expect(screen.getByTestId("expression-name")).toHaveValue("Hour of day");
-      await userEvent.click(screen.getByRole("button", { name: "Done" }));
-
-      const firstQuery = getRecentQuery();
-      const [firstExpression] = Lib.expressions(firstQuery, 0);
-      expect(
-        Lib.displayInfo(firstQuery, 0, checkNotNull(firstExpression))
-          .displayName,
-      ).toBe("Hour of day");
-
-      await openNewExpression();
-      await extractColumn("Orders", "Created At", "Hour of day");
-      expect(screen.getByTestId("expression-name")).toHaveValue(
-        "Hour of day (1)",
-      );
-    });
-
-    it("should extract from the columns of the stage when it has an aggregation (metabase#43226)", async () => {
-      setupShortcuts(createAggregatedOrdersQuery());
-
-      await openNewExpression();
-      await extractColumn("Orders", "Created At", "Hour of day");
-
-      expect(getEditorValue()).toBe("hour([Created At])");
-      expect(screen.getByTestId("expression-name")).toHaveValue("Hour of day");
-    });
-
-    it("should track the extraction", async () => {
-      setupShortcuts();
-
-      await openNewExpression();
-      await extractColumn("Orders", "Created At", "Hour of day");
-
-      const expectedEvent = {
-        event: "column_extract_via_shortcut",
-        custom_expressions_used: ["get-hour"],
-        database_id: SAMPLE_DB_ID,
-        question_id: 0,
-      };
-      expect(trackSchemaEvent).toHaveBeenCalledTimes(1);
-      expect(trackSchemaEvent).toHaveBeenCalledWith("question", expectedEvent);
-      expectValidQuestionEvent(expectedEvent);
-    });
-  });
-
-  describe("combine columns", () => {
-    function getColumnRow(label: string) {
-      // The label is not linked to its column input, so go up to the row
-      // that holds the label, the input and the remove button.
-      // eslint-disable-next-line testing-library/no-node-access
-      return checkNotNull(screen.getByText(label).parentElement?.parentElement);
-    }
-
-    async function selectColumn(
-      label: string,
-      groupOrColumnName: string,
-      columnName?: string,
-    ) {
-      await userEvent.click(
-        within(getColumnRow(label)).getByTestId("column-input"),
-      );
-      await userEvent.click(await screen.findByText(groupOrColumnName));
-      if (columnName) {
-        await userEvent.click(await screen.findByText(columnName));
-      }
-    }
-
-    async function openCombineColumns() {
-      await openNewExpression();
-      await userEvent.click(
-        await screen.findByRole("button", { name: /Combine columns/ }),
-      );
-    }
-
-    function getExample() {
-      return screen.getByTestId("combine-example");
-    }
-
-    it("should combine the selected columns with a custom separator", async () => {
-      setupShortcuts();
-      await openCombineColumns();
-
-      await selectColumn("First column", "Total");
-      expect(
-        within(getColumnRow("First column")).getByTestId("column-input"),
-      ).toHaveTextContent("Total");
-
-      await selectColumn("Second column", "Product", "Rating");
-      expect(
-        within(getColumnRow("Second column")).getByTestId("column-input"),
-      ).toHaveTextContent("Product → Rating");
-      expect(getExample()).toHaveTextContent(
-        /^123\.45678901234567 123\.45678901234567$/,
-      );
-
-      await userEvent.click(
-        screen.getByRole("button", { name: /Separated by/ }),
-      );
-      await userEvent.type(screen.getByLabelText("Separator"), "__");
-      expect(getExample()).toHaveTextContent(
-        /^123\.45678901234567__123\.45678901234567$/,
-      );
-
-      await userEvent.click(screen.getByRole("button", { name: "Done" }));
-      expect(getEditorValue()).toBe(
-        'concat([Total], "__", [Product → Rating])',
-      );
-      expect(screen.getByTestId("expression-name")).toHaveValue(
-        "Combined Total, Rating",
-      );
-    });
-
-    it("should go back to an empty editor from the header", async () => {
-      setupShortcuts();
-      await openCombineColumns();
-
-      await selectColumn("First column", "Total");
-      await selectColumn("Second column", "Product", "Rating");
-      await userEvent.click(screen.getByText("Select columns to combine"));
-
-      expect(getEditorValue()).toBe("");
-      expect(screen.getByTestId("expression-name")).toHaveValue("");
-      expect(
-        screen.getByRole("button", { name: /Combine columns/ }),
-      ).toBeInTheDocument();
-    });
-
-    it("should add and remove columns", async () => {
-      setupShortcuts();
-      await openCombineColumns();
-
-      await selectColumn("First column", "Total");
-      await selectColumn("Second column", "Product", "Rating");
-      expect(
-        screen.queryByRole("button", { name: "Remove column" }),
-      ).not.toBeInTheDocument();
-
-      await userEvent.click(screen.getByRole("button", { name: /Add column/ }));
-      await selectColumn("Third column", "User", "Email");
-      expect(getExample()).toHaveTextContent(
-        /^123\.45678901234567 123\.45678901234567 email@example\.com$/,
-      );
-      expect(
-        screen.getAllByRole("button", { name: "Remove column" }),
-      ).toHaveLength(3);
-
-      await userEvent.click(
-        within(getColumnRow("Third column")).getByRole("button", {
-          name: "Remove column",
-        }),
-      );
-      expect(getExample()).toHaveTextContent(
-        /^123\.45678901234567 123\.45678901234567$/,
-      );
-      expect(
-        screen.queryByRole("button", { name: "Remove column" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("should remove a column other than the last one", async () => {
-      setupShortcuts();
-      await openCombineColumns();
-
-      await selectColumn("First column", "Total");
-      await selectColumn("Second column", "User", "Email");
-      await userEvent.click(screen.getByRole("button", { name: /Add column/ }));
-      await selectColumn("Third column", "Product", "Rating");
-      expect(getExample()).toHaveTextContent(
-        /^123\.45678901234567 email@example\.com 123\.45678901234567$/,
-      );
-
-      await userEvent.click(
-        within(getColumnRow("Second column")).getByRole("button", {
-          name: "Remove column",
-        }),
-      );
-      expect(getExample()).toHaveTextContent(
-        /^123\.45678901234567 123\.45678901234567$/,
-      );
-    });
-
-    it("should combine the columns of the stage when it has an aggregation (metabase#43226)", async () => {
-      setupShortcuts(createAggregatedOrdersQuery());
-      await openCombineColumns();
-
-      await selectColumn("First column", "User", "Email");
-      expect(
-        within(getColumnRow("First column")).getByTestId("column-input"),
-      ).toHaveTextContent("User → Email");
-      expect(
-        screen.getByRole("button", { name: "Separated by (empty)" }),
-      ).toBeInTheDocument();
-
-      await userEvent.click(
-        screen.getByRole("button", { name: /Separated by/ }),
-      );
-      expect(screen.getByLabelText("Separator")).toHaveValue("");
-    });
-
-    it("should track the combination", async () => {
-      setupShortcuts();
-      await openCombineColumns();
-
-      await selectColumn("First column", "User", "Email");
-      // A text column as the first column defaults to an empty separator.
-      expect(
-        screen.getByRole("button", { name: "Separated by (empty)" }),
-      ).toBeInTheDocument();
-      await userEvent.click(
-        screen.getByRole("button", { name: /Separated by/ }),
-      );
-      expect(screen.getByLabelText("Separator")).toHaveValue("");
-
-      await selectColumn("Second column", "User", "Email");
-      expect(trackSchemaEvent).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByRole("button", { name: "Done" }));
-
-      const expectedEvent = {
-        event: "column_combine_via_shortcut",
-        custom_expressions_used: ["concat"],
-        database_id: SAMPLE_DB_ID,
-        question_id: 0,
-      };
-      expect(trackSchemaEvent).toHaveBeenCalledTimes(1);
-      expect(trackSchemaEvent).toHaveBeenCalledWith("question", expectedEvent);
-      expectValidQuestionEvent(expectedEvent);
-    });
-  });
-
-  describe("closing the editor after a shortcut (metabase#63180)", () => {
-    // the email extractions need regex lookaheads and lookbehinds, which the
-    // H2 sample database supports
-    const database = createSampleDatabase({
-      features: [
-        ...COMMON_DATABASE_FEATURES,
-        "regex",
-        "regex/lookaheads-and-lookbehinds",
-      ],
-    });
-    const provider = createMetadataProvider({
-      databaseId: database.id,
-      metadata: createMockMetadata({ databases: [database] }),
-    });
-
-    function createQueryWithExpression() {
-      return Lib.createTestQuery(provider, {
-        stages: [
-          {
-            source: { type: "table", id: ORDERS_ID },
-            expressions: [
-              {
-                name: "Foo",
-                value: {
-                  type: "operator",
-                  operator: "+",
-                  args: [
-                    { type: "literal", value: 1 },
-                    { type: "literal", value: 2 },
-                  ],
-                },
-              },
-            ],
-          },
-        ],
+    it("should keep a new name when the formula changes later", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createOrdersQueryWithExpression("1 + 1"),
       });
-    }
 
-    async function expectClickOutsideToKeepEditor() {
-      await userEvent.click(document.body);
-      expect(screen.getByTestId("expression-editor")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Keep editing your custom expression?"),
-      ).not.toBeInTheDocument();
-    }
+      await renameExpression("1 + 1", "Two");
+      await userEvent.click(screen.getByText("Two"));
+      await runAndApply("2 + 2");
 
-    async function expectClickOutsideAfterClearingToCloseEditor() {
-      await userEvent.clear(
-        screen.getByTestId("custom-expression-query-editor"),
-      );
-      await userEvent.click(document.body);
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("expression-editor"),
-        ).not.toBeInTheDocument(),
-      );
-      expect(
-        screen.queryByText("Keep editing your custom expression?"),
-      ).not.toBeInTheDocument();
-    }
-
-    it("should keep the editor open after combining columns until the expression is cleared", async () => {
-      setup({ query: createQueryWithExpression(), database });
-
-      await userEvent.click(screen.getByRole("img", { name: "add icon" }));
-      await userEvent.click(await screen.findByText("Combine columns"));
-      await userEvent.click(screen.getByRole("button", { name: "Done" }));
-      expect(
-        await screen.findByTestId("custom-expression-query-editor"),
-      ).toHaveValue('concat([Created At], " ", [Discount])');
-
-      await expectClickOutsideToKeepEditor();
-      await expectClickOutsideAfterClearingToCloseEditor();
+      expect(getRecentExpressionNames()).toEqual(["Two"]);
     });
 
-    it("should keep the editor open after extracting a column until the expression is cleared", async () => {
-      setup({ query: createQueryWithExpression(), database });
+    it("should name a new column before Done without changing the query", async () => {
+      const { onQueryChange, getRecentExpressionNames } = setup();
 
-      await userEvent.click(screen.getByRole("img", { name: "add icon" }));
-      await userEvent.click(await screen.findByText("Extract columns"));
-      await userEvent.click(await screen.findByText("User"));
-      await userEvent.click(await screen.findByText("Email"));
-      await userEvent.click(await screen.findByText("Domain"));
+      await userEvent.click(getAddButton());
+      await renameExpression("Untitled", "My column");
+      expect(onQueryChange).not.toHaveBeenCalled();
+      expect(getPill("My column")).toBeInTheDocument();
+
+      await runAndApply("1 + 1");
+
+      expect(getRecentExpressionNames()).toEqual(["My column"]);
+    });
+
+    it("should drop the name of a new column on Cancel", async () => {
+      const { onQueryChange } = setup();
+
+      await userEvent.click(getAddButton());
+      await renameExpression("Untitled", "My column");
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      expect(onQueryChange).not.toHaveBeenCalled();
+      expect(screen.queryByText("My column")).not.toBeInTheDocument();
+    });
+
+    it("should ask before a new column that only has a name is discarded", async () => {
+      setup({ query: createOrdersQueryWithExpression("old name") });
+
+      await userEvent.click(getAddButton());
+      await renameExpression("Untitled", "My column");
+      await userEvent.click(screen.getByText("old name"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+
       expect(
         await screen.findByTestId("custom-expression-query-editor"),
-      ).toHaveValue("domain([User → Email])");
-
-      await expectClickOutsideToKeepEditor();
-      await expectClickOutsideAfterClearingToCloseEditor();
+      ).toHaveValue("1 + 1");
+      expect(screen.queryByText("My column")).not.toBeInTheDocument();
     });
+
+    it("should close the unchanged editor of a column that is renamed", async () => {
+      const { getRecentExpressionNames } = setup({
+        query: createOrdersQueryWithExpression("old name"),
+      });
+
+      await userEvent.click(screen.getByText("old name"));
+      await screen.findByTestId("custom-expression-query-editor");
+      await renameExpression("old name", "new name");
+
+      expect(getRecentExpressionNames()).toEqual(["new name"]);
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument();
+    });
+
+    it("should close the unchanged editor of a column that uses the renamed column", async () => {
+      setup({ query: createProductsQueryWithCompoundReferences() });
+
+      await userEvent.click(screen.getByText("Bar"));
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toHaveValue("[Foo] * 2");
+      await renameExpression("Foo", "Base price");
+
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByText("Bar"));
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toHaveValue("[Base price] * 2");
+    });
+
+    it("should not rename a column while another formula has unapplied changes, and keep that draft", async () => {
+      const { onQueryChange } = setup({
+        query: createOrdersQueryWithExpressions(["first", "second"]),
+      });
+
+      await userEvent.click(screen.getByText("second"));
+      const editor = await screen.findByTestId(
+        "custom-expression-query-editor",
+      );
+      await userEvent.type(editor, " + 2");
+      await userEvent.dblClick(screen.getByText("first"));
+
+      expect(
+        screen.queryByRole("textbox", { name: "Rename first" }),
+      ).not.toBeInTheDocument();
+      expect(editor).toHaveValue("1 + 1 + 2");
+      expect(onQueryChange).not.toHaveBeenCalled();
+    });
+
+    it("should name a new column while its formula has unapplied changes", async () => {
+      const { getRecentExpressionNames } = setup();
+
+      await userEvent.click(getAddButton());
+      await userEvent.type(
+        await screen.findByTestId("custom-expression-query-editor"),
+        "1 + 1",
+      );
+      await renameExpression("Untitled", "My column");
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Done" }),
+      );
+
+      expect(getRecentExpressionNames()).toEqual(["My column"]);
+    });
+
+    it("should not rename a column while the prompt to discard changes is open", async () => {
+      setup({ query: createOrdersQueryWithExpressions(["first", "second"]) });
+
+      await userEvent.click(screen.getByText("second"));
+      await userEvent.type(
+        await screen.findByTestId("custom-expression-query-editor"),
+        " + 1",
+      );
+      // the first click of a slow double-click asks to discard the changes
+      await userEvent.click(screen.getByText("first"));
+      await screen.findByRole("button", { name: "Discard changes" });
+      fireEvent.doubleClick(screen.getByText("first"));
+
+      expect(
+        screen.queryByRole("textbox", { name: "Rename first" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should mark a column with unapplied formula changes, and not rename it", async () => {
+      const { onQueryChange } = setup({
+        query: createOrdersQueryWithExpression("old name"),
+      });
+
+      await userEvent.click(screen.getByText("old name"));
+      const editor = await screen.findByTestId(
+        "custom-expression-query-editor",
+      );
+      await userEvent.type(editor, " + 1");
+      expect(
+        within(getPill("old name")).getByRole("img", {
+          name: "Unapplied changes",
+        }),
+      ).toBeInTheDocument();
+
+      await userEvent.dblClick(screen.getByText("old name"));
+
+      expect(
+        screen.queryByRole("textbox", { name: "Rename old name" }),
+      ).not.toBeInTheDocument();
+      expect(onQueryChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("click timing", () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ advanceTimers: true });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    function setupUser() {
+      return userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    }
+
+    it("should open the formula of a clicked column only after the double-click delay", async () => {
+      setup({ query: createOrdersQueryWithExpression("old name") });
+      const user = setupUser();
+
+      await user.click(screen.getByText("old name"));
+      expect(getPill("old name")).not.toHaveAttribute("aria-current");
+
+      act(() => jest.advanceTimersByTime(200));
+      expect(getPill("old name")).toHaveAttribute("aria-current", "true");
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toBeInTheDocument();
+    });
+
+    it("should not open the formula on a double-click", async () => {
+      setup({ query: createOrdersQueryWithExpression("old name") });
+      const user = setupUser();
+
+      await user.dblClick(screen.getByText("old name"));
+      act(() => jest.advanceTimersByTime(300));
+
+      expect(getPill("old name")).not.toHaveAttribute("aria-current");
+      expect(
+        screen.getByRole("textbox", { name: "Rename old name" }),
+      ).toHaveFocus();
+    });
+
+    it("should not open the formula when F2 follows a click", async () => {
+      setup({ query: createOrdersQueryWithExpression("old name") });
+      const user = setupUser();
+
+      await user.click(screen.getByText("old name"));
+      await user.keyboard("{F2}");
+      act(() => jest.advanceTimersByTime(300));
+
+      expect(getPill("old name")).not.toHaveAttribute("aria-current");
+      expect(
+        screen.getByRole("textbox", { name: "Rename old name" }),
+      ).toHaveFocus();
+    });
+  });
+
+  it("should open the formula of a focused column on Enter at once", async () => {
+    setup({ query: createOrdersQueryWithExpression("old name") });
+
+    getPill("old name").focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(getPill("old name")).toHaveAttribute("aria-current", "true");
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toBeInTheDocument();
+  });
+
+  it("should return the focus to a column when its formula editor closes", async () => {
+    setup({ query: createOrdersQueryWithExpression("old name") });
+
+    getPill("old name").focus();
+    await userEvent.keyboard("{Enter}");
+    const editor = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(editor).toHaveFocus());
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+    );
+    expect(getPill("old name")).toHaveFocus();
+  });
+
+  it("should describe only the keys that work on a pill", async () => {
+    setup({ query: createOrdersQueryWithExpression("old name") });
+
+    expect(getPill("old name")).toHaveAccessibleDescription(
+      "Press Enter or Space to edit the formula, or F2 to rename the column",
+    );
+    await userEvent.click(getAddButton());
+    expect(getPill("Untitled")).toHaveAccessibleDescription(
+      "Press F2 to rename the column",
+    );
+  });
+
+  it.each(["first", "second"])(
+    "should move the focus to the new column after %s is removed while + is hidden",
+    async (removedName) => {
+      setup({ query: createOrdersQueryWithExpressions(["first", "second"]) });
+
+      await userEvent.click(getAddButton());
+      screen.getByRole("button", { name: `Remove ${removedName}` }).focus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(screen.queryByText(removedName)).not.toBeInTheDocument();
+      expect(getPill("Untitled")).toHaveFocus();
+    },
+  );
+
+  describe("add button", () => {
+    it("should hide the add button while a new column is drafted, and show it after Done", async () => {
+      setup();
+
+      await userEvent.click(getAddButton());
+      expect(queryAddButton()).not.toBeInTheDocument();
+
+      await userEvent.type(
+        await screen.findByTestId("custom-expression-query-editor"),
+        "1 + 1",
+      );
+      await userEvent.dblClick(screen.getByText("Untitled"));
+      await userEvent.keyboard("Two{Enter}");
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      const doneButton = await screen.findByRole("button", { name: "Done" });
+      expect(screen.getByRole("group", { name: "Two" })).toBeInTheDocument();
+      expect(queryAddButton()).not.toBeInTheDocument();
+
+      await userEvent.click(doneButton);
+      expect(getAddButton()).toBeInTheDocument();
+    });
+
+    it.each(["Cancel", "Remove Untitled"])(
+      "should show the add button with the focus when the new column is discarded with %s",
+      async (buttonName) => {
+        setup();
+
+        await userEvent.click(getAddButton());
+        await userEvent.click(screen.getByRole("button", { name: buttonName }));
+
+        expect(getAddButton()).toHaveFocus();
+      },
+    );
+
+    it("should hide the add button until a changed new column is discarded", async () => {
+      setup();
+
+      await userEvent.click(getAddButton());
+      await userEvent.type(
+        await screen.findByTestId("custom-expression-query-editor"),
+        "1 + 1",
+      );
+      const removeDraftButton = screen.getByRole("button", {
+        name: "Remove Untitled",
+      });
+      await userEvent.click(removeDraftButton);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      expect(queryAddButton()).not.toBeInTheDocument();
+
+      await userEvent.click(removeDraftButton);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Add a custom column" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should keep the add button while an existing column is edited", async () => {
+      setup({ query: createOrdersQueryWithExpression("old name") });
+
+      await userEvent.click(screen.getByText("old name"));
+
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toBeInTheDocument();
+      expect(getAddButton()).toBeInTheDocument();
+    });
+  });
+
+  it("should not edit, rename or remove a column when read-only", async () => {
+    setup({
+      query: createOrdersQueryWithExpression("old name"),
+      readOnly: true,
+    });
+
+    await userEvent.dblClick(screen.getByText("old name"));
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 });

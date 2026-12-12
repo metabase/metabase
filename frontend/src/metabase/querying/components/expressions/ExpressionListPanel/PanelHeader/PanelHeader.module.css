@@ -1,0 +1,8 @@
+.title {
+  margin: 0;
+  font-size: var(--mantine-font-size-lg);
+  font-weight: 700;
+  line-height: 1.25rem;
+  letter-spacing: 0.17px;
+  color: var(--mb-color-text-primary);
+}

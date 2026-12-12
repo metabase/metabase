@@ -12,6 +12,41 @@
   }
 }
 
+.StepRow {
+  display: flex;
+  align-items: center;
+
+  &.withInlineEditor {
+    display: grid;
+    grid-template-columns:
+      minmax(0, min(75rem, calc(100% * 11 / 12)))
+      minmax(0, 1fr);
+  }
+}
+
+.StepContent {
+  flex: 1 1 calc(100% * 11 / 12);
+  max-width: 75rem;
+
+  .withInlineEditor & {
+    display: contents;
+  }
+
+  .withInlineEditor & > * {
+    grid-column: 1;
+  }
+}
+
+.PreviewColumn {
+  flex: 1 1 calc(100% / 12);
+
+  .withInlineEditor & {
+    grid-row: 1;
+    grid-column: 2;
+    align-self: center;
+  }
+}
+
 .StepRoot {
   margin-bottom: 0.5rem;
   padding-bottom: 0.5rem;

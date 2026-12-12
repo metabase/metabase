@@ -1,0 +1,6 @@
+.card {
+  overflow-y: auto;
+  background-color: var(--mb-color-background_surface-primary);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: var(--mantine-shadow-sm_outline);
+}

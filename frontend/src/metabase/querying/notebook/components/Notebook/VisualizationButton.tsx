@@ -4,6 +4,8 @@ import { t } from "ttag";
 import { Button } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
+import { useNotebookEditor } from "../NotebookEditorProvider";
+
 import { useRunVisualization } from "./use-run-visualization";
 
 type VisualizeButtonProps = {
@@ -33,6 +35,7 @@ export const VisualizeButton = ({
     runQuestionQuery,
     setQueryBuilderMode,
   });
+  const { runAfterDiscard } = useNotebookEditor();
 
   if (!isRunnable) {
     return null;
@@ -43,7 +46,7 @@ export const VisualizeButton = ({
       variant="filled"
       size="lg"
       style={{ minWidth: 220 }}
-      onClick={visualizeQuestion}
+      onClick={() => runAfterDiscard(visualizeQuestion)}
     >
       {t`Visualize`}
     </Button>

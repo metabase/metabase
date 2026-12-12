@@ -1967,6 +1967,9 @@ describe("QueryBuilder", () => {
   describe("chart settings after adding a query stage", () => {
     mockGetBoundingClientRect({ width: 1000, height: 800 });
 
+    const CUSTOM_STRING = 'concat("abc_", Count)';
+    const CUSTOM_NUMBER = "Count * 2";
+
     const STATE_COUNTS: [string, number][] = [
       ["AK", 68],
       ["AL", 56],
@@ -2030,20 +2033,20 @@ describe("QueryBuilder", () => {
           }),
           createCountColumn("fields"),
           createMockColumn({
-            name: "Custom String",
-            display_name: "Custom String",
+            name: CUSTOM_STRING,
+            display_name: CUSTOM_STRING,
             source: "fields",
             base_type: "type/Text",
             effective_type: "type/Text",
-            field_ref: ["expression", "Custom String"],
+            field_ref: ["expression", CUSTOM_STRING],
           }),
           createMockColumn({
-            name: "Custom Number",
-            display_name: "Custom Number",
+            name: CUSTOM_NUMBER,
+            display_name: CUSTOM_NUMBER,
             source: "fields",
             base_type: "type/BigInteger",
             effective_type: "type/BigInteger",
-            field_ref: ["expression", "Custom Number"],
+            field_ref: ["expression", CUSTOM_NUMBER],
           }),
         ],
         rows: STATE_COUNTS.map(([state, count]) => [
@@ -2056,8 +2059,8 @@ describe("QueryBuilder", () => {
       row_count: STATE_COUNTS.length,
     });
 
-    // Matches `concat("abc_", [Count])` named "Custom String" and
-    // `[Count] * 2` named "Custom Number", both on the count of stage 0
+    // Matches `concat("abc_", [Count])` and `[Count] * 2`, with their
+    // formula names, both on the count of stage 0
     const hasCustomColumnStage = (call: CallLog) => {
       const expressions = getIn(getRequestBody(call), [
         "stages",
@@ -2072,26 +2075,25 @@ describe("QueryBuilder", () => {
         getIn(ref, [0]) === "field" && getIn(ref, [2]) === "count";
       return (
         getIn(customString, [0]) === "concat" &&
-        getIn(customString, [1, "lib/expression-name"]) === "Custom String" &&
+        getIn(customString, [1, "lib/expression-name"]) === CUSTOM_STRING &&
         getIn(customString, [2]) === "abc_" &&
         isCountRef(getIn(customString, [3])) &&
         getIn(customString, ["length"]) === 4 &&
         getIn(customNumber, [0]) === "*" &&
-        getIn(customNumber, [1, "lib/expression-name"]) === "Custom Number" &&
+        getIn(customNumber, [1, "lib/expression-name"]) === CUSTOM_NUMBER &&
         isCountRef(getIn(customNumber, [2])) &&
         getIn(customNumber, [3]) === 2 &&
         getIn(customNumber, ["length"]) === 4
       );
     };
 
-    const addCustomColumn = async (formula: string, name: string) => {
+    const addCustomColumn = async (formula: string) => {
       const input = await screen.findByTestId("custom-expression-query-editor");
       await waitFor(() => expect(input).toHaveProperty("readOnly", false));
       await userEvent.click(input);
       await userEvent.paste(formula);
-      await userEvent.tab();
-      await userEvent.type(screen.getByTestId("expression-name"), name);
-      const doneButton = screen.getByRole("button", { name: "Done" });
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      const doneButton = await screen.findByRole("button", { name: "Done" });
       await waitFor(() => expect(doneButton).toBeEnabled());
       await userEvent.click(doneButton);
       await waitFor(() =>
@@ -2123,20 +2125,24 @@ describe("QueryBuilder", () => {
           name: /Custom column/,
         }),
       );
-      await addCustomColumn('concat("abc_", [Count])', "Custom String");
+      await addCustomColumn('concat("abc_", [Count])');
       await userEvent.click(
         within(await screen.findByTestId("step-expression-1-0")).getByLabelText(
           "add icon",
         ),
       );
-      await addCustomColumn("[Count] * 2", "Custom Number");
+      await addCustomColumn("[Count] * 2");
+      const getCustomColumnStageCalls = () =>
+        fetchMock.callHistory
+          .calls("path:/api/dataset", { method: "POST" })
+          .filter(hasCustomColumnStage);
+      // Run already previewed the custom column stage in the notebook
+      const previewCallCount = getCustomColumnStageCalls().length;
       await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
       await waitFor(() =>
-        expect(
-          fetchMock.callHistory
-            .calls("path:/api/dataset", { method: "POST" })
-            .some(hasCustomColumnStage),
-        ).toBe(true),
+        expect(getCustomColumnStageCalls().length).toBeGreaterThan(
+          previewCallCount,
+        ),
       );
       await act(() => fetchMock.callHistory.flush(true));
 
@@ -2158,7 +2164,7 @@ describe("QueryBuilder", () => {
       );
       const legend = await within(getMain()).findByLabelText("Legend");
       expect(within(legend).getByText("Count")).toBeInTheDocument();
-      expect(within(legend).getByText("Custom Number")).toBeInTheDocument();
+      expect(within(legend).getByText(CUSTOM_NUMBER)).toBeInTheDocument();
       expect(
         within(getSidebar()).queryByText("Add another series"),
       ).not.toBeInTheDocument();
@@ -2167,7 +2173,7 @@ describe("QueryBuilder", () => {
       ).not.toBeInTheDocument();
 
       await userEvent.click(
-        within(getSidebar()).getByTestId("remove-Custom Number"),
+        within(getSidebar()).getByTestId(`remove-${CUSTOM_NUMBER}`),
       );
       await waitFor(() =>
         expect(
@@ -2183,10 +2189,10 @@ describe("QueryBuilder", () => {
         within(listbox).getByRole("option", { name: "Count" }),
       ).toBeInTheDocument();
       expect(
-        within(listbox).getByRole("option", { name: "Custom Number" }),
+        within(listbox).getByRole("option", { name: CUSTOM_NUMBER }),
       ).toBeInTheDocument();
       await userEvent.click(
-        within(listbox).getByRole("option", { name: "Custom String" }),
+        within(listbox).getByRole("option", { name: CUSTOM_STRING }),
       );
 
       const breakoutLegend = await within(getMain()).findByLabelText("Legend");

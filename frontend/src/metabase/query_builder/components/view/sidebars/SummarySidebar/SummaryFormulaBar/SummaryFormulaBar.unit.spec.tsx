@@ -1725,6 +1725,21 @@ describe("editing a formula chip", () => {
     expect(chip).not.toHaveAttribute("aria-current");
   });
 
+  it("doesn't open the bar when F2 follows a click", async () => {
+    jest.useFakeTimers();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await setupFormulaQuery();
+
+    await user.click(getFormulaChip("Sum total"));
+    await user.keyboard("{F2}");
+    act(() => jest.advanceTimersByTime(500));
+
+    expect(
+      screen.getByRole("textbox", { name: "Rename Sum total" }),
+    ).toHaveFocus();
+    expect(screen.queryByTestId("formula-editor")).not.toBeInTheDocument();
+  });
+
   it("renames on a double-click without opening the bar", async () => {
     jest.useFakeTimers();
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
