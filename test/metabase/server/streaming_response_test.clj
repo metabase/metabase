@@ -873,3 +873,107 @@
           (is (= :completed (a/<!! finished-chan))))
         (finally
           (.shutdownNow executor))))))
+
+(defn- rows-reducible
+  "A reducible that yields up to `n` maps `{:id i :payload payload}`, calling `(on-row i)` before each row. When
+  `throw-on-end?` is true, throws (setting `poison-hit?`) if reduction reaches `n`."
+  [n payload {:keys [on-row emitted throw-on-end? poison-hit?]}]
+  (reify clojure.lang.IReduceInit
+    (reduce [_ f init]
+      (loop [acc init, i 0]
+        (if (>= i n)
+          (if throw-on-end?
+            (do
+              (when poison-hit? (reset! poison-hit? true))
+              (throw (ex-info "poison pill: reducible was consumed too far" {:i i})))
+            acc)
+          (do
+            (when emitted (swap! emitted inc))
+            (when on-row (on-row i))
+            (let [res (f acc {:id i :payload payload})]
+              (if (reduced? res) @res (recur res (inc i))))))))))
+
+(defn- json-array-handler [reducible]
+  (fn [req respond _raise]
+    (respond (compojure.response/render (streaming-response/json-array-response reducible) req))))
+
+(defn- decode-response-body [res]
+  (let [raw-bytes (if (= "gzip" (get-in res [:headers "content-encoding"]))
+                    (.readAllBytes (GZIPInputStream. (ByteArrayInputStream. ^bytes (:body res))))
+                    (:body res))]
+    (String. ^bytes raw-bytes "UTF-8")))
+
+(deftest json-array-response-test
+  (testing "streams empty and populated reducibles as 200 JSON over HTTP, including gzip"
+    (doseq [[label rows] [["empty" []]
+                          ["populated" [{:id 1 :name "canary"} {:id 2 :name "finch"}]]]
+            accept-encoding ["identity" "gzip"]]
+      (testing (str label " / Accept-Encoding: " accept-encoding)
+        (let [reducible (reify clojure.lang.IReduceInit
+                          (reduce [_ f init] (reduce f init rows)))]
+          (server.tu/with-test-server [url (json-array-handler reducible)]
+            (let [res (server.tu/request url :get "" {:as      :byte-array
+                                                      :headers {"accept-encoding" accept-encoding}})]
+              (is (= 200 (:status res)))
+              (is (str/starts-with? (get-in res [:headers "content-type"]) "application/json"))
+              (is (= rows (json/decode+kw (decode-response-body res))))))))))
+  (testing "uncommitted error before first flush returns JSON error with exception status code or 500"
+    (doseq [[expected-status ex] [[500 (ex-info "boom before first flush" {})]
+                                  [429 (ex-info "too many exports" {:status-code 429})]]]
+      (let [reducible (reify clojure.lang.IReduceInit
+                        (reduce [_ _ _] (throw ex)))]
+        (server.tu/with-test-server [url (json-array-handler reducible)]
+          (let [res (server.tu/request url :get "" {:throw-exceptions false})]
+            (is (= expected-status (:status res)))
+            (is (= (ex-message ex) (:cause (json/decode+kw (:body res))))))))))
+  (testing "committed mid-stream error aborts the connection without emitting a bogus closing bracket"
+    (let [payload   (apply str (repeat 1024 "x"))
+          reducible (rows-reducible 100 payload {:throw-on-end? true})]
+      (server.tu/with-test-server [url (json-array-handler reducible)]
+        (let [res (server.tu/request url :get "" {:as               :stream
+                                                  :throw-exceptions false
+                                                  :headers          {"accept-encoding" "identity"}})]
+          (is (= 200 (:status res)))
+          (is (= "chunked" (get-in res [:headers "transfer-encoding"])))
+          (is (thrown? Exception (slurp (:body res)))))))))
+
+(deftest write-json-array-streaming-test
+  (testing "writes rows incrementally before the reducible finishes"
+    (let [baos         (ByteArrayOutputStream.)
+          bytes-midway (atom 0)
+          payload      (apply str (repeat 200 "x"))
+          reducible    (rows-reducible 200 payload {:on-row (fn [i]
+                                                              (when (= i 150)
+                                                                (reset! bytes-midway (.size baos))))})]
+      (#'streaming-response/write-json-array! baos (a/promise-chan) reducible)
+      (is (pos? @bytes-midway)
+          "bytes should flush to OutputStream while still reducing rows")
+      (let [decoded (json/decode+kw (.toString baos "UTF-8"))]
+        (is (= 200 (count decoded)))
+        (is (= 0 (:id (first decoded))))
+        (is (= 199 (:id (last decoded)))))))
+  (testing "stops reducing before a poison pill when canceled-chan fires without writing a closing bracket"
+    (let [baos        (ByteArrayOutputStream.)
+          emitted     (atom 0)
+          poison-hit? (atom false)
+          canceled    (a/promise-chan)
+          reducible   (rows-reducible 3 "x" {:emitted       emitted
+                                             :throw-on-end? true
+                                             :poison-hit?   poison-hit?
+                                             :on-row        (fn [i]
+                                                              (when (= i 2)
+                                                                (a/>!! canceled ::canceled)))})]
+      (#'streaming-response/write-json-array! baos canceled reducible)
+      (is (= 3 @emitted))
+      (is (false? @poison-hit?))
+      (is (not (str/ends-with? (.toString baos "UTF-8") "]")))))
+  (testing "does not write a closing bracket when reduction throws mid-stream"
+    (let [baos      (ByteArrayOutputStream.)
+          payload   (apply str (repeat 1024 "x"))
+          reducible (rows-reducible 30 payload {:throw-on-end? true})]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"poison pill"
+                            (#'streaming-response/write-json-array! baos (a/promise-chan) reducible)))
+      (let [written (.toString baos "UTF-8")]
+        (is (str/starts-with? written "[{\"id\":0,"))
+        (is (not (str/ends-with? written "]")))))))
