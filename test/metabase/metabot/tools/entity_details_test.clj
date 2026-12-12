@@ -10,6 +10,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.test-util :as tools.tu]
    [metabase.metabot.tools.util :as metabot.tools.u]
@@ -1621,3 +1622,85 @@
           (is (seq venues))
           (is (< (count checkins) (count all-checkins)))
           (is (empty? users)))))))
+
+(deftest get-metric-details-offers-a-model-to-a-view-only-user-test
+  (testing "A table metric whose table the user can view but not query names a readable model on that table"
+    (mt/with-temp [:model/Card {model-id :id model-eid :entity_id}
+                   {:name "Venues model" :type :model :database_id (mt/id) :table_id (mt/id :venues)
+                    :dataset_query (mt/mbql-query venues)}
+                   :model/Card {metric-id :id}
+                   {:name "Venues count" :type :metric :database_id (mt/id) :table_id (mt/id :venues)
+                    :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+      (mt/with-no-data-perms-for-all-users!
+        ;; create-queries on another table, so that the database itself is readable
+        (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (perms/set-table-permission! (perms-group/all-users) (mt/id :orders) :perms/create-queries :query-builder)
+        (mt/with-current-user (mt/user->id :rasta)
+          (let [output (:structured-output (entity-details/get-metric-details
+                                            {:metric-id                  metric-id
+                                             :with-queryable-dimensions? true
+                                             :with-field-values?         false}))]
+            (is (= {:source_card_id                 model-id
+                    :source_card_name               "Venues model"
+                    :source_card_portable_entity_id model-eid}
+                   (select-keys output [:source_card_id :source_card_name :source_card_portable_entity_id
+                                        :base_table_id :source_unavailable])))
+            (is (not-any? #(contains? output %)
+                          [:queryable-dimensions :default_time_dimension_field_name :join-required-dimensions])
+                "the dimensions of the table are not shown; the model's own fields are")))))))
+
+(deftest get-metric-details-offers-no-model-that-the-metric-cannot-run-on-test
+  (testing "A table metric whose own join reads a table that the user cannot query is not offered a model"
+    (let [mp       (mt/metadata-provider)
+          orders-q (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          ;; ORDERS joined to PRODUCTS, a table that the user cannot query below
+          joined-q (lib/join orders-q
+                             (lib/join-clause (lib.metadata/table mp (mt/id :products))
+                                              [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                                      (lib.metadata/field mp (mt/id :products :id)))]))]
+      (mt/with-temp [:model/Card {model-id :id}
+                     {:name "Orders model" :type :model :database_id (mt/id) :table_id (mt/id :orders)
+                      :dataset_query orders-q}
+                     :model/Card {joined-id :id}
+                     {:name "Orders with products count" :type :metric :database_id (mt/id) :table_id (mt/id :orders)
+                      :dataset_query (lib/aggregate joined-q (lib/count))}
+                     :model/Card {plain-id :id}
+                     {:name "Orders count" :type :metric :database_id (mt/id) :table_id (mt/id :orders)
+                      :dataset_query (lib/aggregate orders-q (lib/count))}]
+        (letfn [(source-fields [metric-id]
+                  (-> (entity-details/get-metric-details {:metric-id                  metric-id
+                                                          :with-queryable-dimensions? false
+                                                          :with-field-values?         false})
+                      :structured-output
+                      (select-keys [:source_card_id :base_table_id :source_unavailable])))
+                (runs-on-model? [metric-id]
+                  (let [mp (lib-be/application-database-metadata-provider (mt/id))]
+                    (shared.content-store/card-sources-accessible?
+                     (lib/aggregate (lib/query mp {:lib/type :mbql.stage/mbql :source-card model-id})
+                                    (lib.metadata/metric mp metric-id)))))
+                (with-orders-view-only! [set-products-perms! thunk]
+                  (mt/with-no-data-perms-for-all-users!
+                    ;; the user can view ORDERS, but not query it
+                    (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+                    ;; create-queries on another table, so that the database itself is readable
+                    (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/create-queries
+                                                 :query-builder)
+                    (set-products-perms!)
+                    (mt/with-current-user (mt/user->id :rasta)
+                      (thunk))))]
+          (testing "control: with PRODUCTS queryable, the joined metric runs on the model and is offered it"
+            (with-orders-view-only!
+              #(perms/set-table-permission! (perms-group/all-users) (mt/id :products) :perms/create-queries
+                                            :query-builder)
+              #(do (is (runs-on-model? joined-id))
+                   (is (= {:source_card_id model-id} (source-fields joined-id))))))
+          (doseq [[desc view-data] {"with PRODUCTS viewable but not queryable" :unrestricted
+                                    "with PRODUCTS blocked"                    :blocked}]
+            (testing desc
+              (with-orders-view-only!
+                #(perms/set-table-permission! (perms-group/all-users) (mt/id :products) :perms/view-data view-data)
+                #(do (is (not (runs-on-model? joined-id)) "precondition: the build refuses the metric on the model")
+                     (is (= {:source_unavailable true} (source-fields joined-id))
+                         "the joined metric is not offered the model that the build refuses")
+                     (is (= {:source_card_id model-id} (source-fields plain-id))
+                         "a metric without the join still gets the model"))))))))))

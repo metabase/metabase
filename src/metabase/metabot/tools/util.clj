@@ -10,7 +10,10 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.shared :as shared]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -552,6 +555,21 @@
       (or (lib.util/source-table-id query)
           (recur (lib.util/source-card-id query) (conj seen card-id))))))
 
+(defn- definition-stages
+  "Return the MBQL 5 stages of the stored query `definition`, converting a legacy query, or nil when it is missing,
+  blank or cannot be converted."
+  [definition]
+  (or (not-empty (:stages definition))
+      (when (seq definition)
+        (try
+          (:stages (lib/->mbql5 definition))
+          (catch Exception _ nil)))))
+
+(defn- first-stage-source-table
+  "Return the `:source-table` of the first stage of the stored query `definition`, or nil."
+  [definition]
+  (:source-table (first (definition-stages definition))))
+
 (defn metric-required-source
   "Return the source required to use metric `card`, or nil when its definition cannot be read.
 
@@ -570,11 +588,7 @@
    (metric-required-source nil card))
   ([metadata-providerable card]
    (let [definition (metric-card-shape-get card :dataset-query :dataset_query)
-         stages     (or (not-empty (:stages definition))
-                        (when (seq definition)
-                          (try
-                            (:stages (lib/->mbql5 definition))
-                            (catch Exception _ nil))))]
+         stages     (definition-stages definition)]
      (when (seq stages)
        (if-let [card-id (and (= 1 (count stages)) (:source-card (first stages)))]
          {:kind :card, :card-id card-id}
@@ -660,12 +674,106 @@
                     (nil? stage-card-id)))
     (throw (ex-info "Unrecognized metric source kind" {:required required}))))
 
+(defn- model-runnable?
+  "Return whether the query processor lets the current user run the model with `model-id`, read through `mp`.
+
+  A failure that is not a permission refusal, like a broken model, also returns false."
+  [mp model-id]
+  (try
+    (shared.content-store/card-sources-accessible? (lib/query mp (lib.metadata/card mp model-id)))
+    (catch Exception e
+      (log/debugf "Skipping model %d as a table metric source, since it could not be checked: %s"
+                  model-id (ex-message e))
+      false)))
+
+(defn metric-on-card-query
+  "Return the query that aggregates `metric`, lib metric metadata, in a stage on the card with `card-id`.
+
+    (metric-on-card-query mp orders-model-id orders-count) ;=> {:stages [{:source-card orders-model-id ...}]}
+
+  This is the query that the build checks for a metric on its source card."
+  [mp card-id metric]
+  (lib/aggregate (lib/query mp {:lib/type :mbql.stage/mbql :source-card card-id}) metric))
+
+(defn metric-runnable-on-model?
+  "Return whether the query processor lets the current user run the metric with `metric-id` in a stage on the model
+  with `model-id`, both read through `mp`.
+
+  A failure that is not a permission refusal, like a metric that does not fit the model, also returns false."
+  [mp metric-id model-id]
+  (try
+    (boolean (when-let [metric (lib.metadata/metric mp metric-id)]
+               (shared.content-store/card-sources-accessible? (metric-on-card-query mp model-id metric))))
+    (catch Exception e
+      (log/debugf "Skipping model %d as the source of metric %d, since it could not be checked: %s"
+                  model-id metric-id (ex-message e))
+      false)))
+
+(defn table-metric-models
+  "Return `{table-id -> model}` for the tables among `table-ids` that the current user can view with unrestricted
+  data access: the first readable model, by ID, whose query reads that table in its first stage and that the query
+  processor lets the user run.
+
+    (table-metric-models [venues-id]) ;=> {venues-id {:id 12 :name \"Venues model\" :entity_id \"...\" :database_id 1}}
+
+  A metric on a table can run on such a model for a user who cannot query the table, since the model authorizes it.
+  Check the metric itself with [[metric-runnable-on-model?]], or use [[metric-models]]: a metric whose own query
+  reads a table that the user cannot query does not run on the model. Return nil when `table-ids` is empty, and under
+  [[shared/curated-only?]], where the model is not checked for curation."
+  [table-ids]
+  (when (and (seq table-ids) (not (shared/curated-only?)))
+    (let [models    (mi/readable (metabot.db/models-on-tables (vec (distinct table-ids))))
+          queries   (when (seq models)
+                      (metabot.db/card-source-info (mapv :id models)))
+          ;; one permission read for all the tables, rather than one per model
+          view-data (when (seq models)
+                      (perms/table-permissions-for-user (perms/user-info api/*current-user-id*) :perms/view-data
+                                                        (into {} (map (juxt :table_id :database_id)) models)))
+          ;; one metadata provider per database, shared by its models
+          db->mp    (into {}
+                          (map (juxt identity lib-be/application-database-metadata-provider))
+                          (distinct (map :database_id models)))]
+      (reduce (fn [acc {:keys [id table_id database_id] :as model}]
+                (cond-> acc
+                  (and (not (contains? acc table_id))
+                       ;; `table_id` is written when the model is saved; the query is what the QP reads
+                       (= table_id (first-stage-source-table (get-in queries [id :dataset_query])))
+                       (= :unrestricted (get view-data table_id))
+                       ;; last, since it preprocesses the model: a join or a saved question under the model can
+                       ;; refuse a user who may view the table
+                       (model-runnable? (db->mp database_id) id))
+                  (assoc table_id (select-keys model [:id :name :entity_id :database_id]))))
+              {}
+              models))))
+
+(defn metric-models
+  "Return `{metric-id -> model}` for the metrics of `metric-id->table-id` that the current user can run on the model
+  of [[table-metric-models]] on their table.
+
+    (metric-models {venues-count-id venues-id}) ;=> {venues-count-id {:id 12 :name \"Venues model\" ...}}
+
+  A metric that the query processor refuses on that model, like one whose own join reads a table that the user cannot
+  query, gets no model."
+  [metric-id->table-id]
+  (let [table-id->model (table-metric-models (vals metric-id->table-id))
+        ;; one metadata provider per database; a metric and the model on its table share one
+        db->mp          (into {}
+                              (map (juxt identity lib-be/application-database-metadata-provider))
+                              (distinct (map :database_id (vals table-id->model))))]
+    (into {}
+          (keep (fn [[metric-id table-id]]
+                  (when-let [{model-id :id db-id :database_id :as model} (get table-id->model table-id)]
+                    (when (metric-runnable-on-model? (db->mp db-id) metric-id model-id)
+                      [metric-id model]))))
+          metric-id->table-id)))
+
 (defn metric-source-fields
   "Return the LLM fields identifying a metric's usable source.
 
   A `source-card` with `:id`, `:name`, and `:entity_id` produces `:source_card_*` fields. A `source-table` with
   `:id`, `:schema`, and `:name` produces `:base_table_*` fields; `database-name` is needed for the portable FK.
-  The caller must check access and supply the source selected by [[metric-required-source]].
+  The caller must check access and supply the source selected by [[metric-required-source]], or a model of
+  [[metric-models]] when the user cannot query that table.
   When neither is usable, return `{:source_unavailable true}` so the LLM knows to skip the metric."
   [{:keys [source-card source-table database-name]}]
   (cond
