@@ -6,7 +6,7 @@
    [metabase.task.core :as task]
    [metabase.util.log :as log])
   (:import
-   [org.quartz JobListener Scheduler TriggerListener Trigger$TriggerState]))
+   (org.quartz JobListener Scheduler TriggerListener Trigger$TriggerState)))
 
 (set! *warn-on-reflection* true)
 

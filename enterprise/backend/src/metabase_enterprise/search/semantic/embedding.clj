@@ -21,10 +21,10 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu])
   (:import
-   [com.knuddels.jtokkit Encodings]
-   [com.knuddels.jtokkit.api Encoding EncodingType]
-   [dev.failsafe CircuitBreaker]
-   [java.net ConnectException]))
+   (com.knuddels.jtokkit Encodings)
+   (com.knuddels.jtokkit.api Encoding EncodingType)
+   (dev.failsafe CircuitBreaker)
+   (java.net ConnectException)))
 
 (set! *warn-on-reflection* true)
 

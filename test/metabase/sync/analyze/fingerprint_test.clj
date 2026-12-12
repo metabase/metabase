@@ -16,9 +16,9 @@
    [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
-   [com.mchange.v2.resourcepool CannotAcquireResourceException]
-   [java.net ConnectException]
-   [java.sql SQLException SQLTimeoutException]))
+   (com.mchange.v2.resourcepool CannotAcquireResourceException)
+   (java.net ConnectException)
+   (java.sql SQLException SQLTimeoutException)))
 
 (set! *warn-on-reflection* true)
 

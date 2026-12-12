@@ -12,7 +12,7 @@
    [clojure.test :refer [are deftest is testing]]
    [metabase.util.time :as shared.ut]
    [metabase.util.time.impl :as internal])
-  #?(:clj (:import java.util.Locale)))
+  #?(:clj (:import (java.util Locale))))
 
 #?(:cljs
    ;; Initialize dayjs plugins for tests
