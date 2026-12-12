@@ -405,8 +405,8 @@
     :model/ExplorationThreadTimeline
     :model/FieldValues
     :model/Glossary
-    :model/HttpRequestEnv
     :model/HttpRequestSecret
+    :model/HttpRequestVariable
     :model/HttpService
     :model/ImpersonationQueryCache
     :model/ImplicitAction

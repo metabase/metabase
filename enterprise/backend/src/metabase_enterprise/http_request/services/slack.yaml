@@ -9,12 +9,12 @@ secrets:
   - name: slack_bot_token
     description: A bot token (xoxb-) with the chat:write scope, from a bot that is a member of the channel
     allowed_hosts: [https://slack.com]
-env:
+variables:
   - name: slack_api_url
     description: The Web API root
     default: https://slack.com/api
 request:
-  url: "{{env.slack_api_url}}"
+  url: "{{variables.slack_api_url}}"
   headers:
     Authorization: "Bearer {{secrets.slack_bot_token}}"
     Content-Type: application/json; charset=utf-8

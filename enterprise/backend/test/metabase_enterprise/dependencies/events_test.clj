@@ -405,7 +405,7 @@
 
 (deftest http-request-writes-mark-in-one-statement-test
   (mt/with-premium-features #{:dependencies}
-    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestEnv]
+    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
       (mt/with-temp [:model/HttpService {service-id :id service-eid :entity_id} {:name    "Marked"
                                                                                  :request {:url "https://marked.example.com"}}
                      :model/HttpService {other-id :id}                         {:name    "Unmarked"
@@ -422,7 +422,7 @@
                           :other?     (pending? :http-action-service other-id)
                           :action?    (pending? :action action-id)})
               nothing? {:statements [] :service? false :other? false :action? false}]
-          (testing "creating or deleting a secret or an env value marks its service stale in one statement, and no other
+          (testing "creating or deleting a secret or a variable marks its service stale in one statement, and no other
                    service nor any HTTP action, and changing only its value or its name marks nothing"
             (let [service-update? {:statements [#"(?is)UPDATE\b.*"] :service? true :other? false :action? false}]
               (doseq [[kind create! update! delete! row new-value]
@@ -435,10 +435,10 @@
                          :value             "token-123"
                          :allowed_hosts     ["https://crm.example.com"]}
                         "token-456"]
-                       ["an env value"
-                        http-request.models/create-http-request-envs!
-                        http-request.models/update-http-request-envs!
-                        http-request.models/delete-http-request-envs!
+                       ["a variable"
+                        http-request.models/create-http-request-variables!
+                        http-request.models/update-http-request-variables!
+                        http-request.models/delete-http-request-variables!
                         {:service_entity_id service-eid :name "crm_base_url" :value "https://crm.example.com"}
                         "https://other.example.com"]]]
                 (testing kind

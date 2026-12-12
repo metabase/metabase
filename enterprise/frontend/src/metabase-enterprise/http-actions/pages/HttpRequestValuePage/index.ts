@@ -1,7 +1,7 @@
 export {
-  HttpRequestEnvPage,
-  NewHttpRequestEnvPage,
-} from "./HttpRequestEnvPage";
+  HttpRequestVariablePage,
+  NewHttpRequestVariablePage,
+} from "./HttpRequestVariablePage";
 export {
   HttpRequestSecretPage,
   NewHttpRequestSecretPage,

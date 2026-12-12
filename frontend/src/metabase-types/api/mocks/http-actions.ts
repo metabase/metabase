@@ -2,8 +2,8 @@ import type {
   ActionTestResult,
   HttpAction,
   HttpService,
-  StoredHttpRequestEnv,
   StoredHttpRequestSecret,
+  StoredHttpRequestVariable,
   UserInfo,
 } from "metabase-types/api";
 
@@ -55,9 +55,9 @@ export const createMockHttpService = (
   description: null,
   builtin: null,
   secrets: [{ name: "crm_api_token", allowed_hosts: ["https://crm.acme.com"] }],
-  env: [{ name: "crm_base_url" }],
+  variables: [{ name: "crm_base_url" }],
   request: {
-    url: "{{env.crm_base_url}}",
+    url: "{{variables.crm_base_url}}",
     headers: { Authorization: "Bearer {{secrets.crm_api_token}}" },
   },
   response: null,
@@ -109,9 +109,9 @@ export const createMockHttpRequestSecret = (
   ...opts,
 });
 
-export const createMockHttpRequestEnv = (
-  opts?: Partial<StoredHttpRequestEnv>,
-): StoredHttpRequestEnv => ({
+export const createMockHttpRequestVariable = (
+  opts?: Partial<StoredHttpRequestVariable>,
+): StoredHttpRequestVariable => ({
   id: 1,
   service_entity_id: MOCK_HTTP_SERVICE_ENTITY_ID,
   name: "crm_base_url",

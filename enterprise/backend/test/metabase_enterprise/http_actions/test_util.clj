@@ -57,7 +57,7 @@
   "crmservicehttpaction1")
 
 (def crm-service-yaml
-  "The text of `services/crm.yaml`, the test CRM's service as git holds it, whose URL is the env value `crm_base_url`
+  "The text of `services/crm.yaml`, the test CRM's service as git holds it, whose URL is the variable `crm_base_url`
   and which sends the secret `crm_api_token` as a bearer token."
   (delay (slurp (io/resource "http_actions/services/crm.yaml"))))
 
@@ -81,10 +81,10 @@
 
 (defn do-with-committed-crm-service!
   "Call `f` with the HttpService [[crm-service]] stored outside a test transaction, so that what `f` writes commits and
-  the checks at the commit run, deleting the services, actions, secrets and env values stored meanwhile afterwards."
+  the checks at the commit run, deleting the services, actions, secrets and variables stored meanwhile afterwards."
   [f]
   (mt/initialize-if-needed! :db)
-  (mt/with-model-cleanup [:model/Action :model/HttpService :model/HttpRequestSecret :model/HttpRequestEnv]
+  (mt/with-model-cleanup [:model/Action :model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
     (t2/insert! :model/HttpService crm-service)
     (f)))
 
@@ -190,15 +190,15 @@
   (assoc entity :collection_id (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id *app*))))
 
 (defmacro with-crm-values
-  "Run `body` with the secret and the env value of [[crm-service]] set."
+  "Run `body` with the secret and the variable of [[crm-service]] set."
   [& body]
-  `(mt/with-temp [:model/HttpRequestSecret _# {:service_entity_id crm-service-eid
-                                               :name              "crm_api_token"
-                                               :value             "t"
-                                               :allowed_hosts     ["https://crm.example"]}
-                  :model/HttpRequestEnv    _# {:service_entity_id crm-service-eid
-                                               :name              "crm_base_url"
-                                               :value             "https://crm.example"}]
+  `(mt/with-temp [:model/HttpRequestSecret   _# {:service_entity_id crm-service-eid
+                                                 :name              "crm_api_token"
+                                                 :value             "t"
+                                                 :allowed_hosts     ["https://crm.example"]}
+                  :model/HttpRequestVariable _# {:service_entity_id crm-service-eid
+                                                 :name              "crm_base_url"
+                                                 :value             "https://crm.example"}]
      ~@body))
 
 (defn request-discount-definition
@@ -316,22 +316,22 @@
 
 (defn- do-with-crm-values
   "Call `f` with [[crm-service]] stored as [[with-crm-service]] stores it, or with `commit?` as
-  [[with-committed-crm-service]] does, and with its env value `crm_base_url`, `base-url`, and its secret
+  [[with-committed-crm-service]] does, and with its variable `crm_base_url`, `base-url`, and its secret
   `crm_api_token`, `secret-value`, which may be sent to `base-url`, stored the same way."
   [base-url secret-value commit? f]
-  (let [env-value {:service_entity_id crm-service-eid :name "crm_base_url" :value base-url}
-        secret    {:service_entity_id crm-service-eid
-                   :name              "crm_api_token"
-                   :value             secret-value
-                   :allowed_hosts     [base-url]}]
+  (let [variable {:service_entity_id crm-service-eid :name "crm_base_url" :value base-url}
+        secret   {:service_entity_id crm-service-eid
+                  :name              "crm_api_token"
+                  :value             secret-value
+                  :allowed_hosts     [base-url]}]
     (if commit?
       (with-committed-crm-service
-        (t2/insert! :model/HttpRequestEnv env-value)
+        (t2/insert! :model/HttpRequestVariable variable)
         (t2/insert! :model/HttpRequestSecret secret)
         (f))
       (with-crm-service
-        (mt/with-temp [:model/HttpRequestEnv    _ env-value
-                       :model/HttpRequestSecret _ secret]
+        (mt/with-temp [:model/HttpRequestVariable _ variable
+                       :model/HttpRequestSecret   _ secret]
           (f))))))
 
 (defn do-with-http-setup!
@@ -371,5 +371,5 @@
    (do-with-http-setup!
     handler opts
     (fn [_base-url requests]
-      (mt/with-model-cleanup [:model/Action]
+      (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
         (f (saved! action) requests))))))

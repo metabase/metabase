@@ -12,12 +12,16 @@
    [metabase.util.malli.schema :as ms]))
 
 (mr/def ::name
-  "The name a template refers to a secret or an env value by, as `{{secrets.<name>}}` or `{{env.<name>}}`."
+  "The name a template refers to a secret or a variable by, as `{{secrets.<name>}}` or `{{variables.<name>}}`."
   [:and
    [:string {:max 254}]
    ;; `(?![\s\S])` rather than `$`, which also matches before a trailing newline, or `\z`, which JSON Schema lacks
    [:re {:error/message "must start with a letter and hold only letters, digits and underscores"}
     #"^[A-Za-z][A-Za-z0-9_]*(?![\s\S])"]])
+
+(mr/def ::names
+  "Names of secrets or variables, as a set or a sequence."
+  [:or [:set :string] [:sequential :string]])
 
 (mr/def ::origin
   "An origin, `scheme://host[:port]`, with scheme http or https and no path."
@@ -28,23 +32,24 @@
   "The origins a secret may be sent to, at least one."
   [:sequential {:min 1} ::origin])
 
-(mr/def ::env.update
-  "An HttpRequestEnv by its `id` with the columns to change, each optional."
+(mr/def ::variable.update
+  "An HttpRequestVariable by its `id` with the columns to change, each optional."
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:name       {:optional true} ::name]
-   [:value      {:optional true} :string]
+   [:value      {:optional true} [:maybe :string]]
    [:creator_id {:optional true} [:maybe ::lib.schema.id/user]]
    [:created_at {:optional true} ms/TemporalInstant]
    [:updated_at {:optional true} ms/TemporalInstant]])
 
 (mr/def ::secret.update
-  ;; the description in the properties, which the merge keeps, rather than a docstring, which would leave the env's
-  (mut/merge ::env.update
+  ;; the description in the properties, which the merge keeps, rather than a docstring, which would leave the variable's
+  (mut/merge ::variable.update
              [:map {:closed      true
-                    :description "An HttpRequestSecret by its `id` with the columns to change, each optional."}
+                    :description "An HttpRequestSecret by its `id` with the columns to change, each optional. One
+                                  that isn't set has no value and may have no allowed hosts."}
               [:value         {:optional true} ms/NonBlankString]
-              [:allowed_hosts {:optional true} ::allowed-hosts]]))
+              [:allowed_hosts {:optional true} [:sequential ::origin]]]))
 
 (defn- create-schema
   "What creating a row takes: the columns of `update-schema` but the `id` and the timestamps, those named `required`
@@ -58,21 +63,23 @@
   (mut/merge schema [:map [:service_entity_id ms/NanoIdString]]))
 
 (mr/def ::secret.create
-  "What creating an HttpRequestSecret takes: its service, name, value and allowed hosts, and maybe its creator."
-  (of-service (create-schema ::secret.update [:name :value :allowed_hosts])))
+  "What creating an HttpRequestSecret takes: its service, name and allowed hosts, and maybe its value, without which it
+  isn't set, and its creator."
+  (of-service (create-schema ::secret.update [:name :allowed_hosts])))
 
-(mr/def ::env.create
-  "What creating an HttpRequestEnv takes: its service, name and value, and maybe its creator."
-  (of-service (create-schema ::env.update [:name :value])))
+(mr/def ::variable.create
+  "What creating an HttpRequestVariable takes: its service and name, and maybe its value, without which it isn't set,
+  and its creator."
+  (of-service (create-schema ::variable.update [:name])))
 
 (mr/def ::secret
   "An HttpRequestSecret as selected from the app DB: every column but the value, which only
   [[metabase-enterprise.http-request.core/secret-values]] reads."
   (of-service (mut/dissoc ::secret.update :value)))
 
-(mr/def ::env
-  "An HttpRequestEnv as selected from the app DB: every column of `:http_request_env`."
-  (of-service ::env.update))
+(mr/def ::variable
+  "An HttpRequestVariable as selected from the app DB: every column of `:http_request_variable`."
+  (of-service ::variable.update))
 
 (mr/def ::template-key
   "A key of a map of an HTTP request template, as JSON decodes it."
@@ -187,8 +194,8 @@
    [:description   {:optional true} [:maybe :string]]
    [:allowed_hosts {:optional true} ::allowed-hosts]])
 
-(mr/def ::service.env
-  "The details of an env value of a service, which only add to what its actions and request use: a description, and
+(mr/def ::service.variable
+  "The details of a variable of a service, which only add to what its actions and request use: a description, and
   the default its actions use while the instance hasn't set it."
   [:map {:closed true}
    [:name        ::name]
@@ -206,13 +213,13 @@
    [:sign_identity {:optional true} :boolean]])
 
 (mr/def ::service.definition
-  "What a service sets up for its actions: the details of some of its secrets and env values, its part of the
+  "What a service sets up for its actions: the details of some of its secrets and variables, its part of the
   request, and how its actions read the response, which each action may override."
   [:map {:closed true}
-   [:secrets  {:optional true} [:maybe [:sequential ::service.secret]]]
-   [:env      {:optional true} [:maybe [:sequential ::service.env]]]
-   [:request  ::service.request]
-   [:response {:optional true} [:maybe ::response]]])
+   [:secrets   {:optional true} [:maybe [:sequential ::service.secret]]]
+   [:variables {:optional true} [:maybe [:sequential ::service.variable]]]
+   [:request   ::service.request]
+   [:response  {:optional true} [:maybe ::response]]])
 
 (mr/def ::service.update
   "An HttpService by its `id` with the columns to change, each optional. The definition columns are checked by the
@@ -224,7 +231,7 @@
    [:description {:optional true} [:maybe :string]]
    [:builtin     {:optional true} [:maybe ::service.builtin]]
    [:secrets     {:optional true} [:maybe [:sequential :map]]]
-   [:env         {:optional true} [:maybe [:sequential :map]]]
+   [:variables   {:optional true} [:maybe [:sequential :map]]]
    [:request     {:optional true} :map]
    [:response    {:optional true} [:maybe :map]]
    [:created_at  {:optional true} ms/TemporalInstant]
@@ -253,7 +260,7 @@
    [:name        ::service.name]
    [:description {:optional true} [:maybe :string]]
    [:secrets     {:optional true} [:maybe [:sequential ::lib.schema.common/open-json.object]]]
-   [:env         {:optional true} [:maybe [:sequential ::lib.schema.common/open-json.object]]]
+   [:variables   {:optional true} [:maybe [:sequential ::lib.schema.common/open-json.object]]]
    [:request     ::lib.schema.common/open-json.object]
    [:response    {:optional true} [:maybe ::lib.schema.common/open-json.object]]
    [:serdes/meta {:optional true} ::models.schema/external-meta]])

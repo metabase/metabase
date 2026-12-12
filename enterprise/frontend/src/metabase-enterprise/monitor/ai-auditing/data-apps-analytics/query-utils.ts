@@ -7,7 +7,11 @@ import {
   joinGroupMembers,
 } from "metabase-enterprise/monitor/query-utils";
 import * as Lib from "metabase-lib";
-import type { SortDirection, SortingOptions } from "metabase-types/api";
+import type {
+  RowValue,
+  SortDirection,
+  SortingOptions,
+} from "metabase-types/api";
 
 // Previews record `data-app-preview` and are left out: that's the author trying the app.
 const DATA_APP_EMBEDDING_CLIENT = "data-app";
@@ -25,7 +29,7 @@ export const DATA_APP_LOG_COLUMNS = [
   "embedding_client_identifier",
   "user_id",
   "tenant_id",
-  // Only an action run records an action, so this tells the entity type.
+  // Shown as the entity type, which is read from this and `database_id`.
   "action_id",
   "card_qualified_id",
   "action_qualified_id",
@@ -69,9 +73,52 @@ export const DEFAULT_SORTING: SortingOptions<DataAppLogColumn> = {
   sort_direction: "desc",
 };
 
-export const DATA_APP_ENTITY_TYPES = ["question", "action"] as const;
+export const DATA_APP_ENTITY_TYPES = [
+  "question",
+  "action",
+  "http-action",
+] as const;
 
 export type DataAppEntityType = (typeof DATA_APP_ENTITY_TYPES)[number];
+
+const ENTITY_TYPE_COLUMNS = ["action_id", "database_id"] as const;
+
+type EntityTypeColumn = (typeof ENTITY_TYPE_COLUMNS)[number];
+
+type NullFilterOperator = "is-null" | "not-null";
+
+// Only an action run records an action. An HTTP action calls a service, not a database, so its runs
+// are the only action runs without one.
+const ENTITY_TYPE_FILTERS: Record<
+  DataAppEntityType,
+  Partial<Record<EntityTypeColumn, NullFilterOperator>>
+> = {
+  question: { action_id: "is-null" },
+  action: { action_id: "not-null", database_id: "not-null" },
+  "http-action": { action_id: "not-null", database_id: "is-null" },
+};
+
+/** The entity type whose filter the record matches. */
+export function getDataAppEntityType(
+  record: Partial<Record<EntityTypeColumn, RowValue>>,
+): DataAppEntityType | undefined {
+  return DATA_APP_ENTITY_TYPES.find((entityType) =>
+    ENTITY_TYPE_COLUMNS.every((column) => {
+      const operator = ENTITY_TYPE_FILTERS[entityType][column];
+      const isNull = (record[column] ?? null) === null;
+      return operator === undefined || isNull === (operator === "is-null");
+    }),
+  );
+}
+
+export type DataAppLogField = DataAppLogColumn | EntityTypeColumn;
+
+/** The fields the log's rows hold: the shown columns, and the ones the entity type is read from. */
+export function dataAppLogFieldKeys(
+  opts: DataAppLogColumnOpts,
+): DataAppLogField[] {
+  return [...new Set([...dataAppLogColumnKeys(opts), ...ENTITY_TYPE_COLUMNS])];
+}
 
 export function parseDataAppEntityType(
   value: unknown,
@@ -104,7 +151,7 @@ type GroupMembersSource = {
 const DATA_APP_LOG_FILTER_COLUMNS = [
   "embedding_client",
   "embedding_client_identifier",
-  "action_id",
+  ...ENTITY_TYPE_COLUMNS,
   TIMESTAMP_COLUMN,
   "user_id",
   "tenant_id",
@@ -158,15 +205,18 @@ function applyEntityTypeFilter(
   if (entityType === undefined) {
     return query;
   }
-  const column = findFilterColumn(query, "action_id");
-  return Lib.filter(
-    query,
-    0,
-    Lib.defaultFilterClause({
-      operator: entityType === "action" ? "not-null" : "is-null",
-      column,
-    }),
-  );
+  return ENTITY_TYPE_COLUMNS.reduce((filteredQuery, columnName) => {
+    const operator = ENTITY_TYPE_FILTERS[entityType][columnName];
+    if (operator === undefined) {
+      return filteredQuery;
+    }
+    const column = findFilterColumn(filteredQuery, columnName);
+    return Lib.filter(
+      filteredQuery,
+      0,
+      Lib.defaultFilterClause({ operator, column }),
+    );
+  }, query);
 }
 
 function orderByColumn(
@@ -267,7 +317,7 @@ export function buildDataAppLogRowsQuery({
   // Breaks ties, so pages can't skip or repeat rows.
   query = orderByColumn(query, DATA_APP_LOG_ID_COLUMN, "desc");
   const fields = [
-    ...dataAppLogColumnKeys({ hasPii, hasTenants }),
+    ...dataAppLogFieldKeys({ hasPii, hasTenants }),
     DATA_APP_LOG_ID_COLUMN,
   ]
     .map((name) => findColumn(query, name, Lib.fieldableColumns))

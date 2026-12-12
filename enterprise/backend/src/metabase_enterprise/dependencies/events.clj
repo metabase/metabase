@@ -242,7 +242,7 @@
 
 (mu/defn- mark-http-request-row!
   "Have `batched` mark what creating or deleting `row` of `model` changes of the HTTP actions and services: of a
-  service, every HTTP action, as they find their service by entity id; of a secret or env value, the service it is
+  service, every HTTP action, as they find their service by entity id; of a secret or variable, the service it is
   stored under."
   [batched :- Marks
    model   :- :keyword
@@ -251,7 +251,7 @@
     :model/HttpService
     (swap! batched assoc :http-actions? true)
 
-    (:model/HttpRequestSecret :model/HttpRequestEnv)
+    (:model/HttpRequestSecret :model/HttpRequestVariable)
     (swap! batched update :http-services (fnil conj #{}) (:service_entity_id row))
 
     nil))

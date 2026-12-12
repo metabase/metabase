@@ -1,15 +1,16 @@
 (ns metabase-enterprise.http-request.models
   "The HttpService model, a service that HTTP actions call, with the setup they share; the HttpRequestSecret model, a
   named secret of a service that HTTP requests send only to its allowed hosts, whose value only
-  [[metabase-enterprise.http-request.core/secret-values]] reads; and the HttpRequestEnv model, a named value of a
+  [[metabase-enterprise.http-request.core/secret-values]] reads; and the HttpRequestVariable model, a named value of a
   service that HTTP requests can use anywhere, such as its base URL, readable and bound to no host."
   (:require
+   [medley.core :as m]
    [metabase-enterprise.http-request.builtin-services :as builtin-services]
-   [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.problems :as problems]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.service :as http-request.service]
+   [metabase-enterprise.http-request.usages :as usages]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
@@ -41,10 +42,10 @@
   (derive ::mi/read-policy.superuser))
 
 (t2/deftransforms :model/HttpService
-  {:secrets  mi/transform-json
-   :env      mi/transform-json
-   :request  mi/transform-json
-   :response mi/transform-json})
+  {:secrets   mi/transform-json
+   :variables mi/transform-json
+   :request   mi/transform-json
+   :response  mi/transform-json})
 
 (methodical/defmethod t2/batched-hydrate [:model/HttpService :can_write]
   "Whether the current user can write each of `services`: nobody can, as only a remote-sync import and the sync of the
@@ -58,9 +59,9 @@
 
 (methodical/defmethod t2/table-name :model/HttpRequestSecret [_model] :http_request_secret)
 
-(methodical/defmethod t2/table-name :model/HttpRequestEnv [_model] :http_request_env)
+(methodical/defmethod t2/table-name :model/HttpRequestVariable [_model] :http_request_variable)
 
-(doseq [model [:model/HttpRequestSecret :model/HttpRequestEnv]]
+(doseq [model [:model/HttpRequestSecret :model/HttpRequestVariable]]
   (doto model
     (derive :metabase/model)
     (derive :hook/timestamped?)
@@ -70,7 +71,7 @@
 (events/derive! ::event :metabase/event)
 (doseq [topic [:event/http-service-create :event/http-service-update :event/http-service-delete
                :event/http-request-secret-create :event/http-request-secret-update :event/http-request-secret-delete
-               :event/http-request-env-create :event/http-request-env-update :event/http-request-env-delete]]
+               :event/http-request-variable-create :event/http-request-variable-update :event/http-request-variable-delete]]
   (events/derive! topic ::event))
 
 (defn- normalize-origins
@@ -101,13 +102,13 @@
                              (mi/taken-name-ignoring-case service-rows (constantly (stored service-eid))))
                            (group-by service-of rows))]
       (throw (ex-info (case model
-                        :model/HttpRequestSecret (tru "A secret named {0} already exists." taken)
-                        :model/HttpRequestEnv    (tru "An env value named {0} already exists." taken))
+                        :model/HttpRequestSecret   (tru "A secret named {0} already exists." taken)
+                        :model/HttpRequestVariable (tru "A variable named {0} already exists." taken))
                       {:status-code 400 :name taken})))))
 
 (defn- check-allowed-hosts-changes
-  "Throw a 400 unless each of `updates` that changes the allowed hosts of a secret of `id->stored` gives its value too,
-  so that no stored value can be sent to a new host by someone who does not know it."
+  "Throw a 400 unless each of `updates` that changes the allowed hosts of a secret of `id->stored` that has a value
+  gives its value too, so that no stored value can be sent to a new host by someone who does not know it."
   [updates id->stored]
   (when (some (fn [{:keys [id allowed_hosts] :as update}]
                 (when-let [stored (id->stored id)]
@@ -117,30 +118,6 @@
               updates)
     (throw (ex-info (tru "Changing the allowed hosts of a secret requires its value.") {:status-code 400}))))
 
-(mu/defn create-http-request-secrets! :- [:sequential ::http-request.schema/secret]
-  "Insert the HttpRequestSecret `rows`, publishing their create event, and return them, without their values, in the
-  order of `rows`."
-  [rows :- [:sequential ::http-request.schema/secret.create]]
-  (app-db/create-batched! :model/HttpRequestSecret rows
-                          {:before-create #(check-names :model/HttpRequestSecret % {})
-                           :after-create  #(events/publish-event! :event/http-request-secret-create
-                                                                  (events/create-event %))}))
-
-(mu/defn update-http-request-secrets! :- :nil
-  "Apply `updates`, each the `:id` of an HttpRequestSecret with the columns to change, publishing their update event.
-  An update that changes the allowed hosts of a secret gives its value too."
-  [updates :- [:sequential ::http-request.schema/secret.update]]
-  (app-db/update-batched! :model/HttpRequestSecret updates
-                          {:before-update (fn [updates id->stored]
-                                            (check-names :model/HttpRequestSecret updates id->stored)
-                                            (check-allowed-hosts-changes updates id->stored))
-                           ;; the rows as read again, which hold no value, so that the event never carries one
-                           :reread?       true
-                           :after-update  (fn [updates id->stored id->updated]
-                                            (events/publish-event! :event/http-request-secret-update
-                                                                   (events/update-event id->stored updates
-                                                                                        {:objects id->updated})))}))
-
 (mu/defn delete-http-request-secrets! :- :nil
   "Delete the HttpRequestSecrets with `ids`, publishing their delete event."
   [ids :- [:sequential ms/PositiveInt]]
@@ -148,29 +125,169 @@
                           {:before-delete #(events/publish-event! :event/http-request-secret-delete
                                                                   (events/delete-event %))}))
 
-(mu/defn create-http-request-envs! :- [:sequential ::http-request.schema/env]
-  "Insert the HttpRequestEnv `rows`, publishing their create event, and return them in the order of `rows`."
-  [rows :- [:sequential ::http-request.schema/env.create]]
-  (app-db/create-batched! :model/HttpRequestEnv rows
-                          {:before-create #(check-names :model/HttpRequestEnv % {})
-                           :after-create  #(events/publish-event! :event/http-request-env-create
+(mu/defn delete-http-request-variables! :- :nil
+  "Delete the HttpRequestVariables with `ids`, publishing their delete event."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/delete-batched! :model/HttpRequestVariable ids
+                          {:before-delete #(events/publish-event! :event/http-request-variable-delete
+                                                                  (events/delete-event %))}))
+
+(defn- unset-rows-named
+  "The rows of `model` without a value whose service and name are exactly those of one of `rows`, by `[service-eid
+  name]`, as the app DB may compare names ignoring case (MySQL does)."
+  [model rows]
+  (let [wanted (into #{} (map (juxt :service_entity_id :name)) rows)]
+    (if (empty? wanted)
+      {}
+      (into {}
+            (comp (map (juxt (juxt :service_entity_id :name) identity))
+                  (filter (comp wanted first)))
+            (http-request.db/unset-rows-named model (vec (distinct (map first wanted))) (vec (distinct (map second wanted))))))))
+
+(defn- delete-unset-named!
+  "Delete with `delete!` the rows of `model` without a value that `updates` of rows of `id->stored`, other than
+  themselves, name exactly in their own service, so that an update takes the name of a row that isn't set."
+  [model updates id->stored delete!]
+  (let [renames (keep (fn [{:keys [id] :as update}]
+                        (when-let [stored (and (:name update) (id->stored id))]
+                          {:service_entity_id (:service_entity_id stored) :name (:name update)}))
+                      updates)
+        ids     (into #{} (map :id) updates)
+        unset   (into [] (comp (map :id) (remove ids)) (vals (unset-rows-named model renames)))]
+    (when (seq unset)
+      (delete! unset))))
+
+(defn- create-or-set!
+  "Insert `rows` of `model` with `insert!`, except that a row named exactly as a row of its service that isn't set sets
+  that row with `update!`, so that it keeps its id. Returns the rows as stored, in the order of `rows`."
+  [model rows insert! update!]
+  (t2/with-transaction [_conn]
+    (let [key-of   (juxt :service_entity_id :name)
+          unset    (unset-rows-named model rows)
+          fills    (into [] (keep #(when-let [{:keys [id]} (unset (key-of %))]
+                                     (-> % (dissoc :service_entity_id) (assoc :id id))))
+                         rows)
+          inserted (insert! (into [] (remove (comp unset key-of)) rows))]
+      (when (seq fills)
+        (update! fills))
+      (let [key->row (into {} (map (juxt key-of identity))
+                           (concat inserted (http-request.db/rows-with-ids model (mapv :id fills))))]
+        (mapv (comp key->row key-of) rows)))))
+
+(defn- insert-http-request-secrets!
+  [rows]
+  (app-db/create-batched! :model/HttpRequestSecret rows
+                          {:before-create #(check-names :model/HttpRequestSecret % {})
+                           :after-create  #(events/publish-event! :event/http-request-secret-create
                                                                   (events/create-event %))}))
 
-(mu/defn update-http-request-envs! :- :nil
-  "Apply `updates`, each the `:id` of an HttpRequestEnv with the columns to change, publishing their update event."
-  [updates :- [:sequential ::http-request.schema/env.update]]
-  (app-db/update-batched! :model/HttpRequestEnv updates
-                          {:before-update (fn [updates id->stored] (check-names :model/HttpRequestEnv updates id->stored))
-                           :after-update  (fn [updates id->stored _id->updated]
-                                            (events/publish-event! :event/http-request-env-update
-                                                                   (events/update-event id->stored updates)))}))
+(mu/defn update-http-request-secrets! :- :nil
+  "Apply `updates`, each the `:id` of an HttpRequestSecret with the columns to change, publishing their update event.
+  An update that changes the allowed hosts of a secret gives its value too. An update that names a secret as one of its
+  service that isn't set takes that name, deleting the secret that had it."
+  [updates :- [:sequential ::http-request.schema/secret.update]]
+  (t2/with-transaction [_conn]
+    (app-db/update-batched! :model/HttpRequestSecret updates
+                            {:before-update (fn [updates id->stored]
+                                              (delete-unset-named! :model/HttpRequestSecret updates id->stored
+                                                                   delete-http-request-secrets!)
+                                              (check-names :model/HttpRequestSecret updates id->stored)
+                                              (check-allowed-hosts-changes updates id->stored))
+                             ;; the rows as read again, which hold no value, so that the event never carries one
+                             :reread?       true
+                             :after-update  (fn [updates id->stored id->updated]
+                                              (events/publish-event! :event/http-request-secret-update
+                                                                     (events/update-event id->stored updates
+                                                                                          {:objects id->updated})))})))
 
-(mu/defn delete-http-request-envs! :- :nil
-  "Delete the HttpRequestEnvs with `ids`, publishing their delete event."
-  [ids :- [:sequential ms/PositiveInt]]
-  (app-db/delete-batched! :model/HttpRequestEnv ids
-                          {:before-delete #(events/publish-event! :event/http-request-env-delete
-                                                                  (events/delete-event %))}))
+(mu/defn create-http-request-secrets! :- [:sequential ::http-request.schema/secret]
+  "Create the HttpRequestSecret `rows`, publishing their create event, and return them, without their values, in the
+  order of `rows`. A row named as a secret of its service that isn't set sets it, publishing its update event."
+  [rows :- [:sequential ::http-request.schema/secret.create]]
+  (create-or-set! :model/HttpRequestSecret rows insert-http-request-secrets! update-http-request-secrets!))
+
+(defn- insert-http-request-variables!
+  [rows]
+  (app-db/create-batched! :model/HttpRequestVariable rows
+                          {:before-create #(check-names :model/HttpRequestVariable % {})
+                           :after-create  #(events/publish-event! :event/http-request-variable-create
+                                                                  (events/create-event %))}))
+
+(mu/defn update-http-request-variables! :- :nil
+  "Apply `updates`, each the `:id` of an HttpRequestVariable with the columns to change, publishing their update
+  event. An update that names a variable as one of its service that isn't set takes that name, deleting the variable
+  that had it."
+  [updates :- [:sequential ::http-request.schema/variable.update]]
+  (t2/with-transaction [_conn]
+    (app-db/update-batched! :model/HttpRequestVariable updates
+                            {:before-update (fn [updates id->stored]
+                                              (delete-unset-named! :model/HttpRequestVariable updates id->stored
+                                                                   delete-http-request-variables!)
+                                              (check-names :model/HttpRequestVariable updates id->stored))
+                             :after-update  (fn [updates id->stored _id->updated]
+                                              (events/publish-event! :event/http-request-variable-update
+                                                                     (events/update-event id->stored updates)))})))
+
+(mu/defn create-http-request-variables! :- [:sequential ::http-request.schema/variable]
+  "Create the HttpRequestVariable `rows`, publishing their create event, and return them in the order of `rows`. A row
+  named as a variable of its service that isn't set sets it, publishing its update event."
+  [rows :- [:sequential ::http-request.schema/variable.create]]
+  (create-or-set! :model/HttpRequestVariable rows insert-http-request-variables! update-http-request-variables!))
+
+(def ^:private kind-writes
+  "For each kind of names, its model, its write functions, and the row that keeps a name of a service it doesn't set."
+  {:secrets   {:model   :model/HttpRequestSecret
+               :create! create-http-request-secrets!
+               :delete! delete-http-request-secrets!
+               :row     (fn [[eid used-name]] {:service_entity_id eid :name used-name :allowed_hosts []})}
+   :variables {:model   :model/HttpRequestVariable
+               :create! create-http-request-variables!
+               :delete! delete-http-request-variables!
+               :row     (fn [[eid used-name]] {:service_entity_id eid :name used-name})}})
+
+(defn- missing-names
+  "The `[service-eid name]` pairs of `used` that none of `rows` has, ignoring case, and of those equal ignoring case,
+  the first in order, as names are unique ignoring case within a service."
+  [used rows]
+  (let [lower (fn [[eid used-name]] [eid (u/lower-case-en used-name)])
+        taken (into #{} (map (comp lower (juxt :service_entity_id :name))) rows)]
+    (into []
+          (comp (remove (comp taken lower))
+                (m/distinct-by lower))
+          (sort used))))
+
+(mu/defn sync-used-names! :- :nil
+  "Keep a secret or variable of each service of this worktree for every name that the service lists or uses, or that
+  items use of it, so that each is an entity of the dependency graph: create one with no value, which isn't set, for
+  each such name that none has, and delete each without a value whose name nothing uses, leaving out the items of
+  `excluded`, `{consumer #{item-id}}`, which are about to be deleted. A name that differs only in case from another's
+  gets none."
+  ([]
+   (sync-used-names! {}))
+  ([excluded :- [:map-of :keyword [:set :int]]]
+   (let [services (http-request.db/services)
+         eids     (mapv :entity_id services)
+         usages   (usages/all-usages excluded)
+         used     (fn [kind]
+                    (into #{}
+                          (mapcat (fn [{:keys [entity_id] :as service}]
+                                    (for [used-name (concat (get (http-request.service/names service) kind)
+                                                            (keys (get-in usages [entity_id kind])))]
+                                      [entity_id used-name])))
+                          services))]
+     (when (seq eids)
+       (doseq [[kind {:keys [model create! delete! row]}] kind-writes]
+         (let [used    (used kind)
+               rows    (http-request.db/stored-rows model eids)
+               unset   (http-request.db/unset-ids model (mapv :id rows))
+               unused? #(and (unset (:id %)) (not (used [(:service_entity_id %) (:name %)])))
+               unused  (into [] (comp (filter unused?) (map :id)) rows)
+               missing (missing-names used (remove unused? rows))]
+           (when (seq unused)
+             (delete! unused))
+           (when (seq missing)
+             (create! (mapv row missing)))))))
+   nil))
 
 (defn- check-service-names
   "Throw a 400 at the commit unless, ignoring case, no other service of this worktree has a name one of `services` gives."
@@ -199,14 +316,16 @@
 
 (defn- create-services!
   "Insert the HttpService `services` once `check`, a fn of each batch, returns, publishing their create event, and
-  return them in the order of `services`."
+  return them in the order of `services`. Then keeps a row for each name they use, as [[sync-used-names!]] does."
   [services check]
-  (app-db/create-batched! :model/HttpService services
-                          {:before-create (fn [batch]
-                                            (check batch)
-                                            (check-service-names batch)
-                                            (check-service-definitions batch))
-                           :after-create  #(events/publish-event! :event/http-service-create (events/create-event %))}))
+  (u/prog1 (app-db/create-batched! :model/HttpService services
+                                   {:before-create (fn [batch]
+                                                     (check batch)
+                                                     (check-service-names batch)
+                                                     (check-service-definitions batch))
+                                    :after-create  #(events/publish-event! :event/http-service-create
+                                                                           (events/create-event %))})
+    (sync-used-names!)))
 
 (mu/defn create-http-services! :- [:sequential ::http-request.schema/service]
   "Insert the HttpService `services`, publishing their create event, and return them in the order of `services`.
@@ -216,7 +335,8 @@
 
 (defn- update-services!
   "Apply `updates`, each the `:id` of an HttpService with the columns to change, once `check`, a fn of the stored
-  services, returns, publishing their update event."
+  services, returns, publishing their update event. Then keeps a row for each name they use, as [[sync-used-names!]]
+  does."
   [updates check]
   (app-db/update-batched! :model/HttpService updates
                           {:before-update (fn [updates id->stored]
@@ -226,7 +346,8 @@
                                              (keep #(some-> (id->stored (:id %)) (merge %)) updates)))
                            :after-update  (fn [updates id->stored _id->updated]
                                             (events/publish-event! :event/http-service-update
-                                                                   (events/update-event id->stored updates)))}))
+                                                                   (events/update-event id->stored updates)))})
+  (sync-used-names!))
 
 (mu/defn update-http-services! :- :nil
   "Apply `updates`, each the `:id` of an HttpService with the columns to change, publishing their update event.
@@ -235,14 +356,14 @@
   (update-services! updates #(check-not-builtin (concat % updates))))
 
 (defn- delete-orphan-values!
-  "Delete the secrets and env values of each of `entity-ids` that no service of any worktree has."
+  "Delete the secrets and variables of each of `entity-ids` that no service of any worktree has."
   [entity-ids]
   (when-let [gone (not-empty (vec (remove (http-request.db/entity-ids-of-any-worktree entity-ids) entity-ids)))]
     (delete-http-request-secrets! (http-request.db/ids-of-services :model/HttpRequestSecret gone))
-    (delete-http-request-envs! (http-request.db/ids-of-services :model/HttpRequestEnv gone))))
+    (delete-http-request-variables! (http-request.db/ids-of-services :model/HttpRequestVariable gone))))
 
 (mu/defn delete-http-services! :- :nil
-  "Delete the HttpServices with `ids`, publishing their delete event, then the secrets and env values of each service no
+  "Delete the HttpServices with `ids`, publishing their delete event, then the secrets and variables of each service no
   worktree has any more. Throws a 403 for a built-in service. The actions that name one of them read as missing it."
   [ids :- [:sequential ms/PositiveInt]]
   (app-db/delete-batched! :model/HttpService ids
@@ -256,7 +377,7 @@
 
 (def ^:private builtin-columns
   "The columns of a built-in service that its file sets."
-  [:entity_id :name :description :secrets :env :request :response])
+  [:entity_id :name :description :secrets :variables :request :response])
 
 (defn- builtin-changes
   "The columns of `stored`, the row of a built-in service, that differ from those of `builtin`, its file, or nil."
@@ -270,7 +391,7 @@
 (mu/defn sync-builtin-services! :- [:map [:inserted :int] [:updated :int]]
   "Make the built-in services of the worktree this thread works in those of `builtins`, by key: insert the missing ones
   and change the columns that differ. A built-in that `builtins` lacks keeps its row, so that a downgrade to a release
-  that doesn't ship it keeps the service, its secrets and env values, and its actions. A built-in that matches its row
+  that doesn't ship it keeps the service, its secrets and variables, and its actions. A built-in that matches its row
   writes nothing. One whose name, ignoring case, a service of the worktree that isn't built in has is left out with a
   warning, so that the custom service keeps its name."
   [builtins :- [:sequential [:map [:builtin ::http-request.schema/service.builtin]]]]
@@ -305,14 +426,14 @@
 
 (mu/defn sync-builtin-services-of-every-worktree! :- :nil
   "Sync the built-in services of every remote sync worktree with the files Metabase ships, then delete the secrets and
-  env values whose service no worktree has, one node at a time."
+  variables whose service no worktree has, one node at a time."
   []
   (cluster-lock/with-cluster-lock ::sync-builtin-services
     (doseq [{worktree-id :id} (remote-sync/worktrees)]
       (app-db/with-worktree-scope worktree-id
         (sync-builtin-services! (builtin-services/all))))
     (delete-http-request-secrets! (http-request.db/ids-without-service :model/HttpRequestSecret))
-    (delete-http-request-envs! (http-request.db/ids-without-service :model/HttpRequestEnv)))
+    (delete-http-request-variables! (http-request.db/ids-without-service :model/HttpRequestVariable)))
   nil)
 
 ;;; ------------------------------------------------- Serialization --------------------------------------------------
@@ -330,13 +451,13 @@
   [schema]
   {:export serialization/export-unchanged
    :import (fn [_store _entities values _opts]
-             (mapv #(some->> % (http-request/without-undeclared-keys schema)) values))})
+             (mapv #(some->> % (problems/without-undeclared-keys schema)) values))})
 
 (def ^:private secrets-transform
   (definition-transform [:sequential ::http-request.schema/service.secret]))
 
-(def ^:private env-transform
-  (definition-transform [:sequential ::http-request.schema/service.env]))
+(def ^:private variables-transform
+  (definition-transform [:sequential ::http-request.schema/service.variable]))
 
 (def ^:private request-transform
   (definition-transform ::http-request.schema/service.request))
@@ -353,10 +474,10 @@
   {:schema        ::http-request.schema/external-service
    :copy          [:entity_id :name :description]
    :skip          [:builtin]
-   :transform     {:secrets  secrets-transform
-                   :env      env-transform
-                   :request  request-transform
-                   :response response-transform}
+   :transform     {:secrets   secrets-transform
+                   :variables variables-transform
+                   :request   request-transform
+                   :response  response-transform}
    :storage-paths storage-paths
    :insert!       create-http-services!
    :update!       #(do (update-http-services! %) %)
@@ -371,20 +492,20 @@
 (defmethod app-db-copy/spec :model/HttpRequestSecret [_model]
   {:skip? false})
 
-(defmethod app-db-copy/spec :model/HttpRequestEnv [_model]
+(defmethod app-db-copy/spec :model/HttpRequestVariable [_model]
   {:skip? false})
 
 (defn- hydrate-service-dependencies
-  "`services` with, in their metadata, the ids of every secret and env value stored under each, used or not, read for
+  "`services` with, in their metadata, the ids of every secret and variable stored under each, used or not, read for
   all of them at once."
   [services]
-  (let [entity-ids (mapv :entity_id services)
-        secret-ids (http-request.db/value-ids-by-service :model/HttpRequestSecret entity-ids)
-        env-ids    (http-request.db/value-ids-by-service :model/HttpRequestEnv entity-ids)]
+  (let [entity-ids   (mapv :entity_id services)
+        secret-ids   (http-request.db/value-ids-by-service :model/HttpRequestSecret entity-ids)
+        variable-ids (http-request.db/value-ids-by-service :model/HttpRequestVariable entity-ids)]
     (mapv (fn [{:keys [entity_id] :as service}]
             (vary-meta service assoc ::dependencies
-                       {:http-action-secret (get secret-ids entity_id #{})
-                        :http-action-env    (get env-ids entity_id #{})}))
+                       {:http-action-secret   (get secret-ids entity_id #{})
+                        :http-action-variable (get variable-ids entity_id #{})}))
           services)))
 
 (defn- service-dependencies
@@ -402,6 +523,6 @@
   {:type  :http-action-secret
    :items (partial http-request.db/dependency-items :model/HttpRequestSecret)})
 
-(defmethod dependencies/spec :model/HttpRequestEnv [_model]
-  {:type  :http-action-env
-   :items (partial http-request.db/dependency-items :model/HttpRequestEnv)})
+(defmethod dependencies/spec :model/HttpRequestVariable [_model]
+  {:type  :http-action-variable
+   :items (partial http-request.db/dependency-items :model/HttpRequestVariable)})

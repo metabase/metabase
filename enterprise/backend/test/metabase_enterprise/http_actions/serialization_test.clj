@@ -39,14 +39,14 @@
                (serialization/batch-storage-paths [exported])))))))
 
 (deftest creator-not-exported-test
-  (mt/with-model-cleanup [:model/Action]
+  (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
     (let [{:keys [id]} (import! (http-actions.tu/request-discount-entity))]
       (t2/update! :model/Action :id id {:creator_id (mt/user->id :crowberto)})
       (testing "an HTTP action created by a user exports without its creator"
         (is (not (contains? (export id) :creator_id)))))))
 
 (deftest cache-invalidated-at-not-serialized-test
-  (mt/with-model-cleanup [:model/Action]
+  (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
     (let [{:keys [id]} (import! (http-actions.tu/request-discount-entity))
           cleared      (t/offset-date-time "2026-12-01T10:00:00Z")
           cleared-at   #(some-> (t2/select-one-fn :cache_invalidated_at :model/Action :id id) t/instant)]
@@ -60,7 +60,7 @@
 (deftest creator-import-test
   ;; Read before the cleanup starts: test users created inside it would be deleted with it.
   (let [rasta-id (mt/user->id :rasta)]
-    (mt/with-model-cleanup [:model/Action :model/User]
+    (mt/with-model-cleanup [:model/Action :model/User :model/HttpRequestSecret :model/HttpRequestVariable]
       (testing "the creator in an HTTP action file is ignored: no user is looked up or created, and the action has none"
         (let [{:keys [id]} (import! (assoc (http-actions.tu/request-discount-entity)
                                            :creator_id "nobody@example.com"))]
@@ -93,14 +93,14 @@
            (mt/user-http-request :crowberto :get 402 (str "action/" id))))))))
 
 (deftest import-round-trip-test
-  (mt/with-model-cleanup [:model/Action]
+  (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
     (let [{:keys [id] :as imported} (import! (http-actions.tu/request-discount-entity))
           exported                  (export id)]
       (testing "importing what an HTTP action exports leaves it as it is"
         (is (= imported (import! exported)))
         (is (= exported (export id))))))
   (testing "failure conditions round-trip"
-    (mt/with-model-cleanup [:model/Action]
+    (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
       (let [conditions   [{:path "ok" :equals false}
                           {:path "a" :equals {:b 1}}
                           {:path "data" :absent true}
@@ -111,7 +111,7 @@
         (is (= conditions (get-in exported [:http_action :response :failure_when])))
         (is (= exported (export (:id (import! exported))))))))
   (testing "a graphql body round-trips, its query as written, through the YAML text too"
-    (mt/with-model-cleanup [:model/Action]
+    (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
       (let [body         {:type      "graphql"
                           :query     "query Deal($id: ID!) {\n  # don't \\{{ escape\n  deal(id: $id) {note(d: \"{{ x\")}}}"
                           :variables {:id "{{params.deal_id}}" :opts {:full true}}}
@@ -157,5 +157,5 @@
                              (assoc-in [:request :retries] 3)
                              (assoc-in [:secrets 0 :rotation] "monthly"))
             {:keys [id]} (first (serialization/load :model/HttpService [entity]))]
-        (is (= (select-keys http-actions.tu/crm-service [:secrets :env :request])
-               (t2/select-one [:model/HttpService :secrets :env :request] :id id)))))))
+        (is (= (select-keys http-actions.tu/crm-service [:secrets :variables :request])
+               (t2/select-one [:model/HttpService :secrets :variables :request] :id id)))))))

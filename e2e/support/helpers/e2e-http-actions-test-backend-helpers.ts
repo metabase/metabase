@@ -6,7 +6,7 @@ import type { HttpService } from "metabase-types/api";
 
 import type { LoggedRequest } from "../http-actions-test-backend/server";
 
-import { createHttpRequestEnv, createHttpRequestSecret } from "./api";
+import { createHttpRequestSecret, createHttpRequestVariable } from "./api";
 import { copyDataAppsFixture } from "./e2e-data-app-helpers";
 import { JWT_SHARED_SECRET } from "./e2e-jwt-helpers";
 import {
@@ -48,7 +48,7 @@ export const shutdownHttpActionsTestBackend = () =>
   cy.task("stopHttpActionsTestBackend");
 
 /**
- * Sets the secret and the env value of the synced CRM service, which the fixture actions use to reach its CRM. The
+ * Sets the secret and the variable of the synced CRM service, which the fixture actions use to reach its CRM. The
  * service comes with [[syncHttpActionsRepository]].
  */
 export function createHttpActionsCrmValues() {
@@ -61,7 +61,7 @@ export function createHttpActionsCrmValues() {
       value: HTTP_ACTIONS_CRM_API_TOKEN,
       allowed_hosts: [HTTP_ACTIONS_TEST_BACKEND_URL],
     });
-    createHttpRequestEnv({
+    createHttpRequestVariable({
       serviceId: service.id,
       name: "crm_base_url",
       value: HTTP_ACTIONS_TEST_BACKEND_URL,
@@ -79,7 +79,7 @@ export function createHttpActionsSlackEchoValues() {
         value: HTTP_ACTIONS_SLACK_BOT_TOKEN,
         allowed_hosts: [HTTP_ACTIONS_TEST_BACKEND_URL],
       });
-      createHttpRequestEnv({
+      createHttpRequestVariable({
         serviceId: service.id,
         name: "slack_api_url",
         value: `${HTTP_ACTIONS_TEST_BACKEND_URL}/echo`,

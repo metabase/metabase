@@ -2,6 +2,7 @@
   "Hiding secret values in what comes back from an upstream, which can echo a token in any encoding."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [metabase.util.json :as json]
    [ring.util.codec :as codec]))
 
@@ -29,8 +30,9 @@
       (str/replace json-escaped "/" "\\/")])))
 
 (defn mask
-  "Replace every form of each of `secret-values` in the strings of `x`, which may be a string or nested maps and
-  vectors, map keys included, with `***`. Blank secrets are skipped."
+  "Replace every form of each of `secret-values` in the strings and string keys of `x`, which may be a string or nested
+  maps and vectors, with `***`, and a number of `x` whose JSON text is one of those forms with the string `***`. Blank
+  secrets are skipped."
   [x secret-values]
   (let [needles (->> secret-values
                      (remove str/blank?)
@@ -61,10 +63,13 @@
                                                    e)
                                                  0 spans)]
                             (str (.append sb (subs s last-end)))))))
-        walk (fn walk [v]
-               (cond
-                 (string? v)     (mask-string v)
-                 (map? v)        (into (empty v) (map (fn [[k x]] [(walk k) (walk x)])) v)
-                 (sequential? v) (mapv walk v)
-                 :else           v))]
-    (if (seq needles) (walk x) x)))
+        needle-set (set needles)]
+    ;; keyword keys are names Metabase or the admin gave, never the upstream's, so only strings and numbers are masked;
+    ;; a number that merely contains a secret's digits, such as an id, keeps its type
+    (if (seq needles)
+      (walk/postwalk #(cond
+                        (string? %) (mask-string %)
+                        (and (number? %) (contains? needle-set (json/encode %))) mask-text
+                        :else %)
+                     x)
+      x)))

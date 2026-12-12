@@ -3,50 +3,54 @@ import { t } from "ttag";
 
 import * as Urls from "metabase/urls";
 import type {
-  HttpRequestEnv,
   HttpRequestSecret,
+  HttpRequestVariable,
   HttpServiceId,
 } from "metabase-types/api";
 
-export type HttpRequestValueKind = "secret" | "env";
+export type HttpRequestValueKind = "secret" | "variable";
 
-type HttpRequestValue = HttpRequestSecret | HttpRequestEnv;
+type HttpRequestValue = HttpRequestSecret | HttpRequestVariable;
 
-export type StoredHttpRequestValue = Extract<HttpRequestValue, { set: true }>;
+export type StoredHttpRequestValue = Extract<HttpRequestValue, { id: number }>;
 
-export type UnsetHttpRequestValue = Extract<HttpRequestValue, { set: false }>;
+export type UnstoredHttpRequestValue = Exclude<
+  HttpRequestValue,
+  { id: number }
+>;
 
-/** A secret or a variable of a service, which the backend lists stored, or by a name that isn't set. */
+/** A secret or a variable of a service, which the backend lists stored, set or not, or by a name alone. */
 export type HttpRequestValueRow<Stored> = {
-  /** The name: a stored name never matches a name that isn't set exactly. */
+  /** The name: a stored name never matches a name alone exactly. */
   id: string;
   name: string;
-  /** Undefined for a name that isn't set. */
+  /** Undefined for a name alone. */
   stored: Stored | undefined;
-  /** For a name that isn't set, a stored name that differs from it only in case. */
+  isSet: boolean;
+  /** For a name alone, a stored name that differs from it only in case. */
   caseClashName: string | undefined;
 };
 
 function isStored<Stored extends StoredHttpRequestValue>(
-  item: Stored | UnsetHttpRequestValue,
+  item: Stored | UnstoredHttpRequestValue,
 ): item is Stored {
-  return item.set;
+  return "id" in item;
 }
 
 /**
- * The rows of `items`, stored secrets or variables and the names that the service or its actions use and that aren't
- * set. Names are unique
- * ignoring case but matched exactly, so a name that isn't set can differ only in case from a stored one, which then
- * can't be created.
+ * The rows of `items`: stored secrets or variables, which the backend keeps unset for each name that the service or
+ * its actions use, and the names it has no stored one for. Names are unique ignoring case but matched exactly, so
+ * such a name differs only in case from a stored one, which then can't be created.
  */
 export function getHttpRequestValueRows<Stored extends StoredHttpRequestValue>(
-  items: (Stored | UnsetHttpRequestValue)[],
+  items: (Stored | UnstoredHttpRequestValue)[],
 ): HttpRequestValueRow<Stored>[] {
   const stored = items.filter(isStored);
   return items.map((item) => ({
     id: item.name,
     name: item.name,
     stored: isStored(item) ? item : undefined,
+    isSet: item.set,
     caseClashName: isStored(item)
       ? undefined
       : stored.find(
@@ -80,7 +84,7 @@ export function getHttpRequestValueUrls(
       create: (name?: string) =>
         Urls.newDataStudioServiceSecret(serviceId, name),
     }))
-    .with("env", () => ({
+    .with("variable", () => ({
       list: Urls.dataStudioServiceVariables(serviceId),
       page: (id: number, tab?: Urls.DataStudioHttpRequestValueTab) =>
         Urls.dataStudioServiceVariable(serviceId, id, tab),
@@ -105,13 +109,13 @@ export function getHttpRequestValueCopy(kind: HttpRequestValueKind) {
       getCaseClashMessage: (usedName: string, storedName: string) =>
         t`A secret named ${storedName} is set, but names must match exactly, case included. Rename that secret to ${usedName}, or change the service and the actions that use ${usedName} to use ${storedName}.`,
     }))
-    .with("env", () => ({
+    .with("variable", () => ({
       testId: "http-service-variables",
       icon: "variable" as const,
       newLabel: t`New variable`,
       emptyMessage: t`No variables yet`,
       notFoundMessage: t`No variables found`,
-      usage: t`Use it in a request as {{env.name}}.`,
+      usage: t`Use it in a request as {{variables.name}}.`,
       created: t`Variable created`,
       updated: t`Variable updated`,
       getCaseClashMessage: (usedName: string, storedName: string) =>

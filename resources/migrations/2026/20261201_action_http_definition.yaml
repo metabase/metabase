@@ -14,6 +14,10 @@ databaseChangeLog:
                   type: ${text.type}
                   remarks: JSON definition of an action of type http_action
       rollback:
+        # The older release reads an HTTP action as a data action with no definition. Its dashboard cards go with
+        # it through their foreign keys.
+        - sql:
+            sql: DELETE FROM action WHERE type = 'http_action';
         - dropColumn:
             tableName: action
             columnName: http_action

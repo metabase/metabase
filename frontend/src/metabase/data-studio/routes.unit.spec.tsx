@@ -20,8 +20,8 @@ import { Outlet, Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
 import {
-  createMockHttpRequestEnv,
   createMockHttpRequestSecret,
+  createMockHttpRequestVariable,
   createMockHttpService,
   createMockTokenFeatures,
   createMockUser,
@@ -177,10 +177,12 @@ function setupDataStudioRoute({
       "data-apps": hasDataAppsFeature,
     }),
   });
-  // the pages of the Services and Identity tabs, of a service, and of its secret and its variable
+  // the pages of the Services tab, of a service, and of its secret and its variable
   setupHttpServicesEndpoints([createMockHttpService()]);
   setupHttpRequestItemsEndpoints(1, "secret", [createMockHttpRequestSecret()]);
-  setupHttpRequestItemsEndpoints(1, "env", [createMockHttpRequestEnv()]);
+  setupHttpRequestItemsEndpoints(1, "variable", [
+    createMockHttpRequestVariable(),
+  ]);
   setupStatefulSettingsEndpoints(settings.values);
   setupSettingsEndpoints([]);
   if (hasDataAppsPlugin) {
@@ -212,13 +214,6 @@ describe("Data Studio HTTP action routes under Data actions", () => {
     reinitialize();
   });
 
-  const ACTION_PAGES = [
-    {
-      route: "/data-studio/actions/identity",
-      testId: "http-action-identity-page",
-    },
-  ];
-
   const SERVICE_PAGES = [
     { route: "/data-studio/services", testId: "http-service-list-page" },
     { route: "/data-studio/services/1", testId: "http-service-page" },
@@ -242,7 +237,7 @@ describe("Data Studio HTTP action routes under Data actions", () => {
     },
   ];
 
-  it.each([...ACTION_PAGES, ...SERVICE_PAGES])(
+  it.each(SERVICE_PAGES)(
     "resolves $route with the feature",
     async ({ route, testId }) => {
       setupDataStudioRoute({
@@ -252,16 +247,6 @@ describe("Data Studio HTTP action routes under Data actions", () => {
       });
 
       expect(await screen.findByTestId(testId)).toBeInTheDocument();
-    },
-  );
-
-  it.each(ACTION_PAGES)(
-    "doesn't resolve $route without it",
-    async ({ route, testId }) => {
-      setupDataStudioRoute({ initialRoute: route, hasDataAppsPlugin: true });
-
-      expect(await screen.findByText("Action not found.")).toBeInTheDocument();
-      expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
     },
   );
 

@@ -84,24 +84,24 @@ describe("getUrlWithoutScheme", () => {
   it.each([
     ["https://slack.com/api", "slack.com/api"],
     ["http://localhost:4600/slack", "localhost:4600/slack"],
-    ["{{env.crm_url}}/deals", "{{env.crm_url}}/deals"],
+    ["{{variables.crm_url}}/deals", "{{variables.crm_url}}/deals"],
   ])("drops the scheme of %s", (url, withoutScheme) => {
     expect(getUrlWithoutScheme(url)).toBe(withoutScheme);
   });
 });
 
 describe("scanPlaceholders", () => {
-  it("finds each parameter, secret and env name once, in order", () => {
+  it("finds each parameter, secret and variable name once, in order", () => {
     expect(
       scanPlaceholders([
-        "{{env.crm_url}}/deals/{{params.deal_id}}[[?note={{ params.note }}]]",
+        "{{variables.crm_url}}/deals/{{params.deal_id}}[[?note={{ params.note }}]]",
         "Bearer {{secrets.crm_token}}",
         "{{params.deal_id}} by {{user.email}} as {{ request.id }}",
       ]),
     ).toEqual({
       params: ["deal_id", "note"],
       secrets: ["crm_token"],
-      env: ["crm_url"],
+      variables: ["crm_url"],
     });
   });
 
@@ -109,7 +109,7 @@ describe("scanPlaceholders", () => {
     expect(scanPlaceholders(["{{params.deal_id"])).toEqual({
       params: [],
       secrets: [],
-      env: [],
+      variables: [],
     });
   });
 

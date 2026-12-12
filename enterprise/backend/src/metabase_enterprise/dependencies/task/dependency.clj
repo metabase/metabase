@@ -254,7 +254,7 @@
 (mu/defn compute-pending-http-actions! :- :nil
   "Compute the dependencies of the HTTP actions and services that writes left pending now rather than when the job next
   runs, with batches of the job, in the worktree this thread works in or the default one, until one finds nothing to
-  do. A write of a service, secret or env value makes every HTTP action and service pending, and the lists of them
+  do. A write of a service, secret or variable makes every HTTP action and service pending, and the lists of them
   read their users right after it. Does nothing in read-only mode."
   []
   (when-not (cloud-migration/read-only-mode)

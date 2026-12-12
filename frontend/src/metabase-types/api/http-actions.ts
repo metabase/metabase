@@ -277,28 +277,33 @@ export type ActionTestResult = {
 export type HttpActionReference = { id: WritebackActionId; name: string };
 
 /**
- * A secret or env value of a service: a stored one, with the unarchived actions that use its name, or a name that the
- * service or its actions use and that isn't set.
+ * A stored secret or variable of a service, with the unarchived actions that use its name. The backend keeps one
+ * that isn't set, with no value, for each name that the service or its actions use.
  */
-type HttpRequestItem<TStoredFields> =
-  | (TStoredFields & {
-      id: number;
-      service_entity_id: BaseEntityId;
-      name: string;
-      set: true;
-      actions: HttpActionReference[];
-      creator?: UserInfo | null;
-      creator_id?: UserId | null;
-      created_at: string;
-      updated_at: string;
-    })
-  | { name: string; set: false };
+type StoredHttpRequestItem<TStoredFields> = TStoredFields & {
+  id: number;
+  service_entity_id: BaseEntityId;
+  name: string;
+  set: boolean;
+  actions: HttpActionReference[];
+  creator?: UserInfo | null;
+  creator_id?: UserId | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A name that the service or its actions use and that no stored item has, such as one that differs only in case. */
+type UnstoredHttpRequestItem = { name: string; set: false };
 
 export type HttpRequestSecretId = number;
 
-export type HttpRequestSecret = HttpRequestItem<{ allowed_hosts: string[] }>;
+export type StoredHttpRequestSecret = StoredHttpRequestItem<{
+  allowed_hosts: string[];
+}>;
 
-export type StoredHttpRequestSecret = Extract<HttpRequestSecret, { set: true }>;
+export type HttpRequestSecret =
+  | StoredHttpRequestSecret
+  | UnstoredHttpRequestItem;
 
 export type CreateHttpRequestSecretRequest = {
   serviceId: HttpServiceId;
@@ -313,24 +318,32 @@ export type UpdateHttpRequestSecretRequest = {
   id: HttpRequestSecretId;
 } & Partial<Omit<CreateHttpRequestSecretRequest, "serviceId">>;
 
-export type HttpRequestEnvId = number;
+export type HttpRequestVariableId = number;
 
-export type HttpRequestEnv = HttpRequestItem<{ value: string }>;
+/** A variable that isn't set has a null value. */
+export type StoredHttpRequestVariable = StoredHttpRequestItem<{
+  value: string | null;
+}>;
 
-export type StoredHttpRequestEnv = Extract<HttpRequestEnv, { set: true }>;
+export type HttpRequestVariable =
+  | StoredHttpRequestVariable
+  | UnstoredHttpRequestItem;
 
-export type CreateHttpRequestEnvRequest = {
+export type CreateHttpRequestVariableRequest = {
   serviceId: HttpServiceId;
   name: string;
   value: string;
 };
 
-export type UpdateHttpRequestEnvRequest = {
+/** A null `value` unsets the variable, so that the default its service lists applies. */
+export type UpdateHttpRequestVariableRequest = {
   serviceId: HttpServiceId;
-  id: HttpRequestEnvId;
-} & Partial<Omit<CreateHttpRequestEnvRequest, "serviceId">>;
+  id: HttpRequestVariableId;
+  name?: string;
+  value?: string | null;
+};
 
-/** A stored secret or env value of a service, by the service's id and its own. */
+/** A stored secret or variable of a service, by the service's id and its own. */
 export type HttpRequestItemKey = {
   serviceId: HttpServiceId;
   id: number;
@@ -345,8 +358,8 @@ export type HttpServiceSecretDetail = {
   allowed_hosts?: string[];
 };
 
-/** The details of an env value of a service: a description, and the default its actions use while it isn't set. */
-export type HttpServiceEnvDetail = {
+/** The details of a variable of a service: a description, and the default its actions use while it isn't set. */
+export type HttpServiceVariableDetail = {
   name: string;
   description?: string | null;
   default?: string;
@@ -360,13 +373,13 @@ export type HttpServiceRequest = HttpActionRunSettings & {
 
 export type HttpServiceDefinition = {
   secrets?: HttpServiceSecretDetail[] | null;
-  env?: HttpServiceEnvDetail[] | null;
+  variables?: HttpServiceVariableDetail[] | null;
   request: HttpServiceRequest;
   response?: HttpActionResponse | null;
 };
 
 /**
- * `needs-setup` while a secret or env value that the service or its actions use has no value and no default, or while
+ * `needs-setup` while a secret or variable that the service or its actions use has no value and no default, or while
  * this instance can't sign the user's identity that the service sends.
  */
 export type HttpServiceStatus = "ok" | "needs-setup";

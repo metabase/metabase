@@ -453,20 +453,20 @@
                                       app-grant))))
            (is (empty? @requests))))))))
 
-(deftest env-default-test
-  (testing "an env value that isn't set takes the default its service lists, and a set one wins over it"
+(deftest variable-default-test
+  (testing "a variable that isn't set takes the default its service lists, and a set one wins over it"
     (do-with-http-action!
      (request-discount) approved
      (fn [action requests]
-       (let [base-url (t2/select-one-fn :value :model/HttpRequestEnv :name "crm_base_url")]
+       (let [base-url (t2/select-one-fn :value :model/HttpRequestVariable :name "crm_base_url")]
          (t2/update! :model/HttpService :entity_id crm-service-eid
-                     {:env [{:name "crm_base_url" :default "http://unreachable.example"}]})
+                     {:variables [{:name "crm_base_url" :default "http://unreachable.example"}]})
          (testing "set"
            (is (= {:request_id "req-1" :status "approved"}
                   (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))))
          (testing "not set"
-           (t2/delete! :model/HttpRequestEnv :name "crm_base_url")
-           (t2/update! :model/HttpService :entity_id crm-service-eid {:env [{:name "crm_base_url" :default base-url}]})
+           (t2/delete! :model/HttpRequestVariable :name "crm_base_url")
+           (t2/update! :model/HttpService :entity_id crm-service-eid {:variables [{:name "crm_base_url" :default base-url}]})
            (is (= {:request_id "req-1" :status "approved"}
                   (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))))
          (is (= 2 (count @requests))))))))

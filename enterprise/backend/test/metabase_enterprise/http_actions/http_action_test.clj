@@ -1,5 +1,6 @@
 (ns ^:synchronized metabase-enterprise.http-actions.http-action-test
   (:require
+   [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu
@@ -147,7 +148,7 @@
          (mt/with-temp [:model/HttpService {eid :entity_id} (-> slack
                                                                 (dissoc :builtin :entity_id)
                                                                 (assoc :name (mt/random-name)))
-                        :model/HttpRequestEnv _ {:service_entity_id eid :name "slack_api_url" :value base-url}
+                        :model/HttpRequestVariable _ {:service_entity_id eid :name "slack_api_url" :value base-url}
                         :model/HttpRequestSecret _ {:service_entity_id eid
                                                     :name              "slack_bot_token"
                                                     :value             "xoxb-1"
@@ -502,37 +503,69 @@
                  :value             "token-123"
                  :allowed_hosts     ["https://crm.example.com"]}]))))
 
+(deftest used-names-kept-test
+  (testing "a secret or a variable of its service that isn't set is kept for each name that HTTP actions use, so that
+            it is an entity of the dependency graph"
+    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
+      (let [unset           #(t2/select-fn-set :name % :service_entity_id crm-service-eid :value nil)
+            _               (create-secret! "KEPT_CLASH_TOKEN")
+            {action-id :id} (saved! (-> (request-discount)
+                                        (assoc-in [:http_action :request :path] "/{{variables.kept_url}}/deals")
+                                        (assoc-in [:http_action :request :headers]
+                                                  {:X-Kept  "{{secrets.kept_token}}"
+                                                   :X-Clash "{{secrets.kept_clash_token}}"})))]
+        (testing "once an action that uses them is created"
+          (is (set/subset? #{"crm_api_token" "kept_token"} (unset :model/HttpRequestSecret)))
+          (is (set/subset? #{"crm_base_url" "kept_url"} (unset :model/HttpRequestVariable))))
+        (testing "except a name that differs only in case from a stored one, which can't be created"
+          ;; compared here, since MySQL and MariaDB match names ignoring case
+          (is (not (contains? (t2/select-fn-set :name :model/HttpRequestSecret :service_entity_id crm-service-eid)
+                              "kept_clash_token"))))
+        (create-secret! "kept_token")
+        (testing "once it is deleted, those that nobody uses go, but for those its service uses and those that are set"
+          (actions.models/delete-actions! [action-id])
+          (is (not (contains? (unset :model/HttpRequestVariable) "kept_url")))
+          (is (contains? (unset :model/HttpRequestVariable) "crm_base_url"))
+          (is (t2/exists? :model/HttpRequestSecret :service_entity_id crm-service-eid :name "kept_token")))))))
+
 (deftest dependency-edges-test
   (mt/with-premium-features #{:data-apps :dependencies}
-    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
-      (let [{action-id :id} (saved! (request-discount))
+    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
+      (let [{action-id :id} (saved! (assoc-in (request-discount) [:http_action :request :headers :X-Extra]
+                                              "{{secrets.missing_token}}"))
             service-id      (crm-service-id)
             token-id        (create-secret! "crm_api_token")
-            [{url-id :id}]  (http-request.models/create-http-request-envs! [{:service_entity_id crm-service-eid
-                                                                             :name              "crm_base_url"
-                                                                             :value             "https://crm.example.com"}])
+            [{url-id :id}]  (http-request.models/create-http-request-variables!
+                             [{:service_entity_id crm-service-eid
+                               :name              "crm_base_url"
+                               :value             "https://crm.example.com"}])
+            missing-id      (t2/select-one-pk :model/HttpRequestSecret :service_entity_id crm-service-eid
+                                              :name "missing_token")
             pending?        (fn [] [(deps.test/dependency-pending? :http-action-service service-id)
                                     (deps.test/dependency-pending? :action action-id)])]
-        (testing "an HTTP action depends on its service only, which depends on the secrets and env values its request
-                 uses"
+        (testing "an HTTP action depends on its service only, which depends on the secrets and variables stored under
+                 it, the row kept for a name that the action uses and that isn't set included"
           (is (= {:http-action-service #{service-id}} (dependency-edges! action-id)))
-          (is (= {:http-action-secret #{token-id} :http-action-env #{url-id}}
+          (is (= {:http-action-secret #{token-id missing-id} :http-action-variable #{url-id}}
                  (entity-edges! :http-action-service service-id))))
+        (testing "setting a secret that isn't set keeps its row, so nothing is stale"
+          (is (= missing-id (create-secret! "missing_token")))
+          (is (= [false false] (pending?))))
         (testing "renaming a secret, or changing values and allowed hosts, makes nothing stale"
           (http-request.models/update-http-request-secrets! [{:id token-id :name "other_token"}])
           (http-request.models/update-http-request-secrets! [{:id token-id :value "token-456"}])
           (http-request.models/update-http-request-secrets! [{:id            token-id
                                                               :value         "token-789"
                                                               :allowed_hosts ["https://other.example.com"]}])
-          (http-request.models/update-http-request-envs! [{:id url-id :value "https://other.example.com"}])
+          (http-request.models/update-http-request-variables! [{:id url-id :value "https://other.example.com"}])
           (is (= [false false] (pending?))))))))
 
 (deftest service-dependency-edges-test
   (mt/with-premium-features #{:data-apps :dependencies}
-    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
+    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
       (mt/with-temp [:model/HttpService {service-id :id service-eid :entity_id :as service}
                      {:name    "Edges"
-                      :request {:url     "{{env.edges_url}}"
+                      :request {:url     "{{variables.edges_url}}"
                                 :headers {:Authorization "Bearer {{secrets.edges_token}}"}}}]
         (let [{action-id :id}    (saved! (assoc-in (request-discount) [:http_action :service] service-eid))
               create!            (fn [model-create! value-name]
@@ -545,11 +578,11 @@
                                             value-name))
               token-id           (create-secret! "edges_token")
               extra-id           (create-secret! "edges_extra")
-              url-id             (create! http-request.models/create-http-request-envs! "edges_url")
+              url-id             (create! http-request.models/create-http-request-variables! "edges_url")
               pending?           (fn [] [(deps.test/dependency-pending? :http-action-service service-id)
                                          (deps.test/dependency-pending? :action action-id)])]
-          (testing "a service depends on every secret and env value stored under it, used or not"
-            (is (= {:http-action-secret #{token-id extra-id} :http-action-env #{url-id}}
+          (testing "a service depends on every secret and variable stored under it, used or not"
+            (is (= {:http-action-secret #{token-id extra-id} :http-action-variable #{url-id}}
                    (entity-edges! :http-action-service service-id))))
           (testing "an HTTP action of it depends on it only"
             (is (= {:http-action-service #{service-id}} (dependency-edges! action-id))))
@@ -563,12 +596,12 @@
           (testing "deleting a value makes it stale, and the job drops its edge"
             (http-request.models/delete-http-request-secrets! [extra-id])
             (is (deps.test/dependency-pending? :http-action-service service-id))
-            (is (= {:http-action-secret #{token-id} :http-action-env #{url-id}}
+            (is (= {:http-action-secret #{token-id} :http-action-variable #{url-id}}
                    (entity-edges! :http-action-service service-id))))
           (testing "creating one makes it stale, and the job adds its edge"
             (let [new-id (create-secret! "edges_new")]
               (is (deps.test/dependency-pending? :http-action-service service-id))
-              (is (= {:http-action-secret #{token-id new-id} :http-action-env #{url-id}}
+              (is (= {:http-action-secret #{token-id new-id} :http-action-variable #{url-id}}
                      (entity-edges! :http-action-service service-id)))
               (http-request.models/delete-http-request-secrets! [new-id])))
           (testing "a value of another service with the same name is never its dependency"
@@ -577,7 +610,7 @@
                :name              "edges_token"
                :value             "token-123"
                :allowed_hosts     ["https://crm.example.com"]}])
-            (is (= {:http-action-secret #{token-id} :http-action-env #{url-id}}
+            (is (= {:http-action-secret #{token-id} :http-action-variable #{url-id}}
                    (entity-edges! :http-action-service service-id)))))))))
 
 (deftest service-nodes-visibility-test
@@ -599,7 +632,7 @@
 
 (deftest secret-nodes-visibility-test
   (mt/with-premium-features #{:data-apps :dependencies}
-    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
+    (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
       (let [{action-id :id} (saved! (request-discount))
             token-id        (create-secret! "crm_api_token")
             unused-id       (create-secret! "unused_token")
@@ -614,7 +647,7 @@
                                     (map (juxt :type :id))
                                     (:data (mt/user-http-request user :get 200 "ee/dependencies/graph/unreferenced"
                                                                  :types "http-action-secret"
-                                                                 :types "http-action-env"))))]
+                                                                 :types "http-action-variable"))))]
         (testing "a superuser sees the service a secret is stored under as its only user, and the secret in the graph
                  of an action of the service"
           (is (= #{["http-action-service" (crm-service-id) "CRM"]}
@@ -637,11 +670,11 @@
                                 :id token-id :type "http-action-secret")
           (is (= #{} (unreferenced :rasta))))))))
 
-(deftest users-of-a-written-secret-or-env-value-test
-  (testing "GET /graph/dependents and /graph of a secret or env value compute what a write left pending of the services
+(deftest users-of-a-written-secret-or-variable-test
+  (testing "GET /graph/dependents and /graph of a secret or variable compute what a write left pending of the services
            first, on a node whose scheduler runs too, so they read its users right after the write"
     (mt/with-premium-features #{:data-apps :dependencies}
-      (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv :model/Dependency :model/DependencyStatus]
+      (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable :model/Dependency :model/DependencyStatus]
         (tu/do-with-unstarted-temp-scheduler!
          (fn []
            (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly false)]
@@ -657,7 +690,7 @@
                                                                :id id :type type)
                                          :nodes first :dependents_count))
                    _               (dependency-edges! action-id)
-                   token-id        (create-secret! "crm_api_token")]
+                   token-id        (create-secret! "crm_other_token")]
                (testing "a created secret"
                  (testing "is read as stored in read-only mode"
                    (mt/with-temporary-setting-values [read-only-mode true]
@@ -667,13 +700,13 @@
                    (is (= #{["http-action-service" service-id]} (users "http-action-secret" token-id)))
                    (testing "which leaves the other pending entities to the job"
                      (is (deps.test/dependency-pending? :card card-id)))))
-               (testing "a created env value"
-                 (let [[{url-id :id}] (http-request.models/create-http-request-envs!
+               (testing "a created variable"
+                 (let [[{url-id :id}] (http-request.models/create-http-request-variables!
                                        [{:service_entity_id crm-service-eid
-                                         :name              "crm_base_url"
-                                         :value             "https://crm.example.com"}])]
-                   (is (= {:http-action-service 1} (counts "http-action-env" url-id)))
-                   (is (= #{["http-action-service" service-id]} (users "http-action-env" url-id)))))))))))))
+                                         :name              "crm_region"
+                                         :value             "eu"}])]
+                   (is (= {:http-action-service 1} (counts "http-action-variable" url-id)))
+                   (is (= #{["http-action-service" service-id]} (users "http-action-variable" url-id)))))))))))))
 
 (deftest definitionless-action-broken-test
   (testing "an HTTP action whose row holds no definition is broken"
@@ -697,16 +730,16 @@
                                                               {:writer :import})))))))
 
 (deftest usages-test
-  (testing "an HTTP action uses the secrets and env values of its service that its request, merged with the service's,
+  (testing "an HTTP action uses the secrets and variables of its service that its request, merged with the service's,
            names"
     (let [discount (saved! (request-discount))
           usages   (get (http-request/usages :actions) crm-service-eid)
           item     {:id (:id discount) :name (:name discount)}]
       (is (some #{item} (get-in usages [:secrets "crm_api_token"])))
-      (is (some #{item} (get-in usages [:env "crm_base_url"])))
+      (is (some #{item} (get-in usages [:variables "crm_base_url"])))
       (is (not-any? #{item} (get-in usages [:secrets "crm_base_url"])))
       (is (every? #(= #{:id :name} (set (keys %)))
-                  (concat (mapcat val (:secrets usages)) (mapcat val (:env usages))))))))
+                  (concat (mapcat val (:secrets usages)) (mapcat val (:variables usages))))))))
 
 (deftest write-statement-counts-test
   (testing "creating HTTP actions runs as many statements for 2 as for 6"

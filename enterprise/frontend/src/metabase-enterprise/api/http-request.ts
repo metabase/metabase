@@ -1,15 +1,15 @@
 import type {
-  CreateHttpRequestEnvRequest,
   CreateHttpRequestSecretRequest,
-  HttpRequestEnv,
+  CreateHttpRequestVariableRequest,
   HttpRequestItemKey,
   HttpRequestSecret,
+  HttpRequestVariable,
   HttpService,
   HttpServiceId,
-  StoredHttpRequestEnv,
   StoredHttpRequestSecret,
-  UpdateHttpRequestEnvRequest,
+  StoredHttpRequestVariable,
   UpdateHttpRequestSecretRequest,
+  UpdateHttpRequestVariableRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
@@ -31,17 +31,17 @@ type HttpRequestItemTypes = {
     create: CreateHttpRequestSecretRequest;
     update: UpdateHttpRequestSecretRequest;
   };
-  env: {
-    item: HttpRequestEnv;
-    stored: StoredHttpRequestEnv;
-    create: CreateHttpRequestEnvRequest;
-    update: UpdateHttpRequestEnvRequest;
+  variable: {
+    item: HttpRequestVariable;
+    stored: StoredHttpRequestVariable;
+    create: CreateHttpRequestVariableRequest;
+    update: UpdateHttpRequestVariableRequest;
   };
 };
 
 // A write can make the service and the actions that use the item ready, or not, so their lists go too.
 const getItemChangeTags = (
-  type: "http-action-secret" | "http-action-env",
+  type: "http-action-secret" | "http-action-variable",
   id?: number,
 ) => [
   listTag(type),
@@ -104,7 +104,7 @@ function getItemEndpoints<K extends keyof HttpRequestItemTypes>(
 export const httpRequestApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => {
     const secret = getItemEndpoints(builder, "secret");
-    const env = getItemEndpoints(builder, "env");
+    const variable = getItemEndpoints(builder, "variable");
     return {
       listHttpServices: builder.query<HttpService[], void>({
         query: () => ({ method: "GET", url: "/api/ee/http-service" }),
@@ -117,7 +117,7 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
       }),
       getHttpService: builder.query<HttpService, HttpServiceId>({
         query: (id) => ({ method: "GET", url: serviceUrl(id) }),
-        // a secret or env write changes the status of a service, and invalidates the list
+        // a secret or variable write changes the status of a service, and invalidates the list
         providesTags: (service) => [
           listTag("http-action-service"),
           ...(service ? [idTag("http-action-service", service.id)] : []),
@@ -128,11 +128,11 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
       createHttpRequestSecret: secret.create,
       updateHttpRequestSecret: secret.update,
       deleteHttpRequestSecret: secret.delete,
-      listHttpRequestEnvs: env.list,
-      getHttpRequestEnv: env.get,
-      createHttpRequestEnv: env.create,
-      updateHttpRequestEnv: env.update,
-      deleteHttpRequestEnv: env.delete,
+      listHttpRequestVariables: variable.list,
+      getHttpRequestVariable: variable.get,
+      createHttpRequestVariable: variable.create,
+      updateHttpRequestVariable: variable.update,
+      deleteHttpRequestVariable: variable.delete,
     };
   },
 });
@@ -145,9 +145,9 @@ export const {
   useCreateHttpRequestSecretMutation,
   useUpdateHttpRequestSecretMutation,
   useDeleteHttpRequestSecretMutation,
-  useListHttpRequestEnvsQuery,
-  useGetHttpRequestEnvQuery,
-  useCreateHttpRequestEnvMutation,
-  useUpdateHttpRequestEnvMutation,
-  useDeleteHttpRequestEnvMutation,
+  useListHttpRequestVariablesQuery,
+  useGetHttpRequestVariableQuery,
+  useCreateHttpRequestVariableMutation,
+  useUpdateHttpRequestVariableMutation,
+  useDeleteHttpRequestVariableMutation,
 } = httpRequestApi;

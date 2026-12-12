@@ -20,8 +20,8 @@
   {:name        "CRM"
    :description "The CRM"
    :secrets     [{:name "crm_api_token" :description "The CRM's API token"}]
-   :env         [{:name "crm_base_url" :default "https://crm.example.com"}]
-   :request     {:url     "{{env.crm_base_url}}/api"
+   :variables   [{:name "crm_base_url" :default "https://crm.example.com"}]
+   :request     {:url     "{{variables.crm_base_url}}/api"
                  :headers {:Authorization "Bearer {{secrets.crm_api_token}}"}}
    :response    {:error_message "error.message"}})
 
@@ -35,11 +35,11 @@
 
 (defn- do-with-service!
   "Call `f` with a service stored as an import stores it from `body`, [[service-body]] by default, as the API returns
-  it, deleted afterwards with its secrets and env values."
+  it, deleted afterwards with its secrets and variables."
   ([f]
    (do-with-service! service-body f))
   ([body f]
-   (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestEnv]
+   (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
      (let [[stored] (models/create-http-services! [body])]
        (f (mt/user-http-request :crowberto :get 200 (path stored)))))))
 
@@ -106,7 +106,7 @@
              (is (= (:name service) (t2/select-one-fn :name :model/HttpService :id (:id service)))))))))))
 
 (deftest values-stay-writable-test
-  (testing "an admin sets the secrets and env values of any service, wherever remote sync keeps synced content"
+  (testing "an admin sets the secrets and variables of any service, wherever remote sync keeps synced content"
     (with-service! [custom]
       (do-with-builtin-service!
        (fn [builtin]
@@ -116,21 +116,21 @@
              (do-with-remote-sync!
               sync-type
               (fn []
-                (let [{secret-id :id} (mt/user-http-request :crowberto :post 200 (path service "secret")
-                                                            (assoc secret-body :name "other_token"))
-                      {env-id :id}    (mt/user-http-request :crowberto :post 200 (path service "env")
-                                                            {:name "other_url" :value "https://other.example.com"})]
+                (let [{secret-id :id}   (mt/user-http-request :crowberto :post 200 (path service "secret")
+                                                              (assoc secret-body :name "other_token"))
+                      {variable-id :id} (mt/user-http-request :crowberto :post 200 (path service "variable")
+                                                              {:name "other_url" :value "https://other.example.com"})]
                   (is (=? {:allowed_hosts ["https://new.example.com"]}
                           (mt/user-http-request :crowberto :put 200 (path service "secret" secret-id)
                                                 {:value "token-456" :allowed_hosts ["https://new.example.com"]})))
                   (is (= "token-456" (stored-value (:entity_id service) "other_token")))
                   (is (=? {:value "https://changed.example.com"}
-                          (mt/user-http-request :crowberto :put 200 (path service "env" env-id)
+                          (mt/user-http-request :crowberto :put 200 (path service "variable" variable-id)
                                                 {:value "https://changed.example.com"})))
                   (mt/user-http-request :crowberto :delete 204 (path service "secret" secret-id))
-                  (mt/user-http-request :crowberto :delete 204 (path service "env" env-id))
+                  (mt/user-http-request :crowberto :delete 204 (path service "variable" variable-id))
                   (is (not (t2/exists? :model/HttpRequestSecret :id secret-id)))
-                  (is (not (t2/exists? :model/HttpRequestEnv :id env-id)))))))))))))
+                  (is (not (t2/exists? :model/HttpRequestVariable :id variable-id)))))))))))))
 
 (defn- status
   "The status of `service` and its reasons, as the API returns them for it and in the list."
@@ -151,26 +151,25 @@
        (is (= ["needs-setup" ["These secrets aren't set: token."]] (status service)))
        (mt/user-http-request :crowberto :post 200 (path service "secret") (assoc secret-body :name "token"))
        (is (= ["ok" []] (status service))))))
-  (testing "an env value with a default counts as set, and one its actions use without a row or a default doesn't"
+  (testing "a variable with a default counts as set, and one its actions use without a row or a default doesn't"
     (with-service! [service]
       (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)
       (is (= ["ok" []] (status service)))
       (do-with-usages
-       (:entity_id service) {:env ["crm_region"]}
+       (:entity_id service) {:variables ["crm_region"]}
        (fn []
-         (is (= ["needs-setup" ["These env values aren't set: crm_region."]] (status service)))))))
+         (is (= ["needs-setup" ["These variables aren't set: crm_region."]] (status service)))))))
   (testing "a service that sends the user's identity needs setup while this instance can't sign it, after its values"
     (do-with-service!
      {:name "Signed" :secrets [{:name "token"}] :request {:url "https://api.example.com" :sign_identity true}}
      (fn [service]
        (mt/with-premium-features #{:data-apps :sso-jwt}
-         (mt/with-temporary-setting-values [http-request-identity-allowed-origins ["https://api.example.com"]]
-           (mt/with-temporary-setting-values [jwt-shared-secret nil]
-             (is (= ["needs-setup" ["These secrets aren't set: token." no-jwt-secret]] (status service)))
-             (mt/user-http-request :crowberto :post 200 (path service "secret") (assoc secret-body :name "token"))
-             (is (= ["needs-setup" [no-jwt-secret]] (status service))))
-           (mt/with-temporary-setting-values [jwt-shared-secret (apply str (repeat 64 "a"))]
-             (is (= ["ok" []] (status service))))))))))
+         (mt/with-temporary-setting-values [jwt-shared-secret nil]
+           (is (= ["needs-setup" ["These secrets aren't set: token." no-jwt-secret]] (status service)))
+           (mt/user-http-request :crowberto :post 200 (path service "secret") (assoc secret-body :name "token"))
+           (is (= ["needs-setup" [no-jwt-secret]] (status service))))
+         (mt/with-temporary-setting-values [jwt-shared-secret (apply str (repeat 64 "a"))]
+           (is (= ["ok" []] (status service)))))))))
 
 (deftest secret-value-never-returned-test
   (with-service! [service]
@@ -221,7 +220,8 @@
        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 (path crm "secret") secret-body)]
          (testing "a secret lists under its service only"
            (is (=? {:id id :set true} (listed :crowberto (path crm "secret") "crm_api_token")))
-           (is (= {:name "crm_api_token" :set false} (listed :crowberto (path other "secret") "crm_api_token"))))
+           (is (=? {:id #(not= id %) :name "crm_api_token" :set false}
+                   (listed :crowberto (path other "secret") "crm_api_token"))))
          (testing "and is reached through its service only"
            (mt/user-http-request :crowberto :get 404 (path other "secret" id))
            (mt/user-http-request :crowberto :put 404 (path other "secret" id) {:value "x"})
@@ -268,7 +268,7 @@
 (deftest name-format-test
   (with-service! [service]
     (doseq [[kind body message] [["secret" secret-body "A secret"]
-                                 ["env" {:name "crm_api_token" :value "https://crm.example.com"} "An env value"]]]
+                                 ["variable" {:name "crm_api_token" :value "https://crm.example.com"} "A variable"]]]
       (testing kind
         (doseq [bad ["1abc" "_abc" "crm-api-token" "crm.api" "abc\n" ""]]
           (testing (pr-str bad)
@@ -278,41 +278,46 @@
           (is (= (str message " named CRM_API_TOKEN already exists.")
                  (mt/user-http-request :crowberto :post 400 (path service kind) (assoc body :name "CRM_API_TOKEN")))))))))
 
-(deftest env-crud-test
+(deftest variable-crud-test
   (with-service! [service]
-    (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 (path service "env")
+    (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 (path service "variable")
                                                          {:name "crm_base_url" :value "https://crm.example.com"})
-          env                      (path service "env" id)]
-      (testing "an env value is readable"
+          variable                 (path service "variable" id)]
+      (testing "a variable is readable"
         (is (=? {:name "crm_base_url" :value "https://crm.example.com" :set true
                  :service_entity_id (:entity_id service) :creator {:id (mt/user->id :crowberto)}}
                 created))
-        (is (=? {:value "https://crm.example.com"} (listed :crowberto (path service "env") "crm_base_url")))
+        (is (=? {:value "https://crm.example.com"} (listed :crowberto (path service "variable") "crm_base_url")))
         (is (= {"crm_base_url" "https://crm.example.com"}
-               (http-request/env-values (:entity_id service) ["crm_base_url"]))))
+               (http-request/variable-values (:entity_id service) ["crm_base_url"]))))
       (testing "an update replaces the value, also with an empty one"
         (is (=? {:value "https://staging.example.com"}
-                (mt/user-http-request :crowberto :put 200 env {:value "https://staging.example.com"})))
-        (is (=? {:value ""} (mt/user-http-request :crowberto :put 200 env {:value ""}))))
+                (mt/user-http-request :crowberto :put 200 variable {:value "https://staging.example.com"})))
+        (is (=? {:value ""} (mt/user-http-request :crowberto :put 200 variable {:value ""}))))
       (testing "a deleted value is gone"
-        (mt/user-http-request :crowberto :delete 204 env)
-        (mt/user-http-request :crowberto :get 404 env)))))
+        (mt/user-http-request :crowberto :delete 204 variable)
+        (mt/user-http-request :crowberto :get 404 variable)))))
 
 (deftest not-set-rows-test
   (with-service! [service]
     (do-with-usages
-     (:entity_id service) {:secrets ["crm_admin_token"] :env ["crm_region"]}
+     (:entity_id service) {:secrets ["crm_admin_token"] :variables ["crm_region"]}
      (fn []
-       (testing "a name that the service lists or uses, or that its actions use, is listed as not set, by its name only"
-         (is (= [{:name "crm_admin_token" :set false} {:name "crm_api_token" :set false}]
-                (mt/user-http-request :crowberto :get 200 (path service "secret"))))
-         (is (= [{:name "crm_base_url" :set false} {:name "crm_region" :set false}]
-                (mt/user-http-request :crowberto :get 200 (path service "env")))))
+       (testing "a name that the service lists or uses has a row that isn't set"
+         (is (=? [{:id pos-int? :name "crm_api_token" :set false}]
+                 (filter :id (mt/user-http-request :crowberto :get 200 (path service "secret")))))
+         (is (=? [{:id pos-int? :name "crm_base_url" :set false :value nil}]
+                 (filter :id (mt/user-http-request :crowberto :get 200 (path service "variable"))))))
+       (testing "a name that only its actions use, before they are saved again, is listed as not set by its name only"
+         (is (= [{:name "crm_admin_token" :set false}]
+                (remove :id (mt/user-http-request :crowberto :get 200 (path service "secret")))))
+         (is (= [{:name "crm_region" :set false}]
+                (remove :id (mt/user-http-request :crowberto :get 200 (path service "variable"))))))
        (testing "once set, it is listed once"
          (let [{secret-id :id} (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)
-               {env-id :id}    (mt/user-http-request :crowberto :post 200 (path service "env")
-                                                     {:name "crm_base_url" :value "https://crm.example.com"})]
-           (doseq [[kind id row-name] [["secret" secret-id "crm_api_token"] ["env" env-id "crm_base_url"]]]
+               {variable-id :id}    (mt/user-http-request :crowberto :post 200 (path service "variable")
+                                                          {:name "crm_base_url" :value "https://crm.example.com"})]
+           (doseq [[kind id row-name] [["secret" secret-id "crm_api_token"] ["variable" variable-id "crm_base_url"]]]
              (testing kind
                (is (=? {:id id :set true} (listed :crowberto (path service kind) row-name)))
                (is (= 1 (count (filter (comp #{row-name} :name)
@@ -321,61 +326,89 @@
 (deftest stored-rows-name-their-actions-test
   (with-service! [service]
     (do-with-usages
-     (:entity_id service) {:secrets ["crm_api_token"] :env ["crm_base_url"]}
+     (:entity_id service) {:secrets ["crm_api_token"] :variables ["crm_base_url"]}
      (fn []
-       (let [{secret-id :id} (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)
-             {env-id :id}    (mt/user-http-request :crowberto :post 200 (path service "env")
-                                                   {:name "crm_base_url" :value "https://crm.example.com"})
-             {other-id :id}  (mt/user-http-request :crowberto :post 200 (path service "env")
-                                                   {:name "crm_region" :value "eu"})]
-         (testing "a stored secret or env value has the actions that use its name, listed and read on its own"
-           (doseq [[kind id row-name] [["secret" secret-id "crm_api_token"] ["env" env-id "crm_base_url"]]]
+       (let [{secret-id :id}   (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)
+             {variable-id :id} (mt/user-http-request :crowberto :post 200 (path service "variable")
+                                                     {:name "crm_base_url" :value "https://crm.example.com"})
+             {other-id :id}    (mt/user-http-request :crowberto :post 200 (path service "variable")
+                                                     {:name "crm_region" :value "eu"})]
+         (testing "a stored secret or variable has the actions that use its name, listed and read on its own"
+           (doseq [[kind id row-name] [["secret" secret-id "crm_api_token"] ["variable" variable-id "crm_base_url"]]]
              (testing kind
                (is (=? {:id id :actions [{:id 1 :name "createTicket"}]}
                        (listed :crowberto (path service kind) row-name)))
                (is (=? {:id id :actions [{:id 1 :name "createTicket"}]}
                        (mt/user-http-request :crowberto :get 200 (path service kind id)))))))
          (testing "and none for a name no action uses"
-           (is (=? {:id other-id :actions []} (listed :crowberto (path service "env") "crm_region")))))))))
+           (is (=? {:id other-id :actions []} (listed :crowberto (path service "variable") "crm_region")))))))))
+
+(deftest unset-rows-test
+  (with-service! [service]
+    (let [row-id    (fn [kind row-name] (:id (listed :crowberto (path service kind) row-name)))
+          secret-id (row-id "secret" "crm_api_token")
+          url-id    (row-id "variable" "crm_base_url")]
+      (testing "a row that isn't set is read by its id"
+        (is (=? {:id secret-id :set false} (mt/user-http-request :crowberto :get 200 (path service "secret" secret-id))))
+        (is (=? {:id url-id :set false :value nil}
+                (mt/user-http-request :crowberto :get 200 (path service "variable" url-id)))))
+      (testing "creating a secret of its name sets that row"
+        (is (=? {:id secret-id :set true :allowed_hosts ["https://api.example.com"]}
+                (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)))
+        (is (= "token-123" (stored-value (:entity_id service) "crm_api_token"))))
+      (testing "a variable is set by a value, and unset by none"
+        (is (=? {:id url-id :set true :value "https://a.example.com"}
+                (mt/user-http-request :crowberto :put 200 (path service "variable" url-id)
+                                      {:value "https://a.example.com"})))
+        (is (=? {:id url-id :set false :value nil}
+                (mt/user-http-request :crowberto :put 200 (path service "variable" url-id) {:value nil}))))
+      (testing "deleting a secret whose name the service uses keeps a row that isn't set for its name"
+        (mt/user-http-request :crowberto :delete 204 (path service "secret" secret-id))
+        (is (=? {:id pos-int? :set false} (listed :crowberto (path service "secret") "crm_api_token"))))
+      (testing "renaming a secret away from a name the service uses keeps a row for that name"
+        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)]
+          (mt/user-http-request :crowberto :put 200 (path service "secret" id) {:name "renamed_token"})
+          (is (=? {:id #(not= id %) :set false} (listed :crowberto (path service "secret") "crm_api_token")))
+          (is (=? {:id id :set true} (listed :crowberto (path service "secret") "renamed_token"))))))))
 
 (deftest ^:parallel openapi-test
   (let [paths     (:paths (open-api/open-api-spec (api.macros/ns-handler 'metabase-enterprise.http-request.api)
                                                   "/api/ee/http-service"))
         required  #(set (map name (get-in paths [% :post :requestBody :content "application/json" :schema :required])))
         responses #(pr-str (get-in paths [%1 %2 :responses]))]
-    (testing "secrets and env values have routes of their own, each documenting the body it takes"
+    (testing "secrets and variables have routes of their own, each documenting the body it takes"
       (is (= #{"name" "value" "allowed_hosts"} (required "/api/ee/http-service/{id}/secret")))
-      (is (= #{"name" "value"} (required "/api/ee/http-service/{id}/env"))))
+      (is (= #{"name" "value"} (required "/api/ee/http-service/{id}/variable"))))
     (testing "and answering with its own kind only"
       (doseq [[route method] [["/api/ee/http-service/{id}/secret" :get]
                               ["/api/ee/http-service/{id}/secret/{secret-id}" :get]]]
         (is (str/includes? (responses route method) "http-request.api.secret"))
-        (is (not (str/includes? (responses route method) "http-request.api.env")))))))
+        (is (not (str/includes? (responses route method) "http-request.api.variables")))))))
 
 (defn- routes
-  "Each route of the service endpoints, as `[method path body]`, for the stored `service`, secret and env value."
-  [service secret-id env-id]
-  [[:get    "ee/http-service"                 nil]
-   [:get    (path service)                    nil]
-   [:get    (path service "secret")           nil]
-   [:post   (path service "secret")           (assoc secret-body :name "other_token")]
-   [:get    (path service "secret" secret-id) nil]
-   [:put    (path service "secret" secret-id) {:value "token-456"}]
-   [:delete (path service "secret" secret-id) nil]
-   [:get    (path service "env")              nil]
-   [:post   (path service "env")              {:name "other_url" :value "https://other.example.com"}]
-   [:get    (path service "env" env-id)       nil]
-   [:put    (path service "env" env-id)       {:value "https://other.example.com"}]
-   [:delete (path service "env" env-id)       nil]])
+  "Each route of the service endpoints, as `[method path body]`, for the stored `service`, secret and variable."
+  [service secret-id variable-id]
+  [[:get    "ee/http-service"                     nil]
+   [:get    (path service)                        nil]
+   [:get    (path service "secret")               nil]
+   [:post   (path service "secret")               (assoc secret-body :name "other_token")]
+   [:get    (path service "secret" secret-id)     nil]
+   [:put    (path service "secret" secret-id)     {:value "token-456"}]
+   [:delete (path service "secret" secret-id)     nil]
+   [:get    (path service "variable")             nil]
+   [:post   (path service "variable")             {:name "other_url" :value "https://other.example.com"}]
+   [:get    (path service "variable" variable-id) nil]
+   [:put    (path service "variable" variable-id) {:value "https://other.example.com"}]
+   [:delete (path service "variable" variable-id) nil]])
 
 (deftest routes-refused-test
   (with-service! [service]
     (let [{secret-id :id} (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)
-          {env-id :id}    (mt/user-http-request :crowberto :post 200 (path service "env")
-                                                {:name "crm_base_url" :value "https://crm.example.com"})
-          stored          (fn [] (mapv t2/select [:model/HttpService :model/HttpRequestSecret :model/HttpRequestEnv]))
+          {variable-id :id}    (mt/user-http-request :crowberto :post 200 (path service "variable")
+                                                     {:name "crm_base_url" :value "https://crm.example.com"})
+          stored          (fn [] (mapv t2/select [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]))
           before          (stored)]
-      (doseq [[method route body] (routes service secret-id env-id)
+      (doseq [[method route body] (routes service secret-id variable-id)
               :let [request (fn [user status & request-options]
                               (apply mt/user-http-request user method status route
                                      (concat request-options (some-> body vector))))]]
@@ -398,7 +431,7 @@
             (testing "and to a non-admin, as every /api/ee/ route checks the feature first"
               (request :rasta 402)))))
       (testing "a non-admin's invalid body is refused as a non-admin's, before the body is checked"
-        (doseq [route [(path service "secret") (path service "env")]]
+        (doseq [route [(path service "secret") (path service "variable")]]
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :post 403 route {:name "1abc"})))))
       (testing "and nothing changes"

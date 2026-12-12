@@ -33,9 +33,9 @@ export function getNameColumn<Stored>(
       return (
         <Stack gap={0} miw={0}>
           <Ellipsified lh="1rem">{name}</Ellipsified>
-          {kind === "env" && (
+          {kind === "variable" && (
             <Text size="sm" c="text-secondary">
-              {t`Use it as {{env.${name}}}`}
+              {t`Use it as {{variables.${name}}}`}
             </Text>
           )}
           {caseClashName !== undefined && (
@@ -57,7 +57,7 @@ export function getNameColumn<Stored>(
 }
 
 /**
- * The page a row opens: a stored value's own, or the one that creates a value of a name that isn't set. A name that
+ * The page a row opens: a stored value's own, set or not, or the one that creates a value of a name alone. A name that
  * clashes with a stored one has none, as names are unique ignoring case and it can't be created.
  */
 export function getRowUrl<Stored extends { id: number }>(
@@ -75,8 +75,8 @@ export function getRowUrl<Stored extends { id: number }>(
 export function getActionsColumn<Stored extends { id: number }>(
   onDelete: (stored: Stored) => void,
 ): TreeTableColumnDef<HttpRequestValueRow<Stored>> {
-  return getRowMenuColumn(({ stored }) =>
-    stored === undefined ? undefined : (
+  return getRowMenuColumn(({ stored, isSet }) =>
+    stored === undefined || !isSet ? undefined : (
       <Menu.Item
         leftSection={<FixedSizeIcon name="trash" />}
         onClick={() => onDelete(stored)}

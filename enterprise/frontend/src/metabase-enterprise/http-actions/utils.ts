@@ -10,6 +10,7 @@ import type {
   HttpActionFailureCondition,
   HttpActionParameter,
   HttpActionRequest,
+  HttpService,
   IconName,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
@@ -32,6 +33,18 @@ export const HTTP_ACTION_ICON_NAME = "network" satisfies IconName;
 
 export const HTTP_SERVICE_ICON_NAME = "network" satisfies IconName;
 
+/** The default that `service` lists for each of its variables that has one, by name. */
+export function getVariableDefaults(
+  service: HttpService,
+): ReadonlyMap<string, string> {
+  return new Map(
+    (service.variables ?? []).flatMap(
+      ({ name, default: value }): [string, string][] =>
+        value !== undefined ? [[name, value]] : [],
+    ),
+  );
+}
+
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const PLACEHOLDER = /\{\{\s*([A-Za-z]+)\.([A-Za-z0-9_]+)\s*\}\}/g;
 const OPTIONAL_BLOCK = /\[\[[\s\S]*?\]\]/g;
@@ -40,7 +53,7 @@ const ESCAPED_PAIR = /(\\+)(\{\{|\}\}|\[\[|\]\])/g;
 // a private-use character, as the backend puts in place of an escaped pair, which no placeholder or block holds
 const ESCAPED_PAIR_TEXT = "\uE000";
 
-/** Whether `name` can name an HTTP action, a secret or an env value: a letter, then letters, digits and underscores. */
+/** Whether `name` can name an HTTP action, a secret or a variable: a letter, then letters, digits and underscores. */
 function isIdentifier(name: string): boolean {
   return IDENTIFIER.test(name);
 }
@@ -66,7 +79,7 @@ export function parseOrigins(text: string): string[] {
 type PlaceholderNames = {
   params: string[];
   secrets: string[];
-  env: string[];
+  variables: string[];
 };
 
 /**
@@ -85,9 +98,9 @@ function hideEscapedPairs(template: string): string {
 }
 
 /**
- * The names the `{{params.*}}`, `{{secrets.*}}` and `{{env.*}}` placeholders of `templates` use, each once, in order.
- * An escaped placeholder, as `\{{params.x}}`, is text, so it uses none. `outsideOptionalBlocks` leaves out those inside
- * `[[...]]` blocks, which the request leaves out when a value is missing.
+ * The names the `{{params.*}}`, `{{secrets.*}}` and `{{variables.*}}` placeholders of `templates` use, each once, in
+ * order. An escaped placeholder, as `\{{params.x}}`, is text, so it uses none. `outsideOptionalBlocks` leaves out those
+ * inside `[[...]]` blocks, which the request leaves out when a value is missing.
  */
 export function scanPlaceholders(
   templates: readonly string[],
@@ -113,7 +126,7 @@ export function scanPlaceholders(
   return {
     params: namesIn("params"),
     secrets: namesIn("secrets"),
-    env: namesIn("env"),
+    variables: namesIn("variables"),
   };
 }
 

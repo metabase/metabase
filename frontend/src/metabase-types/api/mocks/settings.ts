@@ -302,7 +302,6 @@ export const createMockSettings = (
   "google-auth-client-id": null,
   "google-auth-configured": false,
   "google-auth-enabled": false,
-  "http-request-identity-allowed-origins": [],
   "is-hosted?": false,
   "jwt-enabled": false,
   "jwt-enabled-and-configured": false,

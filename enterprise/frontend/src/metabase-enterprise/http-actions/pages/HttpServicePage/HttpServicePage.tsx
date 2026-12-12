@@ -25,7 +25,7 @@ import { HttpActionStatusBadge } from "../../components/HttpActionTable";
 import { HttpServiceDefinition } from "../../components/HttpServiceDefinition";
 import { HTTP_SERVICE_ICON_NAME } from "../../utils";
 
-import { ServiceEnvList, ServiceSecretList } from "./ServiceValueLists";
+import { ServiceSecretList, ServiceVariableList } from "./ServiceValueLists";
 
 type ServicePageTab = "definition" | Urls.DataStudioServiceTab;
 
@@ -117,7 +117,7 @@ function ServicePage({ service, tabSegment }: ServicePageProps) {
       {match(tab)
         .with("definition", () => <ServiceDefinition service={service} />)
         .with("secrets", () => <ServiceSecretList service={service} />)
-        .with("variables", () => <ServiceEnvList service={service} />)
+        .with("variables", () => <ServiceVariableList service={service} />)
         .with("dependencies", () => (
           <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
             value={{

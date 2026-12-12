@@ -13,6 +13,7 @@ import type { HttpService, StoredHttpRequestSecret } from "metabase-types/api";
 
 import {
   HttpRequestSecretFields,
+  getSetAllowedHosts,
   useHttpRequestSecretForm,
 } from "../../components/HttpRequestSecretForm";
 
@@ -69,15 +70,11 @@ export function NewHttpRequestSecretPage() {
       </Center>
     );
   }
-  const name = searchParams.get("name") ?? "";
   return (
     <SecretPage
       service={service}
       secret={undefined}
-      initialName={name}
-      initialAllowedHosts={
-        service.secrets?.find((detail) => detail.name === name)?.allowed_hosts
-      }
+      initialName={searchParams.get("name") ?? ""}
       tab={undefined}
     />
   );
@@ -87,22 +84,23 @@ type SecretPageProps = {
   service: HttpService;
   secret: StoredHttpRequestSecret | undefined;
   initialName?: string;
-  initialAllowedHosts?: string[];
   tab: string | undefined;
 };
 
+/** A secret without a value starts from the origins its service lists for its name. */
 function SecretPage({
   service,
   secret,
-  initialName,
-  initialAllowedHosts,
+  initialName = "",
   tab,
 }: SecretPageProps) {
+  const name = secret?.name ?? initialName;
   const form = useHttpRequestSecretForm({
     serviceId: service.id,
     secret,
     initialName,
-    initialAllowedHosts,
+    initialAllowedHosts: service.secrets?.find((detail) => detail.name === name)
+      ?.allowed_hosts,
   });
   const [deleteSecret] = useDeleteHttpRequestSecretMutation();
 
@@ -117,7 +115,9 @@ function SecretPage({
         deleteSecret({ serviceId: service.id, id: stored.id }).unwrap()
       }
     >
-      <HttpRequestSecretFields storedAllowedHosts={secret?.allowed_hosts} />
+      <HttpRequestSecretFields
+        storedAllowedHosts={getSetAllowedHosts(secret)}
+      />
     </HttpRequestValuePage>
   );
 }
