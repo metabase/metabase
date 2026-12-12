@@ -193,6 +193,16 @@
                              :code "test-code"
                              :state "test-state")))
 
+(deftest callback-redirect-under-site-path-test
+  (testing "with Metabase served under a path, the post-login redirect keeps it"
+    (with-oidc-default-setup!
+      (mt/with-temporary-setting-values [site-url "http://localhost:3000/metabase"]
+        (with-ensure-encryption!
+          (with-successful-oidc!
+            (let [response (do-callback 302)]
+              (is (sso.test-setup/successful-login? response))
+              (is (= "/metabase/" (get-in response [:headers "Location"]))))))))))
+
 (deftest callback-reactivates-deactivated-user-test
   (testing "a deactivated user is reactivated on OIDC login when user provisioning is enabled (#79412)"
     (with-oidc-default-setup!

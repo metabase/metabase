@@ -7,6 +7,7 @@ import { forgotPassword } from "metabase/redux/auth";
 import type { Location } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { Box, Button, Flex, Icon } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 
 import { AuthLayout } from "../AuthLayout";
 import { ForgotPasswordForm } from "../ForgotPasswordForm";
@@ -67,7 +68,7 @@ const ForgotPasswordSuccess = (): JSX.Element => {
       <Button
         variant="filled"
         component="a"
-        href="/auth/login"
+        href={getSubpathSafeUrl("/auth/login")}
       >{t`Back to sign in`}</Button>
     </Flex>
   );

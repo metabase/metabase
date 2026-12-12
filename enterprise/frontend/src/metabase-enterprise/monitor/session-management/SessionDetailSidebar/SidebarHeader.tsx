@@ -18,7 +18,7 @@ export const SidebarHeader = ({
   const dispatch = useDispatch();
 
   const handleCopyLink = async () => {
-    const url = `${window.location.origin}${Urls.monitorSessionDetail(sessionId)}`;
+    const url = `${window.location.origin}${Urls.getSubpathSafeUrl(Urls.monitorSessionDetail(sessionId))}`;
     await navigator.clipboard.writeText(url);
     dispatch(addUndo({ message: t`Link copied to clipboard` }));
   };

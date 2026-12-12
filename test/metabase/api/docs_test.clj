@@ -230,3 +230,22 @@
                                    :body   mock-spec}]}
                      {:builds    @calls
                       :responses responses})))))))))
+
+(defn- get-location
+  "Send `GET uri` to `handler` and return the response's `Location` header."
+  [handler uri]
+  (let [response (promise)]
+    (handler {:request-method :get
+              :uri            uri
+              :headers        {}
+              :remote-addr    "127.0.0.1"}
+             #(deliver response %)
+             #(deliver response %))
+    (get-in (deref response 10000 ::timeout) [:headers "Location"])))
+
+(deftest docs-redirect-keeps-site-path-test
+  (doseq [[site-url expected] [["http://localhost:3000"          "/api/docs/"]
+                               ["http://localhost:3000/metabase" "/metabase/api/docs/"]]]
+    (testing site-url
+      (mt/with-temporary-setting-values [site-url site-url]
+        (is (= expected (get-location (server-handler) "/api/docs")))))))

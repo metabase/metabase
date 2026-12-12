@@ -3,6 +3,7 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.markdown.image :as markdown.image]
    [metabase.util.match :as match])
@@ -221,7 +222,12 @@
           (let [scheme (.getScheme (URI. uri))]
             (when (or (nil? scheme) (allowed-link-schemes (u/lower-case-en scheme)))
               (if-let [site-url (ensure-slash *site-url*)]
-                (.. (URI. site-url) (resolve uri) toString)
+                (let [base      (URI. site-url)
+                      site-path (str/replace (str (.getRawPath base)) #"/$" "")
+                      ;; `./` keeps the site URL's path, which `resolve` replaces for a path-absolute link.
+                      relative  (cond->> uri
+                                  (system/outside-site-path? uri site-path) (str "."))]
+                  (str (.resolve base (URI. relative))))
                 uri)))
           (catch URISyntaxException _ nil))))))
 

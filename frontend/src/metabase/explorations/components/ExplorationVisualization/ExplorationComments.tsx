@@ -49,6 +49,7 @@ import {
   Tooltip,
   UnstyledButton,
 } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import type {
   Comment,
   CommentContext,
@@ -305,7 +306,9 @@ function ExplorationComment({
 
   const handleCopyLink = () => {
     const url = `${commentsUrl}#${commentNodeId}`;
-    navigator.clipboard.writeText(`${window.location.origin}${url}`);
+    navigator.clipboard.writeText(
+      `${window.location.origin}${getSubpathSafeUrl(url)}`,
+    );
     sendToast({ icon: "check", message: t`Copied link` });
   };
 

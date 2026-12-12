@@ -83,7 +83,7 @@
                              :redirect-uri (get-redirect-uri provider-key)
                              :device-info (request/device-info request)))]
     (if (:success? login-result)
-      (let [final-redirect (or (:redirect-url login-result) "/")
+      (let [final-redirect (sso/site-redirect-url (or (:redirect-url login-result) "/"))
             base-response  (-> (response/redirect final-redirect)
                                (sso/clear-oidc-state-cookie))]
         (log/infof "OIDC authentication successful for provider %s, user ID: %s"

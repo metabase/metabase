@@ -27,6 +27,7 @@
  [metabase.sso.oidc.state
   wrap-oidc-redirect
   clear-oidc-state-cookie
+  site-redirect-url
   valid-redirect-url?
   validate-redirect-url!]
  [metabase.sso.settings

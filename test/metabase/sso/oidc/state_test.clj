@@ -109,6 +109,35 @@
       (is (true? (oidc.state/valid-redirect-url? "https://metabase.example.com/dashboard")))
       (is (false? (oidc.state/valid-redirect-url? "https://evil.com/"))))))
 
+(deftest site-redirect-url-test
+  (testing "a relative path gets the site URL's path"
+    (doseq [[site-url redirect expected] [["https://example.com"          "/"            "/"]
+                                          ["https://example.com"          "/question/1"  "/question/1"]
+                                          ["https://example.com/metabase" "/"            "/metabase/"]
+                                          ["https://example.com/metabase" "/question/1"  "/metabase/question/1"]]]
+      (with-site-url! site-url
+        (is (= expected (oidc.state/site-redirect-url redirect)) (str site-url " " redirect)))))
+  (testing "a path already under the site URL's path is unchanged"
+    (doseq [[redirect expected] [["/metabase/question/1" "/metabase/question/1"]
+                                 ["/metabase"            "/metabase"]
+                                 ["/metabase?x=1"        "/metabase?x=1"]
+                                 ["/metabase#a"          "/metabase#a"]
+                                 ["/metabasefoo"         "/metabase/metabasefoo"]]]
+      (with-site-url! "https://example.com/metabase"
+        (is (= expected (oidc.state/site-redirect-url redirect)) redirect))))
+  (testing "without a site path nothing changes"
+    (doseq [site-url [nil "https://example.com" "https://example.com/"]
+            redirect ["/question/1" "/metabase/question/1" "/metabase" "/metabase?x=1" "/metabasefoo" "//evil.com"
+                      "https://example.com/question/1"]]
+      (with-site-url! site-url
+        (is (= redirect (oidc.state/site-redirect-url redirect)) (str site-url " " redirect)))))
+  (testing "absolute and protocol-relative URLs are unchanged"
+    (with-site-url! "https://example.com/metabase"
+      (is (= "https://example.com/metabase/question/1"
+             (oidc.state/site-redirect-url "https://example.com/metabase/question/1")))
+      (is (= "//example.com/x" (oidc.state/site-redirect-url "//example.com/x")))
+      (is (= "//evil.com" (oidc.state/site-redirect-url "//evil.com"))))))
+
 (deftest validate-redirect-url-returns-clean-400-test
   (testing "an unacceptable redirect produces a 400 whose body is just the message"
     (with-site-url! "https://metabase.example.com"

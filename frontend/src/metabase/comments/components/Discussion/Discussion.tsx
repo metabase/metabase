@@ -13,6 +13,7 @@ import { useToast } from "metabase/common/hooks";
 import { getUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { Avatar, Stack, Timeline, rem } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import type {
   Comment,
   CommentEntityType,
@@ -139,7 +140,9 @@ export const Discussion = ({
   const handleCopyLink = (comment: Comment) => {
     const url = `${commentsUrl}#${getCommentNodeId(comment)}`;
 
-    navigator.clipboard.writeText(`${window.location.origin}${url}`);
+    navigator.clipboard.writeText(
+      `${window.location.origin}${getSubpathSafeUrl(url)}`,
+    );
     sendToast({ icon: "check", message: t`Copied link` });
   };
 

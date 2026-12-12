@@ -68,9 +68,9 @@ export const useAdHocTableQuery = ({
       if (newFilters.length > 0 || newOrderBys.length > 0) {
         const searchParams = new URLSearchParams();
         searchParams.set("query", serializeQueryToUrl(Lib.toJsQuery(newQuery)));
-        navigate(`${window.location.pathname}?${searchParams.toString()}`);
+        navigate({ search: `?${searchParams.toString()}` });
       } else {
-        navigate(window.location.pathname);
+        navigate({ search: "" });
       }
     },
     [navigate],

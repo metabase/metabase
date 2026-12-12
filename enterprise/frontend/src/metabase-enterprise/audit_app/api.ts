@@ -1,3 +1,4 @@
+import { getSubpathSafeUrl } from "metabase/urls";
 import { openSaveDialog } from "metabase/utils/dom";
 import { EnterpriseApi } from "metabase-enterprise/api/api";
 
@@ -14,7 +15,7 @@ export const analyticsExportApi = EnterpriseApi.injectEndpoints({
       async queryFn(_arg, { signal }) {
         try {
           const response = await fetch(
-            "/api/ee/audit-app/analytics-dev/export",
+            getSubpathSafeUrl("/api/ee/audit-app/analytics-dev/export"),
             {
               method: "POST",
               headers: {

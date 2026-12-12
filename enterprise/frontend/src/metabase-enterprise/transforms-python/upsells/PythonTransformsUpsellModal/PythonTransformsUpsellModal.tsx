@@ -149,7 +149,7 @@ export function PythonTransformsUpsellModal({
   const canPurchaseTransforms = isStoreUser || isAdmin;
   const shouldShowLeftColumn = canPurchaseTransforms && isHosted;
   const onSuccess = useCallback(() => {
-    window.location.href = Urls.transformList(); // On success, do a full-page redirect to transforms list
+    window.location.href = Urls.getSubpathSafeUrl(Urls.transformList()); // On success, do a full-page redirect to transforms list
   }, []);
 
   return (

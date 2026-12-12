@@ -102,7 +102,7 @@ export const QuestionPane = ({
         <Flex color="text-secondary" align="center" p="0.25rem 0.5rem" fw={700}>
           <a
             className={S.QuestionPaneDetailLink}
-            href={Urls.card(card)}
+            href={Urls.getSubpathSafeUrl(Urls.card(card))}
             target="_blank"
             rel="noreferrer"
           >

@@ -1,16 +1,23 @@
 import { act } from "@testing-library/react";
 
+import { setupBasename } from "__support__/basename";
 import {
   createMockDashboardState,
   createMockSettingsState,
   createMockState,
   createMockStoreDashboard,
 } from "__support__/state";
-import { renderHookWithProviders } from "__support__/ui";
+import { renderHookWithProviders, renderWithProviders } from "__support__/ui";
 import { isEmbedPreview } from "metabase/embedding/config";
 import { selectTab } from "metabase/redux/dashboard";
-import type { Location } from "metabase/router";
-import { notifyLocationListeners, useIsNavigationHeld } from "metabase/router";
+import type { Location, MemoryTestRouterHolder } from "metabase/router";
+import {
+  RouterProviderMemory,
+  createLocationMirror,
+  notifyLocationListeners,
+  useIsNavigationHeld,
+  useLocation,
+} from "metabase/router";
 import type { ParameterValueOrArray } from "metabase-types/api";
 import { createMockParameter } from "metabase-types/api/mocks";
 
@@ -280,3 +287,59 @@ describe("useDashboardUrlQuery", () => {
     );
   });
 });
+
+// The subscription compares the mirrored location with the one from
+// `useLocation()`. Under a subpath the router state keeps the basename, which
+// `useLocation()` strips, so this runs against the real router and mirror.
+describe.each(["", "/metabase"])(
+  "useDashboardUrlQuery tab sync through the router (basename %j)",
+  (basename) => {
+    setupBasename(basename);
+
+    function DashboardUrlQuery() {
+      useDashboardUrlQuery(useLocation());
+      return null;
+    }
+
+    function setupWithRouter() {
+      const routerHolder: MemoryTestRouterHolder = { current: null };
+      const { store } = renderWithProviders(
+        <RouterProviderMemory
+          routes={[{ path: "*", element: <DashboardUrlQuery /> }]}
+          initialRoute={`${basename}/dashboard/${DASHBOARD_ID}?tab=5-tab-5`}
+          basename={basename || undefined}
+          routerHolder={routerHolder}
+          onLocationChange={createLocationMirror(jest.fn())}
+        />,
+        {
+          storeInitialState: createMockState({
+            dashboard: createMockDashboardState({
+              dashboardId: DASHBOARD_ID,
+              dashboards: {
+                [DASHBOARD_ID]: createMockStoreDashboard({ id: DASHBOARD_ID }),
+              },
+            }),
+            settings: createMockSettingsState({ "site-url": "" }),
+          }),
+        },
+      );
+      const router = routerHolder.current;
+      if (!router) {
+        throw new Error("router not mounted");
+      }
+      return { store, router };
+    }
+
+    it("selects the tab when going back to an entry with another tab", async () => {
+      const { store, router } = setupWithRouter();
+
+      await act(() =>
+        router.navigate(`/dashboard/${DASHBOARD_ID}?tab=6-tab-6`),
+      );
+      expect(store.getState().dashboard.selectedTabId).toBe(6);
+
+      await act(() => router.navigate(-1));
+      expect(store.getState().dashboard.selectedTabId).toBe(5);
+    });
+  },
+);

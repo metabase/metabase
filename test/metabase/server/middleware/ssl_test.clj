@@ -33,7 +33,13 @@
                                        redirect-all-requests-to-https true]
       (let [response (handler (ring.mock/request :get "/"))]
         (is (= 301 (:status response)))
-        (is (= "https://localhost:4444/" (get-in response [:headers "Location"])))))))
+        (is (= "https://localhost:4444/" (get-in response [:headers "Location"]))))))
+  (testing "redirects under the site URL's path"
+    (tu/with-temporary-setting-values [site-url "https://localhost/metabase"
+                                       redirect-all-requests-to-https true]
+      (let [response (handler (ring.mock/request :get "/question/1?a=b"))]
+        (is (= 301 (:status response)))
+        (is (= "https://localhost/metabase/question/1?a=b" (get-in response [:headers "Location"])))))))
 
 (deftest test-do-not-redirect-healthcheck
   (testing "does not redirect when disabled"
