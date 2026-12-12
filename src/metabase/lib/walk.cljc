@@ -1,8 +1,7 @@
 (ns metabase.lib.walk
   "Tools for walking and transforming a query."
-  (:refer-clojure :exclude [mapv empty? get-in])
+  (:refer-clojure :exclude [empty? get-in])
   (:require
-   [medley.core :as m]
    [metabase.lib.cte.view :as lib.cte.view]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.hierarchy :as lib.hierarchy]
@@ -15,7 +14,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [mapv empty? get-in]]))
+   [metabase.util.performance :refer [empty? get-in]]))
 
 (declare walk-stages*)
 
@@ -341,31 +340,45 @@
                             [:query ::lib.schema/query]
                             [:stage-number :int]]
   "For compatibility with functions that take query + stage-number. Create a fake query with the top-level `:stages`
-   pointing to the stages in `path`; return a map with this fake `:query` and `stage-number`.
-   A join path will return `0` for `stage-number`
+   pointing to the stages in `path`; return a map with this fake `:query` and `stage-number`. A path that ends at a
+   container (a CTE body, a set-operation branch, or a join) resolves to stage 0 of that container.
 
    Lets you use stuff like [[metabase.lib.aggregation/resolve-aggregation]] in combination with [[walk-stages]]."
   [query :- ::lib.schema/query
    stage-path :- ::path]
-  (case (first stage-path)
-    :ctes
-    (let [[_ctes cte-number _query-kw & more] stage-path]
-      (recur (lib.cte.view/query-for-cte-body query (nth (:ctes query) cte-number))
-             (if (empty? more) [:stages 0] more)))
+  ;; Two trackings: `original` is the raw subtree the path NAMES (position/UUID lookups resolve here), `scoped` is
+  ;; the workable query with CTE scope merged along the way.
+  (loop [original query
+         scoped   query
+         path     stage-path]
+    (case (first path)
+      :ctes
+      (let [[_ cte-number _query-kw & more] path
+            cte     (nth (:ctes original) cte-number)
+            scoped' (lib.cte.view/query-for-cte-body scoped cte)]
+        (if (empty? more)
+          {:query scoped' :stage-number 0}
+          (recur (:query cte) scoped' more)))
 
-    :set-operation
-    (let [[_set-operation _branches-kw branch-number & more] stage-path
-          branch (nth (-> query :set-operation :branches) branch-number)]
-      (recur (lib.set-operation.view/query-for-branch query branch)
-             (if (empty? more) [:stages 0] more)))
+      :set-operation
+      (let [[_ _branches-kw branch-number & more] path
+            branch  (nth (-> original :set-operation :branches) branch-number)
+            scoped' (lib.set-operation.view/query-for-branch scoped branch)]
+        (if (empty? more)
+          {:query scoped' :stage-number 0}
+          (recur branch scoped' more)))
 
-    :stages
-    (let [[_stages stage-number & more] stage-path]
-      (if (empty? more)
-        {:query query :stage-number stage-number}
-        (let [[_joins join-number & more] more
-              join (nth (:joins (lib.util/query-stage query stage-number)) join-number)]
-          (recur (lib.util/query-for-join query join) (if (empty? more) [:stages 0] more)))))))
+      :stages
+      (let [[_ stage-number & more] path]
+        (if (empty? more)
+          {:query scoped :stage-number stage-number}
+          (let [[_ join-number & more] more
+                ;; direct :stages lookup — `original` may be a join, not a query.
+                join    (nth (:joins (nth (:stages original) stage-number)) join-number)
+                scoped' (lib.util/query-for-join scoped join)]
+            (if (empty? more)
+              {:query scoped' :stage-number 0}
+              (recur join scoped' more))))))))
 
 (mr/def ::walked-clause
   "An MBQL clause, or a literal or keyword (e.g. a temporal unit) argument of one, as [[walk-clause]] visits it."
@@ -422,154 +435,185 @@
 ;;; lets you use these functions in `->` or with things like [[update]]. I went back and forth on this but decided
 ;;; this is better -- your BFF Cam
 
-(defmulti ^:private walk-subclauses-method
-  "Impl for [[walk-clause]]; walk the subclauses of an MBQL clause calling `f` on each one."
-  {:arglists '([clause f])}
-  (fn [clause _f]
+;;; ----- Core primitive: post-order visit over every clause in a stage/join, threading `acc` -----
+;;;
+;;; Both the transformer [[walk-clauses]] and the reducer [[reduce-walk-clauses]] are specializations of this
+;;; primitive. The core function takes
+;;;
+;;;     f :: (fn [acc clause]) → [new-acc replacement-or-nil]
+;;;
+;;; and returns `[new-acc transformed-clause]`. `nil` as the replacement means "no change" — the original clause
+;;; object is preserved for `identical?` checks upstream.
+;;;
+;;; The user signals short-circuit by returning `(reduced v)`. The internals do NOT carry a Reduced wrapper
+;;; through every call site; instead [[apply-clause-step]] translates it to a sentinel exception that
+;;; [[reduce-walk-clauses]] catches at the top. The transformer [[walk-clauses]] never passes a reducible `f`
+;;; (its wrapped callback always returns `[nil clause']`), so the throw path is dead code for it.
+
+(declare walk-clause-core walk-clauses-seq-core)
+
+(defn- apply-clause-step
+  "Call `(f acc clause)`, normalize the replacement (nil / =clause → clause).
+  If `f` returns `(reduced v)`, throws a sentinel exception carrying `v` for [[reduce-walk-clauses]] to catch."
+  [acc clause f]
+  (let [r (f acc clause)]
+    (if (reduced? r)
+      (throw (ex-info "walk-clauses short-circuit" {::short-circuit true, ::acc (unreduced r)}))
+      (let [[a c] r
+            c'    (if (or (nil? c) (= c clause)) clause c)]
+        [a c']))))
+
+(defmulti ^:private walk-clause-method-core
+  "Impl for [[walk-clause-core]]; walks the subclauses of an MBQL clause threading `acc`.
+  Returns `[acc clause']` where `clause'` is the original object if no subclause changed."
+  {:arglists '([acc clause f])}
+  (fn [_acc clause _f]
     (lib.dispatch/dispatch-value clause))
   :hierarchy lib.hierarchy/hierarchy)
 
-(mu/defmethod walk-subclauses-method :default
-  [clause f]
+(mu/defmethod walk-clause-method-core :default
+  [acc clause f]
   (let [[tag opts & subclauses] clause
-        subclauses'             (walk-clauses* subclauses f)]
-    (when-not (= subclauses' subclauses)
-      (into [tag opts] subclauses'))))
+        [a subs'] (walk-clauses-seq-core acc subclauses f)
+        clause'   (if (identical? subs' subclauses) clause (into [tag opts] subs'))]
+    [a clause']))
 
-;; `:case` and `:if` have the same (messed up/weird) syntax.
+;; `:case` and `:if` share the (weird) if-then-pairs-plus-optional-default syntax.
 (lib.hierarchy/derive :case ::case)
 (lib.hierarchy/derive :if ::case)
 
-(mu/defmethod walk-subclauses-method ::case
-  [[tag opts if-then-pairs default :as clause] f]
-  (let [if-then-pairs' (mapv (fn [[if-expr then-expr]]
-                               [(walk-clause* if-expr f) (walk-clause* then-expr f)])
-                             if-then-pairs)]
-    (case (count clause)
-      ;; no default value
-      3
-      [tag opts if-then-pairs']
-      ;; has default value
-      4
-      (let [default' (walk-clause* default f)]
-        [tag opts if-then-pairs' default']))))
+(mu/defmethod walk-clause-method-core ::case
+  [acc clause f]
+  (let [[tag opts if-then-pairs default] clause
+        [a pairs']    (reduce (fn [[a pairs] i]
+                                (let [[iff th]      (nth pairs i)
+                                      [a1 iff']     (walk-clause-core a iff f)
+                                      [a2 th']      (walk-clause-core a1 th f)
+                                      pair-changed? (or (not (identical? iff' iff))
+                                                        (not (identical? th' th)))]
+                                  [a2 (cond-> pairs
+                                        pair-changed? (-> vec (assoc i [iff' th'])))]))
+                              [acc if-then-pairs]
+                              (range (count if-then-pairs)))
+        pairs-changed? (not (identical? pairs' if-then-pairs))]
+    (if (= (count clause) 4)
+      (let [[a' default'] (walk-clause-core a default f)
+            clause'       (if (and (not pairs-changed?) (identical? default' default))
+                            clause
+                            [tag opts pairs' default'])]
+        [a' clause'])
+      [a (if pairs-changed? [tag opts pairs'] clause)])))
 
 ;; `:window` carries a window-spec map as its last arg. Walk the inner call and the clause-valued parts
 ;; of the spec (`:partition-by` refs, `:order-by` [expr dir] pairs); leave `:frame` and `:exclude` alone.
-(mu/defmethod walk-subclauses-method :window
-  [[_tag opts inner spec] f]
-  (let [inner-walked (walk-clause* inner f)
-        pb           (:partition-by spec)
-        pb-walked    (some->> pb (mapv #(walk-clause* % f)))
-        ob           (:order-by spec)
-        ob-walked    (some->> ob (mapv (fn [[expr dir]] [(walk-clause* expr f) dir])))]
-    (when (or (not= inner-walked inner) (not= pb-walked pb) (not= ob-walked ob))
-      [:window opts
-       (if (= inner-walked inner) inner inner-walked)
-       (cond-> spec
-         (not= pb-walked pb) (assoc :partition-by pb-walked)
-         (not= ob-walked ob) (assoc :order-by ob-walked))])))
+(mu/defmethod walk-clause-method-core :window
+  [acc clause f]
+  (let [[_tag opts inner spec] clause
+        [a1 inner'] (walk-clause-core acc inner f)
+        pb          (:partition-by spec)
+        [a2 pb']    (if pb (walk-clauses-seq-core a1 pb f) [a1 nil])
+        ob          (:order-by spec)
+        [a3 ob']    (if ob
+                      (reduce (fn [[a entries] i]
+                                (let [[expr dir]  (nth entries i)
+                                      [a' expr']  (walk-clause-core a expr f)]
+                                  [a' (cond-> entries
+                                        (not (identical? expr' expr)) (-> vec (assoc i [expr' dir])))]))
+                              [a2 ob]
+                              (range (count ob)))
+                      [a2 nil])
+        spec'       (cond-> spec
+                      (and pb (not (identical? pb' pb))) (assoc :partition-by pb')
+                      (and ob (not (identical? ob' ob))) (assoc :order-by ob'))
+        clause'     (if (and (identical? inner' inner) (identical? spec' spec))
+                      clause
+                      [:window opts inner' spec'])]
+    [a3 clause']))
 
-(defn- walk-subclauses [clause f]
-  (let [clause' (walk-subclauses-method clause f)]
-    (cond
-      (nil? clause')     clause
-      (= clause' clause) clause
-      :else              clause')))
-
-(defn- walk-clause-wrap-f
-  "Wrap `f` so it
-
-  1. Returns the original value if the wrapped function returns `nil`
-
-  2. Returns the original value if the wrapped function returns a value that is `=` to it (this is so we can return
-     an [[identical?]] clause if `f` does not make any changes)."
-  [f]
-  (fn f* [clause]
-    (let [clause' (f clause)]
-      (cond
-        (nil? clause')     clause
-        (= clause' clause) clause
-        :else              clause'))))
-
-(defn- walk-clause* [clause f]
+(defn- walk-clause-core
+  "Walks `clause` in post-order, threading `acc`. Returns `[acc clause']`."
+  [acc clause f]
   (if-not (lib.util/clause? clause)
-    ;; not a clause -- an atomic value like a number or string literal. Call `f` but do not recurse.
-    (f clause)
-    ;; MBQL clause -- recurse into subclauses first then call `f` on the result.
-    (let [clause' (walk-subclauses clause f)]
-      (f clause'))))
+    ;; Non-clause atom (literal number, string, keyword). Apply `f` directly; don't recurse.
+    (apply-clause-step acc clause f)
+    ;; MBQL clause: walk subclauses first, then apply `f` to the rebuilt clause.
+    (let [[a c'] (walk-clause-method-core acc clause f)]
+      (apply-clause-step a c' f))))
+
+(defn- walk-clauses-seq-core
+  "Walks a seq of clauses in order, threading `acc`. Returns `[acc clauses']`. Returns the original `clauses`
+  object when no clause changed."
+  [acc clauses f]
+  (if (empty? clauses)
+    [acc clauses]
+    (reduce (fn [[a out] i]
+              (let [c          (nth out i)
+                    [a' c']    (walk-clause-core a c f)]
+                [a' (cond-> out (not (identical? c' c)) (-> vec (assoc i c')))]))
+            [acc clauses]
+            (range (count clauses)))))
+
+(defn- walk-stage-clauses-core
+  "Walks every clause in `stage`'s clause-bearing keys, threading `acc`. Returns `[acc stage']`. For non-mbql
+  stages, returns `[acc stage]`."
+  [acc stage f]
+  (if-not (lib.util/mbql-stage? stage)
+    [acc stage]
+    (reduce (fn [[a stage] k]
+              (if-not (contains? stage k)
+                [a stage]
+                (let [cs       (get stage k)
+                      [a' cs'] (walk-clauses-seq-core a cs f)]
+                  [a' (cond-> stage (not (identical? cs' cs)) (assoc k cs'))])))
+            [acc stage]
+            [:aggregation :breakout :expressions :fields :filters :order-by])))
+
+(defn- walk-join-clauses-core
+  "Walks `:conditions` and clause-valued `:fields` on `join`, threading `acc`. Returns `[acc join']`."
+  [acc join f]
+  (let [conds       (:conditions join)
+        [a1 conds'] (if conds (walk-clauses-seq-core acc conds f) [acc nil])
+        join        (cond-> join (and conds (not (identical? conds' conds))) (assoc :conditions conds'))
+        fields      (:fields join)
+        [a2 fs']    (if (sequential? fields) (walk-clauses-seq-core a1 fields f) [a1 nil])
+        join        (cond-> join
+                      (and (sequential? fields) (not (identical? fs' fields))) (assoc :fields fs'))]
+    [a2 join]))
+
+;;; ----- Public API: thin wrappers over the core -----
 
 (mu/defn walk-clause
-  "Impl for [[walk-clauses]]. You can call this directly if you are a psycho who needs to walk some clauses but don't
-  have `query` for some
-  reason (e.g. [[metabase.query-processor.middleware.wrap-value-literals/wrap-value-literals-in-mbql]]).
-
-  Walks `clause` in a depth-first postorder manner and calls
-
-    (f clause)
-
-  on every MBQL subclause of `clause`, then on `clause` itself. (Also includes non-clause arguments like the `1` and
-  `2` in `[:= {} [:field {} 1] 2]`.)"
+  "Walk `clause` in a depth-first post-order manner and call `(f clause)` on every MBQL subclause of `clause`,
+  then on `clause` itself. Also includes non-clause arguments like the `1` and `2` in `[:= {} [:field {} 1] 2]`."
   [clause :- ::walked-clause
    f      :- [:=> [:cat ::walked-clause] [:maybe ::walked-clause]]]
-  (walk-clause* clause (walk-clause-wrap-f f)))
+  (let [[_ c'] (walk-clause-core nil clause (fn [_ c] [nil (f c)]))]
+    c'))
 
 (mu/defn walk-clauses*
-  "Impl for [[walk-clauses]].
-
-  Calls
-
-    (f clause)
-
-  on every clause in the normal places clauses live in a query."
+  "Call `(f clause)` on every clause in `clauses` in post-order. Returns `clauses` unchanged (identical?) if nothing
+  replaced."
   [clauses :- [:maybe [:sequential ::walked-clause]]
    f       :- [:=> [:cat ::walked-clause] [:maybe ::walked-clause]]]
-  ;; we're doing this the hard way instead of using `mapv` to avoid allocating new objects/creating a new query map
-  ;; if we don't actually change anything
   (when clauses
-    (reduce
-     (fn [clauses i]
-       (let [clause  (nth clauses i)
-             clause' (walk-clause clause f)]
-         (if (= clause' clause)
-           clauses
-           (assoc (vec clauses) i clause'))))
-     clauses
-     (range (count clauses)))))
+    (let [[_ cs'] (walk-clauses-seq-core nil clauses (fn [_ c] [nil (f c)]))]
+      cs')))
 
 (mu/defn walk-clauses-in-stage :- [:maybe ::lib.schema/stage.mbql]
-  "Walk all the clauses in a stage. Calls
-
-    (f clause)
-
-  for every clause in the stage."
+  "Call `(f clause)` for every clause in the clause-bearing keys of `stage`."
   [stage :- ::lib.schema/stage
    f     :- [:=> [:cat ::walked-clause] [:maybe ::walked-clause]]]
   (when (lib.util/mbql-stage? stage)
-    (reduce
-     (fn [stage k]
-       (m/update-existing stage k walk-clauses* f))
-     stage
-     [:aggregation :breakout :expressions :fields :filters :order-by])))
+    (let [[_ stage'] (walk-stage-clauses-core nil stage (fn [_ c] [nil (f c)]))]
+      stage')))
 
 (mu/defn walk-clauses :- ::lib.schema/query
-  "Walk all the MBQL clauses in a query in a depth-first manner.
-
-  `f` is of the form
+  "Walk all the MBQL clauses in a query in a depth-first manner. `f` is of the form
 
     (f query path-type stage-or-join-path clause) => replacement-clause-or-nil
 
-  `clause` in this case includes any MBQL clause in the normal places they live in a query as well as other args
-  inside MBQL clauses, e.g.
-
-    [:> {} [:field {} 1] 2]
-
-  will call `f` with `1` and `2` as well as the `:field` and `:>` clauses.
-
-  If `f` returns `nil` the clause will be left as-is. Use this to your advantage.
-
-  Avoids creating new objects except for when `f` actually returns something different."
+  Includes non-clause arguments inside MBQL clauses (e.g. the `1` and `2` in `[:> {} [:field {} 1] 2]`).
+  If `f` returns `nil` the clause is left as-is. Avoids creating new objects when `f` makes no changes."
   [query :- ::lib.schema/query
    f     :- [:=>
              [:cat ::lib.schema/query ::path-type ::path ::lib.schema.mbql-clause/clause]
@@ -577,18 +621,15 @@
   (walk
    query
    (fn [query path-type path stage-or-join]
-     (let [f (partial f query path-type path)]
+     (let [f* (fn [_acc clause] [nil (f query path-type path clause)])]
        (case path-type
          :lib.walk/join
-         (-> stage-or-join
-             (m/update-existing :conditions walk-clauses* f)
-             (m/update-existing :fields (fn [fields]
-                                          (cond-> fields
-                                            (sequential? fields)
-                                            (walk-clauses* f)))))
+         (let [[_ join'] (walk-join-clauses-core nil stage-or-join f*)]
+           (when-not (identical? join' stage-or-join) join'))
 
          :lib.walk/stage
-         (walk-clauses-in-stage stage-or-join f)
+         (let [[_ stage'] (walk-stage-clauses-core nil stage-or-join f*)]
+           (when-not (identical? stage' stage-or-join) stage'))
 
          nil)))))
 
@@ -637,11 +678,26 @@
 
   Does not transform; use [[walk-clauses]] for that."
   [f init query]
-  (let [acc (volatile! init)]
-    (walk-clauses query
-                  (fn [_q _path-type _path clause]
-                    (let [r (f @acc clause)]
-                      (if (reduced? r)
-                        (do (vreset! acc (unreduced r)) r)
-                        (do (vreset! acc r) nil)))))
-    @acc))
+  ;; Share the clause-walker core with [[walk-clauses]]. The user's reducer is adapted to the core's
+  ;; `[acc replacement]` shape; a `(reduced v)` return becomes a sentinel exception from
+  ;; [[apply-clause-step]] that we catch here. The clause-walker internals stay plain `[acc clause']`.
+  (let [f* (fn [a clause]
+             (let [r (f a clause)]
+               (if (reduced? r)
+                 (reduced [(unreduced r) nil])
+                 [r nil])))]
+    (try
+      (reduce-walk
+       (fn [a _q path-type _path node]
+         (case path-type
+           :lib.walk/stage (first (walk-stage-clauses-core a node f*))
+           :lib.walk/join  (first (walk-join-clauses-core a node f*))
+           a))
+       init
+       query)
+      (catch #?(:clj clojure.lang.ExceptionInfo :cljs :default) e
+        (let [d (ex-data e)]
+          (if (::short-circuit d)
+            ;; `::acc` is the Reduced-wrapped `[v nil]` from f*; peel to the user's v.
+            (first (::acc d))
+            (throw e)))))))

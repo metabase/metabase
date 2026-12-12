@@ -102,6 +102,20 @@
       (is (= [[:stages 0 :joins 0 :stages 0]]
              @nodes-visited)))))
 
+(deftest ^:parallel reduce-walk-clauses-reduced-test
+  (testing "reduce-walk-clauses short-circuits when the callback returns (reduced v)"
+    (let [mp     meta/metadata-provider
+          venues (lib.metadata/table mp (meta/id :venues))
+          id     (fn [q] (first (filter #(= "ID" (:name %)) (lib/visible-columns q))))
+          q      (-> (lib/query mp venues)
+                     (as-> q (lib/filter q (lib/= (id q) 1)))
+                     (as-> q (lib/filter q (lib/= (id q) 2))))]
+      (is (true?
+           (lib.walk/reduce-walk-clauses
+            (fn [_ c] (if (= c 1) (reduced true) false))
+            false
+            q))))))
+
 (deftest ^:parallel ignore-joins-in-native-stages-test
   (let [query {:stages [{:lib/type :mbql.stage/native
                          :joins    [{:stages [{:source-card 1}]}]}]}
@@ -154,6 +168,20 @@
     (testing "a main stage still resolves normally"
       (is (= {:query query :stage-number 0}
              (lib.walk/query-for-path query [:stages 0]))))))
+
+(deftest ^:parallel query-for-path-with-ctes-on-join-test
+  (testing ":ctes step on a join path resolves against the join's own :ctes"
+    (let [mp        meta/metadata-provider
+          venues    (lib.metadata/table mp (meta/id :venues))
+          price     (fn [q] (first (filter #(= "PRICE" (:name %)) (lib/visible-columns q))))
+          checkins  (lib.metadata/table mp (meta/id :checkins))
+          v-filt    (as-> (lib/query mp venues) q (lib/filter q (lib/= (price q) 4)))
+          main      (lib/wrap-as-cte (lib/query mp checkins) "x")
+          join-body (lib/wrap-as-cte v-filt "a")
+          joined    (lib/join main (lib/join-clause join-body [(lib/= 1 1)]))
+          at-path   (lib.walk/query-for-path joined [:stages 0 :joins 0 :ctes 0 :query :stages 0])]
+      (is (= (meta/id :venues)
+             (-> at-path :query :stages (nth (:stage-number at-path)) :source-table))))))
 
 (deftest ^:parallel walk-ctes-on-join-test
   (testing "walks CTEs on a join before the join's stages"
