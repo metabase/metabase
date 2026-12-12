@@ -23,7 +23,9 @@
   - `:dependencies`, a pure fn of a hydrated row returning its dependencies as `{entity-type #{entity-id}}`, which
     makes the job compute the entity's dependencies.
   - `:analysis`, a fn of a row, whose query reads the metadata of its own database, returning the set of errors its
-    analysis finds, empty when it is fine, which makes the job analyze the entity.
+    analysis finds, empty when it is fine, which makes the job analyze the entity. An exception it throws is stored as
+    the entity's finding, unless its `ex-data` has `:retry? true`: the job then counts a failure and analyzes the
+    entity again.
   - `:analysis-hydrate`, with `:analysis`, a fn of the rows of one batch of the analysis job returning them with what
     their `:analysis` reads, loaded in bulk.
   - `:analyzed?`, with `:analysis`, a fn of no arguments returning whether the analysis job analyzes the model's

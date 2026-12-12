@@ -45,6 +45,8 @@
           results  (try (analysis entity)
                         (catch Exception e
                           (dependencies.db/throw-unless-app-db-reachable! e)
+                          (when (:retry? (ex-data e))
+                            (throw e))
                           (log/errorf "Error analyzing entity: %s" (ex-message e))
                           #{(lib/validation-exception-error (.getMessage e))}))]
       {:entity-type (dependencies/model-type model)

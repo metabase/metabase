@@ -43,6 +43,12 @@
     ::data-testing.errors/impersonated-user
     ::data-testing.errors/unreadable-fixture})
 
+(defn- retry-exception
+  "`e` as the exception that has the analysis job count a failure and analyze the test again, whose finding the failure
+  does not settle."
+  [^Exception e]
+  (ex-info (or (ex-message e) (.getName (class e))) {:retry? true} e))
+
 (mu/defn- refusal :- [:maybe ::lib.schema.validate/error-with-source]
   "The error of a test of the subject `subject-id`, a `subject-type`, whose validation threw `e`, naming the subject as
   its cause, or nil when `e` does not make the test broken. Rethrows an exception that is not a refusal, and a
@@ -64,7 +70,7 @@
       error-type                      (error (ex-message e))
       ;; Only a missing Database or Action is refused with a bare 404: a subject's tests are deleted with it.
       (= 404 status-code)             (error (tru "The subject of this test, or its database, no longer exists."))
-      :else                           (throw e))))
+      :else                           (throw (retry-exception e)))))
 
 (mu/defn with-subjects :- [:sequential :map]
   "The saved tests `saved-tests` of the model whose saved-test spec is `test-spec`, each with what [[analysis]] reads
@@ -111,4 +117,6 @@
     (catch clojure.lang.ExceptionInfo e
       (if-let [error (refusal test-type (subject-key saved-test) e)]
         #{error}
-        #{}))))
+        #{}))
+    (catch Exception e
+      (throw (retry-exception e)))))
