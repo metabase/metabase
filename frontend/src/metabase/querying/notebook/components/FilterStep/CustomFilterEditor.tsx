@@ -5,7 +5,10 @@ import * as Lib from "metabase-lib";
 import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
 import type { NotebookStepDraftPreview } from "../../types";
 import { InlineExpressionEditor } from "../InlineExpressionEditor";
-import type { NotebookEditorTarget } from "../NotebookEditorProvider";
+import {
+  type NotebookEditorTarget,
+  getTargetClause,
+} from "../NotebookEditorProvider";
 
 type CustomFilterEditorProps = {
   query: Lib.Query;
@@ -24,16 +27,15 @@ export function CustomFilterEditor({
   draftPreview,
   updateQuery,
 }: CustomFilterEditorProps) {
-  const editedFilter = useMemo(
-    () =>
-      target.type === "edit"
-        ? Lib.filters(query, stageIndex).find((clause) =>
-            Lib.isSameClause(clause, target.clause),
-          )
-        : undefined,
-    [query, stageIndex, target],
+  const filters = useMemo(
+    () => Lib.filters(query, stageIndex),
+    [query, stageIndex],
   );
-  const isClauseRemoved = target.type === "edit" && editedFilter === undefined;
+  const {
+    clause: editedFilter,
+    initialExpressionClause,
+    isClauseRemoved,
+  } = getTargetClause(filters, target);
   const availableColumns = useMemo(
     () => Lib.expressionableColumns(query, stageIndex),
     [query, stageIndex],
@@ -59,9 +61,7 @@ export function CustomFilterEditor({
       stageIndex={stageIndex}
       expressionMode="filter"
       clause={editedFilter}
-      initialExpressionClause={
-        target.type === "new" ? target.initialExpressionClause : undefined
-      }
+      initialExpressionClause={initialExpressionClause}
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}
       reportTimezone={reportTimezone}

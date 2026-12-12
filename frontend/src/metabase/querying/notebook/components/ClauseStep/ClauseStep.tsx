@@ -4,7 +4,6 @@ import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import type * as Lib from "metabase-lib";
 
-import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
 import {
   NotebookCell,
   NotebookCellAdd,
@@ -16,6 +15,7 @@ import S from "./ClauseStep.module.css";
 import { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
 import { InlineClauseItem } from "./InlineClauseItem";
 import { getEditedColor } from "./edited-color";
+import type { PillRename } from "./use-clause-pill";
 
 export { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
 
@@ -37,7 +37,7 @@ type InlineItem = {
   name: string;
   isActive: boolean;
   onOpen: () => void;
-  rename?: ExpressionPillRename;
+  rename?: PillRename;
 };
 
 export type ClauseStepProps<T> = {
