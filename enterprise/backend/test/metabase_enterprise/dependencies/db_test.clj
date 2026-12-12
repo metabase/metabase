@@ -2,6 +2,10 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
+   [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
+   [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
+   [metabase.events.test-util :as events.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -43,3 +47,70 @@
         (is (= (sort ids) (locked-ids))))
       (testing "partitions taken from ascending ids, each read in id order"
         (is (= (sort ids) (mt/with-partition-size 2 (locked-ids))))))))
+
+(defn- finding-error-row [card-id]
+  {:analyzed_entity_type "card" :analyzed_entity_id card-id :error_type "syntax-error"})
+
+(defn- insert-findings! [card-ids]
+  (dependencies.db/upsert-findings! :card (zipmap card-ids (repeat true)))
+  (t2/insert! :model/AnalysisFindingError (mapv finding-error-row card-ids))
+  (t2/insert! :model/AnalysisFindingStatus
+              (mapv (fn [id] {:entity_type "card" :entity_id id :stale 0 :analysis_version 1}) card-ids)))
+
+(defn- remaining [card-ids]
+  {:findings (t2/count :model/AnalysisFinding :entity_type "card" :entity_id [:in card-ids])
+   :errors   (t2/count :model/AnalysisFindingError :analyzed_entity_type "card" :analyzed_entity_id [:in card-ids])
+   :statuses (t2/count :model/AnalysisFindingStatus :entity_type "card" :entity_id [:in card-ids])})
+
+(deftest ^:synchronized analysis-deletes-over-partitions-test
+  (mt/with-temp [:model/Card {card1 :id} {}
+                 :model/Card {card2 :id} {}
+                 :model/Card {card3 :id} {}]
+    (let [card-ids [card1 card2 card3]]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (insert-findings! card-ids)
+        (testing "premise: the rows are there"
+          (is (= {:findings 3 :errors 3 :statuses 3} (remaining card-ids))))
+        (testing "the status ids come in id order, up to the batch size"
+          (is (= (take 2 (sort (t2/select-fn-vec :entity_id :model/AnalysisFindingStatus :entity_type "card")))
+                 (dependencies.db/analysis-finding-status-entity-ids :card 2))))
+        (testing "deletes sum their counts over partitions"
+          (is (= 3 (mt/with-partition-size 2 (models.analysis-finding-error/delete-errors-for-entities! :card card-ids))))
+          (is (= 3 (mt/with-partition-size 2 (models.analysis-finding/delete-analysis-findings! :card card-ids))))
+          (is (= 3 (mt/with-partition-size 2
+                     (models.analysis-finding-status/delete-analysis-finding-statuses! :card card-ids))))
+          (is (= {:findings 0 :errors 0 :statuses 0} (remaining card-ids))))))))
+
+(deftest ^:synchronized analysis-delete-statement-counts-test
+  (mt/with-temp [:model/Card {c1 :id} {} :model/Card {c2 :id} {} :model/Card {c3 :id} {}
+                 :model/Card {c4 :id} {} :model/Card {c5 :id} {} :model/Card {c6 :id} {}]
+    (doseq [[write! label] [[models.analysis-finding-error/delete-errors-for-entities! "errors"]
+                            [models.analysis-finding/delete-analysis-findings! "findings"]]]
+      (testing (str "deleting the " label " of 2 entities runs as many statements as deleting those of 6")
+        (let [counted (fn [ids]
+                        (t2/with-transaction [_conn nil {:rollback-only true}]
+                          (insert-findings! ids)
+                          (events.tu/statement-count! #(write! :card ids))))]
+          (counted [c1])
+          (is (= (counted [c1 c2]) (counted [c1 c2 c3 c4 c5 c6]))))))))
+
+(deftest ^:synchronized mark-dependents-of-type-over-partitions-test
+  (mt/with-temp [:model/Card {card1 :id} {}
+                 :model/Card {card2 :id} {}
+                 :model/Card {card3 :id} {}
+                 :model/Card {other :id} {}]
+    (let [tables    [(mt/id :venues) (mt/id :users) (mt/id :orders)]
+          card-ids  [card1 card2 card3]
+          stale-of  (fn [ids] (into {} (t2/select-fn-vec (juxt :entity_id :stale) :model/AnalysisFindingStatus
+                                                         :entity_type "card" :entity_id [:in ids])))]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (t2/insert! :model/Dependency (for [[card-id table-id] (map vector card-ids tables)]
+                                        {:from_entity_type :card :from_entity_id card-id
+                                         :to_entity_type   :table :to_entity_id table-id}))
+        (t2/insert! :model/AnalysisFindingStatus
+                    (for [id (cons other card-ids)]
+                      {:entity_type "card" :entity_id id :stale 0 :analysis_version 1}))
+        (mt/with-partition-size 2
+          (dependencies.db/mark-dependents-of-type-analysis-finding-statuses-stale! :card :table (set tables)))
+        (testing "the dependents of every partition of the entities are marked, and nothing else"
+          (is (= {card1 1 card2 1 card3 1 other 0} (stale-of (cons other card-ids)))))))))
