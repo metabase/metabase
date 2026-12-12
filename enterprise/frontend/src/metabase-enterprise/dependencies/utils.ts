@@ -951,12 +951,10 @@ function getCardTypesOf(
   return Array.from(new Set(cardTypes));
 }
 
-/** The types of the cards among `groupTypes`. */
 export function getCardTypes(groupTypes: DependencyGroupType[]): CardType[] {
   return getCardTypesOf(groupTypes, "card");
 }
 
-/** The types of the cards of the card tests among `groupTypes`. */
 export function getCardTestTypes(
   groupTypes: DependencyGroupType[],
 ): CardType[] {

@@ -33,7 +33,7 @@
     returns true.
   - `:analysis-version`, with `:analysis`, a fn of no arguments returning the version of the analysis of the model's
     entities, when it is not the version of every other analysis: the job analyzes again every entity whose finding
-    another version recorded.
+    an earlier version recorded.
   - `:after-dependencies`, a fn of a row and its direct dependents as `{entity-type #{entity-id}}` returning the
     dependents whose edges to the entity no longer hold, which the job drops after it stores the dependencies.
 
@@ -64,7 +64,8 @@
   - `:analysis-columns-upstream`, `{entity-type columns}`: such an update has the analysis job analyze again the
     entities of this model that depend on it directly or transitively, for an analysis that reads everything upstream.
   - `:analysis-database-columns`, with `:reads-default-schema-of`, the columns of a Database whose update has the
-    analysis job analyze again the entities of this model that `:reads-default-schema-of` returns for it.
+    analysis job analyze again the entities of this model that `:reads-default-schema-of` returns for it. That fn must
+    then return every entity whose analysis reads one of these columns, not only those that read the default schema.
   - `:reads-default-schema-of`, a fn of Database ids returning `{entity-type #{entity-id}}`: the entities whose
     dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
     job compute their dependencies again.

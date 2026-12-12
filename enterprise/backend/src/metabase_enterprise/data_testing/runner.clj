@@ -407,16 +407,17 @@
    [:check-fixtures ifn?]])
 
 (def ^:private no-user-checks
-  "The [[::checks]] of a validation that no user asked for, such as the dependency analysis: none."
+  "The [[::checks]] of a validation that no user asked for: none."
   {:check-user     (constantly nil)
    :check-fixtures (constantly nil)})
 
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
-  read them, and the labels a message renders them as. The `checks` of the current user run on the inputs before their
-  fixtures are read, and on the database before the subject's query is compiled, when the subject's
-  [[data-testing.subject/database-checked-before-compile]] names it, and after, before its SQL is parsed or checked.
+  read them, and the labels a message renders them as. `check-fixtures` runs on the inputs before their fixtures are
+  read. `check-user` runs on the Database that [[data-testing.subject/database-checked-before-compile]] names, before
+  the subject's query is compiled, and on the compiled plan's Database, unless that is the same one, before its SQL
+  is parsed or checked.
 
   Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
   or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
@@ -495,8 +496,9 @@
 
 (mu/defn validate-test-for-no-user :- :nil
   "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run, as [[validate-test]] does, but
-  without the checks of the current user: whether the user may read the fixtures it names, and whether the user's
-  connection to the database is impersonated. For a caller that acts for no user, such as the dependency analysis."
+  without the checks of the current user: whether the user may read the fixtures it names, whether the user's
+  connection to the database is impersonated, and the user's sandboxes, which `validate-test` applies when it
+  compiles the subject."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]

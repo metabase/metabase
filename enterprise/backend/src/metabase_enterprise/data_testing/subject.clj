@@ -111,8 +111,8 @@
     subject-type))
 
 (defmulti database-checked-before-compile
-  "The id of the Database whose user checks a test of `subject`, a `subject-type`, must pass before its query is
-  compiled, or nil when they wait for the compiled plan."
+  "The id of the Database on which the current user's checks of a test of `subject`, a `subject-type`, run before its
+  query is compiled; nil when those checks run on the compiled plan's Database instead."
   {:arglists '([subject-type subject])}
   (fn [subject-type _subject]
     subject-type))
@@ -214,7 +214,7 @@
   "The Database with `database-id`, if its driver can run a test. 404 when there is no such Database. Throws
   `::data-testing.errors/unsupported-driver` when its driver cannot."
   [database-id :- [:maybe ::lib.schema.id/database]]
-  ;; through the metadata provider, which a caller's cache can share across the tests of a batch
+  ;; through the metadata provider, so that a metadata-provider cache reads each Database once
   (let [database (api/check-404 (some-> database-id
                                         lib-be/application-database-metadata-provider
                                         lib.metadata/database-or-nil))

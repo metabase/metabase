@@ -21,7 +21,7 @@
 
 (mu/defn analysis-version :- pos-int?
   "The version of the analysis of saved tests. Increment it when the checks of a test's validation change, so that
-  the analysis job analyzes every saved test again, and nothing else.
+  the analysis job analyzes every saved test again and analyzes no other entity again.
 
   Version history:
   - 1: Initial version"
@@ -50,9 +50,10 @@
   (ex-info (or (ex-message e) (.getName (class e))) {:retry? true} e))
 
 (mu/defn- refusal :- [:maybe ::lib.schema.validate/error-with-source]
-  "The error of a test of the subject `subject-id`, a `subject-type`, whose validation threw `e`, naming the subject as
-  its cause, or nil when `e` does not make the test broken. Rethrows an exception that is not a refusal, and a
-  subject's compile failure while the app DB is unreachable."
+  "The error, naming the subject as its cause, of a test whose validation threw `e`, the test's subject being
+  `subject-id`, a `subject-type`; nil when `e` does not make the test broken. A bare 404 is an error. Throws any other
+  exception that is not a typed refusal, as one that has the analysis job retry the test, and rethrows a subject's
+  compile failure while the app DB is unreachable."
   [subject-type :- ::lib.schema.validate/source-entity-type
    subject-id   :- pos-int?
    e            :- [:fn #(instance? clojure.lang.ExceptionInfo %)]]
@@ -74,8 +75,9 @@
 
 (mu/defn with-subjects :- [:sequential :map]
   "The saved tests `saved-tests` of the model whose saved-test spec is `test-spec`, each with what [[analysis]] reads
-  in its metadata: its subject, or nil when it has none, the active tables among its subjects', and the fixtures
-  its inputs name, each loaded together."
+  in its metadata: its subject, or nil when it has none; and, shared by every test, the ids of the active tables
+  among the subjects' tables and the fixtures that the tests' inputs name. Each is loaded in one read for all the
+  tests."
   [{:keys [subject-key subjects]} :- :map
    saved-tests                    :- [:sequential :map]]
   (let [subjects     (subjects (into [] (comp (keep subject-key) (distinct)) saved-tests))
@@ -88,8 +90,8 @@
         (dependencies/with-row-values ::fixtures (constantly fixtures)))))
 
 (mu/defn- hydrated-subject :- [:maybe :map]
-  "The subject [[with-subjects]] gave `saved-test`, which throws the typed refusal of an archived subject or of a
-  subject no test could run, in that order, or a 404 when there is none."
+  "The subject that [[with-subjects]] gave `saved-test`. Throws a 404 when there is none, then the typed refusal of an
+  archived subject, then that of a subject that no test could run."
   [{:keys [test-type check-testable]} :- :map
    saved-test                         :- :map]
   (let [subject (api/check-404 (dependencies/row-value saved-test ::subject))]
@@ -105,7 +107,7 @@
   [{:keys [test-type subject-key] :as test-spec} :- :map
    saved-test                                   :- :map]
   (try
-    ;; for no user, a Router Database is analyzed as itself, as the analysis of cards does
+    ;; with no user there is no attribute to route by, so a Router Database is analyzed as itself
     (database-routing/with-anonymous-router-access
       (let [subject (hydrated-subject test-spec saved-test)]
         (data-testing.runner/validate-test-for-no-user

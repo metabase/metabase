@@ -190,8 +190,8 @@
    :action    #{:archived}})
 
 (mu/defn- card-test-usage-groups :- [:map-of ms/PositiveInt [:enum :question-test :model-test :metric-test]]
-  "The group each CardTest with an id in `card-test-ids` counts under among the dependents of what it depends on: the
-  type of its Card, so that a question's, a model's and a metric's tests count apart."
+  "The group each CardTest with an id in `card-test-ids` counts under among the dependents of what it depends on:
+  `:<type>-test`, from the type of its Card, so that a question's, a model's and a metric's tests count apart."
   [card-test-ids :- [:sequential ms/PositiveInt]]
   (update-vals (data-testing.db/card-types-of-card-tests card-test-ids) #(keyword (str (name %) "-test"))))
 
@@ -223,6 +223,7 @@
                                         (= :action test-type) (conj :settings))
            :analysis-columns-upstream upstream-analysis-columns}
     (= :card test-type) (assoc :usage-groups card-test-usage-groups)
-    ;; the tests of a subject that cannot be archived, a transform, are all reported
+    ;; the report leaves out the tests of an archived subject; only the models whose subject can be archived refuse
+    ;; edits of such tests, so a transform's tests, whose subject cannot be archived, get no clause
     refuses-archived?   (assoc :reported-clause #(data-testing.db/subject-not-archived-clause
                                                   (t2/model-for-automagic-hydration model test-type) subject-key %))))

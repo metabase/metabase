@@ -376,8 +376,8 @@
 
 (mu/defn- usage-groups :- [:map-of ::deps.schema/node :keyword]
   "The group under which each of the entities `nodes` counts among the dependents of what it depends on: a card's
-  type, the group the `:usage-groups` of its spec gives, or else its entity type. An entity of a type with groups
-  that has none, a deleted one, is left out. One query per entity type that needs one."
+  type, the group the `:usage-groups` of its spec gives, or else its entity type. An entity whose type has groups,
+  but which has no group itself, as when it was deleted, is left out. One query per entity type that needs one."
   [nodes :- [:sequential ::deps.schema/node]]
   (into {}
         (mapcat (fn [[entity-type type-nodes]]
@@ -468,10 +468,9 @@
     (map #(collection.root/hydrate-root-collection % root) entities)))
 
 (defn- subject-summary
-  "What a saved-test node of `entity-type` shows of its subject `subject`: its id, its name, the id, name and personal
-  flag of its collection when hydrated, and what the link to the test's page needs: a card's type, as only a metric's
-  tests have a page, an action's model, as only a data action's tests have one, and a segment's table, under which
-  the page of a segment's test sits. Nil for a missing subject."
+  "What a saved-test node of `entity-type` shows of its subject `subject`: its id and name; a card's `type`; an
+  action's `model_id`; the id, name, personal flag, type and namespace of its collection, when hydrated; and the id,
+  database id and schema of its table, when hydrated. Nil for a missing subject."
   [subject entity-type]
   ;; Nested hydration leaves a missing subject as `{:collection nil}`, not nil.
   (when (:id subject)
@@ -490,8 +489,8 @@
 
 (defn- hydrate-with-subjects
   "`entities` of `entity-type`, each with its subject under `subject-key`, as [[subject-summary]] gives it. A subject of
-  a type whose node shows its collection comes with that collection, and the segment of a segment test and the
-  measure of a measure test with its table."
+  a type whose node shows its collection comes with that collection; the segment of a segment test, and the measure
+  of a measure test, comes with its table."
   [entity-type subject-key entities]
   (let [subject-type (dependencies/model-type (t2/model-for-automagic-hydration (dependencies/entity-model entity-type)
                                                                                 subject-key))]

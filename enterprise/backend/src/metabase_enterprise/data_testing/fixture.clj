@@ -78,7 +78,7 @@
 
 (mu/defn resolve-inputs :- ::data-testing.schema/inputs
   "`inputs` with each input that names a fixture replaced by a `:rows` input for the same table, with the fixture's
-  columns and rows, from `by-id`, the fixtures by entity id, or else read. Throws
+  columns and rows, taken from `by-id`, the fixtures by entity id, or read from the app DB when `by-id` is nil. Throws
   `::data-testing.errors/missing-fixture`, listing the entity ids, when there is no fixture with one of the entity ids
   that the inputs name."
   ([inputs :- ::data-testing.schema/inputs]

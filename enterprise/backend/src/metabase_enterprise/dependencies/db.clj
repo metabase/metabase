@@ -1080,7 +1080,7 @@
 
 (mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
-  write or records an analysis other than `current-version`, and whose dependencies the analysis of `dependency-version`
+  write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
   computed, outdated ones last, with the `stale` count the job clears afterwards."
   [entity-type        :- ::deps.dependency-types/dependency-types
    batch-size         :- ms/PositiveInt

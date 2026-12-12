@@ -40,7 +40,7 @@
    [:message :string]])
 
 (mr/def ::test-refusal-error
-  "A saved data test that could not run as written: the refusal a run of it would give, its message the refusal's."
+  "A saved data test that could not run as written, with a message that says why."
   [:map {:closed true}
    [:type {:decode/normalize common/normalize-keyword} [:= :test-refusal]]
    [:message :string]])
