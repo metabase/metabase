@@ -7,6 +7,8 @@ import { PLUGIN_REMOTE_SYNC, PLUGIN_SECURITY_CENTER } from "metabase/plugins";
 import { getPlan, isProPlan, useSetting } from "metabase/settings";
 import { Box, Divider, Flex } from "metabase/ui";
 
+import { DATA_RETENTION_SETTINGS_SLUG } from "../DataRetention/urls";
+
 import { CustomVisualizationsNav } from "./CustomVisualizationsNav";
 import { SettingsNavItem } from "./SettingsNavItem";
 import { UpdatesNavItem } from "./UpdatesNavItem";
@@ -116,6 +118,11 @@ export function SettingsNav() {
         path="public-sharing"
         label={t`Public sharing`}
         icon="share"
+      />
+      <SettingsNavItem
+        path={DATA_RETENTION_SETTINGS_SLUG}
+        label={t`Data retention`}
+        icon="archive"
       />
       <NavDivider />
       <SettingsNavItem path="license" label={t`License`} icon="store" />
