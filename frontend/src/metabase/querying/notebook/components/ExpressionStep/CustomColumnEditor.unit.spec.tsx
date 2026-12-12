@@ -37,14 +37,14 @@ import {
   type AiFormulaGenerator,
   type AiFormulaGeneratorAccess,
   AiFormulaGeneratorProvider,
-} from "../../AiFormulaGeneratorProvider";
+} from "../AiFormulaGeneratorProvider";
 import {
   NotebookEditorProvider,
   type NotebookEditorTarget,
   useNotebookEditor,
-} from "../../NotebookEditorProvider";
+} from "../NotebookEditorProvider";
 
-import { InlineExpressionEditor } from "./InlineExpressionEditor";
+import { CustomColumnEditor } from "./CustomColumnEditor";
 
 const STEP_ID = "expression-step";
 
@@ -127,7 +127,7 @@ function Harness({
   return (
     <>
       <button onClick={closeEditor}>Close the editor</button>
-      <InlineExpressionEditor
+      <CustomColumnEditor
         key={activeEditor.session}
         query={query}
         stageIndex={0}
@@ -229,7 +229,7 @@ function getCode() {
   return getEditorValue();
 }
 
-describe("InlineExpressionEditor > Ask AI", () => {
+describe("CustomColumnEditor > Ask AI", () => {
   it("starts a new column in Ask AI mode, and puts a valid generated formula in the code and the preview", async () => {
     const { generator, calls } = createGenerator();
     const { showPreview, getAddedExpressionNames } = await setup({

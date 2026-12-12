@@ -147,6 +147,17 @@ describe("ExpressionWidget > function browser", () => {
     ).toBeInTheDocument();
   });
 
+  it("should show aggregations in the function browser of an aggregation", async () => {
+    await setup({ expressionMode: "aggregation" });
+    const functionBrowser = await openFunctionBrowser();
+
+    await userEvent.type(
+      within(functionBrowser).getByPlaceholderText("Search aggregations…"),
+      "Count",
+    );
+    expect(within(functionBrowser).getByText("Count")).toBeInTheDocument();
+  });
+
   async function searchConvertTimezone() {
     const functionBrowser = await openFunctionBrowser();
     const searchInput =

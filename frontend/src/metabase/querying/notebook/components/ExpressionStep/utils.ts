@@ -6,13 +6,7 @@ import {
   findExpression,
   getDefaultFormulaName,
 } from "../../../components/FormulaEditor";
-import type { NotebookEditorTarget } from "../NotebookEditorProvider";
-
-export type ExpressionDraft = {
-  clause: Lib.ExpressionClause;
-  /** The formula on one line. The default column name comes from it. */
-  formula: string;
-};
+import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
 
 /**
  * The query with the drafted custom column, and the name of that column. A new column
@@ -22,13 +16,13 @@ export type ExpressionDraft = {
 export function getExpressionDraftQuery(
   query: Lib.Query,
   stageIndex: number,
-  target: NotebookEditorTarget,
-  { clause, formula }: ExpressionDraft,
+  editedClause: Lib.ExpressionClause | undefined,
+  { clause, formula }: FormulaDraft,
   hasCustomName: boolean,
   customName?: string,
 ): { query: Lib.Query; name: string } | undefined {
   const defaultName = getDefaultFormulaName(formula);
-  if (target.type === "new") {
+  if (editedClause === undefined) {
     const name = getUniqueExpressionName(
       query,
       stageIndex,
@@ -45,7 +39,7 @@ export function getExpressionDraftQuery(
     };
   }
 
-  const expression = findExpression(query, stageIndex, target.clause);
+  const expression = findExpression(query, stageIndex, editedClause);
   if (expression == null) {
     return undefined;
   }

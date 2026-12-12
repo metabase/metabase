@@ -1,0 +1,85 @@
+import { type ReactNode, useCallback } from "react";
+
+import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import { Box } from "metabase/ui";
+import * as Lib from "metabase-lib";
+
+import { CloseModal, useCloseModal } from "../Editor/CloseModal";
+
+import { FormulaDraftEditor } from "./FormulaDraftEditor";
+import { type FormulaDraft, useFormulaDraft } from "./use-formula-draft";
+
+export type FormulaDraftPopoverProps = {
+  query: Lib.Query;
+  stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
+  clause: Lib.Expressionable;
+  availableColumns: Lib.ColumnMetadata[];
+  reportTimezone?: string;
+  header?: ReactNode;
+  onApply: (clause: Lib.ExpressionClause) => void;
+  onCancel: () => void;
+  onClose: () => void;
+};
+
+/**
+ * The formula editor in a popover that has no step preview: Done checks the formula
+ * against the current query, and applies it once.
+ */
+export function FormulaDraftPopover({
+  query,
+  stageIndex,
+  expressionMode,
+  clause,
+  availableColumns,
+  reportTimezone,
+  header,
+  onApply,
+  onCancel,
+  onClose,
+}: FormulaDraftPopoverProps) {
+  const databaseId = Lib.databaseID(query);
+  const { data: database } = useGetDatabaseQuery(
+    databaseId != null ? { id: databaseId } : skipToken,
+  );
+  const handleApply = useCallback(
+    ({ clause }: FormulaDraft) => onApply(clause),
+    [onApply],
+  );
+
+  const draft = useFormulaDraft({
+    query,
+    stageIndex,
+    expressionMode,
+    initialClause: clause,
+    availableColumns,
+    database,
+    hasRunStep: false,
+    onApply: handleApply,
+    onClose,
+  });
+  const hasUnappliedText = draft.isDirty && draft.source.trim() !== "";
+  const { showModal, closeModal } = useCloseModal({
+    allowPopoverExit: !hasUnappliedText,
+  });
+
+  return (
+    <Box data-ignore-editor-clicks="true">
+      {header}
+      <FormulaDraftEditor
+        draft={draft}
+        query={query}
+        stageIndex={stageIndex}
+        expressionMode={expressionMode}
+        availableColumns={availableColumns}
+        database={database}
+        reportTimezone={reportTimezone}
+        variant="popover"
+        onCancel={onCancel}
+      />
+      {showModal && (
+        <CloseModal onKeepEditing={closeModal} onDiscardChanges={onCancel} />
+      )}
+    </Box>
+  );
+}

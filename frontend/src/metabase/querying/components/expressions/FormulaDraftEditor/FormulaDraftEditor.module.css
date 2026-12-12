@@ -1,11 +1,19 @@
-.frame {
+.frame,
+.popoverFrame {
   /* the height of one line of code, so the frame doesn't jump when the editor loads */
   --inline-editor-line-height: 3.9375rem;
+}
 
+.frame {
   border: 0.5px solid var(--mb-color-border-neutral-strong);
   border-radius: var(--mantine-radius-sm);
   box-shadow: var(--mantine-shadow-xs);
   overflow: hidden;
+}
+
+.popoverFrame {
+  width: 40rem;
+  max-width: 100%;
 }
 
 .modeSwitch {

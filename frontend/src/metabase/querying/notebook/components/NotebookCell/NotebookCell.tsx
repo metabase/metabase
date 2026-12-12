@@ -25,7 +25,18 @@ export const NotebookCell = Object.assign(_NotebookCell, {
   CONTAINER_PADDING,
 });
 
-interface NotebookCellItemProps {
+type NotebookCellItemAttributes = Pick<
+  React.HTMLAttributes<HTMLDivElement>,
+  | "role"
+  | "tabIndex"
+  | "onKeyDown"
+  | "aria-label"
+  | "aria-current"
+  | "aria-describedby"
+  | "aria-keyshortcuts"
+>;
+
+interface NotebookCellItemProps extends NotebookCellItemAttributes {
   color: string;
   inactive?: boolean;
   readOnly?: boolean;
@@ -35,6 +46,7 @@ interface NotebookCellItemProps {
   rightContainerStyle?: React.CSSProperties;
   children?: React.ReactNode;
   onClick?: React.MouseEventHandler;
+  onDoubleClick?: React.MouseEventHandler;
   "data-testid"?: string;
   ref?: React.Ref<HTMLDivElement>;
   className?: string;

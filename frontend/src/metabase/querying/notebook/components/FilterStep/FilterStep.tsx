@@ -5,12 +5,16 @@ import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
+import { isCustomExpressionFilter } from "metabase/querying/filters/utils/custom-filter";
 import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/display";
 import { memoize } from "metabase/utils/memoize";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
-import { ClauseStep } from "../ClauseStep";
+import { ClauseStep, InlineClauseItem } from "../ClauseStep";
+import { useStepEditor } from "../NotebookEditorProvider";
+
+import { CustomFilterEditor } from "./CustomFilterEditor";
 
 export function FilterStep({
   query,
@@ -18,11 +22,15 @@ export function FilterStep({
   color,
   isLastOpened,
   readOnly,
+  reportTimezone,
+  draftPreview,
   updateQuery,
 }: NotebookStepProps) {
   const { stageIndex } = step;
   const tc = useTranslateContent();
   const { locale } = useLocale();
+  const stepEditor = useStepEditor(step.id);
+  const { editor } = stepEditor;
 
   const filters = useMemo(
     () => Lib.filters(query, stageIndex),
@@ -68,10 +76,20 @@ export function FilterStep({
     updateQuery(nextQuery);
   };
 
-  const handleRemoveFilter = (clause: Lib.FilterClause) => {
-    const nextQuery = Lib.removeClause(query, stageIndex, clause);
-    updateQuery(nextQuery);
-  };
+  const handleRemoveFilter = (clause: Lib.FilterClause) =>
+    stepEditor.removeClause(clause, () =>
+      updateQuery(Lib.removeClause(query, stageIndex, clause)),
+    );
+
+  const getInlineItem = (filter: Lib.FilterClause) =>
+    isCustomExpressionFilter(query, stageIndex, filter)
+      ? {
+          clause: filter,
+          name: renderFilterName(filter),
+          isActive: stepEditor.isEdited(filter),
+          onOpen: () => stepEditor.openClause(filter),
+        }
+      : undefined;
 
   return (
     <ErrorBoundary>
@@ -91,12 +109,45 @@ export function FilterStep({
             onAddFilter={handleAddFilter}
             onUpdateFilter={handleUpdateFilter}
             onClose={onClose}
+            onOpenExpressionEditor={(clauseName) => {
+              onClose();
+              if (filter !== undefined) {
+                stepEditor.openClause(filter);
+              } else {
+                stepEditor.openDraft(clauseName);
+              }
+            }}
             readOnly={readOnly}
           />
         )}
+        getInlineItem={getInlineItem}
+        isItemEdited={stepEditor.isEdited}
+        extraItems={
+          stepEditor.isDraftOpen && (
+            <InlineClauseItem
+              color={color}
+              name={t`New filter`}
+              readOnly={false}
+              isActive
+              hasRemoveButton
+              onRemove={stepEditor.closeDraft}
+            />
+          )
+        }
         onReorder={handleReorderFilter}
         onRemove={handleRemoveFilter}
       />
+      {editor !== null && (
+        <CustomFilterEditor
+          key={editor.session}
+          query={query}
+          stageIndex={stageIndex}
+          target={editor.target}
+          reportTimezone={reportTimezone}
+          draftPreview={draftPreview}
+          updateQuery={updateQuery}
+        />
+      )}
     </ErrorBoundary>
   );
 }
@@ -112,6 +163,7 @@ interface FilterPopoverProps {
     nextFilter: Lib.Filterable,
   ) => void;
   onClose?: () => void;
+  onOpenExpressionEditor: (clauseName?: Lib.DefinedClauseName) => void;
   readOnly?: boolean;
 }
 
@@ -123,6 +175,7 @@ function FilterPopover({
   onAddFilter,
   onUpdateFilter,
   onClose,
+  onOpenExpressionEditor,
   readOnly,
 }: FilterPopoverProps) {
   return (
@@ -139,6 +192,7 @@ function FilterPopover({
         }
       }}
       onClose={onClose}
+      onOpenExpressionEditor={onOpenExpressionEditor}
       readOnly={readOnly}
     />
   );

@@ -5,6 +5,7 @@ import { useTranslateContent } from "metabase/content-translation/hooks";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
 import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/display";
 import { Popover, useStablePopoverPosition } from "metabase/ui";
+import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
 import * as Lib from "metabase-lib";
 
 import { FilterPill } from "../FilterPill";
@@ -13,7 +14,6 @@ interface FilterPanelPopoverProps {
   query: Lib.Query;
   stageIndex: number;
   filter: Lib.FilterClause;
-  filterIndex: number;
   onChange: (query: Lib.Query) => void;
 }
 
@@ -21,10 +21,10 @@ export function FilterPanelPopover({
   query,
   stageIndex,
   filter,
-  filterIndex,
   onChange,
 }: FilterPanelPopoverProps) {
   const [isOpened, setIsOpened] = useState(false);
+  const [openedTarget, setOpenedTarget] = useState({ filter, stageIndex });
   const stablePositionProps = useStablePopoverPosition("bottom-start");
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -34,8 +34,30 @@ export function FilterPanelPopover({
     [query, stageIndex, filter, tc, locale],
   );
 
+  const handleToggle = () => {
+    if (!isOpened) {
+      setOpenedTarget({ filter, stageIndex });
+    }
+    setIsOpened(!isOpened);
+  };
+
+  /**
+   * Pills are keyed by position, so another filter can take this pill's place while the
+   * popover is open. The opened filter is found by its clause.
+   */
+  const openedFilterIndex = getFilterIndex(query, openedTarget);
+
   const handleChange = (newFilter: Lib.Clause | Lib.SegmentMetadata) => {
-    onChange(Lib.replaceClause(query, stageIndex, filter, newFilter));
+    if (openedFilterIndex >= 0) {
+      onChange(
+        Lib.replaceClause(
+          query,
+          openedTarget.stageIndex,
+          openedTarget.filter,
+          newFilter,
+        ),
+      );
+    }
     setIsOpened(false);
   };
 
@@ -45,31 +67,44 @@ export function FilterPanelPopover({
   };
 
   return (
-    <Popover
-      position={stablePositionProps.position}
-      middlewares={stablePositionProps.middlewares}
-      onClose={stablePositionProps.onClose}
-      opened={isOpened}
-      transitionProps={{ duration: 0 }}
-      onChange={setIsOpened}
-    >
-      <Popover.Target>
-        <FilterPill
-          onClick={() => setIsOpened((isOpened) => !isOpened)}
-          onRemoveClick={handleRemove}
-        >
-          {translatedFilterName}
-        </FilterPill>
-      </Popover.Target>
-      <Popover.Dropdown data-testid="filter-picker-dropdown">
-        <FilterPicker
-          query={query}
-          stageIndex={stageIndex}
-          filter={filter}
-          filterIndex={filterIndex}
-          onSelect={handleChange}
-        />
-      </Popover.Dropdown>
-    </Popover>
+    <PreventPopoverExitProvider>
+      <Popover
+        position={stablePositionProps.position}
+        middlewares={stablePositionProps.middlewares}
+        onClose={stablePositionProps.onClose}
+        opened={isOpened}
+        transitionProps={{ duration: 0 }}
+        onChange={setIsOpened}
+      >
+        <Popover.Target>
+          <FilterPill onClick={handleToggle} onRemoveClick={handleRemove}>
+            {translatedFilterName}
+          </FilterPill>
+        </Popover.Target>
+        <Popover.Dropdown data-testid="filter-picker-dropdown">
+          <FilterPicker
+            query={query}
+            stageIndex={openedTarget.stageIndex}
+            filter={openedTarget.filter}
+            filterIndex={openedFilterIndex >= 0 ? openedFilterIndex : undefined}
+            withFormulaEditor
+            onSelect={handleChange}
+            onClose={() => setIsOpened(false)}
+          />
+        </Popover.Dropdown>
+      </Popover>
+    </PreventPopoverExitProvider>
+  );
+}
+
+function getFilterIndex(
+  query: Lib.Query,
+  { filter, stageIndex }: { filter: Lib.FilterClause; stageIndex: number },
+): number {
+  if (stageIndex >= Lib.stageCount(query)) {
+    return -1;
+  }
+  return Lib.filters(query, stageIndex).findIndex((clause) =>
+    Lib.isSameClause(clause, filter),
   );
 }

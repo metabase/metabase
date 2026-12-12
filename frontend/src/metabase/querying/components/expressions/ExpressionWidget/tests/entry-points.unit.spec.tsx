@@ -121,15 +121,17 @@ function setupAggregateStep({
   const step = createMockNotebookStep({ type: "summarize", query });
   setupDatabaseEndpoints(database);
   renderWithProviders(
-    <AggregateStep
-      step={step}
-      color="core-summarize"
-      stageIndex={step.stageIndex}
-      query={step.query}
-      updateQuery={jest.fn()}
-      isLastOpened={false}
-      reportTimezone="UTC"
-    />,
+    <NotebookEditorProvider>
+      <AggregateStep
+        step={step}
+        color="core-summarize"
+        stageIndex={step.stageIndex}
+        query={step.query}
+        updateQuery={jest.fn<Promise<void>, [Lib.Query]>()}
+        isLastOpened={false}
+        reportTimezone="UTC"
+      />
+    </NotebookEditorProvider>,
     {
       storeInitialState: createMockState({
         entities: createMockEntitiesState({ databases: [database] }),
@@ -174,7 +176,7 @@ describe("ExpressionWidget > entry points > focus (metabase#54722)", () => {
 });
 
 describe("ExpressionWidget > entry points > aggregation picker search", () => {
-  it("should insert the template of a function picked from the search, go back on Cancel and close on Escape", async () => {
+  it("should start a new summary with the template of a function picked from the search", async () => {
     setupAggregateStep({
       database: createSampleDatabase({
         features: [...COMMON_DATABASE_FEATURES, "distinct-where"],
@@ -190,18 +192,8 @@ describe("ExpressionWidget > entry points > aggregation picker search", () => {
 
     await findFocusedEditor();
     expect(getEditorValue()).toBe("DistinctIf(column, condition)");
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("custom-expression-query-editor"),
-    ).not.toBeInTheDocument();
-
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByPlaceholderText("Find...")).not.toBeInTheDocument(),
-    );
-    expect(screen.getByText("Pick a function or metric")).toBeInTheDocument();
+    expect(screen.getByText("New summary")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Find...")).not.toBeInTheDocument();
   });
 });
 

@@ -34,13 +34,12 @@ export function FilterPanel({ query, onChange, className }: FilterPanelProps) {
       py="sm"
       data-testid="qb-filters-panel"
     >
-      {items.map(({ filter, filterIndex, stageIndex }, itemIndex) => (
+      {items.map(({ filter, stageIndex }, itemIndex) => (
         <FilterPanelPopover
           key={itemIndex}
           query={query}
           stageIndex={stageIndex}
           filter={filter}
-          filterIndex={filterIndex}
           onChange={handleChange}
         />
       ))}

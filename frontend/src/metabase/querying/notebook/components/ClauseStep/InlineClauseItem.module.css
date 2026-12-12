@@ -1,0 +1,28 @@
+.pill:focus-visible {
+  outline: 2px solid var(--mb-color-input-focus);
+  outline-offset: 2px;
+}
+
+.nameField {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5rem;
+  /* the 24px box sits in the pill's padding, so the pill keeps its height */
+  margin-block: -0.25rem;
+  border: 0.5px solid var(--mb-color-border-neutral-inverse-strong);
+  border-radius: 2px;
+  background-color: var(--mb-color-background_surface-secondary-hover);
+}
+
+.remove {
+  display: flex;
+  flex: 0 0 auto;
+  border-radius: 0.25rem;
+  color: inherit;
+  opacity: 0.6;
+
+  &:focus-visible {
+    outline: 2px solid var(--mb-color-text-primary-inverse);
+    opacity: 1;
+  }
+}

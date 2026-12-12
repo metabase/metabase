@@ -2,12 +2,12 @@ import { t } from "ttag";
 
 import { Button } from "metabase/ui";
 
-import type { ExpressionDraftAction } from "./use-expression-draft";
+import type { FormulaDraftAction } from "./use-formula-draft";
 
 const ACTION_MIN_WIDTH = 64;
 
 type DraftActionButtonProps = {
-  action: ExpressionDraftAction;
+  action: FormulaDraftAction;
   isApplying: boolean;
   onCancel: () => void;
   onRun: () => void;

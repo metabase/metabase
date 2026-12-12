@@ -37,6 +37,8 @@ import {
 import { Box, Flex, Icon, Text, UnstyledButton } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
+import { getInitialOperator, isExpressionAggregation } from "./utils";
+
 export interface AggregationPickerProps {
   className?: string;
   query: Lib.Query;
@@ -45,6 +47,8 @@ export interface AggregationPickerProps {
   clauseIndex?: number;
   operators: Lib.AggregationOperator[];
   allowCustomExpressions?: boolean;
+  /** Opens the host's own expression editor, in place of the one in the picker. */
+  onOpenExpressionEditor?: (clauseName?: Lib.DefinedClauseName) => void;
   allowMetrics?: boolean;
   onClose?: () => void;
   onQueryChange: (query: Lib.Query) => void;
@@ -97,6 +101,7 @@ export function AggregationPicker({
   onClose,
   onQueryChange,
   onBack,
+  onOpenExpressionEditor,
   readOnly,
 }: AggregationPickerProps) {
   const tc = useTranslateContent();
@@ -267,6 +272,10 @@ export function AggregationPicker({
 
   const handleExpressionSelect = useCallback(
     (clause?: Lib.DefinedClauseName) => {
+      if (onOpenExpressionEditor !== undefined) {
+        onOpenExpressionEditor(clause);
+        return;
+      }
       if (clause) {
         setInitialExpressionClause(clause);
       }
@@ -274,7 +283,7 @@ export function AggregationPicker({
         openExpressionEditor();
       });
     },
-    [openExpressionEditor],
+    [openExpressionEditor, onOpenExpressionEditor],
   );
 
   const handleResetOperator = useCallback(() => {
@@ -348,12 +357,10 @@ export function AggregationPicker({
   const handleSectionChange = useCallback(
     (section: Section) => {
       if (section.key === "custom-expression") {
-        startTransition(() => {
-          openExpressionEditor();
-        });
+        handleExpressionSelect();
       }
     },
-    [openExpressionEditor],
+    [handleExpressionSelect],
   );
 
   const handleClauseChange = useCallback(
@@ -512,17 +519,6 @@ function omitItemDescription() {
   return null;
 }
 
-function getInitialOperator(
-  query: Lib.Query,
-  stageIndex: number,
-  operators: Lib.AggregationOperator[],
-) {
-  const operator = operators.find(
-    (operator) => Lib.displayInfo(query, stageIndex, operator).selected,
-  );
-  return operator ?? null;
-}
-
 function isExpressionEditorInitiallyOpen({
   query,
   stageIndex,
@@ -544,12 +540,7 @@ function isExpressionEditorInitiallyOpen({
     return false;
   }
 
-  const initialOperator = getInitialOperator(query, stageIndex, operators);
-  const isCustomExpression = initialOperator === null;
-  const displayInfo = Lib.displayInfo(query, stageIndex, clause);
-  const hasCustomName = Boolean(displayInfo?.isNamed);
-
-  return isCustomExpression || hasCustomName;
+  return isExpressionAggregation(query, stageIndex, clause, operators);
 }
 
 function getOperatorListItem(

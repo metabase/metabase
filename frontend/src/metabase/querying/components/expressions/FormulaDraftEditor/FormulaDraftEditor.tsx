@@ -4,42 +4,36 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { t } from "ttag";
 
-import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import {
   CodeMirror,
   type CodeMirrorRef,
 } from "metabase/common/components/CodeMirror";
-import { ExpressionListPanel } from "metabase/querying/components/expressions/ExpressionListPanel";
 import type { ExpressionError } from "metabase/querying/expressions";
 import { Box, Flex } from "metabase/ui";
 import { isNotNull } from "metabase/utils/types";
-import * as Lib from "metabase-lib";
+import type * as Lib from "metabase-lib";
+import type { Database } from "metabase-types/api";
 
-import { findExpression } from "../../../../components/FormulaEditor";
-import { getTooltipPosition } from "../../../../components/expressions/Editor";
-import { useFunctionHover } from "../../../../components/expressions/Editor/FunctionHover";
-import { SuggestionPopover } from "../../../../components/expressions/Editor/SuggestionPopover";
-import { useCustomTooltip } from "../../../../components/expressions/Editor/custom-tooltip";
-import { useExtensions } from "../../../../components/expressions/Editor/extensions";
-import type { NotebookStepDraftPreview } from "../../../types";
-import {
-  type NotebookEditorTarget,
-  useNotebookEditor,
-} from "../../NotebookEditorProvider";
+import { getTooltipPosition } from "../Editor";
+import { useFunctionHover } from "../Editor/FunctionHover";
+import { SuggestionPopover } from "../Editor/SuggestionPopover";
+import { useCustomTooltip } from "../Editor/custom-tooltip";
+import { useExtensions } from "../Editor/extensions";
+import { useInitialClause } from "../Editor/utils";
+import { ExpressionListPanel } from "../ExpressionListPanel";
 
 import { AiPrompt } from "./AiPrompt";
 import { DraftActionButton } from "./DraftActionButton";
-import { EditorFrame } from "./EditorFrame";
+import { EditorFrame, type EditorFrameVariant } from "./EditorFrame";
 import { ErrorBar } from "./ErrorBar";
 import { ExpressionListButton } from "./ExpressionListButton";
-import S from "./InlineExpressionEditor.module.css";
+import S from "./FormulaDraftEditor.module.css";
 import { ModeSwitch } from "./ModeSwitch";
 import { StopGenerationButton } from "./StopGenerationButton";
 import {
@@ -47,9 +41,9 @@ import {
   setErrorRange,
   useInlineEditorExtensions,
 } from "./extensions";
-import { useAskAi } from "./use-ask-ai";
-import { useExpressionDraft } from "./use-expression-draft";
+import { type AskAiGeneration, useAskAi } from "./use-ask-ai";
 import { useExpressionList } from "./use-expression-list";
+import type { FormulaDraftState } from "./use-formula-draft";
 import { useGenerationFocus } from "./use-generation-focus";
 
 const BASIC_SETUP = {
@@ -59,59 +53,49 @@ const BASIC_SETUP = {
   highlightActiveLineGutter: false,
 };
 
-export type InlineExpressionEditorProps = {
+export type FormulaDraftEditorProps = {
+  draft: FormulaDraftState;
   query: Lib.Query;
   stageIndex: number;
-  target: NotebookEditorTarget;
-  customName?: string;
-  reportTimezone: string;
-  draftPreview: NotebookStepDraftPreview | undefined;
-  updateQuery: (query: Lib.Query) => Promise<void>;
-  onDraftNameChange: (name: string | undefined) => void;
+  expressionMode: Lib.ExpressionMode;
+  availableColumns: Lib.ColumnMetadata[];
+  availableMetrics?: Lib.MetricMetadata[];
+  database: Database | undefined;
+  reportTimezone?: string;
+  /** A function that a new draft starts with, as a template to fill in. */
+  initialClauseName?: Lib.DefinedClauseName;
+  /** Offers Ask AI mode next to the code. */
+  askAi?: { generation: AskAiGeneration; isNewClause: boolean };
+  variant?: EditorFrameVariant;
+  /** Where the list of expressions opens. Without it, the editor has no list. */
+  expressionListContainer?: HTMLElement | null;
+  onCancel: () => void;
+  /** Escape that CodeMirror didn't use to close a completion list or a snippet. */
+  onEscape?: () => void;
 };
 
-export function InlineExpressionEditor({
+export function FormulaDraftEditor({
+  draft,
   query,
   stageIndex,
-  target,
-  customName,
+  expressionMode,
+  availableColumns,
+  availableMetrics,
+  database,
   reportTimezone,
-  draftPreview,
-  updateQuery,
-  onDraftNameChange,
-}: InlineExpressionEditorProps) {
-  const { closeEditor, runAfterDiscard, setIsDirty, sidePanelContainer } =
-    useNotebookEditor();
+  initialClauseName,
+  askAi,
+  variant = "inline",
+  expressionListContainer = null,
+  onCancel,
+  onEscape,
+}: FormulaDraftEditorProps) {
   const editorRef = useRef<CodeMirrorRef>(null);
   const expressionList = useExpressionList(editorRef);
-  const databaseId = Lib.databaseID(query);
-  const { data: database } = useGetDatabaseQuery(
-    databaseId != null ? { id: databaseId } : skipToken,
-  );
   const hasExpressionList =
-    sidePanelContainer !== null && database !== undefined;
-
-  const expression =
-    target.type === "edit"
-      ? findExpression(query, stageIndex, target.clause)
-      : undefined;
-  const expressionIndex = expression?.index;
-  const availableColumns = useMemo(
-    () => Lib.expressionableColumns(query, stageIndex, expressionIndex),
-    [query, stageIndex, expressionIndex],
-  );
-
-  const draft = useExpressionDraft({
-    query,
-    stageIndex,
-    target,
-    customName,
-    expressionIndex,
-    availableColumns,
-    database,
-    draftPreview,
-    updateQuery,
-    onClose: closeEditor,
+    expressionListContainer !== null && database !== undefined;
+  const insertInitialClause = useInitialClause({
+    initialExpressionClause: initialClauseName,
   });
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -136,10 +120,8 @@ export function InlineExpressionEditor({
   }, []);
 
   const ai = useAskAi({
-    query,
-    stageIndex,
-    target,
-    availableColumns,
+    generation: askAi?.generation,
+    isNewClause: askAi?.isNewClause ?? false,
     source: draft.source,
     onSourceChange: draft.onSourceChange,
     onGenerated: draft.runGenerated,
@@ -186,18 +168,6 @@ export function InlineExpressionEditor({
     }
   }, [isAiMode]);
 
-  const isTargetRemoved = target.type === "edit" && expression == null;
-  useEffect(() => {
-    if (isTargetRemoved && !draft.isApplying) {
-      closeEditor();
-    }
-  }, [isTargetRemoved, draft.isApplying, closeEditor]);
-
-  useEffect(() => setIsDirty(draft.isDirty), [draft.isDirty, setIsDirty]);
-  useEffect(() => {
-    onDraftNameChange(draft.draftName);
-    return () => onDraftNameChange(undefined);
-  }, [draft.draftName, onDraftNameChange]);
   useEffect(() => {
     editorRef.current?.view?.dispatch({
       effects: setErrorRange.of(getErrorRange(draft.error)),
@@ -219,16 +189,17 @@ export function InlineExpressionEditor({
   const [functionHover, functionHoverPortal] = useFunctionHover({
     database,
     reportTimezone,
-    expressionMode: "expression",
+    expressionMode,
   });
   const inlineExtensions = useInlineEditorExtensions({
     placeholderText: t`Write an expression`,
   });
   const extensions = useExtensions({
-    expressionMode: "expression",
+    expressionMode,
     query,
     stageIndex,
     availableColumns,
+    availableMetrics,
     database,
     hasLinter: false,
     hasCodeAssistance: true,
@@ -258,10 +229,10 @@ export function InlineExpressionEditor({
       event.key === "Escape" &&
       !event.defaultPrevented &&
       !event.nativeEvent.isComposing;
-    if (isUnhandledEscape) {
+    if (isUnhandledEscape && onEscape != null) {
       event.preventDefault();
       event.stopPropagation();
-      runAfterDiscard(closeEditor);
+      onEscape();
     }
   };
 
@@ -288,7 +259,11 @@ export function InlineExpressionEditor({
   const hasExpressionListButton = hasExpressionList && !isAiMode;
 
   return (
-    <EditorFrame data-testid="expression-editor" onKeyDown={handleKeyDown}>
+    <EditorFrame
+      variant={variant}
+      data-testid="expression-editor"
+      onKeyDown={handleKeyDown}
+    >
       <Flex
         ref={rowRef}
         align="flex-start"
@@ -338,6 +313,7 @@ export function InlineExpressionEditor({
               indentWithTab={false}
               autoCorrect="off"
               autoFocus={isCodeAutoFocused}
+              onCreateEditor={insertInitialClause}
             />
           )}
         </Box>
@@ -362,7 +338,7 @@ export function InlineExpressionEditor({
             <DraftActionButton
               action={action}
               isApplying={draft.isApplying}
-              onCancel={closeEditor}
+              onCancel={onCancel}
               onRun={handleRun}
               onDone={draft.apply}
             />
@@ -372,7 +348,7 @@ export function InlineExpressionEditor({
       {isNotNull(errorMessage) && <ErrorBar message={errorMessage} />}
       {!isAiMode && portal}
       {!isAiMode && functionHoverPortal}
-      {sidePanelContainer !== null &&
+      {expressionListContainer !== null &&
         database !== undefined &&
         expressionList.panelState !== null &&
         createPortal(
@@ -384,7 +360,7 @@ export function InlineExpressionEditor({
             onSnippetInsert={insertSnippet}
             onClose={closeExpressionList}
           />,
-          sidePanelContainer,
+          expressionListContainer,
         )}
     </EditorFrame>
   );

@@ -10,6 +10,7 @@ import type * as Lib from "metabase-lib";
 import type {
   NotebookStep as INotebookStep,
   NotebookStepAction,
+  NotebookStepType,
 } from "../../types";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
@@ -32,6 +33,12 @@ interface NotebookStepProps {
   openStep: (id: string) => void;
   updateQuery: (query: Lib.Query) => Promise<void>;
 }
+
+const INLINE_EDITOR_STEP_TYPES: readonly NotebookStepType[] = [
+  "expression",
+  "filter",
+  "summarize",
+];
 
 export function NotebookStep({
   step,
@@ -109,7 +116,7 @@ export function NotebookStep({
 
   const canPreview = preview.previewQuery != null && !readOnly;
   const hasPreviewButton = !preview.isOpen && canPreview;
-  const hasInlineEditor = step.type === "expression";
+  const hasInlineEditor = INLINE_EDITOR_STEP_TYPES.includes(step.type);
   const canRevert = step.revert != null && !readOnly;
 
   return (
