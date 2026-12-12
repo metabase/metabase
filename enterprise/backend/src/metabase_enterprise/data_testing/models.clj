@@ -225,8 +225,9 @@
     ifn?]
    [:check-testable
     {:optional    true
-     :description (str "A function of a subject, and optionally of a fn of a table id that says which tables are active, "
-                       "that throws the typed refusal of a subject no test could run, such as a card with no query.")}
+     :description (str "A function of a subject, and optionally of a fn of a table id that says which tables are "
+                       "active, that throws the typed refusal of a subject no test could run, "
+                       "such as a card with no query.")}
     ifn?]
    [:refuses-archived?
     {:optional    true

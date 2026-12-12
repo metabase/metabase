@@ -192,8 +192,10 @@
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    {:segment_id   segment-id
                                                           :name         "Google test"
-                                                          :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                          :expectations data-testing.test-util/google-segment-expectations}]
+                                                          :inputs
+                                                          (data-testing.test-util/google-segment-inputs-of-driver)
+                                                          :expectations
+                                                          data-testing.test-util/google-segment-expectations}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
           (deps.test/synchronously-run-dependency-job!)
           (is (= {:id    segment-id
@@ -201,7 +203,8 @@
                   :table {:id     (mt/id :people)
                           :db_id  (mt/id)
                           :schema (:schema (t2/select-one :model/Table :id (mt/id :people)))}}
-                 (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph" :id test-id :type "segment-test")
+                 (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                            :id test-id :type "segment-test")
                       :nodes
                       (m/find-first #(= ["segment-test" test-id] ((juxt :type :id) %)))
                       :data
@@ -213,8 +216,10 @@
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    {:measure_id   measure-id
                                                           :name         "Google test"
-                                                          :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                          :expectations data-testing.test-util/google-measure-expectations}]
+                                                          :inputs
+                                                          (data-testing.test-util/google-segment-inputs-of-driver)
+                                                          :expectations
+                                                          data-testing.test-util/google-measure-expectations}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
           (deps.test/synchronously-run-dependency-job!)
           (is (= {:id    measure-id
@@ -222,7 +227,8 @@
                   :table {:id     (mt/id :people)
                           :db_id  (mt/id)
                           :schema (:schema (t2/select-one :model/Table :id (mt/id :people)))}}
-                 (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph" :id test-id :type "measure-test")
+                 (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                            :id test-id :type "measure-test")
                       :nodes
                       (m/find-first #(= ["measure-test" test-id] ((juxt :type :id) %)))
                       :data
@@ -532,11 +538,14 @@
   (testing "GET /graph counts the tests of cards by the type of their card, and GET /graph/dependents lists the tests
             of the card types it is asked for"
     (mt/with-premium-features #{:dependencies :transforms-testing}
-      (mt/with-temp [:model/Card     {question-id :id} {:type :question :dataset_query (data-testing.test-util/table-query :orders)}
-                     :model/Card     {model-id :id}    {:type :model :dataset_query (data-testing.test-util/table-query :orders)}
+      (mt/with-temp [:model/Card     {question-id :id} {:type          :question
+                                                        :dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/Card     {model-id :id}    {:type          :model
+                                                        :dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     {metric-id :id}   {:type          :metric
                                                         :dataset_query (data-testing.test-util/table-query :orders)}
-                     :model/CardTest {question-test :id} {:card_id question-id :inputs [(rows-input (table-ref :orders))]
+                     :model/CardTest {question-test :id} {:card_id      question-id
+                                                          :inputs       [(rows-input (table-ref :orders))]
                                                           :expectations []}
                      :model/CardTest {model-test :id}    {:card_id model-id :inputs [(rows-input (table-ref :orders))]
                                                           :expectations []}
@@ -960,7 +969,8 @@
   (testing "GET /graph shows an action test's action with its model, under which the test's page sits"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [{model-id :id}      {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+        (mt/with-actions [{model-id :id}      {:type          :model
+                                               :dataset_query (data-testing.test-util/table-query :categories)}
                           {:keys [action-id]} {}]
           (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
                                                           :parameters   {"id" 1 "name" "Wood"}

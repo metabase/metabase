@@ -167,15 +167,15 @@
    card-test-ids))
 
 (mu/defn subject-not-archived-clause :- [:fn vector?]
-  "Whether the saved test in the table aliased `alias`, whose `subject-key` column holds the id of a row of
+  "Whether the saved test in the table aliased `test-alias`, whose `subject-key` column holds the id of a row of
   `subject-model`, a model with an `archived` column, names a subject that is not archived, as Honey SQL."
   [subject-model :- :keyword
    subject-key   :- :keyword
-   alias         :- :keyword]
+   test-alias    :- :keyword]
   [:not [:exists ^:allow-subquery {:select [1]
                                    :from   [[(t2/table-name subject-model) :subject]]
                                    :where  [:and
-                                            [:= :subject.id (u/qualified-key alias subject-key)]
+                                            [:= :subject.id (u/qualified-key test-alias subject-key)]
                                             [:= :subject.archived true]]}]])
 
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]

@@ -206,7 +206,8 @@
   (testing "validating an action test checks the current user's connection to its database once"
     (mt/test-drivers (drivers)
       (data-testing.test-util/with-actions-test-data-and-a-writable-connection
-        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+        (mt/with-actions [_                   {:type          :model
+                                               :dataset_query (data-testing.test-util/table-query :categories)}
                           {:keys [action-id]} {}]
           (let [checked (atom [])
                 check   (mt/original-fn #'data-testing.subject/check-not-impersonated)]

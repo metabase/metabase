@@ -14,8 +14,8 @@
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled #{:transforms :transforms-testing}
       (let [plan-of (fn [source]
-                      (mt/with-temp [:model/Transform {transform-id :id} (assoc (data-testing.test-util/id-transform :people)
-                                                                                :source source)]
+                      (mt/with-temp [:model/Transform {transform-id :id}
+                                     (assoc (data-testing.test-util/id-transform :people) :source source)]
                         (data-testing.test-util/refusal
                          #(data-testing.subject/subject-plan :transform
                                                              (t2/select-one :model/Transform :id transform-id)

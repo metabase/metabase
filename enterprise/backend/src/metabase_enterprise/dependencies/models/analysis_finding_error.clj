@@ -57,6 +57,12 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
+(mu/defn delete-errors-for-entities!
+  "Delete the AnalysisFindingErrors of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (dependencies.db/delete-finding-errors-for-entities! entity-type entity-ids))
+
 (mu/defn replace-errors-for-entities!
   "Delete the existing errors of the entities of `entity-type` that `id->errors` maps to their new `errors`, each an
   `::error-input`, and insert those, for all of them together."

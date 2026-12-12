@@ -117,7 +117,7 @@
   (fn [subject-type _subject]
     subject-type))
 
-(defmethod database-checked-before-compile :default
+(mu/defmethod database-checked-before-compile :default :- [:maybe ::lib.schema.id/database]
   [_subject-type _subject]
   nil)
 

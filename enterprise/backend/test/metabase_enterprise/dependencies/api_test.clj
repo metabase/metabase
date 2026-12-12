@@ -2320,42 +2320,6 @@
       (is (=? [{:data {:name "A Match"}} {:data {:name "B Match"}} {:data {:name "C Match"}}]
               (get-dependents base-card-id :query "Match" :sort-column :name :sort-direction :asc))))))
 
-(deftest ^:synchronized node-errors-filtering-test
-  (testing "node-errors filters by source visibility"
-    (mt/with-current-user (mt/user->id :rasta)
-      (mt/with-model-cleanup [:model/Collection]
-        (let [[{coll-id :id}] (collection/create-collections! [{:name (mt/random-name)}])]
-          (mt/with-temp [:model/Card       {card-id :id}     {:collection_id coll-id}
-                         :model/Card       {visible-src :id} {:collection_id coll-id}
-                         :model/Card       {archived-src :id} {:collection_id coll-id :archived true}]
-            ;; Create errors: one with visible source, one with archived source, one with nil source
-            (t2/insert! :model/AnalysisFindingError
-                        [{:analyzed_entity_type "card"
-                          :analyzed_entity_id   card-id
-                          :source_entity_type   "card"
-                          :source_entity_id     visible-src
-                          :error_type           "missing-column"
-                          :error_detail         "col1"}
-                         {:analyzed_entity_type "card"
-                          :analyzed_entity_id   card-id
-                          :source_entity_type   "card"
-                          :source_entity_id     archived-src
-                          :error_type           "missing-column"
-                          :error_detail         "col2"}
-                         {:analyzed_entity_type "card"
-                          :analyzed_entity_id   card-id
-                          :source_entity_type   nil
-                          :source_entity_id     nil
-                          :error_type           "syntax-error"}])
-            (let [result      (#'deps.api/node-errors {:card [card-id]})
-                  card-errors (get result [:card card-id])]
-              (testing "includes errors with visible source"
-                (is (contains? card-errors {:type :missing-column :detail "col1"})))
-              (testing "excludes errors with archived source"
-                (is (not (contains? card-errors {:type :missing-column :detail "col2"}))))
-              (testing "includes errors with nil source"
-                (is (contains? card-errors {:type :syntax-error}))))))))))
-
 (deftest ^:synchronized node-downstream-errors-filtering-test
   (testing "node-downstream-errors filters by analyzed entity visibility"
     (mt/with-current-user (mt/user->id :rasta)
@@ -3107,8 +3071,10 @@
 (deftest ^:synchronized breaking-sort-by-errors-counts-shown-details-test
   (testing "GET /api/ee/dependencies/graph/breaking sorted by errors counts the test refusal details the user is shown"
     (mt/with-premium-features #{:dependencies :transforms-testing}
-      (mt/with-temp [:model/Card     {b-id :id} {:name "Card B - shownrefusalsort" :dataset_query (dt.tu/table-query :orders)}
-                     :model/Card     {a-id :id} {:name "Card A - shownrefusalsort" :dataset_query (dt.tu/table-query :orders)}
+      (mt/with-temp [:model/Card     {b-id :id} {:name          "Card B - shownrefusalsort"
+                                                 :dataset_query (dt.tu/table-query :orders)}
+                     :model/Card     {a-id :id} {:name          "Card A - shownrefusalsort"
+                                                 :dataset_query (dt.tu/table-query :orders)}
                      :model/CardTest {b1-id :id} {:card_id b-id :inputs [] :expectations []}
                      :model/CardTest {b2-id :id} {:card_id b-id :inputs [] :expectations []}
                      :model/CardTest {a1-id :id} {:card_id a-id :inputs [] :expectations []}

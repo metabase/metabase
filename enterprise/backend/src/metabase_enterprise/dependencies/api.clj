@@ -372,13 +372,13 @@
   [nodes :- [:sequential ::deps.schema/node]]
   (into {}
         (mapcat (fn [[entity-type type-nodes]]
-                  (let [ids          (mapv second type-nodes)
-                        usage-groups (:usage-groups (dependencies/entity-spec entity-type))
-                        groups       (cond
-                                       (= :card entity-type) (dependencies.db/card-types-by-id ids)
-                                       usage-groups          (usage-groups ids))]
+                  (let [ids               (mapv second type-nodes)
+                        spec-usage-groups (:usage-groups (dependencies/entity-spec entity-type))
+                        groups            (cond
+                                            (= :card entity-type) (dependencies.db/card-types-by-id ids)
+                                            spec-usage-groups     (spec-usage-groups ids))]
                     (for [[_ id :as node] type-nodes
-                          :let            [group (get groups id (when-not (or usage-groups (= :card entity-type))
+                          :let            [group (get groups id (when-not (or spec-usage-groups (= :card entity-type))
                                                                   entity-type))]
                           :when           group]
                       [node group]))))

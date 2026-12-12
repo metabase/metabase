@@ -9,7 +9,7 @@
    [metabase-enterprise.data-testing.models.action-test :as action-test]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
    [metabase-enterprise.data-testing.models.test-fixture :as test-fixture]
-   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase-enterprise.data-testing.test-util :as dt.tu]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as actions.models]
@@ -27,8 +27,6 @@
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
-
-(set! *warn-on-reflection* true)
 
 (def ^:private cleanup-models
   [:model/AnalysisFinding :model/AnalysisFindingError :model/AnalysisFindingStatus
@@ -67,6 +65,9 @@
 (def ^:private no-negative-ids
   {:type :empty :name "no negative ids" :sql "SELECT * FROM {{output}} WHERE id < 0"})
 
+(def ^:private no-negative-people-summary-ids
+  {:type :empty :name "no negative ids" :sql "SELECT * FROM public.people_summary WHERE id < 0"})
+
 (defn- refusal-detail?
   "Whether `detail` is the message of a missing-input-columns refusal naming `column`."
   [column detail]
@@ -74,13 +75,15 @@
        (str/includes? detail column)))
 
 (deftest ^:synchronized card-subject-edit-test
-  (testing "a card test is reported broken when its card reads a column its inputs lack, and fine again when the card is restored"
+  (testing (str "a card test is reported broken when its card reads a column its inputs lack, and fine again when "
+                "the card is restored")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id card-name :name} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id test-eid :entity_id} {:card_id      card-id
-                                                                            :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                                            :inputs
+                                                                            [(dt.tu/people-rows-input "id")]
                                                                             :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "control: the test as written can run"
@@ -113,7 +116,7 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "premise: the test is broken"
@@ -153,15 +156,13 @@
 
 (deftest ^:synchronized transform-subject-edit-test
   (mt/test-driver :postgres
-    (data-testing.test-util/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
+    (dt.tu/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
       (mt/with-model-cleanup cleanup-models
-        (mt/with-temp [:model/Transform     {transform-id :id} (assoc (data-testing.test-util/id-transform :people)
+        (mt/with-temp [:model/Transform     {transform-id :id} (assoc (dt.tu/id-transform :people)
                                                                       :source (transform-source))
                        :model/TransformTest {test-id :id}      {:transform_id transform-id
-                                                                :inputs       [(data-testing.test-util/people-rows-input "id")]
-                                                                :expectations [{:type :empty
-                                                                                :name "no negative ids"
-                                                                                :sql  "SELECT * FROM public.people_summary WHERE id < 0"}]}]
+                                                                :inputs       [(dt.tu/people-rows-input "id")]
+                                                                :expectations [no-negative-people-summary-ids]}]
           (check-edit-and-restore!
            :transform-test test-id [:transform transform-id]
            #(refusal-detail? "state" %)
@@ -171,15 +172,13 @@
 (deftest ^:synchronized missing-database-test
   (testing "a test whose subject's database no longer exists is reported broken, with a fixed message"
     (mt/test-driver :postgres
-      (data-testing.test-util/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
+      (dt.tu/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Transform     {transform-id :id} (assoc (data-testing.test-util/id-transform :people)
+          (mt/with-temp [:model/Transform     {transform-id :id} (assoc (dt.tu/id-transform :people)
                                                                         :source (transform-source))
                          :model/TransformTest {test-id :id}      {:transform_id transform-id
-                                                                  :inputs       [(data-testing.test-util/people-rows-input "id")]
-                                                                  :expectations [{:type :empty
-                                                                                  :name "no negative ids"
-                                                                                  :sql  "SELECT * FROM public.people_summary WHERE id < 0"}]}]
+                                                                  :inputs       [(dt.tu/people-rows-input "id")]
+                                                                  :expectations [no-negative-people-summary-ids]}]
             (run-jobs!)
             (testing "control: the test as written can run"
               (is (= {:result true :errors #{}} (finding :transform-test test-id))))
@@ -187,7 +186,8 @@
             (t2/query {:update :transform
                        :set    {:source (json/encode {:type  "query"
                                                       :query {:lib/type "mbql/query" :database Integer/MAX_VALUE
-                                                              :stages   [{:lib/type "mbql.stage/native" :native "SELECT 1"}]}})}
+                                                              :stages
+                                                              [{:lib/type "mbql.stage/native" :native "SELECT 1"}]}})}
                        :where  [:= :id transform-id]})
             (t2/update! :model/AnalysisFindingStatus {:entity_type "transform-test" :entity_id test-id} {:stale 1})
             (run-jobs!)
@@ -208,10 +208,10 @@
   (mt/test-driver :postgres
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-model-cleanup cleanup-models
-        (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+        (mt/with-temp [:model/Segment     {segment-id :id} (dt.tu/from-google-segment)
                        :model/SegmentTest {test-id :id}    {:segment_id   segment-id
-                                                            :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                            :expectations data-testing.test-util/google-segment-expectations}]
+                                                            :inputs       (dt.tu/google-segment-inputs-of-driver)
+                                                            :expectations dt.tu/google-segment-expectations}]
           (check-edit-and-restore!
            :segment-test test-id [:segment segment-id]
            #(refusal-detail? "state" %)
@@ -219,15 +219,17 @@
            #(segment/update-segments! [{:id segment-id :definition (people-filter :source "Google")}])))))))
 
 (deftest ^:synchronized segment-cause-listed-test
-  (testing "a broken segment test names its segment as the cause, which the breaking list, the segment's broken dependents and the lint report show"
+  (testing (str "a broken segment test names its segment as the cause, which the breaking list, the segment's broken "
+                "dependents and the lint report show")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Segment     {segment-id :id} (assoc (data-testing.test-util/from-google-segment)
+          (mt/with-temp [:model/Segment     {segment-id :id} (assoc (dt.tu/from-google-segment)
                                                                     :definition (people-filter :state "TX"))
-                         :model/SegmentTest {test-id :id test-eid :entity_id}  {:segment_id   segment-id
-                                                                                :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                                                :expectations data-testing.test-util/google-segment-expectations}]
+                         :model/SegmentTest {test-id :id test-eid :entity_id}
+                         {:segment_id   segment-id
+                          :inputs       (dt.tu/google-segment-inputs-of-driver)
+                          :expectations dt.tu/google-segment-expectations}]
             (run-jobs!)
             (testing "premise: the test is broken"
               (is (false? (:result (finding :segment-test test-id)))))
@@ -255,10 +257,10 @@
   (mt/test-driver :postgres
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-model-cleanup cleanup-models
-        (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
+        (mt/with-temp [:model/Measure     {measure-id :id} (dt.tu/from-google-measure)
                        :model/MeasureTest {test-id :id}    {:measure_id   measure-id
-                                                            :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                            :expectations data-testing.test-util/google-measure-expectations}]
+                                                            :inputs       (dt.tu/google-segment-inputs-of-driver)
+                                                            :expectations dt.tu/google-measure-expectations}]
           (check-edit-and-restore!
            :measure-test test-id [:measure measure-id]
            #(refusal-detail? "state" %)
@@ -267,15 +269,16 @@
 
 (deftest ^:synchronized action-subject-edit-test
   (mt/test-driver :postgres
-    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
+    (dt.tu/with-actions-test-data-and-a-writable-connection
       (mt/with-additional-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+          (mt/with-actions [_                   {:type :model :dataset_query (dt.tu/table-query :categories)}
                             {:keys [action-id]} {}]
             (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
                                                             :parameters   {"id" 1 "name" "Wood"}
-                                                            :inputs       [(data-testing.test-util/categories-input)]
-                                                            :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]}]
+                                                            :inputs       [(dt.tu/categories-input)]
+                                                            :expectations
+                                                            [(dt.tu/categories-named "Wood Shop" "Food")]}]
               (let [query (:dataset_query (t2/select-one :model/QueryAction :action_id action-id))
                     sql   "UPDATE public.venues SET name = 'x' WHERE id = {{id}}"]
                 (check-edit-and-restore!
@@ -297,11 +300,11 @@
                        :model/Table    {other-categories :id} {:db_id other-db :schema "PUBLIC" :name "CATEGORIES"
                                                                :active true}]
           (mt/with-actions [{model-id :id}      {:type          :model
-                                                 :dataset_query (data-testing.test-util/table-query :categories)}
+                                                 :dataset_query (dt.tu/table-query :categories)}
                             {:keys [action-id]} {:type :implicit :kind "row/create"}]
             (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
                                                             :name         "implicit action test"
-                                                            :inputs       [(data-testing.test-util/categories-input)]
+                                                            :inputs       [(dt.tu/categories-input)]
                                                             :expectations []}]
               (mt/with-model-cleanup cleanup-models
                 (run-jobs!)
@@ -323,13 +326,13 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "control: the test's input lacks a column the card reads"
               (is (false? (:result (finding :card-test test-id)))))
             (testing "declaring the column, an edit that keeps the input's table, clears the finding"
-              (card-test/update-card-tests! [{:id test-id :inputs [(data-testing.test-util/people-rows-input "id" "state")]}])
+              (card-test/update-card-tests! [{:id test-id :inputs [(dt.tu/people-rows-input "id" "state")]}])
               (run-jobs!)
               (is (= {:result true :errors #{}} (finding :card-test test-id))))))))))
 
@@ -340,13 +343,14 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "control: the test as written can run"
               (is (= {:result true :errors #{}} (finding :card-test test-id))))
             (testing "an expectation whose SQL does not parse makes the test broken"
-              (card-test/update-card-tests! [{:id test-id :expectations [(assoc no-negative-ids :sql "SELEC FROM WHERE (")]}])
+              (card-test/update-card-tests! [{:id test-id
+                                              :expectations [(assoc no-negative-ids :sql "SELEC FROM WHERE (")]}])
               (run-jobs!)
               (is (=? {:result false :errors [{:type :test-refusal :cause [:card card-id]}]}
                       (update (finding :card-test test-id) :errors vec))))
@@ -362,11 +366,11 @@
   (testing "an edit of an action test's parameters marks it for analysis"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+        (mt/with-actions [_                   {:type :model :dataset_query (dt.tu/table-query :categories)}
                           {:keys [action-id]} {}]
           (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
                                                           :parameters   {"id" 1 "name" "Wood"}
-                                                          :inputs       [(data-testing.test-util/categories-input)]
+                                                          :inputs       [(dt.tu/categories-input)]
                                                           :expectations []}]
             (mt/with-model-cleanup cleanup-models
               (run-jobs!)
@@ -376,17 +380,17 @@
               (is (pos? (analysis-stale :action-test test-id))))))))))
 
 (deftest ^:synchronized transform-target-edit-test
-  (testing "a transform test is reported broken when its transform's target no longer names the table its expectations read"
+  (testing (str "a transform test is reported broken when its transform's target no longer names the table its "
+                "expectations read")
     (mt/test-driver :postgres
-      (data-testing.test-util/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
+      (dt.tu/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Transform     {transform-id :id target :target} (assoc (data-testing.test-util/id-transform :people)
+          (mt/with-temp [:model/Transform     {transform-id :id target :target} (assoc (dt.tu/id-transform :people)
                                                                                        :source (transform-source))
-                         :model/TransformTest {test-id :id}                     {:transform_id transform-id
-                                                                                 :inputs       [(data-testing.test-util/people-rows-input "id")]
-                                                                                 :expectations [{:type :empty
-                                                                                                 :name "no negative ids"
-                                                                                                 :sql  "SELECT * FROM public.people_summary WHERE id < 0"}]}]
+                         :model/TransformTest {test-id :id}
+                         {:transform_id transform-id
+                          :inputs       [(dt.tu/people-rows-input "id")]
+                          :expectations [no-negative-people-summary-ids]}]
             (check-edit-and-restore!
              :transform-test test-id [:transform transform-id]
              #(str/includes? % "public.people_summary")
@@ -411,7 +415,8 @@
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-model-cleanup (into [:model/TestFixture] cleanup-models)
         (mt/with-temp [:model/Card {card-id :id} {:dataset_query (people-query)}]
-          (let [[{fixture-id :id fixture-eid :entity_id}] (test-fixture/create-test-fixtures! [(fixture "people" "id")])]
+          (let [[{fixture-id :id fixture-eid :entity_id}]
+                (test-fixture/create-test-fixtures! [(fixture "people" "id")])]
             (mt/with-temp [:model/CardTest {test-id :id} {:card_id      card-id
                                                           :inputs       [(fixture-input fixture-eid)]
                                                           :expectations [no-negative-ids]}]
@@ -473,7 +478,7 @@
                                                   {:card_id      card-id
                                                    :creator_id   (mt/user->id :crowberto)
                                                    :name         (str "test " i)
-                                                   :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                   :inputs       [(dt.tu/people-rows-input "id")]
                                                    :expectations [no-negative-ids]})))
                                (deps.test/synchronously-run-dependency-job!)
                                (remove #(re-find #"(?i)table_remapping" %)
@@ -487,7 +492,7 @@
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (let [inputs       [(data-testing.test-util/people-rows-input "id")]
+          (let [inputs       [(dt.tu/people-rows-input "id")]
                 expectations [no-negative-ids]
                 finding-of   (fn []
                                (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
@@ -521,7 +526,7 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (let [entities [[:card card-id] [:card-test test-id]]]
@@ -532,12 +537,13 @@
                   (is (= #{[:card-test test-id]} (analyzed-among! entities run-jobs!))))))))))))
 
 (deftest ^:synchronized feature-test
-  (testing "while the token lacks the data-testing feature, no test has a finding; when the feature returns, every test is analyzed again"
+  (testing (str "while the token lacks the data-testing feature, no test has a finding; when the feature returns, "
+                "every test is analyzed again")
     (mt/test-driver :postgres
       (mt/with-model-cleanup cleanup-models
         (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
                        :model/CardTest {test-id :id} {:card_id      card-id
-                                                      :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                      :inputs       [(dt.tu/people-rows-input "id")]
                                                       :expectations [no-negative-ids]}]
           (mt/with-premium-features #{:dependencies :transforms-testing}
             (run-jobs!)
@@ -558,7 +564,7 @@
           (mt/with-temp [:model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}
                          :model/Card           {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest       {test-id :id} {:card_id      card-id
-                                                              :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                              :inputs       [(dt.tu/people-rows-input "id")]
                                                               :expectations [no-negative-ids]}]
             (run-jobs!)
             (is (= {:result true :errors #{}} (finding :card-test test-id)))
@@ -571,10 +577,10 @@
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Segment     {segment-id :id} (assoc (data-testing.test-util/from-google-segment)
+          (mt/with-temp [:model/Segment     {segment-id :id} (assoc (dt.tu/from-google-segment)
                                                                     :archived true)
                          :model/SegmentTest {test-id :id} {:segment_id   segment-id
-                                                           :inputs       [(data-testing.test-util/people-rows-input "id" "source")]
+                                                           :inputs       [(dt.tu/people-rows-input "id" "source")]
                                                            :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "control: the test of an archived segment is not broken"
@@ -597,7 +603,8 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id test-eid :entity_id} {:card_id      card-id
-                                                                            :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                                            :inputs
+                                                                            [(dt.tu/people-rows-input "id")]
                                                                             :expectations [no-negative-ids]}]
             (run-jobs!)
             (t2/update! :model/DependencyStatus {:entity_type "card-test" :entity_id test-id} {:terminal true})
@@ -609,13 +616,14 @@
               (is (not (linted?))))))))))
 
 (deftest ^:synchronized newer-analysis-version-test
-  (testing "the job leaves alone an analysis that a newer version of its logic recorded, as a node not yet upgraded in a rolling deploy must"
+  (testing (str "the job leaves alone an analysis that a newer version of its logic recorded, as a node not yet "
+                "upgraded in a rolling deploy must")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (let [entities [[:card card-id] [:card-test test-id]]]
@@ -625,12 +633,13 @@
               (is (= #{} (analyzed-among! entities run-jobs!))))))))))
 
 (deftest ^:synchronized lint-without-feature-test
-  (testing "while the token lacks the data-testing feature, the lint report names no saved test, even one the jobs gave up on"
+  (testing (str "while the token lacks the data-testing feature, the lint report names no saved test, even one the "
+                "jobs gave up on")
     (mt/test-driver :postgres
       (mt/with-model-cleanup cleanup-models
         (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
                        :model/CardTest {test-id :id test-eid :entity_id} {:card_id      card-id
-                                                                          :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                                          :inputs       [(dt.tu/people-rows-input "id")]
                                                                           :expectations [no-negative-ids]}]
           (let [linted? #(boolean (some (comp #{test-eid} :entity_id)
                                         (:results (mt/user-http-request :crowberto :post 200 "ee/lint" {}))))]
@@ -643,20 +652,22 @@
               (is (not (linted?))))))))))
 
 (deftest ^:synchronized unreadable-subject-fails-alone-test
-  (testing "a test whose subject cannot be read gets a failed finding, and the other tests of its batch and of later types are analyzed"
+  (testing (str "a test whose subject cannot be read gets a failed finding, and the other tests of its batch and of "
+                "later types are analyzed")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card        {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest    {bad-id :id}  {:card_id      card-id
-                                                           :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                           :inputs       [(dt.tu/people-rows-input "id")]
                                                            :expectations [no-negative-ids]}
                          :model/CardTest    {good-id :id} {:card_id      card-id
-                                                           :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                           :inputs       [(dt.tu/people-rows-input "id")]
                                                            :expectations [no-negative-ids]}
-                         :model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                         :model/Segment     {segment-id :id} (dt.tu/from-google-segment)
                          :model/SegmentTest {segment-test-id :id} {:segment_id   segment-id
-                                                                   :inputs       [(data-testing.test-util/people-rows-input "id" "source")]
+                                                                   :inputs
+                                                                   [(dt.tu/people-rows-input "id" "source")]
                                                                    :expectations [no-negative-ids]}]
             (deps.test/synchronously-run-dependency-job!)
             (let [with-subjects (mt/original-fn #'data-testing.analysis/with-subjects)]
@@ -707,7 +718,7 @@
                          :model/Card     {b-id :id} {:dataset_query (let [mp (mt/metadata-provider)]
                                                                       (lib/query mp (lib.metadata/card mp a-id)))}
                          :model/CardTest {test-id :id} {:card_id      b-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "control: the test as written can run"
@@ -724,13 +735,14 @@
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Segment  {segment-id :id} (assoc (data-testing.test-util/from-google-segment)
+          (mt/with-temp [:model/Segment  {segment-id :id} (assoc (dt.tu/from-google-segment)
                                                                  :definition (people-filter :id 1))
-                         :model/Card     {card-id :id}    {:dataset_query (let [mp (mt/metadata-provider)]
-                                                                            (lib/filter (people-query)
-                                                                                        (lib.metadata/segment mp segment-id)))}
+                         :model/Card     {card-id :id}    {:dataset_query
+                                                           (let [mp (mt/metadata-provider)]
+                                                             (lib/filter (people-query)
+                                                                         (lib.metadata/segment mp segment-id)))}
                          :model/CardTest {test-id :id}    {:card_id      card-id
-                                                           :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                           :inputs       [(dt.tu/people-rows-input "id")]
                                                            :expectations [no-negative-ids]}]
             (run-jobs!)
             (testing "control: the test as written can run"
@@ -746,7 +758,7 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (let [default-schema (t2/select-one-fn :default_schema :model/Database :id (mt/id))]
@@ -759,14 +771,15 @@
                   (database/update-databases! [{:id (mt/id) :default_schema default-schema}]))))))))))
 
 (deftest ^:synchronized database-settings-change-test
-  (testing "a change of a database's settings, which hold whether its actions are on, re-analyzes the action tests on it"
+  (testing (str "a change of a database's settings, which hold whether its actions are on, re-analyzes the action "
+                "tests on it")
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+        (mt/with-actions [_                   {:type :model :dataset_query (dt.tu/table-query :categories)}
                           {:keys [action-id]} {}]
           (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
                                                           :parameters   {"id" 1 "name" "Wood"}
-                                                          :inputs       [(data-testing.test-util/categories-input)]
+                                                          :inputs       [(dt.tu/categories-input)]
                                                           :expectations []}]
             (mt/with-model-cleanup cleanup-models
               (run-jobs!)
@@ -781,10 +794,10 @@
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+          (mt/with-temp [:model/Segment     {segment-id :id} (dt.tu/from-google-segment)
                          :model/SegmentTest {test-id :id}    {:segment_id   segment-id
-                                                              :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                              :expectations data-testing.test-util/google-segment-expectations}]
+                                                              :inputs       (dt.tu/google-segment-inputs-of-driver)
+                                                              :expectations dt.tu/google-segment-expectations}]
             (run-jobs!)
             (testing "control: the test as written can run"
               (is (= {:result true :errors #{}} (finding :segment-test test-id))))
@@ -822,7 +835,8 @@
 (defn- insert-subjects!
   "Insert 6 rows of `model`, the `i`th of them its with-temp defaults merged with `(row i)`, returning their ids."
   [model row]
-  (t2/insert-returning-pks! model (mapv #(merge (dissoc (mt/with-temp-defaults model) :created_at :updated_at :entity_id)
+  (t2/insert-returning-pks! model (mapv #(merge (dissoc (mt/with-temp-defaults model)
+                                                        :created_at :updated_at :entity_id)
                                                 (row %))
                                         (range 6))))
 
@@ -842,34 +856,34 @@
                         :inputs       [(fixture-input (fixture-eids i))]
                         :expectations [no-negative-ids]}))))
           (testing "segment tests"
-            (let [segment-ids (insert-subjects! :model/Segment (fn [_] (data-testing.test-util/from-google-segment)))]
+            (let [segment-ids (insert-subjects! :model/Segment (fn [_] (dt.tu/from-google-segment)))]
               (check-statements-do-not-grow!
                :model/SegmentTest
                (fn [i] {:segment_id   (segment-ids i)
-                        :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                        :expectations data-testing.test-util/google-segment-expectations}))))
+                        :inputs       (dt.tu/google-segment-inputs-of-driver)
+                        :expectations dt.tu/google-segment-expectations}))))
           (testing "measure tests"
-            (let [measure-ids (insert-subjects! :model/Measure (fn [_] (data-testing.test-util/from-google-measure)))]
+            (let [measure-ids (insert-subjects! :model/Measure (fn [_] (dt.tu/from-google-measure)))]
               (check-statements-do-not-grow!
                :model/MeasureTest
                (fn [i] {:measure_id   (measure-ids i)
-                        :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                        :expectations data-testing.test-util/google-measure-expectations})))))))))
+                        :inputs       (dt.tu/google-segment-inputs-of-driver)
+                        :expectations dt.tu/google-measure-expectations})))))))))
 
 (deftest ^:synchronized transform-test-statement-count-test
   (testing "the analysis job analyzes transform tests, each of its own transform, with statements that do not grow
             with the tests"
     (mt/test-driver :postgres
-      (data-testing.test-util/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
+      (dt.tu/with-transforms-enabled #{:dependencies :transforms :transforms-testing}
         (mt/with-model-cleanup (into [:model/Transform] cleanup-models)
           (let [transform-ids (insert-subjects! :model/Transform
-                                                (fn [i] (-> (data-testing.test-util/id-transform :people)
+                                                (fn [i] (-> (dt.tu/id-transform :people)
                                                             (assoc :name (str "transform " i))
                                                             (assoc-in [:target :name] (str "people_summary_" i)))))]
             (check-statements-do-not-grow!
              :model/TransformTest
              (fn [i] {:transform_id (transform-ids i)
-                      :inputs       [(data-testing.test-util/people-rows-input "id")]
+                      :inputs       [(dt.tu/people-rows-input "id")]
                       :expectations [{:type :empty
                                       :name "no negative ids"
                                       :sql  (str "SELECT * FROM public.people_summary_" i " WHERE id < 0")}]}))))))))
@@ -879,7 +893,7 @@
             tests"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+        (mt/with-actions [_ {:type :model :dataset_query (dt.tu/table-query :categories)}
                           {a0 :action-id} {} {a1 :action-id} {} {a2 :action-id} {}
                           {a3 :action-id} {} {a4 :action-id} {} {a5 :action-id} {}]
           (mt/with-model-cleanup cleanup-models
@@ -888,7 +902,7 @@
                :model/ActionTest
                (fn [i] {:action_id    (action-ids i)
                         :parameters   {"id" 1 "name" "Wood"}
-                        :inputs       [(data-testing.test-util/categories-input)]
+                        :inputs       [(dt.tu/categories-input)]
                         :expectations []})))))))))
 
 (deftest ^:synchronized broken-card-tests-by-card-type-test
@@ -898,7 +912,7 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:type :question :dataset_query (people-query :state "TX")}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (run-jobs!)
             (let [broken (fn [& params]
@@ -907,7 +921,8 @@
                                             :id card-id :type "card" params))))]
               (testing "control: unfiltered, the broken test is listed"
                 (is (= #{["card-test" test-id]} (broken))))
-              (is (= #{["card-test" test-id]} (broken :dependent-types "card-test" :dependent-card-test-types "question")))
+              (is (= #{["card-test" test-id]}
+                     (broken :dependent-types "card-test" :dependent-card-test-types "question")))
               (is (= #{} (broken :dependent-types "card-test" :dependent-card-test-types "model")))
               (testing "the card types of cards do not filter card tests"
                 (is (= #{["card-test" test-id]}
@@ -921,7 +936,7 @@
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (deps.test/synchronously-run-dependency-job!)
             (let [analyze! (fn [reachable?]
@@ -942,13 +957,14 @@
               (is (nil? (analyze! false))))))))))
 
 (deftest ^:synchronized app-db-blip-leaves-test-pending-test
-  (testing "a test whose subject fails to compile while the app DB is unreachable stays pending, and a later run analyzes it"
+  (testing (str "a test whose subject fails to compile while the app DB is unreachable stays pending, and a later "
+                "run analyzes it")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
           (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
                          :model/CardTest {test-id :id} {:card_id      card-id
-                                                        :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                        :inputs       [(dt.tu/people-rows-input "id")]
                                                         :expectations [no-negative-ids]}]
             (deps.test/synchronously-run-dependency-job!)
             (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess
@@ -973,26 +989,28 @@
         (mt/with-model-cleanup cleanup-models
           (let [broken-action-test!
                 (fn [thunk]
-                  (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                  (mt/with-actions [_                   {:type :model :dataset_query (dt.tu/table-query :categories)}
                                     {:keys [action-id]} {}]
                     (let [query (:dataset_query (t2/select-one :model/QueryAction :action_id action-id))]
                       (actions.models/update-action!
                        action-id
-                       {:dataset_query (lib/with-native-query query "UPDATE public.venues SET name = 'x' WHERE id = {{id}}")}
+                       {:dataset_query
+                        (lib/with-native-query query "UPDATE public.venues SET name = 'x' WHERE id = {{id}}")}
                        nil))
                     (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
                                                                     :parameters   {"id" 1 "name" "Wood"}
-                                                                    :inputs       [(data-testing.test-util/categories-input)]
+                                                                    :inputs       [(dt.tu/categories-input)]
                                                                     :expectations []}]
                       (thunk test-id))))]
-            (data-testing.test-util/with-actions-test-data-and-a-writable-connection
+            (dt.tu/with-actions-test-data-and-a-writable-connection
               (broken-action-test!
                (fn [test-id]
                  (run-jobs!)
                  (testing "control: with actions on and a writable connection, the test is broken"
                    (is (false? (:result (finding :action-test test-id)))))
                  (let [settings (t2/select-one-fn :settings :model/Database :id (mt/id))]
-                   (database/update-databases! [{:id (mt/id) :settings (assoc settings :database-enable-actions false)}])
+                   (database/update-databases!
+                    [{:id (mt/id) :settings (assoc settings :database-enable-actions false)}])
                    (run-jobs!)
                    (testing "with actions off, it is not"
                      (is (= {:result true :errors #{}} (finding :action-test test-id))))))))
@@ -1008,11 +1026,11 @@
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
-          (mt/with-temp [:model/Measure     {measure-id :id} (assoc (data-testing.test-util/from-google-measure)
+          (mt/with-temp [:model/Measure     {measure-id :id} (assoc (dt.tu/from-google-measure)
                                                                     :definition (people-count-where :state "TX"))
                          :model/MeasureTest {test-id :id}    {:measure_id   measure-id
-                                                              :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
-                                                              :expectations data-testing.test-util/google-measure-expectations}]
+                                                              :inputs       (dt.tu/google-segment-inputs-of-driver)
+                                                              :expectations dt.tu/google-measure-expectations}]
             (run-jobs!)
             (testing "control: the test of the measure is broken"
               (is (false? (:result (finding :measure-test test-id)))))
@@ -1020,7 +1038,7 @@
             (run-jobs!)
             (is (= {:result true :errors #{}} (finding :measure-test test-id)))))))))
 
-(deftest unflagged-refusals-test
+(deftest ^:parallel unflagged-refusals-test
   (testing "a refusal about the subject's state, its database's setup or who runs the test does not make it broken"
     (let [refusal (fn [error-type]
                     (#'data-testing.analysis/refusal :card 1 (data-testing.errors/ex error-type "refused" {})))]

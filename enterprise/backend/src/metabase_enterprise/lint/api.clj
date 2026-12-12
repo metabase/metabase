@@ -171,11 +171,11 @@
 
 (api.macros/defendpoint :post "/" :- ::report
   "Lint report of the instance's cards, transforms, segments, measures and saved tests, for superusers, leaving out
-  archived and Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when
-  traced, the entity that caused it, or, with the transforms testing feature, a warning for a testable entity with no
-  saved test. Pending analysis runs first. With `synced_only`, the report covers only the content remote sync syncs;
-  it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't run: a job is disabled or
-  Metabase is in read-only mode."
+  archived and Metabase-managed content. Each entry of `results` is one error the query analysis found, with its
+  rule and, when traced, the entity that caused it, or, with the transforms testing feature, a warning for a
+  testable entity with no saved test. Pending analysis runs first. With `synced_only`, the report covers only the
+  content remote sync syncs; it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't
+  run: a job is disabled or Metabase is in read-only mode."
   [_route-params
    _query-params
    {synced-only? :synced_only} :- [:maybe [:map {:closed true}

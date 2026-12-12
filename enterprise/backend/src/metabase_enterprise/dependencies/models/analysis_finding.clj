@@ -93,6 +93,12 @@
      entity-type
      (update-vals id->analysis #(mapv error->finding-error-row (:finding-details %))))))
 
+(mu/defn delete-analysis-findings!
+  "Delete the AnalysisFindings of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (dependencies.db/delete-analysis-findings! entity-type entity-ids))
+
 (mu/defn upsert-analysis!
   "Given the details of an AnalysisFinding row, upsert the data into the actual db.
    Also writes individual errors to the analysis_finding_error table with source information."

@@ -39,7 +39,8 @@
                  :entity_type (name entity-type) :entity_id id))
 
 (defn- people-query
-  "An MBQL query of the people table selecting `id`, filtered by `filters`, each a field key and the value it must equal."
+  "An MBQL query of the people table selecting `id`, filtered by `filters`, each a field key and the value it must
+  equal."
   [& {:as filters}]
   (let [mp (mt/metadata-provider)]
     (reduce (fn [query [field-key value]]
@@ -83,7 +84,8 @@
                     (update (finding :card-test test-id) :errors vec)))))))))
 
 (deftest ^:synchronized breaking-without-feature-before-batch-test
-  (testing "once the token lacks the data-testing feature, Broken dependencies does not list a subject for its broken test, before any analysis batch runs"
+  (testing (str "once the token lacks the data-testing feature, Broken dependencies does not list a subject for its "
+                "broken test, before any analysis batch runs")
     (mt/test-driver :postgres
       (mt/with-model-cleanup cleanup-models
         (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query :state "TX")}
@@ -110,7 +112,8 @@
       {:before before :after (update (finding :card-test test-id) :errors vec)})))
 
 (deftest ^:synchronized upstream-edit-without-feature-breaks-test-test
-  (testing "an upstream edit made where the token lacks the data-testing feature is analyzed for the tests downstream once the jobs run with it"
+  (testing (str "an upstream edit made where the token lacks the data-testing feature is analyzed for the tests "
+                "downstream once the jobs run with it")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
@@ -121,7 +124,8 @@
                   (finding-after-upstream-edit! #{:dependencies}))))))))
 
 (deftest ^:synchronized cleanup-during-batch-leaves-no-findings-test
-  (testing "a feature-off cleanup that commits during a feature-on batch leaves no test finding listed while the feature stays off"
+  (testing (str "a feature-off cleanup that commits during a feature-on batch leaves no test finding listed while "
+                "the feature stays off")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models
@@ -136,8 +140,9 @@
               (mt/with-dynamic-fn-redefs [deps.analysis-finding/analyze-entity
                                           (fn [entity]
                                             (when (compare-and-set! cleared nil 0)
-                                              (reset! cleared (mt/with-premium-features #{:dependencies}
-                                                                (#'deps.analysis-finding/remove-unanalyzed-findings! 500))))
+                                              (reset! cleared
+                                                      (mt/with-premium-features #{:dependencies}
+                                                        (#'deps.analysis-finding/remove-unanalyzed-findings! 500))))
                                             (analyze! entity))]
                 (#'deps.analysis-finding/analyze-batch! 500 {}))
               (testing "premise: the cleanup ran between the taking of the statuses and the storing of the findings"
@@ -148,7 +153,8 @@
                 (is (not (breaking-lists? :card card-id)))))))))))
 
 (deftest ^:synchronized transient-analysis-error-is-retried-test
-  (testing "an exception that is not a refusal during a test's analysis does not settle its finding, and a later run analyzes it"
+  (testing (str "an exception that is not a refusal during a test's analysis does not settle its finding, and a "
+                "later run analyzes it")
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing}
         (mt/with-model-cleanup cleanup-models

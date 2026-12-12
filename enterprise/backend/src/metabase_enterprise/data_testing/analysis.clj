@@ -16,9 +16,8 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]))
-
-(set! *warn-on-reflection* true)
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (mu/defn analysis-version :- pos-int?
   "The version of the analysis of saved tests. Increment it when the checks of a test's validation change, so that
@@ -44,11 +43,11 @@
     ::data-testing.errors/impersonated-user
     ::data-testing.errors/unreadable-fixture})
 
-(defn- retry-exception
+(mu/defn- retry-exception :- (ms/InstanceOfClass Exception)
   "`e` as the exception that has the analysis job count a failure and analyze the test again, whose finding the failure
   does not settle."
-  [^Exception e]
-  (ex-info (or (ex-message e) (.getName (class e))) {:retry? true} e))
+  [e :- (ms/InstanceOfClass Exception)]
+  (ex-info (or (ex-message e) (str (class e))) {:retry? true} e))
 
 (mu/defn- refusal :- [:maybe ::lib.schema.validate/error-with-source]
   "The error, naming the subject as its cause, of a test whose validation threw `e`, the test's subject being
@@ -56,7 +55,7 @@
   exception that is not a typed refusal, as one that has the analysis job retry the test, and rethrows a subject's
   compile failure while the app DB is unreachable."
   [subject-type :- ::lib.schema.validate/source-entity-type
-   subject-id   :- pos-int?
+   subject-id   :- ms/PositiveInt
    e            :- [:fn #(instance? clojure.lang.ExceptionInfo %)]]
   (let [{:keys [error-type status-code]} (ex-data e)
         error                            (fn [message]

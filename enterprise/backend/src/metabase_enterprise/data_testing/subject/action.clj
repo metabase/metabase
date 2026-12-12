@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.actions.core :as actions]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]))
 
@@ -35,7 +36,7 @@
 
 ;; Compiling an impersonated user's query refuses any statement that is not a SELECT, so the user is refused before the
 ;; compile, with the refusal the user of every other test gets.
-(defmethod data-testing.subject/database-checked-before-compile :action
+(mu/defmethod data-testing.subject/database-checked-before-compile :action :- [:maybe ::lib.schema.id/database]
   [_subject-type action]
   (:database_id action))
 

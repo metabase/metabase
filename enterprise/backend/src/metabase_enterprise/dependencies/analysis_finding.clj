@@ -5,6 +5,7 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
+   [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
    [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -92,8 +93,8 @@
                   :let        [ids (dependencies.db/analysis-finding-status-entity-ids entity-type batch-size)]
                   :when       (seq ids)]
               (t2/with-transaction [_conn]
-                (dependencies.db/delete-finding-errors-for-entities! entity-type ids)
-                (dependencies.db/delete-analysis-findings! entity-type ids)
+                (models.analysis-finding-error/delete-errors-for-entities! entity-type ids)
+                (models.analysis-finding/delete-analysis-findings! entity-type ids)
                 (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)))))
 
 (mu/defn- take-pending-statuses! :- [:map-of ::deps.dependency-types/dependency-types
@@ -159,7 +160,8 @@
                 :let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
                       ;; the rows with what their analysis reads: a failure to load either counts against the row
                       entities (dependencies.db/readable-entities #(->> (dependencies.db/entities entity-type %)
-                                                                        (deps.calculation/hydrate-entities-by :analysis-hydrate entity-type))
+                                                                        (deps.calculation/hydrate-entities-by
+                                                                         :analysis-hydrate entity-type))
                                                                   (set (keys stale))
                                                                   (fn [entity-id e]
                                                                     (log/errorf "Reading %s %s failed: %s"
