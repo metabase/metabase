@@ -6246,4 +6246,4 @@
     (migrate!)
     (is (= {"git-sync-auto-import" "true"}
            (t2/select-fn->fn :key :value :setting
-                            :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
+                             :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
