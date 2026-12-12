@@ -282,23 +282,28 @@
                               :run-it?  (boolean (re-find #"call `run_query` with `query_id` `q-1`"
                                                           (:output result)))
                               :unsaved? (str/includes? (:output result) instructions/not-saved-instruction)
-                              :link?    (boolean (re-find #"\(metabase://query/q-1\)" (:output result)))}))))
+                              :link?    (boolean (re-find #"\(metabase://query/q-1\)" (:output result)))
+                              :reveal?  (boolean (re-find #"call `create_chart` with `query_id` `q-1`"
+                                                          (:output result)))}))))
           readable   #{"construct_notebook_query" "run_query"}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (testing "with run_query offered, the user is shown nothing, but the query still gets a chart for a dashboard"
           (is (= {:chart? true, :shown? false, :query-id "q-1", :chart-id "c-1", :add-it? false, :run-it? true
-                  :unsaved? true, :link? true}
+                  :unsaved? true, :link? true, :reveal? false}
                  (construct! own readable {:show_chart false}))))
+        (testing "with create_chart offered too, a hidden query says how to show it without building it again"
+          (is (=? {:shown? false, :reveal? true}
+                  (construct! own (conj readable "create_chart") {:show_chart false}))))
         (testing "with write_dashboard offered too, a hidden query's chart_id is named for it"
           (is (=? {:shown? false, :chart-id "c-1", :add-it? true}
                   (construct! own (conj readable "write_dashboard") {:show_chart false}))))
         (testing "with run_query offered and the argument left out, the chart is shown and points at run_query"
           (is (= {:chart? true, :shown? true, :query-id "q-1", :chart-id "c-1", :add-it? false, :run-it? true
-                  :unsaved? true, :link? false}
+                  :unsaved? true, :link? false, :reveal? false}
                  (construct! own readable {}))))
         (testing "without run_query the chart is shown whatever the argument says"
           (is (= {:chart? true, :shown? true, :query-id "q-1", :chart-id "c-1", :add-it? false, :run-it? false
-                  :unsaved? true, :link? false}
+                  :unsaved? true, :link? false, :reveal? false}
                  (construct! own #{"construct_notebook_query"} {:show_chart false}))))
         (testing "in a conversation others can read, which run_query refuses, the chart is shown"
           (is (=? {:chart? true, :shown? true}
