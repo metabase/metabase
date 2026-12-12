@@ -35,6 +35,7 @@ export function useRouteDataTest<K extends DataTestType>(
   return {
     test: isMissing ? undefined : test,
     isLoading,
+    isFetching,
     error: error ?? notFoundError,
   };
 }

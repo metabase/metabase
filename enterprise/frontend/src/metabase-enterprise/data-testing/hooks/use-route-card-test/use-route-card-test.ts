@@ -8,15 +8,30 @@ type CardTestRouteParams = {
   cardId: string;
 };
 
-export function useRouteCardTest() {
+export function useRouteCard() {
   const params = useParams<CardTestRouteParams>();
   const cardId = Urls.extractEntityId(params.cardId);
   const {
     currentData: card,
-    isFetching: isFetchingCard,
-    error: cardError,
+    isFetching,
+    error,
   } = useGetCardQuery(cardId !== undefined ? { id: cardId } : skipToken);
-  const isLoadingCard = isFetchingCard && card === undefined;
+
+  return {
+    cardId,
+    card,
+    isLoading: isFetching && card === undefined,
+    error,
+  };
+}
+
+export function useRouteCardTest() {
+  const {
+    cardId,
+    card,
+    isLoading: isLoadingCard,
+    error: cardError,
+  } = useRouteCard();
   const {
     test,
     isLoading: isLoadingTest,

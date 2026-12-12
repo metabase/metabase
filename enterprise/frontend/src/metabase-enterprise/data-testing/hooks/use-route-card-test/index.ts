@@ -1,1 +1,1 @@
-export { useRouteCardTest } from "./use-route-card-test";
+export { useRouteCard, useRouteCardTest } from "./use-route-card-test";

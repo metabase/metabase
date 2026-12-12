@@ -30,6 +30,7 @@ export type EditableTextAttributes = Omit<
 >;
 
 export interface EditableTextProps extends BoxProps, EditableTextAttributes {
+  inputLabel?: string;
   initialValue?: string | null;
   placeholder?: string;
   maxLength?: number;
@@ -48,6 +49,7 @@ export interface EditableTextProps extends BoxProps, EditableTextAttributes {
 
 export const EditableText = forwardRef(function EditableText(
   {
+    inputLabel,
     initialValue,
     placeholder,
     maxLength,
@@ -178,6 +180,7 @@ export const EditableText = forwardRef(function EditableText(
         <Markdown>{inputValue}</Markdown>
       ) : (
         <textarea
+          aria-label={inputLabel}
           className={S.textarea}
           ref={inputRef}
           value={inputValue}

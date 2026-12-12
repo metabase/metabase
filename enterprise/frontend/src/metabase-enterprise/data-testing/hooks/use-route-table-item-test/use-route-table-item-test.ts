@@ -13,7 +13,7 @@ type TableItemTestRouteParams = {
   measureId: string;
 };
 
-export function useRouteTableItemTest(kind: TableItemKind) {
+export function useRouteTableItem(kind: TableItemKind) {
   const config = TABLE_ITEMS[kind];
   const params = useParams<TableItemTestRouteParams>();
   const tableId = Urls.extractEntityId(params.tableId);
@@ -32,18 +32,32 @@ export function useRouteTableItemTest(kind: TableItemKind) {
   } = useLoadTableWithMetadata(item?.table_id);
   const isItemOfAnotherTable = item !== undefined && item.table_id !== tableId;
   const hasNoPage = urls === null || isItemOfAnotherTable;
+
+  return {
+    itemId: hasNoPage ? undefined : itemId,
+    item,
+    table,
+    urls,
+    isLoading: isLoadingItem || isLoadingTable,
+    error: itemError ?? tableError,
+  };
+}
+
+export function useRouteTableItemTest(kind: TableItemKind) {
+  const { itemId, item, table, urls, isLoading, error } =
+    useRouteTableItem(kind);
   const {
     test,
     isLoading: isLoadingTest,
     error: testError,
-  } = useRouteDataTest(kind, hasNoPage ? undefined : itemId);
+  } = useRouteDataTest(kind, itemId);
 
   return {
     item,
     table,
     test,
     urls,
-    isLoading: isLoadingItem || isLoadingTable || isLoadingTest,
-    error: itemError ?? tableError ?? testError,
+    isLoading: isLoading || isLoadingTest,
+    error: error ?? testError,
   };
 }

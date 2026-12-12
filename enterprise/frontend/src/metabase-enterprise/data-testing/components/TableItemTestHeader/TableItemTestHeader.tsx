@@ -8,20 +8,20 @@ import {
   type TableItemId,
   type TableItemKind,
 } from "../../table-items";
-import type { DataTest, DataTestTab } from "../../types";
+import type { DataTestByType, DataTestTab } from "../../types";
 import { DataTestHeader } from "../DataTestHeader";
 
-type TableItemTestHeaderProps = {
-  readonly kind: TableItemKind;
+type TableItemTestHeaderProps<K extends TableItemKind> = {
+  readonly kind: K;
   readonly item: { readonly id: TableItemId; readonly name: string };
   readonly table: Table;
-  readonly test: DataTest;
+  readonly test: DataTestByType[K];
   readonly urls: TableItemTestUrls;
   readonly selectedTab: DataTestTab;
   readonly run?: DataTestRun;
 };
 
-export function TableItemTestHeader({
+export function TableItemTestHeader<K extends TableItemKind>({
   kind,
   item,
   table,
@@ -29,7 +29,7 @@ export function TableItemTestHeader({
   urls,
   selectedTab,
   run,
-}: TableItemTestHeaderProps) {
+}: TableItemTestHeaderProps<K>) {
   const Breadcrumbs =
     urls.location === "data-model"
       ? DataModelBreadcrumbs

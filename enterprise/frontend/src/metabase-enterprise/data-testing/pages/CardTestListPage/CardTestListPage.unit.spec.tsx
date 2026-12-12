@@ -8,6 +8,8 @@ import {
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
+  setupDatabasesEndpoints,
+  setupDeleteDataTestEndpoint,
   setupGetDataTestEndpoint,
   setupListDataTestsEndpoint,
   setupListDataTestsEndpointError,
@@ -59,12 +61,14 @@ const SLOW_RESPONSE_DELAY = 500;
 type SetupOpts = {
   tests?: CardTest[];
   isArchived?: boolean;
+  canWriteCard?: boolean;
   listRequest?: "succeeds" | "fails" | "slow";
 };
 
 function setup({
   tests = [],
   isArchived = false,
+  canWriteCard = true,
   listRequest = "succeeds",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -74,6 +78,7 @@ function setup({
     type: "metric",
     name: "Revenue",
     archived: isArchived,
+    can_write: canWriteCard,
     database_id: SAMPLE_DB_ID,
     table_id: ORDERS_ID,
     dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
@@ -86,6 +91,7 @@ function setup({
     }),
   });
   setupCardEndpoints(card);
+  setupDatabasesEndpoints([database]);
   setupCardQueryMetadataEndpoint(
     card,
     createMockCardQueryMetadata({ databases: [database] }),
@@ -303,6 +309,74 @@ describe("CardTestListPage", () => {
     expect(
       await screen.findByRole("menuitem", { name: /View runs/ }),
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
+  });
+
+  it("links to editing a test and deletes it from the row menu", async () => {
+    setup({
+      tests: [createMockCardTest({ id: 5, card_id: CARD_ID, name: "Refunds" })],
+    });
+    setupDeleteDataTestEndpoint("card", 5);
+
+    expect(
+      await screen.findByRole("link", { name: /New test/ }),
+    ).toHaveAttribute(
+      "href",
+      Urls.newDataTest(Urls.dataStudioMetricTestList(CARD_ID)),
+    );
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /Edit test/ }),
+    ).toHaveAttribute(
+      "href",
+      Urls.dataTestEdit(Urls.dataStudioMetricTest(CARD_ID, 5)),
+    );
+
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: /Delete test/ }),
+    );
+    const modal = await screen.findByRole("dialog", {
+      name: "Delete Refunds?",
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(await screen.findByText("Test deleted")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/card-test", {
+          method: "GET",
+        }),
+      ).toHaveLength(2),
+    );
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/card-test/5", {
+        method: "DELETE",
+      }),
+    ).toBe(true);
+  });
+
+  it("offers neither editing nor deleting a test of a metric the user can't edit", async () => {
+    setup({
+      canWriteCard: false,
+      tests: [createMockCardTest({ id: 5, card_id: CARD_ID, name: "Refunds" })],
+    });
+
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Edit test/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Delete test/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /New test/ }),
+    ).not.toBeInTheDocument();
   });
 
   it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
