@@ -133,6 +133,24 @@
           (is (empty? @published))
           (is (true? (channel.settings/slack-token-valid?))))))))
 
+(deftest slack-error-type-test
+  (mt/with-temporary-setting-values [slack-app-token "test-token"]
+    (doseq [[description response expected-type]
+            (concat
+             (for [code ["not_in_channel" "missing_scope" "invalid_arguments" "invalid_channel"
+                         "posting_to_channel_denied" "file_type_not_allowed"]]
+               [code (mock-200-response {:ok false, :error code}) :slack/rejected])
+             [["HTTP 429"       {:status 429, :headers {"Retry-After" "30"}, :body ""}   :slack/rate-limited]
+              ["internal_error" (mock-200-response {:ok false, :error "internal_error"}) :slack/unknown]])]
+      (testing description
+        (http-fake/with-fake-routes {#"^https://slack\.com/api/chat\.postMessage.*" (constantly response)}
+          (is (= expected-type
+                 (try
+                   (slack/post-chat-message! {:channel "C0123", :text "hi"})
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (:error-type (ex-data e)))))))))))
+
 (deftest valid-token?-test
   (testing "valid-token?"
     ;; should ignore the value of `slack-app-token` setting
