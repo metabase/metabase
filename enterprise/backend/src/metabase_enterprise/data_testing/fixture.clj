@@ -4,17 +4,12 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
-   [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
-   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
-   [metabase.models.interface :as mi]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -88,27 +83,3 @@
                     {:table table :format :rows :columns columns :rows rows})
                   input))
               inputs)))))
-
-(def ^:private test-types
-  "Every type of saved test. An input of a test of any type can name a fixture."
-  (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
-
-(mu/defn tests-naming :- [:sequential [:map
-                                       [:test_type ::data-testing.schema/test-type]
-                                       [:id pos-int?]
-                                       [:name :string]
-                                       [:can_read :boolean]]]
-  "The saved tests, of every type, with an input that names the fixture with `entity-id`, by type and then by name,
-  each with whether the current user can read it."
-  [entity-id :- :string]
-  (->> test-types
-       (mapcat (fn [test-type]
-                 (let [model      (:model (data-testing.test-type/spec test-type))
-                       candidates (data-testing.db/saved-tests-with-inputs-containing model entity-id)]
-                   (for [saved-test (t2/hydrate (filterv #(some #{entity-id} (fixture-ids (:inputs %))) candidates)
-                                                :can_read)]
-                     {:test_type test-type
-                      :id        (:id saved-test)
-                      :name      (:name saved-test)
-                      :can_read  (boolean (mi/can-read? saved-test))}))))
-       (sort-by (juxt :test_type :name :id))))
