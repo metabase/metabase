@@ -6,7 +6,7 @@ import type { NotebookStep } from "../../types";
 
 import { useNotebookEditor } from "./NotebookEditorProvider";
 
-/** The inline editor of a filter or summary step, which edits one clause or drafts a new one. */
+/** The inline editor of a notebook step, which edits one clause or drafts a new one. */
 export function useStepEditor(stepId: NotebookStep["id"]) {
   const { activeEditor, isDirty, openEditor, closeEditor, runAfterDiscard } =
     useNotebookEditor();
@@ -22,9 +22,17 @@ export function useStepEditor(stepId: NotebookStep["id"]) {
     editor?.target.type === "edit" &&
     Lib.isSameClause(editor.target.clause, clause);
 
-  /** Asks before an edited clause goes with its changed draft. */
-  const removeClause = (clause: Lib.Clause, remove: () => void) => {
-    if (isEdited(clause)) {
+  /**
+   * Asks before an edited clause goes with its changed draft. With `closesEditor`, an
+   * open editor of the step closes in any case.
+   */
+  const removeClause = (
+    clause: Lib.Clause,
+    remove: () => void,
+    { closesEditor = false }: { closesEditor?: boolean } = {},
+  ) => {
+    const removesEditor = editor !== null && (closesEditor || isEdited(clause));
+    if (removesEditor) {
       runAfterDiscard(() => {
         closeEditor();
         remove();

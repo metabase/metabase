@@ -3,7 +3,6 @@ import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expressio
 
 import {
   editExpression,
-  findExpression,
   getDefaultFormulaName,
 } from "../../../components/FormulaEditor";
 import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
@@ -20,7 +19,7 @@ export function getExpressionDraftQuery(
   { clause, formula }: FormulaDraft,
   hasCustomName: boolean,
   customName?: string,
-): { query: Lib.Query; name: string } | undefined {
+): { query: Lib.Query; name: string } {
   const defaultName = getDefaultFormulaName(formula);
   if (editedClause === undefined) {
     const name = getUniqueExpressionName(
@@ -39,14 +38,10 @@ export function getExpressionDraftQuery(
     };
   }
 
-  const expression = findExpression(query, stageIndex, editedClause);
-  if (expression == null) {
-    return undefined;
-  }
   return editExpression(
     query,
     stageIndex,
-    expression.clause,
+    editedClause,
     { name: defaultName, clause, source: formula },
     hasCustomName,
   );

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
 
+import { isSameQuery } from "metabase/querying/common/utils/queries";
 import type * as Lib from "metabase-lib";
 
 import type { NotebookStep, NotebookStepDraftPreview } from "../../types";
-import { isSameQuery } from "../../utils/queries";
 
 type DraftQuery = {
   query: Lib.Query;

@@ -8,8 +8,7 @@ import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
-import { ClauseStep, InlineClauseItem } from "../ClauseStep";
-import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
+import { ClauseStep, InlineClauseItem, type PillRename } from "../ClauseStep";
 import { useStepEditor } from "../NotebookEditorProvider";
 
 import { AggregationPopover } from "./AggregationPopover";
@@ -74,9 +73,7 @@ export function AggregateStep({
       updateQuery(Lib.removeClause(query, stageIndex, clause)),
     );
 
-  const getRename = (
-    aggregation: Lib.AggregationClause,
-  ): ExpressionPillRename => ({
+  const getRename = (aggregation: Lib.AggregationClause): PillRename => ({
     name: Lib.displayInfo(query, stageIndex, aggregation).displayName,
     onStart: stepEditor.startRename,
     onRename: (name) =>
@@ -101,7 +98,7 @@ export function AggregateStep({
         }
       : undefined;
 
-  const getDraftRename = (session: number): ExpressionPillRename => ({
+  const getDraftRename = (session: number): PillRename => ({
     name: editorDraftName ?? t`New summary`,
     onStart: () => true,
     onRename: (name) => setDraftName({ session, name }),
