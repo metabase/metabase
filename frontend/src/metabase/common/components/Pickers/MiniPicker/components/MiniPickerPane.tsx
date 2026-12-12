@@ -14,6 +14,7 @@ export function MiniPickerPane({ className }: { className?: string }) {
   return (
     <Stack
       mah="30rem"
+      mih={0}
       w={searchQuery || forceSearch ? "40rem" : "20rem"}
       gap={0}
       className={className}
