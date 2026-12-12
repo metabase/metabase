@@ -573,6 +573,9 @@
    [:json-unfolding             {:optional true} [:maybe :boolean]]
    [:preview-display            {:optional true} [:maybe :boolean]]
    [:fingerprint-version        {:optional true} [:maybe :int]]
+   ;; where the fingerprint came from, as sync records it; an open map, since Lib does not read it and this `.cljc`
+   ;; schema cannot refer to the full schema in `metabase.warehouse-schema.schema`
+   [:fingerprint-origin         {:optional true} [:maybe :map]]
    [:created-at                 {:optional true} [:maybe [:ref ::column.timestamp]]]
    [:updated-at                 {:optional true} [:maybe [:ref ::column.timestamp]]]
    [:last-analyzed              {:optional true} [:maybe [:ref ::column.timestamp]]]

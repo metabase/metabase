@@ -9,7 +9,12 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.schema]))
+   [metabase.warehouses.schema])
+  (:import
+   (java.time Instant)
+   (java.time.format DateTimeParseException)))
+
+(set! *warn-on-reflection* true)
 
 (mr/def ::dimension.type
   [:enum {:decode/normalize lib.schema.common/normalize-keyword} :internal :external])
@@ -73,6 +78,37 @@
     [:target                     {:optional true} [:maybe [:ref ::field]]]
     [:table                      {:optional true} [:maybe [:ref ::table]]]]])
 
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (Instant/parse s)
+    true
+    (catch DateTimeParseException _
+      false)))
+
+(mr/def ::field.fingerprint-origin
+  "Where the fingerprint of a Field came from, for the whole fingerprint. `:source` is `:sample` for a fingerprint
+  from a sample of rows. `:method` is how the sample was read: `:unspecified` when [[metabase.driver/table-rows-sample]]
+  read it. `:fraction` is the part of the Table's rows that the sample read, and `:runs` the number of separate runs of
+  rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
+  when the fingerprint was taken (nil when the Table has none). `:collected-at` is the time the fingerprint was taken,
+  as an ISO-8601 instant in UTC.
+
+  The map is open, so that later sample methods can add keys. A nil origin means that the origin is unknown, as for a
+  fingerprint taken before origins were recorded or copied by a metadata seed. A Metabase version that does not record
+  origins leaves the stored origin in place when it saves a fingerprint, so an origin can describe an older
+  fingerprint."
+  [:map
+   [:source       :keyword]
+   [:method       {:optional true} [:maybe :keyword]]
+   [:fraction     {:optional true} [:maybe number?]]
+   [:runs         {:optional true} [:maybe :int]]
+   [:row-count    {:optional true} [:maybe :int]]
+   [:collected-at {:optional true} [:maybe [:and
+                                            [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+                                            [:fn instant-string?]]]]])
+
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."
   [:map {:closed true}
@@ -96,6 +132,7 @@
    [:caveats                    {:optional true} [:maybe :string]]
    [:fingerprint                {:optional true} [:maybe ::lib.schema.metadata.fingerprint/fingerprint]]
    [:fingerprint_version        {:optional true} [:maybe :int]]
+   [:fingerprint_origin         {:optional true} [:maybe ::field.fingerprint-origin]]
    [:database_type              {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
    [:has_field_values           {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:settings                   {:optional true} [:maybe ::field.settings]]
