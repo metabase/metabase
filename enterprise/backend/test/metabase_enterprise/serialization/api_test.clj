@@ -108,6 +108,27 @@
      (testing "an id that is not one"
        (is (=? {:errors {:collection string?}} (export 400 {:collection "short"})))))))
 
+(deftest export-full-field-values-only-test
+  (testing "An export with list values takes the full FieldValues of a Field, never its advanced ones"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [params   {:field_values true :all_collections false :settings false}
+           path     (first field-values-files)
+           field-id (t2/select-one-pk :model/Field :name "status")
+           expected (get (exported-files params) path)]
+       (is (str/includes? expected "type: full")
+           "premise: the file holds the full FieldValues")
+       ;; The advanced FieldValues are the newer row, which an export reads last.
+       (t2/insert! :model/FieldValues {:field_id field-id :type :advanced :hash_key "sandbox" :values ["closed"]})
+       (is (= #{[:full false] [:advanced true]}
+              (t2/select-fn-set (juxt :type (comp some? :hash_key)) :model/FieldValues :field_id field-id))
+           "premise: the Field has its full FieldValues and advanced ones")
+       (let [files (exported-files params)]
+         (testing "the file of the Field holds the full FieldValues"
+           (is (= expected (get files path))))
+         (testing "no file holds advanced FieldValues"
+           (is (= [] (filter #(re-find #"hash_key|type: advanced" (val %)) files)))))))))
+
 (deftest export-dirname-test
   (mt/with-premium-features #{:serialization}
     (let [params {:all_collections false :data_model false :settings false}]
