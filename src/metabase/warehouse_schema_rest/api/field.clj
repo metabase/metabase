@@ -4,6 +4,7 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -113,9 +114,11 @@
 
 (defn- sync-table-when-unfolding-finds-no-fields!
   "Syncs the Table of `field`, whose JSON unfolding was just enabled, when it has no nested Fields yet: it was never
-  synced with unfolding on."
+  synced with unfolding on. Does nothing in a remote sync worktree other than the default one, whose edits are its own."
   [field]
-  (when-not (warehouse-schema-rest.db/nested-fields-exist? (:table_id field) (field/nested-fields-pattern (:name field)))
+  (when-not (or (mdb/non-default-worktree?)
+                (warehouse-schema-rest.db/nested-fields-exist? (:table_id field)
+                                                               (field/nested-fields-pattern (:name field))))
     (let [table (field/table field)]
       (quick-task/submit-task! (fn [] (sync/sync-table! table))))))
 
@@ -277,6 +280,7 @@
 (api.macros/defendpoint :post "/:id/values" :- [:map {:closed true} [:status [:= :success]]]
   "Update the fields values and human-readable values for a `Field` whose semantic type is
   `category`/`city`/`state`/`country` or whose base type is `type/Boolean`. The human-readable values are optional."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -299,6 +303,7 @@
 (api.macros/defendpoint :post "/:id/rescan_values" :- [:map {:closed true} [:status [:= :success]]]
   "Manually trigger an update for the FieldValues for this Field. Only applies to Fields that are eligible for
    FieldValues."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (analytics/track-event! :snowplow/simple_event {:event "field_manual_scan" :target_id id})
@@ -320,6 +325,7 @@
 (api.macros/defendpoint :post "/:id/discard_values" :- [:map {:closed true} [:status [:= :success]]]
   "Discard the FieldValues belonging to this Field. Only applies to fields that have FieldValues. If this Field's
    Database is set up to automatically sync FieldValues, they will be recreated during the next cycle."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (field-values/delete-field-values! (field-values/ids-of-fields [(u/the-id (api/write-check (warehouse-schema-rest.db/field id)))]))

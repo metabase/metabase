@@ -24,6 +24,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/"
   "Update multiple email Settings. You must be a superuser or have `setting` permission to do this."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    settings :- [:map {:closed true}
@@ -36,6 +37,7 @@
 
 (api.macros/defendpoint :delete "/" :- ::api/generic-204-no-content
   "Clear all email related settings. You must be a superuser or have `setting` permission to do this."
+  {:default-worktree-only true}
   []
   (perms/check-has-application-permission :setting)
   (setting/set-many! (zipmap (keys mb-to-smtp-settings) (repeat nil)))

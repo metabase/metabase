@@ -23,6 +23,7 @@
 (api.macros/defendpoint :put "/instance"
   :- [:map {:closed true} [:max_usage [:maybe nat-int?]]]
   "Set or update the instance-wide metabot usage limit. Pass `max_usage: null` to remove the limit (unlimited)."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- [:map {:closed true} [:max_usage ::metabot.schema/metabot-limit.max-usage]]]
@@ -50,6 +51,7 @@
 (api.macros/defendpoint :put "/tenant/:tenant-id"
   :- [:map [:tenant_id pos-int?] [:max_usage [:maybe nat-int?]]]
   "Set or update the metabot usage limit for a specific tenant. Pass `max_usage: null` to remove the limit."
+  {:default-worktree-only true}
   [{:keys [tenant-id]} :- [:map {:closed true} [:tenant-id pos-int?]]
    _query-params
    body :- [:map {:closed true} [:max_usage ::metabot.schema/metabot-limit.max-usage]]]
@@ -77,6 +79,7 @@
 (api.macros/defendpoint :put "/group/:group-id"
   :- [:map [:group_id pos-int?] [:max_usage [:maybe nat-int?]]]
   "Set or update the metabot usage limit for a specific group. Pass `max_usage: null` to remove the limit."
+  {:default-worktree-only true}
   [{:keys [group-id]} :- [:map {:closed true} [:group-id pos-int?]]
    _query-params
    body :- [:map {:closed true} [:max_usage ::metabot.schema/metabot-limit.max-usage]]]

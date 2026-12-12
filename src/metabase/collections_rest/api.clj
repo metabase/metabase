@@ -574,6 +574,7 @@
 
   If the `skip_graph` query parameter is `true`, it will only return the current revision, not the entire permissions
   graph."
+  {:default-worktree-only true}
   [_route-params
    {:keys [skip-graph force]} :- [:map {:closed true}
                                   [:force      {:default false} [:maybe ms/BooleanValue]]

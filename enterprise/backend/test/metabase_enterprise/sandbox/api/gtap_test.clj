@@ -347,7 +347,12 @@
                                                     :display                "table"
                                                     :visualization_settings {}
                                                     :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))})]
-          (is (= "A sandbox can only use a Card of the default worktree."
-                 (mt/user-http-request :crowberto :post 400 "mt/gtap" opts
-                                       {:table_id (mt/id :venues) :card_id card-id :group_id group-id})))
+          (testing "in the worktree, the endpoint refuses"
+            (is (= "This can only be done in the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "mt/gtap" opts
+                                         {:table_id (mt/id :venues) :card_id card-id :group_id group-id}))))
+          (testing "in the default worktree, a Card of another worktree is refused"
+            (is (= "A sandbox can only use a Card of the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "mt/gtap"
+                                         {:table_id (mt/id :venues) :card_id card-id :group_id group-id}))))
           (is (not (t2/exists? :model/Sandbox :group_id group-id))))))))

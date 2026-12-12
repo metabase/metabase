@@ -4,7 +4,6 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.util :as driver.u]
@@ -27,13 +26,6 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-;;; Model persistence is a setting and a Database setting, which every remote sync worktree shares, and one set of
-;;; scheduled jobs; only the default worktree changes them.
-(defn- check-default-worktree
-  "Throws a 400 in a remote sync worktree other than the default one."
-  []
-  (mdb/check-default-worktree (tru "Model persistence can only be changed in the default worktree.")))
 
 (defn- fetch-persisted-info
   "Returns a list of persisted info, annotated with database_name, card_name, and schema_name."
@@ -105,12 +97,12 @@
 (api.macros/defendpoint :post "/set-refresh-schedule" :- ::api/generic-204-no-content
   "Set the cron schedule to refresh persisted models.
    Shape should be JSON like {cron: \"0 30 1/8 * * ? *\"}."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [cron], :as _body} :- [:map {:closed true}
                                  [:cron CronSchedule]]]
   (perms/check-has-application-permission :setting)
-  (check-default-worktree)
   (when cron
     (when-not (and (string? cron)
                    (org.quartz.CronExpression/isValidExpression cron)
@@ -123,10 +115,10 @@
 
 (api.macros/defendpoint :post "/enable" :- ::api/generic-204-no-content
   "Enable global setting to allow databases to persist models."
+  {:default-worktree-only true}
   []
   (workspaces/check-not-in-workspace-mode! "Model persistence")
   (perms/check-has-application-permission :setting)
-  (check-default-worktree)
   (log/info "Enabling model persistence")
   (model-persistence.settings/persisted-models-enabled! true)
   (task.persist-refresh/enable-persisting!)
@@ -150,9 +142,9 @@
 (api.macros/defendpoint :post "/disable" :- ::api/generic-204-no-content
   "Disable global setting to allow databases to persist models. This will remove all tasks to refresh tables, remove
   that option from databases which might have it enabled, and delete all cached tables."
+  {:default-worktree-only true}
   []
   (perms/check-has-application-permission :setting)
-  (check-default-worktree)
   (when (model-persistence.settings/persisted-models-enabled)
     (try (model-persistence.settings/persisted-models-enabled! false)
          (disable-persisting)
@@ -230,6 +222,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/database/:id/persist"
   "Attempt to enable model persistence for a database. If already enabled returns a generic 204."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (workspaces/check-not-in-workspace-mode! "Model persistence")
@@ -238,7 +231,6 @@
              (tru "Persisting models is not enabled."))
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
-    (check-default-worktree)
     (if (-> database :settings :persist-models-enabled)
       ;; todo: some other response if already persisted?
       api/generic-204-no-content
@@ -258,11 +250,11 @@
 
 (api.macros/defendpoint :post "/database/:id/unpersist" :- ::api/generic-204-no-content
   "Attempt to disable model persistence for a database. If already not enabled, just returns a generic 204."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
-    (check-default-worktree)
     (if (-> database :settings :persist-models-enabled)
       (do (database/update-databases! [{:id (:id database) :settings (dissoc (:settings database) :persist-models-enabled)}] {:databases [database]})
           (persisted-info/mark-persisted-infos-for-pruning-for-databases! [id])

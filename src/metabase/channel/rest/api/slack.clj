@@ -96,6 +96,7 @@
   1. falsy token           -> clear
   2. invalid token         -> clear
   3. truthy, valid token   -> refresh "
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [slack-app-token slack-bug-report-channel] :as body}

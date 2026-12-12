@@ -3,10 +3,12 @@
   (:require
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.data-studio.db :as data-studio.db]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -751,3 +753,47 @@
           (is (= [{:id unpublished :is_published false}]
                  (map #(select-keys % [:id :is_published])
                       (:unpublished_upstream_tables (selection no-settings))))))))))
+
+(deftest scans-of-tables-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database    {db-id :id}    {:engine :h2 :details (:details (mt/db))}
+                     :model/Table       {table-id :id} {:db_id db-id}
+                     :model/Field       {field-id :id} {:table_id table-id}
+                     :model/FieldValues _              {:field_id field-id :values [1 2]}]
+        (let [scheduled (atom 0)
+              body      {:table_ids [table-id]}
+              url       #(str "data-studio/table/" %)
+              refused   #(mt/user-http-request :crowberto :post 400 (url %)
+                                               (worktree.tu/worktree-request-options worktree-id) body)
+              accepted  #(mt/user-http-request :crowberto :post 204 (url %) body)]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [_] (swap! scheduled inc) nil)]
+            (testing "a worktree other than the default one can't sync or scan Tables"
+              (is (= "This can only be done in the default worktree." (refused "sync-schema")))
+              (is (= "This can only be done in the default worktree." (refused "rescan-values")))
+              (is (zero? @scheduled)))
+            (testing "a worktree other than the default one can't discard the field values of Tables"
+              (is (= "This can only be done in the default worktree." (refused "discard-values")))
+              (is (t2/exists? :model/FieldValues :field_id field-id)))
+            (testing "the default worktree can"
+              (accepted "sync-schema")
+              (accepted "rescan-values")
+              (is (= 2 @scheduled))
+              (accepted "discard-values")
+              (is (not (t2/exists? :model/FieldValues :field_id field-id))))))))))
+
+(deftest unhiding-tables-in-a-worktree-starts-no-sync-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id}    {:engine :h2 :details (:details (mt/db))}
+                     :model/Table    {table-id :id} {:db_id db-id :data_layer :hidden}]
+        (let [scheduled (atom 0)
+              body      {:table_ids [table-id] :data_layer "final"}]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [_] (swap! scheduled inc) nil)]
+            (testing "a worktree other than the default one edits its own Table, without a sync"
+              (mt/user-http-request :crowberto :post 200 "data-studio/table/edit"
+                                    (worktree.tu/worktree-request-options worktree-id) body)
+              (is (zero? @scheduled)))
+            (testing "the same edit in the default worktree starts a sync"
+              (mt/user-http-request :crowberto :post 200 "data-studio/table/edit" body)
+              (is (= 1 @scheduled)))))))))
