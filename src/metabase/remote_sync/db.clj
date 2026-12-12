@@ -1,4 +1,4 @@
-(ns metabase.remote-sync.db
+(ns ^{:instrument/args true} metabase.remote-sync.db
   "Application database queries for the remote sync module, and the HoneySQL clauses selecting the rows it syncs."
   (:require
    [metabase.remote-sync.schema :as remote-sync.schema]

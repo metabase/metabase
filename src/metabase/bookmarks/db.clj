@@ -1,4 +1,4 @@
-(ns metabase.bookmarks.db
+(ns ^{:instrument/args true} metabase.bookmarks.db
   "Application database queries for the bookmarks module, plus a thin (model, id, user-id) dispatch tier over them,
   so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -49,10 +49,12 @@
   [model]
   (throw (ex-info (str "Unknown bookmarkable model: " (pr-str model)) {:model model})))
 
-(defn bookmark-exists?
+(mu/defn bookmark-exists? :- :boolean
   "Whether the User with `user-id` has a bookmark on (`model`, `id`). `model` is a bookmarkable model string.
   Throws for an unrecognized `model`."
-  [model id user-id]
+  [model   :- :string
+   id      :- ms/PositiveInt
+   user-id :- ::lib.schema.id/user]
   (case model
     "card"        (card-bookmark-exists? id user-id)
     "dashboard"   (dashboard-bookmark-exists? id user-id)
@@ -73,11 +75,11 @@
   [type]
   (or (model->bookmark-model+item-key type) (unknown-bookmark-model! type)))
 
-(defn insert-bookmarks!
+(mu/defn insert-bookmarks!
   "Give each of `rows`, a `:type` of bookmark, an `:item_id` and a `:user_id`, a bookmark and return the bookmarks,
   the existing one when there already is one, reading and inserting the rows of each type of bookmark together,
   without a read check of the item, which callers do, and throwing for an unrecognized `:type`."
-  [rows]
+  [rows :- [:sequential ::bookmarks.schema/bookmark.create]]
   (run! (comp bookmark-model+item-key :type) rows)
   (let [by-type  (group-by :type rows)
         existing (into {}
@@ -108,11 +110,11 @@
              (or (get existing k) (get created k)))
           rows)))
 
-(defn delete-bookmarks!
+(mu/defn delete-bookmarks!
   "Delete the bookmark of each of `rows`, a `:type` of bookmark, an `:item_id` and a `:user_id`, with one statement
   for each type of bookmark and partition of rows, doing nothing for one that has none and throwing for an
   unrecognized `:type`."
-  [rows]
+  [rows :- [:sequential ::bookmarks.schema/bookmark.create]]
   (run! (comp bookmark-model+item-key :type) rows)
   (doseq [[type group] (group-by :type rows)
           :let [[bookmark-model item-key] (bookmark-model+item-key type)]]

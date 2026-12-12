@@ -1,4 +1,4 @@
-(ns metabase.data-studio.db
+(ns ^{:instrument/args true} metabase.data-studio.db
   "Application database queries for the data studio module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require

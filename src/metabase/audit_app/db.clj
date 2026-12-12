@@ -1,4 +1,4 @@
-(ns metabase.audit-app.db
+(ns ^{:instrument/args true} metabase.audit-app.db
   "Application database queries for the audit app module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require

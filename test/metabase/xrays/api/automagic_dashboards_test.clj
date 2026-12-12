@@ -327,6 +327,11 @@
                                       :dataset_query
                                       qp/process-query))))))))))))
 
+(deftest unknown-transform-test
+  (testing "GET /api/automagic-dashboards/transform/:transform-name for a transform with no collection is a 404"
+    (is (= "Not found."
+           (mt/user-http-request :crowberto :get 404 "automagic-dashboards/transform/No such transform")))))
+
 ;;; ------------------- Index Entities Xrays -------------------
 
 (deftest add-source-model-link-auto-width-test

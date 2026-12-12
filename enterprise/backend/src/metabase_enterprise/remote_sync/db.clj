@@ -1,4 +1,4 @@
-(ns metabase-enterprise.remote-sync.db
+(ns ^{:instrument/args true} metabase-enterprise.remote-sync.db
   "Application database queries for the remote sync module, each a direct Toucan 2 call, so that no other namespace of
   the module runs a query itself."
   (:require

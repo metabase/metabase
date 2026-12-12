@@ -1,4 +1,4 @@
-(ns metabase.sync.db
+(ns ^{:instrument/args true} metabase.sync.db
   "Application database queries for the sync module, which reads the user settings of Tables and Fields to leave the
   values users set alone."
   (:require

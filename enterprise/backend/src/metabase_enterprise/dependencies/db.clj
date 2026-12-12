@@ -1,4 +1,4 @@
-(ns metabase-enterprise.dependencies.db
+(ns ^{:instrument/args true} metabase-enterprise.dependencies.db
   "Application database queries for the dependencies module, so the rest of the module only touches `toucan2.core` for
   model definitions, hydration methods, and transactions."
   (:require

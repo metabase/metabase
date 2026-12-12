@@ -1,4 +1,4 @@
-(ns metabase.session.db
+(ns ^{:instrument/args true} metabase.session.db
   "Application database queries for the session module, so that no other namespace in the module runs a query itself
   (model definitions still use `toucan2.core`)."
   (:require
