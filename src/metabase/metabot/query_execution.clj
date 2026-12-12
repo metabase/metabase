@@ -4,6 +4,7 @@
    [clojure.core.async :as a]
    [metabase.api.common :as api]
    [metabase.driver.settings :as driver.settings]
+   [metabase.lib.core :as lib]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.error-type :as qp.error-type]
@@ -188,12 +189,48 @@
    ;; Dropping the probe row keeps `(last rows)` a real page boundary.
    (page (execute! serialized-query (inc row-limit) context options) row-limit)))
 
+(defn- absolute-parameter-stages
+  "`query` with each parameter target's negative `:stage-number` counted from the first stage instead, so the target
+   keeps its stage when stages are appended. Models and metrics target their last stage as `-1`, and temporal-unit
+   parameters the stage before it as `-2`."
+  [query]
+  (let [stage-count (count (:stages query))]
+    (update query :parameters
+            (fn [parameters]
+              (mapv (fn [{:keys [target] :as parameter}]
+                      (if (neg-int? (some-> target lib/parameter-target-dimension-options :stage-number))
+                        (update parameter :target lib/update-parameter-target-dimension-options
+                                #(update % :stage-number + stage-count))
+                        parameter))
+                    parameters)))))
+
+(defn- with-stages-on-top
+  "The card `query`, as the dashboard runs it, with `stages` appended to read its rows.
+   A native last stage gets the card's saved result metadata, if it has any.
+   The last stage's pivot, which the schema allows only on a query's last stage, and the model metadata in `:info` go."
+  [query card stages]
+  ;; The appended stages name a native stage's columns through the card's saved metadata. A SQL card saved and never
+  ;; run has none, and then only stages that name none of its columns can run.
+  (let [native-cols (when (= :mbql.stage/native (:lib/type (peek (:stages query))))
+                      (:result_metadata card))]
+    (-> query
+        absolute-parameter-stages
+        (cond-> native-cols
+          (lib/update-query-stage -1 assoc :lib/stage-metadata (lib/->normalized-stage-metadata native-cols)))
+        ;; The stages read the plain rows of the card's breakouts
+        (lib/update-query-stage -1 dissoc :pivot)
+        (update :stages into stages)
+        ;; It describes the card's own columns, which an aggregating stage replaces
+        (update :info dissoc :metadata/model-metadata :metadata/own-model-query?))))
+
 (defn execute-dashcard-page!
   "Run the query of `card` on `dashcard` of `dashboard` with the dashboard filter values `parameters`
    (`{:id :value}` maps), as the dashboard runs it for the current user, for one page of at most `row-limit` rows.
+   With `stages`, MBQL 5 stages written over the card's columns, those stages run on top of the card's query and the
+   page holds their rows.
    The run is recorded under the QP `context`, and the values are not stored as the user's last-used ones.
    Returns and throws as [[execute-page!]], which also describes `options`."
-  [{:keys [dashboard dashcard card parameters]} row-limit context options]
+  [{:keys [dashboard dashcard card parameters stages]} row-limit context options]
   (let [run #(qp.dashboard/process-query-for-dashcard
               :dashboard                  dashboard
               :dashcard                   dashcard
@@ -212,6 +249,7 @@
               :make-run                   (fn [_qp _export-format]
                                             (fn [query info]
                                               (-> (update query :info merge info (run-link options))
+                                                  (cond-> (seq stages) (with-stages-on-top card stages))
                                                   qp/userland-query
                                                   (qp/process-query nil)))))]
     (page (run-bounded! run options) row-limit)))

@@ -1,1 +1,3 @@
 To read a card on the dashboard the user is viewing, run it with `run_dashboard_card`, which applies the dashboard's filter values on the user's screen. `run_query` with the question's ID runs it without them. When you report figures from a dashboard, say which filter values they cover.
+
+When a card has more rows than a run shows, don't answer from the rows you saw or tell the user that the others were cut off: run the card again with `stages` that compute the answer over all its rows, such as a total, a peak or the latest rows sorted first. To describe how a card's values change over time, break them down by a period such as the month, and report the most recent periods. Say which period your figures cover, and whether the latest one may be incomplete.

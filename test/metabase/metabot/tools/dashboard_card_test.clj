@@ -11,9 +11,11 @@
    [metabase.metabot.tools.dashboard-card :as dashboard-card]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-processor :as qp]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.test :as mt]
    [metabase.users.models.user-parameter-value :as user-parameter-value]
+   [metabase.util.performance :as perf]
    [toucan2.core :as t2]))
 
 (defn- run-card!
@@ -307,6 +309,340 @@
        (is (not (str/includes? (:output (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id}))
                                "pivot table")))))))
 
+(defn- venues-rows
+  "A query for the rows of venues."
+  []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(defn- native-venues-rows
+  "A SQL query for the rows of venues, with a Price variable that filters venue price."
+  []
+  (let [query (lib/native-query (mt/metadata-provider) "SELECT * FROM venues WHERE {{price}}")]
+    (lib/with-template-tags query
+      (mapv #(assoc % :type :dimension, :field-id (mt/id :venues :price), :widget-type :category)
+            (lib/template-tags query)))))
+
+(defn- do-with-rows-dashboard
+  "Call `f` with `{:dashboard-id :dashcard-id}` for a dashboard whose Price filter is connected to a card of venue rows
+   holding `dataset-query`, through `target`.
+   The card has the result metadata a run saves, unless `run?` is false, as for a SQL card saved and never run."
+  [dataset-query target f & {:keys [run?] :or {run? true}}]
+  (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query   dataset-query
+                                                          ;; As a saved card stores it: a native card's columns come
+                                                          ;; only from a run
+                                                          :result_metadata (when run?
+                                                                             (-> (qp/process-query dataset-query)
+                                                                                 :data :results_metadata :columns))}
+                 :model/Dashboard     {dashboard-id :id} {:parameters [(dissoc price-filter :default)]}
+                 :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                          :card_id            card-id
+                                                          :parameter_mappings [{:parameter_id "price"
+                                                                                :card_id      card-id
+                                                                                :target       target}]}]
+    (f {:dashboard-id dashboard-id, :dashcard-id dashcard-id})))
+
+(defn- run-at-price-1!
+  "Call `run_dashboard_card` with `args` on dashcard `dashcard-id`, viewing the dashboard with `dashboard-id` with the
+   Price filter at 1."
+  [dashboard-id dashcard-id args]
+  (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+             (assoc args :dashcard_id dashcard-id)))
+
+(deftest stages-run-on-top-of-the-filtered-card-test
+  (doseq [[card-kind dataset-query target] [["a notebook card" (venues-rows) (mt/$ids venues [:dimension $price])]
+                                            ["a SQL card" (native-venues-rows) [:dimension [:template-tag "price"]]]]]
+    (testing (str card-kind ": stages read the card's rows with the value on screen applied")
+      (do-with-rows-dashboard
+       dataset-query target
+       (fn [{:keys [dashboard-id dashcard-id]}]
+         (let [run #(run-at-price-1! dashboard-id dashcard-id %)]
+           (testing "a count of the card's 22 rows at price 1, which a read of its first rows can't give"
+             (let [{:keys [output structured-output]} (run {:stages [{"aggregation" [["count" {}]]}]})]
+               (is (= 22 (count-shown output)))
+               (is (str/includes? output "the `stages` run on top of the card's rows"))
+               (is (=? {:returned 1, :truncated? false} structured-output))))
+           (testing "a later stage reads the stage before it: the most venues at price 1 in one category"
+             (is (= 6 (count-shown
+                       (:output (run {:stages [{"aggregation" [["count" {}]]
+                                                "breakout"    [["field" {} "CATEGORY_ID"]]}
+                                               {"order-by" [["desc" {} ["field" {} "count"]]]
+                                                "limit"    1
+                                                "fields"   [["field" {} "count"]]}]}))))))
+           (testing "a column the card doesn't have is refused"
+             (is (=? {:error {:code :metabase.metabot.tools.recoverable.pipeline/unresolved-cross-stage-field}}
+                     (run {:stages [{"aggregation" [["sum" {} ["field" {} "NO_SUCH_COLUMN"]]]}]}))))))))))
+
+(deftest truncated-read-suggests-stages-test
+  (testing "a read that leaves rows out says how to read past them with `stages`"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (let [run #(:output (run-at-price-1! dashboard-id dashcard-id {:row_limit %}))]
+         (is (str/includes? (run 5) "run it again with `stages`"))
+         (is (not (str/includes? (run 50) "run it again with `stages`"))))))))
+
+(deftest stages-on-a-filtered-model-test
+  (testing "a filter that targets a model's last stage as `-1` still filters the model under the stages"
+    (mt/with-temp [:model/Card          {card-id :id}      {:type            :model
+                                                            :dataset_query   (venues-rows)
+                                                            :result_metadata (-> (qp/process-query (venues-rows))
+                                                                                 :data :results_metadata :columns)}
+                   :model/Dashboard     {dashboard-id :id} {:parameters [(dissoc price-filter :default)]}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                            :card_id            card-id
+                                                            :parameter_mappings [{:parameter_id "price"
+                                                                                  :card_id      card-id
+                                                                                  :target       [:dimension
+                                                                                                 [:field (mt/id :venues :price) nil]
+                                                                                                 {:stage-number -1}]}]}]
+      (let [{:keys [output structured-output]}
+            (run-at-price-1! dashboard-id dashcard-id
+                             ;; Two stages, so that the last one has no price column a misplaced filter could still read
+                             {:stages [{"aggregation" [["count" {}]]
+                                        "breakout"    [["field" {} "CATEGORY_ID"]]}
+                                       {"aggregation" [["sum" {} ["field" {} "count"]]]}]})]
+        (is (= 22 (count-shown output)))
+        (is (=? {:returned 1, :truncated? false} structured-output))))))
+
+(deftest stages-only-read-the-card-test
+  (testing "stages that read data from outside the card are refused"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (mt/with-temp [:model/Segment {segment-pid :entity_id} {:table_id (mt/id :venues)}
+                      :model/Measure {measure-pid :entity_id} {:table_id   (mt/id :venues)
+                                                               :definition (lib/aggregate
+                                                                            (venues-rows)
+                                                                            (lib/sum (lib.metadata/field
+                                                                                      (mt/metadata-provider)
+                                                                                      (mt/id :venues :price))))}
+                      :model/Card    {metric-pid :entity_id}  {:type          :metric
+                                                               :dataset_query (lib/aggregate (venues-rows)
+                                                                                             (lib/count))}
+                      :model/Card    {other-pid :entity_id}   {:dataset_query (venues-rows)}]
+         (let [table (fn [t] [(:name (mt/db)) "PUBLIC" t])
+               col   (fn [t c] [(:name (mt/db)) "PUBLIC" t c])
+               run   (fn [stages]
+                       (run-at-price-1! dashboard-id dashcard-id {:stages stages}))]
+           (doseq [[what stages] [["a join"
+                                   [{"joins"       [{"lib/type"   "mbql/join"
+                                                     "alias"      "Categories"
+                                                     "strategy"   "left-join"
+                                                     "stages"     [{"lib/type"     "mbql.stage/mbql"
+                                                                    "source-table" (table "CATEGORIES")}]
+                                                     "conditions" [["=" {} ["field" {} "CATEGORY_ID"]
+                                                                    ["field" {"join-alias" "Categories"}
+                                                                     (col "CATEGORIES" "ID")]]]}]
+                                     "aggregation" [["count" {}]]}]]
+                                  ["a column reached through a foreign key"
+                                   [{"aggregation" [["count" {}]]
+                                     "breakout"    [["field" {"source-field" (col "VENUES" "CATEGORY_ID")}
+                                                     (col "CATEGORIES" "NAME")]]}]]
+                                  ["a table of its own"
+                                   [{"source-table" (table "USERS"), "aggregation" [["count" {}]]}]]
+                                  ["another card as its source"
+                                   [{"source-card" other-pid, "aggregation" [["count" {}]]}]]
+                                  ;; Preprocessing expands these into their own definitions, which can join other tables
+                                  ["a saved segment"
+                                   [{"filters" [["segment" {} segment-pid]], "aggregation" [["count" {}]]}]]
+                                  ["a saved measure"
+                                   [{"aggregation" [["measure" {} measure-pid]]}]]
+                                  ["a saved metric"
+                                   [{"aggregation" [["metric" {} metric-pid]]}]]]]
+             (testing what
+               (is (=? {:error {:code ::dashboard-card/stages-outside-card}}
+                       (run stages)))))))))))
+
+(deftest stages-with-a-custom-column-named-like-a-reference-test
+  (do-with-rows-dashboard
+   (venues-rows) (mt/$ids venues [:dimension $price])
+   (fn [{:keys [dashboard-id dashcard-id]}]
+     (doseq [column-name ["metric" "segment" "joins" "source-table" "source-card" "source-field" "join-alias"]]
+       (testing (str "a custom column named `" column-name "` reads nothing outside the card")
+         (is (=? {:structured-output {:returned 1}}
+                 (run-at-price-1! dashboard-id dashcard-id
+                                  {:stages [{"expressions" {column-name ["*" {} ["field" {} "PRICE"] 2]}}
+                                            {"aggregation" [["sum" {} ["field" {} column-name]]]}]}))))))))
+
+(deftest stages-with-keys-the-agent-loop-made-keywords-test
+  (testing "stages whose keys the agent loop made keywords keep `lib/type` and a column named `Price/2`"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (is (=? {:structured-output {:returned 1}}
+               (run-at-price-1! dashboard-id dashcard-id
+                                (perf/keywordize-keys
+                                 {:stages [{"lib/type"    "mbql.stage/mbql"
+                                            "expressions" {"Price/2" ["/" {} ["field" {} "PRICE"] 2]}}
+                                           {"lib/type"    "mbql.stage/mbql"
+                                            "aggregation" [["sum" {} ["field" {} "Price/2"]]]}]}))))))))
+
+(deftest stages-on-a-sql-card-never-run-test
+  (testing "a SQL card with no saved result metadata still runs stages that name no column"
+    (do-with-rows-dashboard
+     (native-venues-rows) [:dimension [:template-tag "price"]]
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (is (= 22 (count-shown
+                  (:output (run-at-price-1! dashboard-id dashcard-id {:stages [{"aggregation" [["count" {}]]}]}))))))
+     :run? false)))
+
+(deftest stages-with-an-unordered-limit-before-the-last-test
+  (testing "a stage before the last may limit its rows only when it sorts them"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (let [run (fn [first-stage]
+                   (run-at-price-1! dashboard-id dashcard-id {:stages [first-stage {"aggregation" [["count" {}]]}]}))]
+         (testing "unsorted, it is refused"
+           (doseq [first-stage [{"limit" 5} {"limit" 5, "order-by" []} {"limit" 5, "order-by" false}]]
+             (is (=? {:error {:code ::dashboard-card/unordered-limit-stages}}
+                     (run first-stage)))))
+         (testing "sorted, or grouped, which sorts it by the groups, it counts the five rows it kept"
+           (is (= 5 (count-shown (:output (run {"order-by" [["desc" {} ["field" {} "ID"]]], "limit" 5})))))
+           (is (= 5 (count-shown (:output (run {"aggregation" [["count" {}]]
+                                                "breakout"    [["field" {} "CATEGORY_ID"]]
+                                                "limit"       5})))))))))))
+
+(deftest stages-on-a-card-with-a-join-test
+  (testing "stages can use a column the card itself joins in: it is one of the card's own columns"
+    (let [mp    (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/join (lib/join-clause (lib.metadata/table mp (mt/id :categories))
+                                               [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                       (lib.metadata/field mp (mt/id :categories :id)))])))]
+      (do-with-rows-dashboard
+       query (mt/$ids venues [:dimension $price])
+       (fn [{:keys [dashboard-id dashcard-id]}]
+         (is (=? {:structured-output {:returned 12, :truncated? false}}
+                 (run-at-price-1! dashboard-id dashcard-id
+                                  {:row_limit 50
+                                   :stages    [{"aggregation" [["count" {}]]
+                                                "breakout"    [["field" {} "Categories__NAME"]]}]}))))))))
+
+(deftest stages-on-a-metric-card-test
+  (testing "a metric card is refused `stages`, and still runs without them"
+    (mt/with-temp [:model/Card          {card-id :id}      {:type :metric, :dataset_query (venues-count)}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+      (is (=? {:error {:code ::dashboard-card/metric-card-stages}}
+              (run-card! [{:type "dashboard", :id dashboard-id}]
+                         {:dashcard_id dashcard-id, :stages [{"aggregation" [["count" {}]]}]})))
+      (is (= 100 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                  {:dashcard_id dashcard-id})))))))
+  (testing "a truncated read of a metric card doesn't suggest `stages`, which it would refuse"
+    (mt/with-temp [:model/Card          {card-id :id}      {:type          :metric
+                                                            :dataset_query (lib/breakout
+                                                                            (venues-count)
+                                                                            (lib.metadata/field
+                                                                             (mt/metadata-provider)
+                                                                             (mt/id :venues :price)))}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+      (let [{:keys [output structured-output]} (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                          {:dashcard_id dashcard-id, :row_limit 2})]
+        (is (=? {:truncated? true} structured-output))
+        (is (not (str/includes? output "run it again with `stages`")))))))
+
+(deftest truncated-stages-read-gets-no-stages-advice-test
+  (testing "a truncated read of `stages` rows doesn't say the card has more rows than these"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (let [{:keys [output structured-output]}
+             (run-at-price-1! dashboard-id dashcard-id
+                              {:row_limit 2
+                               :stages    [{"aggregation" [["count" {}]]
+                                            "breakout"    [["field" {} "CATEGORY_ID"]]}]})]
+         (is (=? {:truncated? true} structured-output))
+         (is (not (str/includes? output "run it again with `stages`"))))))))
+
+(defn- stages-count-and-plain-rows!
+  "Run dashcard `dashcard-id` of `dashboard-id` with the dashboard's `parameters` on screen, without `stages` and with a
+   count stage, and return `[plain-row-count stages-count]`."
+  [dashboard-id dashcard-id parameters]
+  (let [viewing [{:type "dashboard", :id dashboard-id, :parameters parameters}]]
+    [(:returned (:structured-output (run-card! viewing {:dashcard_id dashcard-id, :row_limit 200})))
+     (count-shown (:output (run-card! viewing {:dashcard_id dashcard-id
+                                               :stages      [{"aggregation" [["count" {}]]}]})))]))
+
+(deftest stages-under-a-filter-on-a-later-stage-test
+  (testing "a filter on the stage after a summary, `{:stage-number 1}`, still applies under the stages"
+    (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query (let [mp (mt/metadata-provider)]
+                                                                             (-> (venues-count)
+                                                                                 (lib/breakout
+                                                                                  (lib.metadata/field
+                                                                                   mp (mt/id :venues :category_id)))))}
+                   :model/Dashboard     {dashboard-id :id} {:parameters [{:id "count", :name "Count", :slug "count"
+                                                                          :type "number/>="}]}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                            :card_id            card-id
+                                                            :parameter_mappings [{:parameter_id "count"
+                                                                                  :card_id      card-id
+                                                                                  :target       [:dimension
+                                                                                                 [:field "count" {:base-type "type/Integer"}]
+                                                                                                 {:stage-number 1}]}]}]
+      (let [[plain stages] (stages-count-and-plain-rows! dashboard-id dashcard-id [{:id "count", :value [8]}])]
+        (is (< 0 plain 28))
+        (is (= plain stages))))))
+
+(deftest stages-under-a-temporal-unit-filter-test
+  (testing "a time grouping chosen on the dashboard still applies under the stages"
+    (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query
+                                                            (let [mp (mt/metadata-provider)]
+                                                              (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+                                                                  (lib/aggregate (lib/count))
+                                                                  (lib/breakout
+                                                                   (lib/with-temporal-bucket
+                                                                     (lib.metadata/field mp (mt/id :checkins :date))
+                                                                     :month))))}
+                   :model/Dashboard     {dashboard-id :id} {:parameters [{:id "unit", :name "Unit", :slug "unit"
+                                                                          :type "temporal-unit"}]}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                            :card_id            card-id
+                                                            :parameter_mappings [{:parameter_id "unit"
+                                                                                  :card_id      card-id
+                                                                                  :target       [:dimension
+                                                                                                 [:field (mt/id :checkins :date)
+                                                                                                  {:base-type     :type/Date
+                                                                                                   :temporal-unit :month}]]}]}]
+      (let [[plain stages] (stages-count-and-plain-rows! dashboard-id dashcard-id [{:id "unit", :value "year"}])]
+        (is (< 0 plain 10))
+        (is (= plain stages))))))
+
+(deftest stages-on-a-pivot-card-test
+  (testing "stages on a pivot card read its plain query's rows, without the pivot runner's subtotal rows"
+    (mt/with-temp [:model/Card          {card-id :id}      {:display       :pivot
+                                                            :dataset_query (let [mp (mt/metadata-provider)]
+                                                                             (-> (venues-count)
+                                                                                 (lib/breakout
+                                                                                  (lib.metadata/field
+                                                                                   mp (mt/id :venues :price)))))}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+      (mt/with-dynamic-fn-redefs [qp.pivot/run-pivot-query (fn [& _] (throw (ex-info "pivot runner" {})))]
+        ;; one row per price, of which there are 4
+        (is (= 4 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                  {:dashcard_id dashcard-id
+                                                   :stages      [{"aggregation" [["count" {}]]}]})))))))))
+
+(deftest stages-on-a-card-with-a-saved-pivot-test
+  (testing "stages run on a card whose query keeps a pivot, which is allowed only on a query's last stage"
+    (let [mp       (mt/metadata-provider)
+          grouped  (-> (venues-count)
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :price)))
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :category_id))))
+          [u1 u2]  (map (comp :lib/uuid second) (lib/breakouts grouped))
+          pivoted  (lib/update-query-stage grouped -1 assoc :pivot {:rows [u1], :columns [u2]})]
+      (mt/with-temp [:model/Card          {card-id :id}      {:display :pivot, :dataset_query pivoted}
+                     :model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+        (testing "the count is that of the card's plain grouped rows, without subtotals"
+          (is (= (count (mt/rows (qp/process-query grouped)))
+                 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
+                                                  {:dashcard_id dashcard-id
+                                                   :stages      [{"aggregation" [["count" {}]]}]}))))))))))
+
 (deftest leaves-user-state-alone-test
   (testing "Metabot's run stores no last-used filter values and adds no recent view of the card"
     (do-with-venues-dashboard
@@ -394,8 +730,10 @@
                      :model/Dashboard     {dashboard-id :id} {:collection_id open-id}
                      :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
         (perms/grant-collection-read-permissions! (perms-group/all-users) open-id)
-        (is (=? {:error {:code ::dashboard-card/dashcard-not-found}}
-                (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id})))))))
+        (doseq [args [{} {:stages [{"aggregation" [["count" {}]]}]}]]
+          (testing (pr-str args)
+            (is (=? {:error {:code ::dashboard-card/dashcard-not-found}}
+                    (run-card! [{:type "dashboard", :id dashboard-id}] (assoc args :dashcard_id dashcard-id))))))))))
 
 (deftest unreadable-nested-question-refused-test
   (testing "a question reading one the user can't read is refused for permission, whatever that question holds"
@@ -423,8 +761,10 @@
      (fn [{:keys [dashboard-id dashcard-id]}]
        (mt/with-no-data-perms-for-all-users!
          (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :blocked)
-         (is (=? {:error {:code ::dashboard-card/no-permission}}
-                 (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id}))))))))
+         (doseq [args [{} {:stages [{"aggregation" [["count" {}]]}]}]]
+           (testing (pr-str args)
+             (is (=? {:error {:code ::dashboard-card/no-permission}}
+                     (run-card! [{:type "dashboard", :id dashboard-id}] (assoc args :dashcard_id dashcard-id)))))))))))
 
 (deftest metabot-sql-card-refused-test
   (testing "a question holding SQL that Metabot saved doesn't run with filter values"
