@@ -18,7 +18,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
@@ -1207,6 +1208,25 @@
         (is (= 1 (:row_count response)))
         (is (= 18760 (first-result response))
             "should count all 18760 orders via model")))))
+
+(deftest dataset-source-card-without-table-id-test
+  (testing "POST /api/metric/dataset with a model-based metric whose card has no table_id (#89704)"
+    (mt/with-temp [:model/Card model  (mt/card-with-metadata {:name          "Orders Model"
+                                                              :type          :model
+                                                              :table_id      (mt/id :orders)
+                                                              :dataset_query (mt/mbql-query orders)})
+                   :model/Card metric {:name          "Model Count Metric"
+                                       :type          :metric
+                                       :dataset_query {:database (mt/id)
+                                                       :type     :query
+                                                       :query    {:source-table (str "card__" (:id model))
+                                                                  :aggregation  [[:count]]}}}]
+      (testing "the metric card really has no table_id"
+        (is (nil? (t2/select-one-fn :table_id :model/Card :id (:id metric)))))
+      (let [response (dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]})]
+        (is (= "completed" (:status response)))
+        (is (= 18760 (first-result response))
+            "should count all 18760 orders via the model")))))
 
 (deftest dataset-source-card-with-filter-test
   (testing "POST /api/metric/dataset with source-card metric and dimension filter"
