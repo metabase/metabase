@@ -16,8 +16,9 @@
 ## and MySQL makes it and leaves the view broken.
 ##
 ## On MySQL, `coalesce` of two BIT columns reads as true whatever its value, and a `case` that mixes a BIT with `false`
-## is a decimal that the driver cannot read. So the views compare each boolean column with `= true`, which is a boolean
-## on H2 and PostgreSQL and a number on MySQL and MariaDB, which the models read back as a boolean.
+## is a decimal that the driver cannot read. So each boolean that a view computes with `case` or `coalesce` compares
+## its columns with `= true`. That is a boolean on H2 and PostgreSQL and a number on MySQL and MariaDB; the models read
+## the number back as a boolean. A boolean column that a view passes through unchanged is not compared.
 
 databaseChangeLog:
   - changeSet:

@@ -417,8 +417,8 @@
 (events/derive! :event/table-workspace-copy-delete ::table-workspace-copy-delete)
 
 (methodical/defmethod events/publish-event! ::table-workspace-copy-delete
-  "Mark what reads the Tables whose copy records the event deletes: it reads the columns of the Tables themselves
-  again."
+  "Mark the dependents of the Tables whose copy records the event deletes: they read the columns of the Tables
+  themselves again."
   [_topic {:keys [changes]}]
   (when (premium-features/has-feature? :dependencies)
     (when-let [table-ids (not-empty (into #{} (map (comp :table_id :previous-object)) changes))]

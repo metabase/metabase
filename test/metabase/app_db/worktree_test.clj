@@ -355,6 +355,28 @@
           (is (= "SELECT * FROM \"METABASE_FIELD\" WHERE (\"ACTIVE\" = true) AND (\"ID\" = 5)"
                  (compiled-select mdb/default-worktree-scope :model/Field))))))))
 
+(deftest with-stored-rows-test
+  (testing "with-stored-rows reads the stored rows in the worktree of the thread"
+    (is (= {:type :worktree :worktree-id 7 :stored-rows? true}
+           (mdb/with-worktree-scope 7 (mdb/with-stored-rows (mdb/worktree-scope)))))
+    (is (= (assoc mdb/default-worktree-scope :stored-rows? true)
+           (mdb/with-default-worktree-scope (mdb/with-stored-rows (mdb/worktree-scope))))))
+  (testing "in every worktree at once, the scope stays as it is"
+    (is (= mdb/all-worktrees-scope
+           (mdb/with-all-worktrees-scope (mdb/with-stored-rows (mdb/worktree-scope))))))
+  (testing "while the default worktree has copy records, another worktree reads Tables and Fields"
+    (with-copy-worktrees [mdb/default-worktree-id]
+      (let [views (fn [scope model]
+                    (let [sql (u/lower-case-en (compiled-select scope model))]
+                      (cond
+                        (str/includes? sql "v_worktree_workspace_") :copy-views
+                        (str/includes? sql "v_worktree_")           :worktree-views)))]
+        (doseq [model [:model/Table :model/Field]]
+          (testing (str model ", through the copy views")
+            (is (= :copy-views (views {:type :worktree :worktree-id 7} model))))
+          (testing (str model ", with stored-rows?, through the views without the copy records")
+            (is (= :worktree-views (views {:type :worktree :worktree-id 7 :stored-rows? true} model)))))))))
+
 (defn- age-copy-worktrees!
   "Make what this thread knows about copy records `seconds` older, as if it had been read that long ago."
   [seconds]
@@ -367,11 +389,11 @@
 (deftest committed-copy-is-read-after-a-long-copy-transaction-test
   (testing "a copy record written in a transaction that stays open for over 60 s is read as soon as it is committed"
     ;; committed rows, outside a transaction, so that the threads below see them
-    (let [db-id    (t2/insert-returning-pk! :model/Database {:name "long copy transaction" :engine :h2 :details {}})
-          table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active false})
-          read-it  #(deref (future {:copies? (mdb/default-worktree-copies?)
-                                    :active  (t2/select-one-fn :active :model/Table :id table-id)}))]
-      (try
+    (mt/with-model-cleanup [:model/Database]
+      (let [db-id    (t2/insert-returning-pk! :model/Database {:name "long copy transaction" :engine :h2 :details {}})
+            table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active false})
+            read-it  #(deref (future {:copies? (mdb/default-worktree-copies?)
+                                      :active  (t2/select-one-fn :active :model/Table :id table-id)}))]
         (with-copy-worktrees []
           (let [written      (promise)
                 commit       (promise)
@@ -394,10 +416,7 @@
             (testing "right after the commit"
               (is (= {:copies? true, :active true} @after-commit)))
             (testing "once the write is done"
-              (is (= {:copies? true, :active true} (read-it))))))
-        (finally
-          (t2/delete! :model/Table :id table-id)
-          (t2/delete! :model/Database :id db-id))))))
+              (is (= {:copies? true, :active true} (read-it))))))))))
 
 (deftest rolled-back-copy-write-is-forgotten-test
   (testing "a copy write that rolls back leaves no worktree that this process reads with copy records"

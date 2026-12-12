@@ -13,9 +13,10 @@
   other tests share."
   [worktree-ids seconds-ago thunk]
   (let [read-at (- (System/nanoTime) (* (long seconds-ago) 1000 1000 1000))]
-    (mc/with-bindings {@#'mdb.worktree/copy-worktrees {:read-ids #'warehouse-schema.db/worktree-ids-with-workspace-copies
-                                                       :read-at  read-at
-                                                       :seen-at  (zipmap worktree-ids (repeat read-at))}}
+    (mc/with-bindings {@#'mdb.worktree/copy-worktrees
+                       {:read-ids #'warehouse-schema.db/worktree-ids-with-workspace-copies
+                        :read-at  read-at
+                        :seen-at  (zipmap worktree-ids (repeat read-at))}}
       (thunk))))
 
 (defmacro with-copy-worktrees

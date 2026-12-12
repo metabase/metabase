@@ -1,6 +1,7 @@
 (ns metabase.warehouse-schema.models.table-workspace-copy-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.worktree :as mdb.worktree]
@@ -267,24 +268,46 @@
                                    (mdb/with-all-worktrees-scope (thunk))))
              (is (= before (records mdb/default-worktree-id))))))))))
 
-(deftest a-copy-has-only-fields-of-its-table-test
-  (do-with-copied-tables
-   (fn [{:keys [orders same person] :as ids}]
-     (with-copy-worktrees []
-       (record-copies! ids)
-       (let [before (records mdb/default-worktree-id)
-             column (fn [field-id] {:field_id field-id, :name "X", :base_type :type/Text, :database_type "TEXT"
-                                    :database_position 0})]
-         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"can only have Fields of that Table"
-                               (replace-copy! orders [(column same) (column person)])))
-         (testing "and writes nothing"
-           (is (= before (records mdb/default-worktree-id)))))))))
-
 (defn- refusal
   "The `ex-data` of what `thunk` throws, with its message as `:message`, or `:no-throw`."
   [thunk]
   (try (thunk) :no-throw
        (catch Throwable e (assoc (ex-data e) :message (ex-message e)))))
+
+(deftest a-copy-has-only-fields-of-its-table-test
+  (do-with-copied-tables
+   (fn [{:keys [database orders same person] :as ids}]
+     (mt/with-temp [:model/Table {empty-table :id} {:db_id database, :name "EMPTY"}]
+       (with-copy-worktrees []
+         (record-copies! ids)
+         (let [before (records mdb/default-worktree-id)
+               column (fn [field-id] {:field_id field-id, :name "X", :base_type :type/Text, :database_type "TEXT"
+                                      :database_position 0})]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"can only have Fields of that Table"
+                                 (replace-copy! orders [(column same) (column person)])))
+           (testing "also for a Table with no Fields"
+             (is (=? {:status-code 400, :table-id empty-table, :field-ids #(= [same] (vec %))
+                      :message     "The copy of a Table can only have Fields of that Table."}
+                     (refusal #(replace-copy! empty-table [(column same)])))))
+           (testing "and writes nothing"
+             (is (= before (records mdb/default-worktree-id))))))))))
+
+(deftest a-copy-of-an-archived-table-is-refused-test
+  (do-with-copied-tables
+   (fn [{:keys [orders same] :as ids}]
+     (with-copy-worktrees []
+       (record-copies! ids)
+       (t2/update! :model/Table :id orders {:archived_at (t/offset-date-time)})
+       (let [before  (records mdb/default-worktree-id)
+             refused {:status-code 400, :table-ids [orders]
+                      :message     "A copy of an archived Table cannot be recorded."}]
+         (testing "replace"
+           (is (=? refused (refusal #(replace-copy! orders [{:field_id same, :name "X", :base_type :type/Text
+                                                             :database_type "TEXT", :database_position 0}])))))
+         (testing "renew"
+           (is (=? refused (refusal #(table-workspace-copy/renew-table-copies! [orders])))))
+         (testing "and nothing is written"
+           (is (= before (records mdb/default-worktree-id)))))))))
 
 (deftest a-copy-has-only-top-level-fields-test
   (do-with-copied-tables
@@ -301,61 +324,74 @@
            (testing "and writes nothing"
              (is (= {:tables #{orders}, :fields #{json}} (records mdb/default-worktree-id))))))))))
 
-(deftest a-copy-of-a-table-with-no-fields-refuses-other-fields-test
-  (do-with-copied-tables
-   (fn [{:keys [database people same]}]
-     (mt/with-temp [:model/Table {empty-table :id} {:db_id database, :name "EMPTY"}]
-       (with-copy-worktrees []
-         (let [column  [{:field_id same, :name "X", :base_type :type/Text, :database_type "TEXT", :database_position 0}]
-               refused (fn [table-id]
-                         {:status-code 400, :table-id table-id, :field-ids #(= [same] (vec %))
-                          :message     "The copy of a Table can only have Fields of that Table."})]
-           (testing "the Field of another Table is refused for a Table with Fields"
-             (is (=? (refused people) (refusal #(replace-copy! people column)))))
-           (testing "and for a Table with no Fields"
-             (is (=? (refused empty-table) (refusal #(replace-copy! empty-table column)))))
-           (testing "and nothing is written"
-             (is (= {:tables nil, :fields nil} (records mdb/default-worktree-id))))))))))
-
 (defn- do-with-committed-tables!
   "Call `f` with the ids of a committed Database and of two of its Tables, each with one Field, outside the transaction
-  of `mt/with-temp`, so that other threads read them. Deletes them, and the copy records of this worktree, after."
+  of `mt/with-temp`, so that other threads read them."
   [f]
-  (let [db-id   (t2/insert-returning-pk! :model/Database {:name "copies", :engine :h2, :details {}})
-        tables  (vec (for [table-name ["T1" "T2"]]
-                       (let [table-id (t2/insert-returning-pk! :model/Table
-                                                               {:db_id db-id, :name table-name, :active false})]
-                         [table-id (t2/insert-returning-pk! :model/Field
-                                                            {:table_id table-id, :name "F", :base_type :type/Text
-                                                             :database_type "TEXT", :active false})])))]
-    (try
-      (f db-id tables)
-      (finally
-        (table-workspace-copy/delete-all-copies!)
-        (t2/delete! :model/Field :table_id [:in (map first tables)])
-        (t2/delete! :model/Table :id [:in (map first tables)])
-        (t2/delete! :model/Database :id db-id)))))
+  (mt/with-model-cleanup [:model/Database]
+    (let [db-id (t2/insert-returning-pk! :model/Database (mt/with-temp-defaults :model/Database))]
+      (f db-id (vec (for [table-name ["T1" "T2"]]
+                      (let [table-id (t2/insert-returning-pk! :model/Table
+                                                              {:db_id db-id, :name table-name, :active false})]
+                        [table-id (t2/insert-returning-pk! :model/Field
+                                                           {:table_id table-id, :name "F", :base_type :type/Text
+                                                            :database_type "TEXT", :active false})])))))))
 
-(deftest delete-of-database-copies-deletes-a-copy-committed-while-it-runs-test
+(deftest deletes-and-a-copy-write-wait-for-each-other-test
   (with-copy-worktrees []
-    (do-with-committed-tables!
-     (fn [db-id [[t1 f1] [t2 f2]]]
-       (let [column   (fn [field-id] [{:field_id field-id, :name "F", :base_type :type/Text, :database_type "TEXT"
-                                       :database_position 0}])
-             read-ids (mt/original-fn #'warehouse-schema.db/table-workspace-copies-of-databases)
-             written  (promise)]
-         (replace-copy! t1 (column f1))
-         (mt/with-dynamic-fn-redefs [warehouse-schema.db/table-workspace-copies-of-databases
-                                     (fn [database-ids]
-                                       (let [ids (read-ids database-ids)]
-                                         @(future (replace-copy! t2 (column f2))
-                                                  (deliver written (records mdb/default-worktree-id)))
-                                         ids))]
-           (table-workspace-copy/delete-copies-of-databases! [db-id]))
-         (testing "premise: the copy of the second Table was committed before the delete"
-           (is (= {:tables #{t1 t2}, :fields #{f1 f2}} (deref written 0 :not-written))))
-         (testing "no copy record of the Database remains"
-           (is (= {:tables nil, :fields nil} (records mdb/default-worktree-id)))))))))
+    (doseq [[what delete! held-after]
+            [["a delete of the copies of the Database, held after it read the records"
+              #(table-workspace-copy/delete-copies-of-databases! [%])
+              #'warehouse-schema.db/table-workspace-copies-of-databases]
+             ["a delete of the copies of the Database, held between the deletes of Table and Field records"
+              #(table-workspace-copy/delete-copies-of-databases! [%])
+              #'warehouse-schema.db/delete-table-workspace-copies-of-databases!]
+             ["a delete of every copy, held after it read the records"
+              (fn [_db-id] (table-workspace-copy/delete-all-copies!))
+              #'warehouse-schema.db/all-table-workspace-copies]]]
+      (testing (str "a copy write of another Table that starts during " what)
+        (do-with-committed-tables!
+         (fn [db-id [[t1 f1] [t2 f2]]]
+           (let [column  (fn [field-id] [{:field_id field-id, :name "F", :base_type :type/Text, :database_type "TEXT"
+                                          :database_position 0}])
+                 held    (promise)
+                 release (promise)
+                 ;; `a-var` as it is, or, when it is `held-after`, held after it returns until the release
+                 hold-at (fn [a-var]
+                           (let [orig (mt/original-fn a-var)]
+                             (fn [& args]
+                               (let [result (apply orig args)]
+                                 (when (= a-var held-after)
+                                   (deliver held true)
+                                   (deref release 30000 :timeout))
+                                 result))))
+                 deleted (atom [])
+                 record  (fn [topic event]
+                           (when (= :event/table-workspace-copy-delete topic)
+                             (swap! deleted into (map (comp :table_id :previous-object)) (:changes event)))
+                           event)]
+             (replace-copy! t1 (column f1))
+             (with-redefs-fn {#'events.impl/publish-event! record, #'events/publish-event! record}
+               (fn []
+                 (mt/with-dynamic-fn-redefs [warehouse-schema.db/table-workspace-copies-of-databases
+                                             (hold-at #'warehouse-schema.db/table-workspace-copies-of-databases)
+                                             warehouse-schema.db/delete-table-workspace-copies-of-databases!
+                                             (hold-at #'warehouse-schema.db/delete-table-workspace-copies-of-databases!)
+                                             warehouse-schema.db/all-table-workspace-copies
+                                             (hold-at #'warehouse-schema.db/all-table-workspace-copies)]
+                   (let [deleter (future (delete! db-id))
+                         _       (is (true? (deref held 30000 :timeout)))
+                         writer  (future (replace-copy! t2 (column f2)))]
+                     ;; time for a write that does not wait to commit while the delete is held; one that waits is
+                     ;; unaffected
+                     (deref writer 1000 nil)
+                     (deliver release true)
+                     @deleter
+                     @writer))))
+             (testing "the event names the Table whose records were there before"
+               (is (= [t1] @deleted)))
+             (testing "the copy of the other Table is kept whole"
+               (is (= {:tables #{t2}, :fields #{f2}} (records mdb/default-worktree-id)))))))))))
 
 (deftest delete-events-carry-the-deleted-records-test
   (do-with-copied-tables
@@ -428,8 +464,7 @@
            (is (false? (:preview_display (copy))))))))))
 
 (defn- counted!
-  "The number of statements of `write!` called with `n`, which must give the same count at every size: the lower of two
-  calls, after one discarded call."
+  "The lower of two statement counts of `write!` called with `n`. Call it once first and discard the result."
   [write! n]
   (min (events.tu/statement-count! #(write! n)) (events.tu/statement-count! #(write! n))))
 

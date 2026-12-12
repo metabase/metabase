@@ -192,7 +192,8 @@
         (is (t2/exists? :model/FieldValues :id [:in [valid-sandbox-id valid-linked-filter-id new-full-id old-full-id]]))))))
 
 (deftest expired-advanced-field-values-of-inactive-fields-test
-  (testing "expired advanced FieldValues are deleted whatever the state of their Field and Table, since no one reads them"
+  (testing (str "expired advanced FieldValues are deleted whatever the state of their Field and Table, since no one "
+                "reads them")
     (mt/with-temp [:model/Database db             {:engine :h2}
                    :model/Table    active-table   {:db_id (u/the-id db) :active true}
                    :model/Table    inactive-table {:db_id (u/the-id db) :active false}

@@ -28,8 +28,8 @@
 (use-fixtures :once (fixtures/initialize :db :plugins))
 
 (deftest audit-db-view-names-test
-  (testing "`audit-db-view-names` includes all views in the app DB prefixed with `v_`, but the remote sync worktree views
-            and the views of copies of tables in a workspace"
+  (testing "`audit-db-view-names` includes all views in the app DB prefixed with `v_`, but the remote sync worktree
+            views and the views of copies of tables in a workspace"
     (let [view-query {:select [:table_name]
                       :from   [:information_schema.views]
                       :where  [:like :table_name "v\\_%"]}]

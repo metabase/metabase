@@ -449,8 +449,9 @@
     (if (empty? candidates)
       0
       (t2/with-transaction [_conn]
-        ;; on PostgreSQL and MySQL the insert of a copy record locks the row of its Table for the foreign key, so this
-        ;; lock waits for a copy write of these Tables that is not committed yet, and the read below sees its record
+        ;; a copy write locks the stored rows of its Tables too, and refuses an archived Table, so this lock and a copy
+        ;; write of these Tables wait for each other: the read below sees a copy committed first, and a write that
+        ;; waited sees the archive
         (sync.db/lock-tables! (mapv :id candidates))
         (let [copied (table-workspace-copy/read-copy-ids (mapv :id candidates))]
           (archive-uncopied-tables! (remove (comp copied :id) candidates)))))))

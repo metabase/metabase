@@ -3,9 +3,13 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.config.core :as config]
+   [metabase.models.interface :as mi]
    [metabase.parameters.field-values :as params.field-values]
+   [metabase.permissions.core :as perms]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
    [toucan2.core :as t2]))
 
 (defn- field-values-call-count
@@ -31,6 +35,27 @@
     (field-values-call-count 1)
     (is (= (field-values-call-count 2)
            (field-values-call-count 6)))))
+
+(deftest field-id->field-values-for-current-user-reads-permissions-once-test
+  (testing "reading the FieldValues of Fields without restrictions checks their query permission once"
+    (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "fresh_table"}]
+      (let [field-ids (vec (for [i (range 2)]
+                             (t2/insert-returning-pk! :model/Field {:table_id         table-id
+                                                                    :name             (str "field_" i)
+                                                                    :base_type        :type/Text
+                                                                    :database_type    "VARCHAR"
+                                                                    :has_field_values :list})))
+            checks    (atom 0)
+            queryable (mt/original-fn #'params.field-values/queryable-fields)]
+        (t2/insert! :model/FieldValues (for [field-id field-ids]
+                                         {:field_id field-id :type :full :values ["a" "b"]}))
+        (mt/with-dynamic-fn-redefs [params.field-values/queryable-fields (fn [fields]
+                                                                           (swap! checks inc)
+                                                                           (queryable fields))]
+          (mt/with-test-user :rasta
+            (is (= (set field-ids)
+                   (set (keys (params.field-values/field-id->field-values-for-current-user field-ids)))))))
+        (is (= 1 @checks))))))
 
 (defn- stale-field-values-call-count!
   "The number of statements getting the FieldValues of `n` Fields of a fresh Table issues for rasta, each Field's full
@@ -80,7 +105,7 @@
   [fn-name]
   (requiring-resolve (symbol "metabase-enterprise.workspaces.table-copy-test-util" (name fn-name))))
 
-(deftest field-values-of-a-copied-table-need-read-permission-test
+(deftest field-values-of-a-copied-table-need-query-permission-test
   (when config/ee-available?
     (mt/with-premium-features #{:workspaces}
       ((copy-tu :do-with-warehouse!)
@@ -103,3 +128,50 @@
              (is (= {status-id ["copy-1" "copy-2"]} (values :crowberto))))
            (testing "after the copy, a user with no data permissions gets no values"
              (is (= {} (values :rasta))))))))))
+
+(deftest field-values-need-query-permission-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-group-for-user [metadata-group :lucky]
+          (mt/with-group-for-user [query-group :rasta]
+            (perms/set-database-permission! metadata-group (mt/id) :perms/view-data :blocked)
+            (perms/set-database-permission! metadata-group (mt/id) :perms/create-queries :no)
+            (perms/set-database-permission! metadata-group (mt/id) :perms/manage-table-metadata :yes)
+            (perms/set-database-permission! query-group (mt/id) :perms/view-data :unrestricted)
+            (perms/set-database-permission! query-group (mt/id) :perms/create-queries :query-builder)
+            (with-copy-worktrees []
+              (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "fresh_table"}
+                             :model/Field {field-id :id} {:table_id         table-id
+                                                          :name             "STATUS"
+                                                          :base_type        :type/Text
+                                                          :database_type    "VARCHAR"
+                                                          :has_field_values :list}]
+                (t2/insert! :model/FieldValues {:field_id field-id :type :full :values ["stored-full"]})
+                (let [values (fn [user]
+                               (mt/with-test-user user
+                                 (update-vals (params.field-values/field-id->field-values-for-current-user [field-id])
+                                              :values)))]
+                  (testing "premise: the metadata user can read the Field and cannot query its Table"
+                    (mt/with-test-user :lucky
+                      (is (mi/can-read? (t2/hydrate (t2/select-one :model/Field :id field-id) :table :can_read)))
+                      (is (not (mi/can-query? (t2/hydrate (t2/select-one :model/Table :id table-id) :can_query))))))
+                  (testing "without a copy record"
+                    (testing "a user who can query the Table gets the values"
+                      (is (= {field-id ["stored-full"]} (values :rasta))))
+                    (testing "a user who can only manage the metadata of the Table gets no values"
+                      (is (= {} (values :lucky)))))
+                  (table-workspace-copy/replace-table-copies!
+                   [{:table_id table-id
+                     :fields   [{:field_id field-id :name "STATUS" :base_type :type/Text :database_type "VARCHAR"
+                                 :database_position 0}]}])
+                  (let [hash-input (mt/with-test-user :rasta
+                                     (params.field-values/hash-input-for-field-values
+                                      (t2/select-one :model/Field :id field-id)))]
+                    (t2/insert! :model/FieldValues {:field_id field-id :type :advanced :hash_key (str (hash hash-input))
+                                                    :values ["copy-value"]}))
+                  (testing "with a copy record"
+                    (testing "a user who can query the Table gets the values of the copy"
+                      (is (= {field-id ["copy-value"]} (values :rasta))))
+                    (testing "a user who can only manage the metadata of the Table gets no values"
+                      (is (= {} (values :lucky))))))))))))))

@@ -1108,8 +1108,11 @@
     (let [query {:database (mt/id), :type :native, :native {:query "SELECT 1"}}]
       (testing "premise: the Database has no copy record"
         (is (zero? (t2/count :model/TableWorkspaceCopy :database_id (mt/id)))))
-      (doseq [[what worktree-ids] {"in a process that knows of no copy record"                 []
-                                   "in a process that knows the default worktree has records" [mdb/default-worktree-id]}]
+      (doseq [[what worktree-ids] {"in a process that knows of no copy record"
+                                   []
+
+                                   "in a process that knows the default worktree has records"
+                                   [mdb/default-worktree-id]}]
         (testing what
           (with-copy-worktrees worktree-ids
             (is (= (vec (qp.util/query-hash query))

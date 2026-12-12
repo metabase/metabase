@@ -1,6 +1,7 @@
 (ns metabase.serialization.protocol.app-db-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
@@ -207,3 +208,35 @@
           (testing "in an export, whose rows are read in the store's transaction"
             (is (=? stored-field (serialization/with-export-transaction
                                    (t2/select-one :model/Field :id amount))))))))))
+
+(deftest other-worktree-reads-stored-fields-test
+  (testing "in another worktree, the store reads the stored Fields, not the copy records of the default worktree"
+    (with-copy-worktrees []
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "serdes-store-branch"}
+                     :model/Database           {db-id :id}       {:name "serdes-db"}
+                     :model/Table              {orders :id}      {:db_id db-id :name "ORDERS" :schema "PUBLIC"}
+                     :model/Field              {amount :id}      {:table_id      orders
+                                                                  :name          "AMOUNT"
+                                                                  :base_type     :type/Integer
+                                                                  :database_type "INTEGER"}]
+        (mdb/with-default-worktree-scope
+          (table-workspace-copy/replace-table-copies!
+           [{:table_id orders
+             :fields   [{:field_id amount :name "AMOUNT" :base_type :type/Text :database_type "VARCHAR"
+                         :database_position 0}]}]))
+        (let [stored-field {:base_type :type/Integer :database_type "INTEGER"}
+              types        #(select-keys % [:base_type :database_type])
+              store-reads  (fn []
+                             {:by-pk     (types (first (protocol/select-by-pks store :model/Field #{amount} nil)))
+                              :in-export (types (serialization/with-export-transaction
+                                                  (t2/select-one :model/Field :id amount)))})]
+          (testing "premise: a thread in the other worktree reads the copy records"
+            (is (=? {:base_type :type/Text :database_type "VARCHAR"}
+                    (mdb/with-worktree-scope worktree-id
+                      (t2/select-one :model/Field :id amount)))))
+          (testing "control: in the default worktree"
+            (is (= {:by-pk stored-field :in-export stored-field}
+                   (mdb/with-default-worktree-scope (store-reads)))))
+          (testing "in the other worktree"
+            (is (= {:by-pk stored-field :in-export stored-field}
+                   (mdb/with-worktree-scope worktree-id (store-reads))))))))))

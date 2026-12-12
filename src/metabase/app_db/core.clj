@@ -70,6 +70,7 @@
   set-copy-worktrees-reader!
   with-all-worktrees-scope
   with-default-worktree-scope
+  with-stored-rows
   with-stored-rows-scope
   with-worktree-scope
   worktree-id

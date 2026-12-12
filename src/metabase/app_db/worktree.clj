@@ -22,8 +22,8 @@
 
 (mr/def ::scope
   "The remote sync worktrees a thread works in: one worktree, the default one or another, or every worktree. With
-  `:stored-rows?` in the default worktree, the thread reads the stored Table and Field rows, which describe the
-  warehouse, also while that worktree has copy records. In another worktree `:stored-rows?` has no effect."
+  `:stored-rows?`, the thread reads the stored Table and Field rows, which describe the warehouse, and not the copy
+  records of the default worktree; another worktree reads them under its own user settings."
   [:multi {:dispatch :type}
    [:worktree [:map {:closed true}
                [:type         [:= :worktree]]
@@ -91,6 +91,15 @@
   [& body]
   `(do-with-worktree-scope (assoc default-worktree-scope :stored-rows? true) (^:once fn* [] ~@body)))
 
+(defmacro with-stored-rows
+  "Runs `body` in the worktrees this thread works in, reading the stored Table and Field rows, without the copy records
+  of the default worktree."
+  [& body]
+  `(let [scope# *scope*]
+     (do-with-worktree-scope (cond-> scope#
+                               (= :worktree (:type scope#)) (assoc :stored-rows? true))
+                             (^:once fn* [] ~@body))))
+
 (defmacro with-all-worktrees-scope
   "Runs `body` in every remote sync worktree at once."
   [& body]
@@ -146,8 +155,9 @@
 
 (mu/defn add-copy-worktree! :- :nil
   "Make this process read Tables and Fields with the copy records of the default worktree, when `worktree-id` is the
-  default worktree. Whoever inserts the copy record of a Table calls this before the insert, in the transaction of the
-  insert, if any. Until that transaction ends, and after it commits, this process reads the worktree with copy records."
+  default worktree; for another worktree nothing that is read changes. Whoever inserts the copy record of a Table
+  calls this before the insert, in the transaction of the insert if there is one. The effect lasts from the call until
+  that transaction ends, and after it commits."
   [worktree-id :- pos-int?]
   (if (mdb.connection/in-transaction?)
     (do
@@ -264,9 +274,11 @@
 
 (mu/defn- worktree-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the worktree with `worktree-id`, reading Tables and Fields through the
-  views that overlay them with its user settings, and with the copy records of the default worktree while it has any."
-  [worktree-id :- pos-int?]
-  (let [views (if (default-worktree-copies?) worktree-copy-views view-substitutions)]
+  views that overlay them with its user settings, and with the copy records of the default worktree while it has any,
+  unless `stored-rows?`."
+  [worktree-id  :- pos-int?
+   stored-rows? :- [:maybe :boolean]]
+  (let [views (if (and (not stored-rows?) (default-worktree-copies?)) worktree-copy-views view-substitutions)]
     {:table-substitutions views
      :row-filters         (row-filters (into (vec @worktree-tables) (vals views)) worktree-id)}))
 
@@ -274,10 +286,11 @@
   "`query` kept to the rows of the worktree this thread works in, or as it is across every worktree, which outside
   production still goes through the sandbox with no options so every query keeps to its restrictions."
   [query :- ::funnysql.schema/query]
-  (let [worktree-id (when @worktree-tables (worktree-id))]
+  (let [worktree-id  (when @worktree-tables (worktree-id))
+        stored-rows? (:stored-rows? *scope*)]
     (cond
       (nil? worktree-id)                  (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
       (= default-worktree-id worktree-id) (funnysql/sandbox-query (mdb.connection/db-type) query
-                                                                  (main-options (:stored-rows? *scope*)))
+                                                                  (main-options stored-rows?))
       :else                               (funnysql/sandbox-query (mdb.connection/db-type) query
-                                                                  (worktree-options worktree-id)))))
+                                                                  (worktree-options worktree-id stored-rows?)))))

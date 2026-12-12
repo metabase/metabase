@@ -1166,12 +1166,38 @@
                             :for      :update}))
         (partition-all app-db/select-partition-size (sort table-ids))))
 
-(mu/defn delete-all-workspace-copies! :- :int
-  "Delete every Table and Field copy record of the remote sync worktree this thread works in, returning the number
-  deleted."
-  []
-  (+ (t2/delete! :model/TableWorkspaceCopy)
-     (t2/delete! :model/FieldWorkspaceCopy)))
+(mu/defn lock-tables! :- [:sequential [:map {:closed true}
+                                       [:id          ::lib.schema.id/table]
+                                       [:archived_at [:maybe some?]]]]
+  "Lock the stored rows of the Tables with `table-ids` until the current transaction ends, and return their `:id` and
+  `:archived_at`. In the order of their ids, so that two callers cannot each wait for the other."
+  [table-ids :- [:set ::lib.schema.id/table]]
+  (app-db/with-stored-rows-scope
+    (into []
+          (mapcat #(t2/query {:select   [:id :archived_at]
+                              :from     [(t2/table-name :model/Table)]
+                              :where    [:in :id %]
+                              :order-by [[:id :asc]]
+                              :for      :update}))
+          (partition-all app-db/select-partition-size (sort table-ids)))))
+
+(mu/defn lock-tables-of-databases! :- :nil
+  "Lock the stored rows of the Tables of the Databases with `database-ids` until the current transaction ends, in the
+  order of their ids."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/with-stored-rows-scope
+    (doseq [database-ids (partition-all app-db/select-partition-size (sort (distinct database-ids)))]
+      (t2/query {:select   [:id]
+                 :from     [(t2/table-name :model/Table)]
+                 :where    [:in :db_id database-ids]
+                 :order-by [[:id :asc]]
+                 :for      :update})))
+  nil)
+
+(mu/defn table-workspace-copies-of-tables :- [:sequential (ms/InstanceOf :model/TableWorkspaceCopy)]
+  "The copy records, in the remote sync worktree this thread works in, of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/select :model/TableWorkspaceCopy :table_id [:in %]) table-ids))
 
 (mr/def ::table-workspace-copy.create
   "One Table copy record to insert."
@@ -1188,34 +1214,10 @@
               (map (juxt :table_id :id)))
         (partition-all app-db/create-partition-size rows)))
 
-(mr/def ::field-workspace-copy.create
-  "One Field copy record to insert: the shared Field of the column, what the copy has of the column, and what analysis
-  found in it."
-  [:map {:closed true}
-   [:field_id                   ::lib.schema.id/field]
-   [:name                       {:optional true} [:maybe :string]]
-   [:base_type                  {:optional true} [:maybe :keyword]]
-   [:database_type              {:optional true} [:maybe :string]]
-   [:database_position          {:optional true} [:maybe :int]]
-   [:database_is_pk             {:optional true} [:maybe :boolean]]
-   [:database_is_nullable       {:optional true} [:maybe :boolean]]
-   [:database_is_generated      {:optional true} [:maybe :boolean]]
-   [:database_is_auto_increment {:optional true} [:maybe :boolean]]
-   [:database_required          {:optional true} [:maybe :boolean]]
-   [:database_partitioned       {:optional true} [:maybe :boolean]]
-   [:database_default           {:optional true} [:maybe :string]]
-   [:fingerprint                {:optional true} [:maybe :map]]
-   [:fingerprint_version        {:optional true} [:maybe :int]]
-   [:last_analyzed              {:optional true} [:maybe ms/TemporalInstant]]
-   [:semantic_type              {:optional true} [:maybe :keyword]]
-   [:has_field_values           {:optional true} [:maybe :keyword]]
-   [:preview_display            {:optional true} [:maybe :boolean]]
-   [:dimension_interestingness  {:optional true} [:maybe number?]]])
-
 (mu/defn insert-field-workspace-copies! :- :nil
   "Insert the Field copy records `rows` in the remote sync worktree this thread works in, with one statement per
   partition for each set of columns that they have, so that a column that a row leaves out gets its default."
-  [rows :- [:sequential ::field-workspace-copy.create]]
+  [rows :- [:sequential ::warehouse-schema.schema/field-workspace-copy.create]]
   (doseq [rows (vals (group-by (comp set keys) rows))
           rows (partition-all app-db/create-partition-size rows)]
     (t2/insert! :model/FieldWorkspaceCopy rows)))

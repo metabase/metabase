@@ -13,8 +13,6 @@
    [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (defn exec!
   "Run the SQL `statements` in the H2 warehouse with connection `details`, each on a plain connection of its own, which
   may create the warehouse: the connections of the H2 driver refuse to."
@@ -48,7 +46,8 @@
                                    {:db "" :schema "WS" :table (str "PUBLIC__" table-name)}))
 
 (defn record-copy!
-  "What a run does after it wrote the copy of `PUBLIC.<table-name>` of `database`, in the worktree this thread works in."
+  "What a run does after it wrote the copy of `PUBLIC.<table-name>` of `database`, in the worktree this thread works
+  in."
   [database table-name]
   (ws.table-copy/record! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
                          {:schema "PUBLIC" :name table-name}

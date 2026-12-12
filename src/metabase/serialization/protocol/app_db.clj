@@ -224,16 +224,14 @@
       (f))))
 
 (defn- call-reading-stored-rows
-  "Call `thunk`. In the default worktree it reads the stored Table and Field rows, which describe the warehouse, and not
-  the copy records on top of them, which stay on this instance."
+  "Call `thunk` so that it reads the stored Table and Field rows, which describe the warehouse, and not the copy records
+  of the default worktree, which stay on this instance."
   [thunk]
-  (if (= mdb/default-worktree-id (mdb/worktree-id))
-    (mdb/with-stored-rows-scope (thunk))
-    (thunk)))
+  (mdb/with-stored-rows (thunk)))
 
 (def store
-  "The store of the application database. In the default worktree it reads the stored Table and Field rows, also in
-  its transactions, and not the copy records of the worktree."
+  "The store of the application database. It reads the stored Table and Field rows, also in its transactions, and not
+  the copy records of the default worktree."
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
       (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])

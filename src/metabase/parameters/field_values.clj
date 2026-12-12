@@ -3,6 +3,7 @@
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
    [metabase.classloader.core :as classloader]
+   [metabase.models.interface :as mi]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
@@ -30,16 +31,18 @@
         (select-keys [:values :field_id :has_more_values]))
     {:values [], :field_id (u/the-id field), :has_more_values false}))
 
-(defn default-field-id->field-values-for-current-user
-  "OSS implementation; used as a fallback for the EE implementation for any fields that aren't subject to sandboxing."
+(defn- queryable-fields
+  "Those of `fields` whose Table the current user can query, with `:table` hydrated. List values are rows of the Table,
+  so reading its metadata is not enough."
+  [fields]
+  (into [] (comp (filter mi/can-query?) (map #(dissoc % :can_query)))
+        (t2/hydrate fields :table :can_query)))
+
+(defn- full-field-values
+  "The latest full FieldValues of the Fields with `field-ids`, by Field id."
   [field-ids]
-  (when (seq field-ids)
-    (let [field-ids (->> (parameters.db/fields (set field-ids))
-                         field/readable-fields-only
-                         (map :id))]
-      (when (seq field-ids)
-        (update-vals (field-values/batched-get-latest-full-field-values field-ids)
-                     #(select-keys % [:field_id :human_readable_values :values]))))))
+  (update-vals (field-values/batched-get-latest-full-field-values field-ids)
+               #(select-keys % [:field_id :human_readable_values :values])))
 
 (defn- database-hash-input
   "The part of the [[hash-input-for-field-values]] of a Field of the Database with `database-id` that depends only on
@@ -153,17 +156,14 @@
   FieldValues, or whose restrictions can't be keyed for the current User, maps to an empty map."
   [field-ids]
   (let [fields                 (when (seq field-ids)
-                                 (-> (parameters.db/fields (set field-ids))
-                                     field/readable-fields-only
-                                     (t2/hydrate :table)))
+                                 (queryable-fields (parameters.db/fields (set field-ids))))
         hash-input             (hash-inputs-by-table fields)
         {normal-fields   false
          advanced-fields true} (group-by #(not= (hash-input %) {:field-id (:id %)}) fields)]
     (merge
      ;; use the normal OSS batched implementation for any Fields that aren't subject to sandboxing.
      (when (seq normal-fields)
-       (default-field-id->field-values-for-current-user
-        (map u/the-id normal-fields)))
+       (full-field-values (map u/the-id normal-fields)))
      ;; for sandboxed (or otherwise advanced) fields, fetch the sandboxed values individually.
      (let [stored (stored-advanced-field-values advanced-fields hash-input)]
        (into {} (for [{field-id :id, :as field} advanced-fields]

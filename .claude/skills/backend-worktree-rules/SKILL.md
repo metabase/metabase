@@ -72,8 +72,7 @@ writes its value.
 worktree at once. Bind it with `mdb/with-worktree-scope` and a worktree id, `mdb/with-default-worktree-scope` or
 `mdb/with-all-worktrees-scope`; requests bind it from `remote_sync_worktree_user` or the `X-Metabase-Worktree-Id`
 header, and every worktree while no worktree but the default one exists and that one has no copy records of Tables.
-Setup, migrations and the app DB copy run in
-every worktree.
+Setup, migrations and the app DB copy run in every worktree.
 
 Every Quartz job (`task/defjob`) names its `:worktree-scope`: `:main` runs it in the default worktree, the main app,
 and `:each` runs it once in each worktree, the default one first, for a sweep of rows every worktree keeps for itself
@@ -88,12 +87,12 @@ be refused, the write function or hook calls `mdb/check-default-worktree`.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`). It reads the
 app DB only to learn which worktrees have copy records of Tables, outside a transaction, when the last answer of the
-process is older than 60 seconds. It gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
-than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox
-filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into
-inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
-or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in
-`mdb/setup-db!`; until then queries are not filtered.
+process is older than 60 seconds. It gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table,
+plus, in a worktree other than the default one, `v_worktree_table`/`v_worktree_field` in place of
+`metabase_table`/`metabase_field`. The sandbox filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and
+DELETE, and MERGE ON/KEY, and writes the value into inserted rows. It throws for `[:param ...]` values, a CTE named like
+a filtered table, an INSERT without a column list or selecting `*`, and an upsert with RETURNING. The hooked-table list
+is built once by `init-worktree-tables!` in `mdb/setup-db!`; until then queries are not filtered.
 
 ## Copies of tables in a workspace
 
@@ -108,12 +107,15 @@ The stored Table and Field rows keep describing the warehouse.
   `metabase_table`/`metabase_field`, and another worktree `v_worktree_workspace_table`/`v_worktree_workspace_field` in
   place of `v_worktree_table`/`v_worktree_field`. In them the Table is active, and a top-level Field has the copy's
   name, types and analysis, and is active only when the copy has it.
-- A process learns of copy records when it writes one, from `mdb/add-copy-worktree!`, which a writer calls before its
-  insert and again after the commit. Outside a transaction, it asks the app DB again which worktrees have records when
-  its answer is older than 60 seconds; inside a transaction it uses its last answer, however old.
+- Each write of copy records, and the archive step of sync, first locks the stored rows of its Tables with
+  `SELECT ... FOR UPDATE`, in the order of their ids, and a write refuses an archived Table.
+- A process learns of copy records when it writes one, from `mdb/add-copy-worktree!`, which a writer calls once before
+  its insert, in the transaction of the insert. Outside a transaction, it asks the app DB again which worktrees have
+  records when its answer is older than 60 seconds; inside a transaction it uses its last answer, however old.
 - `mdb/with-stored-rows-scope` reads the stored rows in the default worktree, without the records. Sync, its jobs, and
   code that compares rows with the warehouse or reads a row in order to write it run in it; a write of a Table or
-  Field compares its changes with the stored row.
+  Field compares its changes with the stored row. `mdb/with-stored-rows` reads the stored rows in the thread's own
+  worktree; the serialization store reads through it.
 - What Metabase keeps of the values of a table, such as list values, cached results and dependency statuses, is keyed
   by, or marked from, the ids of the copy records, so that a new run of the transform gets new values.
 

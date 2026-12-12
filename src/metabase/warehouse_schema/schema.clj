@@ -333,6 +333,55 @@
     [:name :string]
     [:db_id ::lib.schema.id/database]]])
 
+(mr/def ::field-workspace-copy.create
+  "One Field copy record to insert: the shared Field of the column, what the copy has of the column, and what analysis
+  found in it."
+  [:map {:closed true}
+   [:field_id                   ::lib.schema.id/field]
+   [:name                       {:optional true} [:maybe :string]]
+   [:base_type                  {:optional true} [:maybe :keyword]]
+   [:database_type              {:optional true} [:maybe :string]]
+   [:database_position          {:optional true} [:maybe :int]]
+   [:database_is_pk             {:optional true} [:maybe :boolean]]
+   [:database_is_nullable       {:optional true} [:maybe :boolean]]
+   [:database_is_generated      {:optional true} [:maybe :boolean]]
+   [:database_is_auto_increment {:optional true} [:maybe :boolean]]
+   [:database_required          {:optional true} [:maybe :boolean]]
+   [:database_partitioned       {:optional true} [:maybe :boolean]]
+   [:database_default           {:optional true} [:maybe :string]]
+   [:fingerprint                {:optional true} [:maybe :map]]
+   [:fingerprint_version        {:optional true} [:maybe :int]]
+   [:last_analyzed              {:optional true} [:maybe ms/TemporalInstant]]
+   [:semantic_type              {:optional true} [:maybe :keyword]]
+   [:has_field_values           {:optional true} [:maybe :keyword]]
+   [:preview_display            {:optional true} [:maybe :boolean]]
+   [:dimension_interestingness  {:optional true} [:maybe number?]]])
+
+(mr/def ::field-workspace-copy.column
+  "What the copy of a table has of one column: the shared Field row of the column, its name, types and flags in the
+  copy, and the semantic type and kind of field values that follow from those."
+  [:merge
+   (mut/select-keys ::field-workspace-copy.create
+                    [:field_id :database_is_pk :database_is_nullable :database_is_generated :database_partitioned
+                     :database_default :semantic_type :has_field_values])
+   [:map
+    [:name                       :string]
+    [:base_type                  :keyword]
+    [:database_type              [:maybe :string]]
+    [:database_position          [:maybe :int]]
+    [:database_is_auto_increment {:optional true} :boolean]
+    [:database_required          {:optional true} :boolean]]])
+
+(mr/def ::field-workspace-copy.analysis
+  "The analysis of one Field of a copy: the id of the Field, and the columns that analysis finds in the values of a
+  table."
+  [:merge
+   (mut/select-keys ::field-workspace-copy.create
+                    [:fingerprint :fingerprint_version :last_analyzed :semantic_type :has_field_values :preview_display
+                     :dimension_interestingness])
+   [:map
+    [:id ::lib.schema.id/field]]])
+
 (mr/def ::external-dimension
   "A Dimension as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}

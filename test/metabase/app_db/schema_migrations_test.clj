@@ -6384,8 +6384,12 @@
                          (t2/query {:select [:table_name]
                                     :from   [:information_schema.tables]
                                     :where  (cond-> [:and [:in [:lower :table_name]
-                                                           ["metabase_table_workspace_copy" "metabase_field_workspace_copy"
+                                                           ["metabase_table_workspace_copy"
+                                                            "metabase_field_workspace_copy"
                                                             "v_workspace_table" "v_workspace_field"
                                                             "v_worktree_workspace_table" "v_worktree_workspace_field"]]]
-                                              (= :mysql (mdb/db-type))    (conj [:= :table_schema [:database]])
-                                              (= :postgres (mdb/db-type)) (conj [:= :table_schema [:current_schema]]))}))))))))))
+                                              (= :mysql (mdb/db-type))
+                                              (conj [:= :table_schema [:database]])
+
+                                              (= :postgres (mdb/db-type))
+                                              (conj [:= :table_schema [:current_schema]]))}))))))))))
