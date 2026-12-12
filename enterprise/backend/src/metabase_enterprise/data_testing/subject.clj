@@ -10,7 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -217,7 +217,7 @@
   ;; through the metadata provider, so that a metadata-provider cache reads each Database once
   (let [database (api/check-404 (some-> database-id
                                         lib-be/application-database-metadata-provider
-                                        lib.metadata/database-or-nil))
+                                        lib.metadata.protocols/database))
         driver   (keyword (:engine database))]
     (when-not (driver.u/supports? driver :transforms/testing database)
       (throw (data-testing.errors/ex
@@ -225,3 +225,22 @@
               (tru "This database ({0}) does not support tests." (name driver))
               {:driver driver})))
     database))
+
+(mu/defn check-table-testable
+  "Throws `::data-testing.errors/uncompilable-subject` with `empty-message`, `no-table-message` or `inactive-message`
+  when the `definition` of a subject has no query to test: it reads back empty, names no table, or names a table that
+  no longer exists or that sync has marked inactive (`active-table?`, a fn of a table id, says which are active)."
+  [definition       :- [:maybe :map]
+   active-table?    :- ifn?
+   empty-message    :- :string
+   no-table-message :- :string
+   inactive-message :- :string]
+  (letfn [(refuse [message]
+            (throw (data-testing.errors/ex ::data-testing.errors/uncompilable-subject message {})))]
+    (when (empty? definition)
+      (refuse empty-message))
+    (let [table-id (lib/primary-source-table-id definition)]
+      (when-not table-id
+        (refuse no-table-message))
+      (when-not (active-table? table-id)
+        (refuse inactive-message)))))

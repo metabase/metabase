@@ -187,24 +187,6 @@
                                                                   (finding-types))]})
                       source-entity-ids))
 
-(mu/defn finding-errors-for-entities-with-visible-sources
-  "The AnalysisFindingErrors analyzing any of the entities `entity-type` `entity-ids`, excluding those whose source
-  entity exists but is not visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`."
-  [entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:sequential ::deps.dependency-types/entity-id]
-   {:keys [user-id is-superuser? is-data-analyst?]} :- ::dependencies.schema/visible-opts]
-  (mdb/select-batched #(t2/select :model/AnalysisFindingError
-                                  {:where [:and
-                                           [:= :analyzed_entity_type (name entity-type)]
-                                           [:in :analyzed_entity_id %]
-                                           [:or
-                                            [:= :source_entity_type nil]
-                                            (visible-entities-expr :source_entity_type :source_entity_id
-                                                                   {:user-id user-id :is-superuser? is-superuser?
-                                                                    :is-data-analyst? is-data-analyst?}
-                                                                   nil)]]})
-                      entity-ids))
-
 ;;; ------------------------------------------ Dependency item list queries -------------------------------------------
 ;;; The /graph/unreferenced and /graph/breaking endpoints union together one SELECT per entity type, each producing
 ;;; `entity_type`/`entity_id`/`sort_key` rows, then page and count that union. These private helpers build the
@@ -459,19 +441,11 @@
         modelable (if-let [columns (narrow-columns entity-type)] (into [model] columns) model)]
     (mdb/select-batched #(t2/select modelable :id [:in %]) ids)))
 
-(mu/defn app-db-reachable? :- :boolean
-  "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."
-  []
-  (try
-    (boolean (mdb/can-connect-to-data-source? (mdb/data-source)))
-    (catch Exception _
-      false)))
-
 (mu/defn throw-unless-app-db-reachable! :- :nil
   "Rethrows `e` while the app DB is unreachable. A failure then says nothing about the entity it happened on, so it
   mustn't count against it."
   [e :- (ms/InstanceOfClass Throwable)]
-  (when-not (app-db-reachable?)
+  (when-not (mdb/app-db-reachable?)
     (throw e)))
 
 (mu/defn readable-entities :- [:sequential :any]

@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import type { DependencyGroupType, DependencyNode } from "metabase-types/api";
@@ -67,14 +68,10 @@ function isTestSubject(
   node: DependencyNode,
   groupType: "transform-test" | "segment-test" | "measure-test" | "action-test",
 ): boolean {
-  switch (groupType) {
-    case "transform-test":
-      return node.type === "transform";
-    case "segment-test":
-      return node.type === "segment";
-    case "measure-test":
-      return node.type === "measure";
-    case "action-test":
-      return node.type === "action";
-  }
+  return match(groupType)
+    .with("transform-test", () => node.type === "transform")
+    .with("segment-test", () => node.type === "segment")
+    .with("measure-test", () => node.type === "measure")
+    .with("action-test", () => node.type === "action")
+    .exhaustive();
 }

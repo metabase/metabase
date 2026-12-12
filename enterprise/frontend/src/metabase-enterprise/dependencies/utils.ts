@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { c, msgid, ngettext, t } from "ttag";
 
 import { getCollectionLocationUrl } from "metabase/common/collections/urls";
@@ -28,8 +29,11 @@ import type {
   DependencyType,
   Field,
   IconName,
+  MeasureId,
   Parameter,
+  SegmentId,
   SourceReplacementEntry,
+  Table,
   Transform,
   VisualizationDisplay,
 } from "metabase-types/api";
@@ -185,6 +189,36 @@ function getCardLinkUrl(
     : Urls.card({ id, name, type });
 }
 
+type TableLocation = Pick<Table, "id" | "db_id" | "schema">;
+
+function getSegmentUrl(
+  segmentId: SegmentId,
+  table: TableLocation | null | undefined,
+): string | null {
+  return table != null
+    ? Urls.dataStudioDataModelSegment({
+        databaseId: table.db_id,
+        schemaName: table.schema,
+        tableId: table.id,
+        segmentId,
+      })
+    : null;
+}
+
+function getMeasureUrl(
+  measureId: MeasureId,
+  table: TableLocation | null | undefined,
+): string | null {
+  return table != null
+    ? Urls.dataStudioDataModelMeasure({
+        databaseId: table.db_id,
+        schemaName: table.schema,
+        tableId: table.id,
+        measureId,
+      })
+    : null;
+}
+
 export function getNodeLink(node: DependencyNode): NodeLink | null {
   switch (node.type) {
     case "card":
@@ -231,32 +265,14 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
         };
       }
       return null;
-    case "segment":
-      if (node.data.table != null) {
-        return {
-          label: t`View this segment`,
-          url: Urls.dataStudioDataModelSegment({
-            databaseId: node.data.table.db_id,
-            schemaName: node.data.table.schema,
-            tableId: node.data.table.id,
-            segmentId: node.id,
-          }),
-        };
-      }
-      return null;
-    case "measure":
-      if (node.data.table != null) {
-        return {
-          label: t`View this measure`,
-          url: Urls.dataStudioDataModelMeasure({
-            databaseId: node.data.table.db_id,
-            schemaName: node.data.table.schema,
-            tableId: node.data.table.id,
-            measureId: node.id,
-          }),
-        };
-      }
-      return null;
+    case "segment": {
+      const url = getSegmentUrl(node.id, node.data.table);
+      return url != null ? { label: t`View this segment`, url } : null;
+    }
+    case "measure": {
+      const url = getMeasureUrl(node.id, node.data.table);
+      return url != null ? { label: t`View this measure`, url } : null;
+    }
     case "snippet":
       return {
         label: t`View this SQL snippet`,
@@ -285,20 +301,9 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
           }
         : null;
     case "segment-test": {
-      const table = node.data.segment?.table;
-      return table != null
-        ? {
-            label: t`View this test`,
-            url: Urls.dataTest(
-              Urls.dataStudioDataModelSegment({
-                databaseId: table.db_id,
-                schemaName: table.schema,
-                tableId: table.id,
-                segmentId: node.data.segment_id,
-              }),
-              node.id,
-            ),
-          }
+      const url = getSegmentUrl(node.data.segment_id, node.data.segment?.table);
+      return url != null
+        ? { label: t`View this test`, url: Urls.dataTest(url, node.id) }
         : null;
     }
     case "action-test":
@@ -311,20 +316,9 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
           }
         : null;
     case "measure-test": {
-      const table = node.data.measure?.table;
-      return table != null
-        ? {
-            label: t`View this test`,
-            url: Urls.dataTest(
-              Urls.dataStudioDataModelMeasure({
-                databaseId: table.db_id,
-                schemaName: table.schema,
-                tableId: table.id,
-                measureId: node.data.measure_id,
-              }),
-              node.id,
-            ),
-          }
+      const url = getMeasureUrl(node.data.measure_id, node.data.measure?.table);
+      return url != null
+        ? { label: t`View this test`, url: Urls.dataTest(url, node.id) }
         : null;
     }
     case "test-fixture":
@@ -485,21 +479,9 @@ export function getNodeLocationInfo(
     }
     case "segment-test": {
       const segment = node.data.segment;
-      return segment?.table != null
-        ? {
-            icon: "segment",
-            links: [
-              {
-                label: segment.name,
-                url: Urls.dataStudioDataModelSegment({
-                  databaseId: segment.table.db_id,
-                  schemaName: segment.table.schema,
-                  tableId: segment.table.id,
-                  segmentId: segment.id,
-                }),
-              },
-            ],
-          }
+      const url = segment && getSegmentUrl(segment.id, segment.table);
+      return segment != null && url != null
+        ? { icon: "segment", links: [{ label: segment.name, url }] }
         : null;
     }
     case "action-test":
@@ -518,21 +500,9 @@ export function getNodeLocationInfo(
         : null;
     case "measure-test": {
       const measure = node.data.measure;
-      return measure?.table != null
-        ? {
-            icon: "ruler",
-            links: [
-              {
-                label: measure.name,
-                url: Urls.dataStudioDataModelMeasure({
-                  databaseId: measure.table.db_id,
-                  schemaName: measure.table.schema,
-                  tableId: measure.table.id,
-                  measureId: measure.id,
-                }),
-              },
-            ],
-          }
+      const url = measure && getMeasureUrl(measure.id, measure.table);
+      return measure != null && url != null
+        ? { icon: "ruler", links: [{ label: measure.name, url }] }
         : null;
     }
     case "transform":
@@ -850,14 +820,11 @@ export function getDependencyGroupType(
 function getCardTestGroupType(
   cardType: CardType | undefined,
 ): DependencyGroupType {
-  switch (cardType) {
-    case "model":
-      return "model-test";
-    case "metric":
-      return "metric-test";
-    default:
-      return "question-test";
-  }
+  return match(cardType)
+    .with("model", () => "model-test" as const)
+    .with("metric", () => "metric-test" as const)
+    .with("question", undefined, () => "question-test" as const)
+    .exhaustive();
 }
 
 export function getDependencyGroupTypeInfo(

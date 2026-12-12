@@ -26,22 +26,11 @@
    (check-testable measure data-testing.db/active-table-exists?))
   ([{:keys [definition] :as measure} active-table?]
    (when measure
-     (when (empty? definition)
-       (throw (data-testing.errors/ex
-               ::data-testing.errors/uncompilable-subject
-               (tru "The measure''s definition is empty or unreadable, so there is no query to test.")
-               {})))
-     (let [table-id (lib/primary-source-table-id definition)]
-       (when-not table-id
-         (throw (data-testing.errors/ex
-                 ::data-testing.errors/uncompilable-subject
-                 (tru "The measure''s definition names no table, so there is no query to test.")
-                 {})))
-       (when-not (active-table? table-id)
-         (throw (data-testing.errors/ex
-                 ::data-testing.errors/uncompilable-subject
-                 (tru "The measure''s table no longer exists, so there is no query to test.")
-                 {}))))
+     (data-testing.subject/check-table-testable
+      definition active-table?
+      (tru "The measure''s definition is empty or unreadable, so there is no query to test.")
+      (tru "The measure''s definition names no table, so there is no query to test.")
+      (tru "The measure''s table no longer exists, so there is no query to test."))
      (when-not (= 1 (count (lib/aggregations definition)))
        (throw (data-testing.errors/ex
                ::data-testing.errors/uncompilable-subject

@@ -794,14 +794,6 @@
   [table-id :- ::lib.schema.id/table]
   (t2/exists? :model/Table :id table-id :active true))
 
-(mu/defn app-db-reachable? :- :boolean
-  "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."
-  []
-  (try
-    (boolean (app-db/can-connect-to-data-source? (app-db/data-source)))
-    (catch Exception _
-      false)))
-
 (mu/defn active-table-ids :- [:set ::lib.schema.id/table]
   "The ids among `table-ids` of the Tables that exist and are active."
   [table-ids :- [:sequential ::lib.schema.id/table]]

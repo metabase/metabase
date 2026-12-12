@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as app-db]
    [metabase.database-routing.core :as database-routing]
    [metabase.dependencies.core :as dependencies]
    [metabase.lib.core :as lib]
@@ -64,7 +65,7 @@
                                                   :source-entity-id   subject-id))]
     ;; a subject that fails to compile while the app DB is down says nothing about the test
     (when (and (= ::data-testing.errors/uncompilable-subject error-type)
-               (not (data-testing.db/app-db-reachable?)))
+               (not (app-db/app-db-reachable?)))
       (throw e))
     (cond
       (unflagged-refusals error-type) nil
