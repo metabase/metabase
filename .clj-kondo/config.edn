@@ -752,7 +752,7 @@
    metabase.mcp.v2.message/msg                                                                                               hooks.metabase.agent-message/lint-msg
    metabase.mcp.v2.tools.browse/paged-list-content                                                                           hooks.metabase.agent-message/lint-list-content
    metabase.mcp.v2.tools.parameters-test/with-fixtures                                                                       hooks.common/with-one-binding
-   metabase.metrics.api-dimension-test/with-seeded-metric                                                                    hooks.common/with-one-binding
+   metabase.metrics.api-dimension-test/with-blank-list-metric                                                                hooks.common/with-one-binding
    metabase.model-persistence.api-test/with-persistence-setup!                                                               hooks.common/with-one-top-level-binding
    metabase.model-persistence.api-test/with-setup!                                                                           hooks.common/with-one-top-level-binding
    metabase.model-persistence.test-util/with-persistence-enabled!                                                            hooks.metabase.model-persistence.test-util/with-persistence-enabled!
@@ -849,10 +849,10 @@
    metabase.util.log/tracef                                                                                                  hooks.metabase.util.log/infof
    metabase.util.log/warn                                                                                                    hooks.metabase.util.log/info
    metabase.util.log/warnf                                                                                                   hooks.metabase.util.log/infof
-   metabase.util.malli.defn/defn                                                                                             hooks.clojure.core.def/lint-dynamic
+   metabase.util.malli.defn/defn                                                                                             hooks.metabase.util.malli.defn/lint-defn
    metabase.util.malli.defn/defn-                                                                                            hooks.clojure.core.def/lint-dynamic
    metabase.util.malli.registry/def                                                                                          hooks.metabase.util.malli.registry/def
-   metabase.util.malli/defn                                                                                                  hooks.clojure.core.def/lint-dynamic
+   metabase.util.malli/defn                                                                                                  hooks.metabase.util.malli.defn/lint-defn
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
    metabase.util.match/match-many                                                                                            hooks.metabase.util.match/match-many
@@ -939,6 +939,11 @@
  ;; fix those namespaces than it is to make this regex super hairy.
  [{:pattern "(?:.*-test(?:\\..*)?$)|(?:.*test-util)|(?:^metabase\\.test.*)"
    :name    test-namespaces}
+  ;;
+  ;; MB Doctor source namespaces (not their tests): every public function states its contract with Malli schemas.
+  ;;
+  {:pattern "^metabase-enterprise\\.metabot\\.doctor(?:\\.(?!.*-test$).*)?$"
+   :name    doctor-namespaces}
   {:pattern "^(?!.*-test(?:\\..*)?$)(?!.*test-util)(?!^metabase\\.test.*).*$"
    :name    source-namespaces}
   ;;
@@ -1005,7 +1010,28 @@
    :name    agent-exit-namespaces}]
 
  :config-in-ns
- {dev.search-semantics-report
+ {;; Doctor tools read instance state only through the `:api` of the module that owns it, and they change nothing. The
+  ;; module lint does not stop a `metabase-enterprise.metabot.doctor.db` namespace with its own app-DB queries, so these
+  ;; linters do. They discourage all of `metabase.app-db.core`, not a list of its query functions, so that a new read
+  ;; or write function there is covered too. A harmless use, such as `mdb/db-type`, gets an inline ignore with a reason.
+  ;; The module lint does not check a var found at runtime. It also lets a quoted `requiring-resolve` through when the
+  ;; target is outside the module system (such as `toucan2.core`) or is in the doctor's `:uses` (such as
+  ;; `metabase.app-db.core`). So these linters stop `requiring-resolve`, `resolve`, `ns-resolve` and `find-var`.
+  ;; Doctor tools run no shell commands.
+  doctor-namespaces
+  {:linters
+   {:discouraged-namespace    {toucan2.core         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               metabase.app-db.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               clojure.java.shell   {:message "Doctor tools run no shell commands"}
+                               clojure.java.process {:message "Doctor tools run no shell commands"}}
+    :discouraged-var          {clojure.core/defn              {:message "Write a public function in doctor code with mu/defn and schemas"}
+                               clojure.core/requiring-resolve {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/resolve           {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/ns-resolve        {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/find-var          {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}}
+    :metabase/mu-defn-schemas {:level :warning}}}
+
+  dev.search-semantics-report
   {:linters
    ;; Babashka bundles Cheshire; metabase.util.json is not on the report's classpath.
    {:discouraged-namespace {cheshire.core {:level :off}}}}

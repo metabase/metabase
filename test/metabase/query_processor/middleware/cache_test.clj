@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.cache-test
+(ns metabase.query-processor.middleware.cache-test
   "Tests for the Query Processor cache."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.cache-test]}}}}}}
   (:require
@@ -459,6 +459,17 @@
       (is (= :not-cached
              (run-query {:cache-strategy nil}))))))
 
+(deftest cache-skip-warn-log-test
+  (testing "when results are too large to cache, a WARN-level log is emitted (not just INFO)"
+    (with-mock-cache! [save-chan]
+      (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.cache.impl :warn]]
+        (mt/with-temporary-setting-values [query-caching-max-kb 0]
+          (run-query)
+          (mt/wait-for-result save-chan))
+        (is (some #(re-find #"(?i)too large" (str (:message %)))
+                  (messages))
+            "Expected a WARN-level log message when results exceed cache size limit")))))
+
 (deftest max-kb-test
   (testing "check that `query-caching-max-kb` is respected and queries aren't cached if they're past the threshold"
     (with-mock-cache! [save-chan]
@@ -568,7 +579,7 @@
                    :status        :completed}
                   result)))))))
 
-(deftest array-query-can-be-cached-test
+(deftest ^:mb/driver-tests array-query-can-be-cached-test
   (mt/test-drivers (disj (mt/normal-drivers-with-feature :test/arrays)
                          ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
                          #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
@@ -599,7 +610,7 @@
             (is (= (dissoc original-result :cache/details)
                    (dissoc cached-result :cache/details)))))))))
 
-(deftest postgres-domain-can-be-cached-test
+(deftest ^:mb/driver-tests postgres-domain-can-be-cached-test
   ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
   #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
   (mt/test-driver :postgres

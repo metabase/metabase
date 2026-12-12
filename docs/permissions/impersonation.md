@@ -11,7 +11,7 @@ This page covers the [View data](./data.md#view-data-permissions) permission lev
 
 **Impersonation access** allows admins to "outsource" View data permissions to roles in your database. Admins can associate user attributes with database-defined roles and their privileges. If someone is in a group with their View data permission set to **Impersonated**, the person will be able to view and query data based on the privileges granted to the role specified by their user attribute.
 
-![Connection impersonation](./images/connection-impersonation.png)
+![Connection impersonation](https://cdn.metabase.com/docs/8f3fefd8278632c46d216ee64a7849c82c011aa7e210652e1f176c0cc6c39e55/connection-impersonation.png)
 
 ## Databases that support impersonation
 
@@ -114,7 +114,7 @@ Assign a [user attribute](../people-and-groups/managing.md#adding-a-user-attribu
 - The **key** of the attribute can be anything.
 - The **value** of the attribute must match the desired database role for every person.
 
-![Setting a user attribute for impersonation](./images/user-attribute-impersonation.png)
+![Setting a user attribute for impersonation](https://cdn.metabase.com/docs/575b9663787689e03947845857123f6e96437640b4caf33048f27b670fc111ec/user-attribute-impersonation.png)
 
 For example, if you created a role named `vermont_sales_team` in your database with access to a subset of data relevant to the Vermont sales team (like [in the example above](#in-your-database-set-up-roles)), you could add a user attribute called `db_role` (or whatever you want to call the attribute) and assign the value `vermont_sales_team` to the person's `db_role` attribute.
 
@@ -134,7 +134,7 @@ People in one group can have different attribute values, but must have the same 
 
 4. Under **View data** setting for that database, select **Impersonated**. If no one has a [user attribute](#assign-a-user-attribute-to-people-in-the-group) yet, Metabase asks you to add one first.
 
-   ![Select impersonated permissions](./images/select-impersonated.png)
+   ![Select impersonated permissions](https://cdn.metabase.com/docs/3346cd6750f172777ad328a35189b28b9ff6fc1ba0bfe5d51647c3ab94303ae5/select-impersonated.png)
 
    If your All Users group has more permissive access to this database (for example, "Can view"), you will see a warning, because [Metabase gives people the most permissive access to data across all of their groups](#metabase-gives-people-the-most-permissive-access-to-data-across-all-of-their-groups). You'll need to [block database access for the All Users group](./data.md#revoke-access-even-though-all-users-has-greater-access) before setting up impersonation.
 

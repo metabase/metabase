@@ -57,8 +57,12 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :source "Google"} {:id 2 :source "Twitter"}]}]
                        :expectations data-testing.test-util/google-measure-expectations}
                       created)))
+            (testing "POST of another test of the measure with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This measure already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "measure-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body measure-id)))))
             (testing "GET returns the test with its newest run"
-              (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+              (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by measure"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id))))
@@ -71,6 +75,22 @@
               (mt/user-http-request :crowberto :delete 204 path)
               (is (not (t2/exists? :model/MeasureTest :id (:id created))))
               (mt/user-http-request :crowberto :get 404 path))))))))
+
+(deftest put-of-a-name-another-test-of-the-measure-has-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Measure     {measure-id :id}         (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                   :model/MeasureTest {a :id}                  {:measure_id measure-id :name "A"}
+                   :model/MeasureTest {b :id b-eid :entity_id} {:measure_id measure-id :name "B"}]
+      (let [refused {:message    (format "This measure already has a test named \"A\", with id %d." a)
+                     :error-code "measure-test.duplicate-name"}]
+        (testing "a rename onto the name of another test of the measure is refused, by id and by entity id"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/measure-test/" b) {:name "A"})))
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/measure-test/" b-eid) {:name "A"}))))
+        (testing "and the refused requests renamed nothing"
+          (is (= "B" (t2/select-one-fn :name :model/MeasureTest :id b))))
+        (testing "control: a rename onto a free name is saved"
+          (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 (str "ee/measure-test/" b) {:name "C"})))
+          (is (= "C" (t2/select-one-fn :name :model/MeasureTest :id b))))))))
 
 (defn- measure-tests-state
   "The id, name and measure of every MeasureTest, to compare before and after a refused request."
@@ -283,7 +303,7 @@
                                                                             :perms/create-queries :query-builder-and-native}
                 (testing "a user who may read the measure and write native queries: get and create, but not update or delete"
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
-                  (mt/user-http-request :rasta :post 200 "ee/measure-test" (body measure-id))
+                  (mt/user-http-request :rasta :post 200 "ee/measure-test" (assoc (body measure-id) :name (mt/random-name)))
                   (let [before (measure-tests-state)]
                     (mt/user-http-request :rasta :put 403 path {:name "nope"})
                     (mt/user-http-request :rasta :delete 403 path)
@@ -291,7 +311,7 @@
                       (is (= before (measure-tests-state))))))
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
                   (testing "a data analyst who may edit the measure and write native queries: create and update"
-                    (mt/user-http-request :lucky :post 200 "ee/measure-test" (body measure-id))
+                    (mt/user-http-request :lucky :post 200 "ee/measure-test" (assoc (body measure-id) :name (mt/random-name)))
                     (is (=? {:name "renamed"} (mt/user-http-request :lucky :put 200 path {:name "renamed"}))))))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}
@@ -340,6 +360,7 @@
                     runs #(t2/count :model/DataTestRun :test_type "measure" :test_id test-id)]
                 (testing "control: with the metric's collection readable, the user runs the test"
                   (mt/with-all-users-permission (str "/collection/" coll-id "/read/")
+                    (is (true? (:can_run (mt/user-http-request :rasta :get 200 path))))
                     (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 (str path "/run"))))))
                 (mt/with-non-admin-groups-no-collection-perms coll-id
                   (testing "premise: the user reads the test and may write native queries on the measure's database"
@@ -347,9 +368,109 @@
                     (mt/with-current-user (mt/user->id :rasta)
                       (is (false? (boolean (:can_query (t2/hydrate (t2/select-one :model/Measure :id measure-id) :can_query)))))))
                   (testing "a user who reads the test but may not run the measure's definition may not run the test"
+                    (is (false? (:can_run (mt/user-http-request :rasta :get 200 path))))
                     (let [before (runs)]
                       (mt/user-http-request :rasta :post 403 (str path "/run"))
                       (is (= before (runs))))))))))))))
+
+(def ^:private can-run-flags (partial data-testing.test-util/can-run-flags :measure))
+
+(defn- view-data-and
+  [create-queries]
+  {:perms/view-data :unrestricted :perms/create-queries create-queries})
+
+(deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (perms.tu/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
+                       :model/MeasureTest {test-id :id}    (body measure-id)
+                       :model/MeasureTest _                (body measure-id)]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (mt/with-data-analyst-role! (mt/user->id :lucky)
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) (view-data-and :query-builder-and-native)
+                (testing "a user who may read the measure and write native queries: true, and the run is accepted"
+                  (is (= {:get true :list true} (can-run-flags :lucky measure-id test-id)))
+                  (is (= [true true] (map :can_run (mt/user-http-request :lucky :get 200 "ee/measure-test"
+                                                                         :measure-id measure-id))))
+                  (mt/user-http-request :lucky :post 200 (str "ee/measure-test/" test-id "/run"))))
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) (view-data-and :query-builder)
+                (testing "a user who may not write native queries on the database: false, and the run is refused"
+                  (is (= {:get false :list false} (can-run-flags :lucky measure-id test-id)))
+                  (mt/user-http-request :lucky :post 403 (str "ee/measure-test/" test-id "/run")))))))))))
+
+(defn- fixture-body
+  [measure-id fixture-entity-id]
+  (assoc (body measure-id)
+         :inputs [{:table {:schema "public" :name "people"} :format "fixture" :fixture_id fixture-entity-id}]))
+
+(defn- people-fixture
+  [fixture-name]
+  (let [{:keys [columns rows]} (first data-testing.test-util/google-measure-inputs)]
+    {:name fixture-name :columns columns :fixture_rows rows}))
+
+(defn- listed-can-run-and-statements
+  [measure-id]
+  (t2/with-call-count [call-count]
+    (let [listed (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id)]
+      {:can-run (map :can_run listed) :statements (call-count)})))
+
+(deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-measure-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Measure     {one-test-id :id}       (data-testing.test-util/from-google-measure)
+                     :model/Measure     {three-tests-id :id}    (data-testing.test-util/from-google-measure)
+                     :model/TestFixture {entity-id-1 :entity_id} (people-fixture "people 1")
+                     :model/TestFixture {entity-id-2 :entity_id} (people-fixture "people 2")
+                     :model/TestFixture {entity-id-3 :entity_id} (people-fixture "people 3")
+                     :model/MeasureTest _                       (fixture-body one-test-id entity-id-1)
+                     :model/MeasureTest _                       (fixture-body three-tests-id entity-id-1)
+                     :model/MeasureTest _                       (fixture-body three-tests-id entity-id-2)
+                     :model/MeasureTest _                       (fixture-body three-tests-id entity-id-3)]
+        (listed-can-run-and-statements one-test-id)
+        (let [one   (listed-can-run-and-statements one-test-id)
+              three (listed-can-run-and-statements three-tests-id)]
+          (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
+            (is (= [true] (:can-run one)))
+            (is (= [true true true] (:can-run three))))
+          (testing "the list of a measure with three tests takes as many statements as of a measure with one"
+            (is (= (:statements one) (:statements three)))))))))
+
+(deftest can-run-is-false-for-a-test-of-an-archived-measure-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
+                     :model/MeasureTest {test-id :id}    (body measure-id)]
+        (let [path    (str "ee/measure-test/" test-id)
+              can-run #(can-run-flags :crowberto measure-id test-id)]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing "before the measure is archived: true, and the run is accepted"
+              (is (= {:get true :list true} (can-run)))
+              (mt/user-http-request :crowberto :post 200 (str path "/run")))
+            (t2/update! :model/Measure :id measure-id {:archived true})
+            (testing "after the measure is archived: the run is refused, and can_run is false"
+              (is (=? {:error-code "measure-test.archived-subject"}
+                      (mt/user-http-request :crowberto :post 422 (str path "/run"))))
+              (is (= {:get false :list false} (can-run))))))))))
+
+(deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
+                     :model/TestFixture {kept-entity-id :entity_id}  (people-fixture "kept people")
+                     :model/TestFixture {removed-id        :id
+                                         removed-entity-id :entity_id} (people-fixture "removed people")
+                     :model/MeasureTest {kept-test-id :id}           (fixture-body measure-id kept-entity-id)
+                     :model/MeasureTest {removed-test-id :id}        (fixture-body measure-id removed-entity-id)]
+        (t2/delete! :model/TestFixture :id removed-id)
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (testing "control: a test whose fixture exists: true, and the run is accepted"
+            (is (= {:get true :list true} (can-run-flags :crowberto measure-id kept-test-id)))
+            (mt/user-http-request :crowberto :post 200 (str "ee/measure-test/" kept-test-id "/run")))
+          (testing "a test whose input names a fixture that no longer exists: the run is refused, and can_run is false"
+            (is (=? {:error-code "measure-test.missing-fixture"}
+                    (mt/user-http-request :crowberto :post 400 (str "ee/measure-test/" removed-test-id "/run"))))
+            (is (= {:get false :list false} (can-run-flags :crowberto measure-id removed-test-id)))))))))
 
 (deftest tests-of-an-archived-measure-test
   (mt/test-driver :postgres

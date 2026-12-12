@@ -193,10 +193,13 @@
                            ;; Use fake-sync-base-type to get what the database actually reports
                            ;; E.g., Snowflake: :type/Integer -> :type/Number (since INTEGER->NUMBER)
                            (tx/fake-sync-base-type driver base-type))
+        ;; Sync marks primary and foreign keys only for a driver that reports key constraints. For any other driver
+        ;; [[add-foreign-key-relationships!]] adds the foreign keys afterwards, as it does after a real sync.
+        key-constraints? (driver/database-supports? driver :metadata/key-constraints nil)
         semantic-type    (cond
-                           pk?        :type/PK
-                           (some? fk) :type/FK
-                           :else      semantic-type)]
+                           (and pk? key-constraints?)        :type/PK
+                           (and (some? fk) key-constraints?) :type/FK
+                           :else                             semantic-type)]
     {:name              field-name
      :display_name      (warehouse-schema.humanization/name->human-readable-name :simple field-name)
      :database_type     database-type
@@ -214,7 +217,7 @@
   "Convert a TableDefinition to a map of {:table-name, :table-row, :field-rows}.
    This is a pure function - no database insertion."
   [driver db-id database-name {:keys [table-name table-comment field-definitions] :as _table-def}]
-  (let [schema          (tx/fake-sync-schema driver)
+  (let [schema          (tx/fake-sync-schema driver database-name)
         sync-table-name (tx/fake-sync-table-name driver database-name table-name)
         has-custom-pk? (some :pk? field-definitions)
         table-row      {:db_id               db-id
@@ -246,8 +249,11 @@
   "Convert database definition to table and field rows for fake sync.
    This is a pure function - no database insertion.
    Returns a vector of {:table-name, :table-row, :field-rows} maps."
-  [driver db-id {:keys [database-name table-definitions]}]
-  (mapv #(table-def->rows driver db-id database-name %) table-definitions))
+  [driver db-id {:keys [database-name table-definitions], :as database-definition}]
+  (mapv (fn [table-definition]
+          (->> (table-def->rows driver db-id database-name table-definition)
+               (tx/fake-sync-table-rows driver database-definition)))
+        table-definitions))
 
 ;; ---------------------- Insertion Functions ----------------------
 
@@ -319,7 +325,8 @@
     (u/with-timeout sync-timeout-ms
       (let [;; only do "full sync" (with fingerprinting) for test-data, because it can take literally MINUTES on CI.
             scan (if (= database-name "test-data") :full :schema)]
-        (if (driver/database-supports? driver :test/use-fake-sync nil)
+        (if (and (driver/database-supports? driver :test/use-fake-sync nil)
+                 (tx/fake-sync-dataset? driver database-definition))
           ;; Use fake sync - directly insert Table/Field rows from dbdef, skipping network calls
           (fake-sync-database! driver database-definition db scan)
           ;; Original sync path - call sync-database! against the actual database

@@ -239,7 +239,7 @@ describe("moderation/utils", () => {
 
       expect(
         getModerationTimelineEvents(reviews, null, {
-          isRemoteSyncEnabled: false,
+          isSyncedContentOfficial: false,
         }),
       ).toEqual([]);
     });

@@ -71,6 +71,7 @@
   enable-library-retrieval?
   enable-metabase-ai-managed?
   enable-metabot-v3?
+  enable-metabot-doctor?
   enable-dependencies?
   enable-schema-viewer?
   enable-email-allow-list?

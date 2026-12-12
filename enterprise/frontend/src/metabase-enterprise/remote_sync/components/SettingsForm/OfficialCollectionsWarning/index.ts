@@ -1,1 +1,0 @@
-export { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";

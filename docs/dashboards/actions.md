@@ -5,7 +5,7 @@ summary: Add buttons to a dashboard that create, update, or delete records, and 
 
 # Actions on dashboards
 
-![Dashboard with filter, action button, and detail card view](./images/dashboard-filter-action.png)
+![Dashboard with filter, action button, and detail card view](https://cdn.metabase.com/docs/ae5cf9fbc5eff3060b0ebc96e98eb04b1dbc1ce1025aae22a1bcdbc746d12d83/dashboard-filter-action.png)
 
 ## Create an action
 
@@ -23,7 +23,7 @@ Once you've [created an action](../data-modeling/models/actions/introduction.md)
    - **Button text**: A label explaining what the button does, e.g., "Add record".
    - **Button variant**: How a button looks. You can select from a variety of handsome buttons:
 
-     ![Button types](./images/buttons.png)
+     ![Button types](https://cdn.metabase.com/docs/70dcd4a31bf2af5e32b76534584c0c54cf42768c7cbaf9f2f6bf49ed02e2a548/buttons.png)
 
 3. Pick an action to connect to the button.
 4. For every field in the action, select whether people should supply the value themselves, or whether the action should use the value from the dashboard filter. See [Connecting an action to a dashboard filter](#connect-an-action-to-a-dashboard-filter).
@@ -31,7 +31,7 @@ Once you've [created an action](../data-modeling/models/actions/introduction.md)
 
 People viewing the dashboard will be able to click the button and perform your chosen action:
 
-![Button form](./images/button-form.png)
+![Button form](https://cdn.metabase.com/docs/066cb14380a727cd52759959f18834d04f2cae21a131cdc3197dc7d04b564087/button-form.png)
 
 You can add as many buttons as you want, and wire them up to one or more filters.
 
@@ -47,7 +47,7 @@ To connect an action field to a filter on a dashboard:
 4. Hover over the action button and click on the **gear** icon, and select **Change action**.
 5. Click the field's dropdown to select where the action should get its value, and pick a filter to connect to (filters will be referenced in the dropdown by their name):
 
-   ![Wiring up an action button to a dashboard filter](./images/id-value.png)
+   ![Wiring up an action button to a dashboard filter](https://cdn.metabase.com/docs/d2c04d4d207fc47e5e1238674797ec8ac5114f9ebc1d6b8ecc7e03265facbec0/id-value.png)
 
 ## Actions are unavailable for public dashboards and dashboards in guest embeds
 

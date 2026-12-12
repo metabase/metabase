@@ -6,11 +6,14 @@ import { SidebarSection } from "metabase/nav/components/Sidebar";
 import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 
-import { useSelectedItems } from "../hooks";
+import type { NavbarSelection } from "../types";
 
-export function HomeSection() {
+type HomeSectionProps = {
+  navbarSelection: NavbarSelection;
+};
+
+export function HomeSection({ navbarSelection }: HomeSectionProps) {
   const isAtHomepageDashboard = useIsAtHomepageDashboard();
-  const selectedItems = useSelectedItems();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
 
   const handleClick = (event: MouseEvent) => {
@@ -23,7 +26,7 @@ export function HomeSection() {
   return (
     <SidebarSection>
       <SidebarLink
-        isSelected={selectedItems.nonEntity?.url === "/"}
+        isSelected={navbarSelection.nonEntity?.url === "/"}
         icon="home"
         onClick={handleClick}
         url="/"

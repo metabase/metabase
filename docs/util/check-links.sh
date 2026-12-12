@@ -7,7 +7,8 @@
 #   docs/util/check-links.sh docs              # only the markdown under docs/, incl. the SDK snippets
 #   docs/util/check-links.sh nav               # only nav.yml
 #   docs/util/check-links.sh src               # only the source code
-#   docs/util/check-links.sh site              # metabase.com links against the live site
+#   docs/util/check-links.sh site              # metabase.com links, docs images on the CDN too, against the live site
+#   docs/util/check-links.sh cdn [ref]         # docs image CDN urls added since ref (origin/master), live
 #   docs/util/check-links.sh --external [nav]  # also fetch external links (slow, needs network)
 #
 # Without --external, links to other sites are skipped, which is how CI runs it
@@ -29,13 +30,16 @@ done
 
 external=0
 what=all
+since=origin/master
 for arg in "$@"; do
   case "$arg" in
     --external) external=1 ;;
-    docs|nav|src|site) what=$arg ;;
-    *) echo "usage: $0 [--external] [docs|nav|src|site]" >&2; exit 2 ;;
+    docs|nav|src|site|cdn) what=$arg ;;
+    *) if [ "$what" = cdn ]; then since=$arg; else echo "usage: $0 [--external] [docs|nav|src|site|cdn [ref]]" >&2; exit 2; fi ;;
   esac
 done
+
+cdn_url='https://cdn\.metabase\.com/docs/[^][:space:]"'"'"'`<>()\\|]*'
 
 # Full metabase.com/docs/latest URLs would be skipped offline, and the live /docs/latest is the last release,
 # which lacks pages added on master since. So map each one back to its markdown file under docs/. --include
@@ -208,24 +212,49 @@ check_src() {
 # runs it weekly (.github/workflows/docs-links-site.yml).
 check_site() {
   echo "Checking metabase.com links against the live site"
-  local tmpdir locations rendered report total count
+  local tmpdir locations total count
   tmpdir=$(mktemp -d)
   trap 'rm -rf "$tmpdir"' RETURN
   locations=$tmpdir/locations
-  rendered=$tmpdir/site-links.md
 
-  git grep -nIoE 'https?://(www\.)?metabase\.com(/[^][:space:]"'"'"'`<>()\\|]*)?' \
+  git grep -nIoE 'https?://((www|cdn)\.)?metabase\.com(/[^][:space:]"'"'"'`<>()\\|]*)?' \
     -- docs frontend/src enterprise/frontend/src src enterprise/backend/src resources modules \
        .github/ISSUE_TEMPLATE README.md ':!*.unit.spec.*' ':!resources/openapi' ':!docs/embedding/sdk/api' ':!docs/api.json' |
     grep -v -e '\${' -e '{{' -e '{%' | sed -E "s/[.,;:']+\$//" > "$locations" || true
-  sed -E 's/^[^:]+:[0-9]+:(.*)$/- [site](\1)/' "$locations" > "$rendered"
+  check_live "$locations" || return 1
+  echo "Checked $total metabase.com links, $count broken or redirected"
+  [ "$count" -eq 0 ]
+}
 
+# Docs images on the CDN are only uploaded by .github/workflows/docs-images-cdn.yml, so a PR checks the CDN
+# urls it adds right away. The weekly site check covers the rest.
+check_cdn() {
+  echo "Checking docs image CDN urls added since $since"
+  local tmpdir added locations total count
+  tmpdir=$(mktemp -d)
+  trap 'rm -rf "$tmpdir"' RETURN
+  added=$tmpdir/added
+  locations=$tmpdir/locations
+
+  git diff "$since" -- docs README.md | grep '^+' | grep -oE "$cdn_url" | sort -u > "$added" || true
+  if [ ! -s "$added" ]; then
+    echo "No docs image CDN urls added"
+    return 0
+  fi
+  git grep -nIoE "$cdn_url" -- docs README.md | grep -F -f "$added" > "$locations" || true
+  check_live "$locations" || return 1
+  echo "Checked $total docs image CDN urls, $count broken or redirected"
+  [ "$count" -eq 0 ]
+}
+
+# Fetches each url in $1 (path:line:url per line) live, failing on a redirect as well as a 404.
+check_live() {
+  local locations=$1 rendered=$1.md report
+  sed -E 's/^[^:]+:[0-9]+:(.*)$/- [live](\1)/' "$locations" > "$rendered"
   report=$(lychee --no-progress --format json --max-redirects 0 --max-concurrency 8 --max-retries 3 \
                   --timeout 30 --accept '200..=204,429' \
                   "${site_not_links[@]/#/--exclude=}" "$rendered" || true)
-  print_failures "$report" "$locations" || return 1
-  echo "Checked $total metabase.com links, $count broken or redirected"
-  [ "$count" -eq 0 ]
+  print_failures "$report" "$locations"
 }
 
 # Urls the live check skips, as regexes for lychee's --exclude: strings that look like metabase.com links
@@ -250,5 +279,6 @@ case "$what" in
   nav)  check_nav  || status=1 ;;
   src)  check_src  || status=1 ;;
   site) check_site || status=1 ;;
+  cdn)  check_cdn  || status=1 ;;
 esac
 exit "$status"

@@ -10,7 +10,7 @@ import {
 import { useUniqueId } from "metabase/common/hooks/use-unique-id";
 import { FormField } from "metabase/forms";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { SegmentedControl } from "metabase/ui";
 
 interface Props extends HTMLAttributes<HTMLDivElement> {
@@ -39,9 +39,9 @@ export function FormCollectionAuthorityLevel({
 }: Props) {
   const id = useUniqueId();
   const [{ value }, { error, touched }, { setValue }] = useField(name);
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
-  if (isRemoteSyncEnabled) {
+  if (isSyncedContentOfficial) {
     return null;
   }
 

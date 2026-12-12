@@ -1,0 +1,14 @@
+## While git-sync-mark-official is on, its default, git integration marks synced content as official, shows Official
+## collections as regular collections and turns content moderation off. This migration turns the setting off on
+## instances that already set git integration up and have an Official collection, verified card or verified dashboard
+## that is not archived, so that their official content stays official.
+
+databaseChangeLog:
+  - changeSet:
+      id: yhzlh0
+      author: ranquild
+      comment: Turn git-sync-mark-official off on instances that have git integration set up and an Official collection, verified card or verified dashboard that is not archived
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.TurnGitSyncMarkOfficialOffOverOfficialContent
+      rollback:

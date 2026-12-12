@@ -1,9 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
+  collectionApi,
   skipToken,
   useGetCardQuery,
   useGetCollectionQuery,
+  useListBookmarksQuery,
   useListCollectionItemsQuery,
   useListDatabasesQuery,
 } from "metabase/api";
@@ -14,14 +16,25 @@ import {
   getUserIsAdmin,
 } from "metabase/current-user";
 import { getCanUploadToDatabase } from "metabase/nav/components/AddDataModal";
-import { PLUGIN_TENANTS } from "metabase/plugins";
+import { PLUGIN_DATA_APPS, PLUGIN_TENANTS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar, openNavbar } from "metabase/redux/app";
+import type { State } from "metabase/redux/store";
 import { useLocation, useParams } from "metabase/router";
 import { useSetting } from "metabase/settings";
+import { is403Error } from "metabase/utils/errors";
 import { isWithinIframe } from "metabase/utils/iframe";
-import type { CollectionItem } from "metabase-types/api";
+import type {
+  Bookmark,
+  Collection,
+  CollectionId,
+  CollectionItem,
+  DataApp,
+  ListCollectionItemsRequest,
+} from "metabase-types/api";
 
+import type { CollectionTreeSelection } from "./CollectionTree/types";
+import { getAncestorIds } from "./CollectionTree/utils";
 import {
   ROOT_COLLECTIONS_REQUEST,
   SHARED_TENANT_ROOT_COLLECTIONS_REQUEST,
@@ -33,8 +46,15 @@ import {
   getHasTableEntityType,
   getIsCurrentDashboardArchived,
 } from "./selectors";
-import type { DataLinks, SelectedEntity, SelectedItems } from "./types";
-import { getSelectedEntityIds, getSelectedItems } from "./utils";
+import type { DataLinks, NavbarSelection, SelectedEntity } from "./types";
+import {
+  getAncestorChildCollectionsRequests,
+  getDataLinks,
+  getLibraryChildCollectionsRequest,
+  getLibraryCollection,
+  getNavbarSelection,
+  getSelectedEntityIds,
+} from "./utils";
 
 export function useNavbarShortcut(isOpen: boolean) {
   const dispatch = useDispatch();
@@ -52,36 +72,37 @@ export function useNavbarShortcut(isOpen: boolean) {
   }, [isOpen, dispatch]);
 }
 
-export function useNavbarLoadingState() {
+type NavbarData = {
+  navbarSelection: NavbarSelection;
+  treeSelection: CollectionTreeSelection;
+  bookmarks: Bookmark[];
+  rootCollection: Collection | undefined;
+  rootCollections: CollectionItem[];
+  libraryCollections: CollectionItem[];
+  sharedTenantCollections: CollectionItem[];
+  trashCollection: Collection | undefined;
+  dataApps: DataApp[];
+  dataLinks: DataLinks;
+  canAddData: boolean;
+  canCreateSharedCollection: boolean;
+  canAccessTenantSpecificCollections: boolean;
+  hasExternalCollections: boolean;
+};
+
+type NavbarDataResult = {
+  data: NavbarData;
+  isLoading: boolean;
+  isError: boolean;
+};
+
+export function useNavbarData(): NavbarDataResult {
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
+  const canManageUploads = useSelector(canAccessSettings);
+  const isAdmin = useSelector(getUserIsAdmin);
+  const isTenantUser = useSelector(getIsTenantUser);
+  const hasTableEntityType = useSelector(getHasTableEntityType);
+  const hasModelEntityType = useSelector(getHasModelEntityType);
   const isTenantsActive = useIsTenantsActive();
-  const databases = useListDatabasesQuery(undefined, {
-    selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }),
-  });
-  const trash = useGetCollectionQuery(
-    canWriteToCollections ? { id: "trash" } : skipToken,
-    { selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }) },
-  );
-  const rootCollections = useListCollectionItemsQuery(
-    ROOT_COLLECTIONS_REQUEST,
-    { selectFromResult: ({ isLoading }) => ({ isLoading }) },
-  );
-  const sharedTenantCollections = useListCollectionItemsQuery(
-    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
-    { selectFromResult: ({ isLoading }) => ({ isLoading }) },
-  );
-
-  return {
-    isLoading:
-      databases.isLoading ||
-      trash.isLoading ||
-      rootCollections.isLoading ||
-      sharedTenantCollections.isLoading,
-    isError: databases.isError || trash.isError,
-  };
-}
-
-export function useSelectedItems(): SelectedItems {
   const { pathname } = useLocation();
   const { slug, cardId: cardIdParam } = useParams();
   const params = useMemo(
@@ -89,50 +110,244 @@ export function useSelectedItems(): SelectedItems {
     [slug, cardIdParam],
   );
   const { cardId, collectionId } = getSelectedEntityIds(pathname, params);
-  const card = useSelectedCard(cardId);
   const dashboard = useSelectedDashboard();
-  const { isCollectionArchived } = useGetCollectionQuery(
+
+  const {
+    data: databases,
+    error: databasesError,
+    isLoading: isLoadingDatabases,
+  } = useListDatabasesQuery();
+  const {
+    data: trashCollection,
+    error: trashCollectionError,
+    isLoading: isLoadingTrashCollection,
+  } = useGetCollectionQuery(
+    canWriteToCollections ? { id: "trash" } : skipToken,
+  );
+  const {
+    data: rootCollection,
+    error: rootCollectionError,
+    isLoading: isLoadingRootCollection,
+  } = useGetCollectionQuery({ id: "root" });
+  const {
+    data: rootCollections,
+    error: rootCollectionsError,
+    isLoading: isLoadingRootCollections,
+  } = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const {
+    data: libraryCollections,
+    error: libraryCollectionsError,
+    isLoading: isLoadingLibraryCollections,
+  } = useListCollectionItemsQuery(
+    getLibraryChildCollectionsRequest(
+      getLibraryCollection(rootCollections?.data ?? []),
+    ),
+  );
+  const {
+    data: sharedTenantCollections,
+    error: sharedTenantCollectionsError,
+    isLoading: isLoadingSharedTenantCollections,
+  } = useListCollectionItemsQuery(
+    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
+  );
+  const {
+    data: sharedTenantRootCollection,
+    error: sharedTenantRootCollectionError,
+    isLoading: isLoadingSharedTenantRootCollection,
+  } = useGetCollectionQuery(
+    isTenantsActive && !isTenantUser
+      ? { id: "root", namespace: "shared-tenant-collection" }
+      : skipToken,
+  );
+  const {
+    data: tenantSpecificRootCollection,
+    error: tenantSpecificRootCollectionError,
+    isLoading: isLoadingTenantSpecificRootCollection,
+  } = useGetCollectionQuery(
+    isTenantsActive && !isTenantUser && !isAdmin
+      ? { id: "root", namespace: "tenant-specific" }
+      : skipToken,
+  );
+  const {
+    data: bookmarks,
+    error: bookmarksError,
+    isLoading: isLoadingBookmarks,
+  } = useListBookmarksQuery();
+  const {
+    data: dataApps,
+    error: dataAppsError,
+    isLoading: isLoadingDataApps,
+  } = PLUGIN_DATA_APPS.useDataApps({ skip: !PLUGIN_DATA_APPS.isEnabled });
+  const { currentData: selectedCard, isLoading: isLoadingSelectedCard } =
+    useGetCardQuery(cardId != null ? { id: cardId } : skipToken);
+  const {
+    currentData: selectedCollection,
+    isLoading: isLoadingSelectedCollection,
+  } = useGetCollectionQuery(
     collectionId != null ? { id: collectionId } : skipToken,
-    {
-      selectFromResult: ({ currentData }) => ({
-        isCollectionArchived: currentData?.archived ?? false,
-      }),
-    },
   );
 
-  return useMemo(
+  const navbarSelection = useMemo(
     () =>
-      getSelectedItems({
+      getNavbarSelection({
         pathname,
         params,
-        card,
+        card:
+          cardId != null && selectedCard != null
+            ? {
+                id: cardId,
+                collectionId: selectedCard.collection_id,
+                isArchived: selectedCard.archived,
+              }
+            : undefined,
         dashboard,
-        isCollectionArchived,
+        isCollectionArchived: selectedCollection?.archived ?? false,
       }),
-    [pathname, params, card, dashboard, isCollectionArchived],
+    [pathname, params, cardId, selectedCard, dashboard, selectedCollection],
   );
+  const { treeSelection, isLoading: isLoadingTreeSelection } = useTreeSelection(
+    navbarSelection.collection?.id,
+  );
+
+  const isLoadingAny =
+    isLoadingDatabases ||
+    isLoadingTrashCollection ||
+    isLoadingRootCollection ||
+    isLoadingRootCollections ||
+    isLoadingLibraryCollections ||
+    isLoadingSharedTenantCollections ||
+    isLoadingSharedTenantRootCollection ||
+    isLoadingTenantSpecificRootCollection ||
+    isLoadingBookmarks ||
+    isLoadingDataApps ||
+    isLoadingSelectedCard ||
+    isLoadingSelectedCollection ||
+    isLoadingTreeSelection;
+  const [hasLoaded, setHasLoaded] = useState(false);
+  useEffect(() => {
+    if (!isLoadingAny) {
+      setHasLoaded(true);
+    }
+  }, [isLoadingAny]);
+
+  const isError =
+    databasesError != null ||
+    trashCollectionError != null ||
+    isFailedAccessCheck(rootCollectionError) ||
+    rootCollectionsError != null ||
+    libraryCollectionsError != null ||
+    sharedTenantCollectionsError != null ||
+    isFailedAccessCheck(sharedTenantRootCollectionError) ||
+    isFailedAccessCheck(tenantSpecificRootCollectionError) ||
+    bookmarksError != null ||
+    dataAppsError != null;
+
+  const canAddData =
+    getCanUploadToDatabase(databases?.data) || canManageUploads;
+  const canCreateSharedCollection =
+    sharedTenantRootCollection?.can_write ?? false;
+  const canAccessTenantSpecificCollections =
+    isAdmin || tenantSpecificRootCollection != null;
+  const sharedTenantCollectionItems = sharedTenantCollections?.data ?? [];
+
+  return {
+    data: {
+      navbarSelection,
+      treeSelection,
+      bookmarks: bookmarks ?? [],
+      rootCollection,
+      rootCollections: rootCollections?.data ?? [],
+      libraryCollections: libraryCollections?.data ?? [],
+      sharedTenantCollections: sharedTenantCollectionItems,
+      trashCollection,
+      dataApps: dataApps ?? [],
+      dataLinks: getDataLinks({
+        hasDataAccess: (databases?.data.length ?? 0) > 0,
+        canAddData,
+        isEmbeddingIframe: isWithinIframe(),
+        hasTableEntityType,
+        hasModelEntityType,
+      }),
+      canAddData,
+      canCreateSharedCollection,
+      canAccessTenantSpecificCollections,
+      hasExternalCollections:
+        isTenantsActive &&
+        !isTenantUser &&
+        (sharedTenantCollectionItems.length > 0 ||
+          canCreateSharedCollection ||
+          canAccessTenantSpecificCollections),
+    },
+    isLoading: isLoadingAny && !hasLoaded,
+    isError,
+  };
 }
 
-function useSelectedCard(
-  cardId: number | undefined,
-): SelectedEntity | undefined {
-  const { isLoaded, collectionId, isArchived } = useGetCardQuery(
-    cardId != null ? { id: cardId } : skipToken,
-    {
-      selectFromResult: ({ currentData }) => ({
-        isLoaded: currentData != null,
-        collectionId: currentData?.collection_id,
-        isArchived: currentData?.archived ?? false,
-      }),
-    },
+function isFailedAccessCheck(error: unknown): boolean {
+  return error != null && !is403Error(error);
+}
+
+type TreeSelectionResult = {
+  treeSelection: CollectionTreeSelection;
+  isLoading: boolean;
+};
+
+function useTreeSelection(
+  selectedId: CollectionId | undefined,
+): TreeSelectionResult {
+  const {
+    currentData: selectedCollection,
+    isLoading: isLoadingSelectedCollection,
+  } = useGetCollectionQuery(
+    typeof selectedId === "number" ? { id: selectedId } : skipToken,
+  );
+  const ancestorChildCollectionsRequests = useMemo(
+    () => getAncestorChildCollectionsRequests(selectedCollection),
+    [selectedCollection],
+  );
+  const isLoadingAncestorChildCollections = useCollectionItemsPrefetch(
+    ancestorChildCollectionsRequests,
+  );
+  const treeSelection = useMemo(
+    () => ({
+      selectedId,
+      ancestorIds: getAncestorIds(selectedCollection?.effective_location),
+    }),
+    [selectedId, selectedCollection],
   );
 
-  return useMemo(
+  return {
+    treeSelection,
+    isLoading: isLoadingSelectedCollection || isLoadingAncestorChildCollections,
+  };
+}
+
+function useCollectionItemsPrefetch(
+  requests: ListCollectionItemsRequest[],
+): boolean {
+  const dispatch = useDispatch();
+  const selectors = useMemo(
     () =>
-      cardId != null && isLoaded
-        ? { id: cardId, collectionId, isArchived }
-        : undefined,
-    [cardId, isLoaded, collectionId, isArchived],
+      requests.map((request) =>
+        collectionApi.endpoints.listCollectionItems.select(request),
+      ),
+    [requests],
+  );
+
+  useEffect(() => {
+    const subscriptions = requests.map((request) =>
+      dispatch(collectionApi.endpoints.listCollectionItems.initiate(request)),
+    );
+    return () => {
+      subscriptions.forEach((subscription) => subscription.unsubscribe());
+    };
+  }, [dispatch, requests]);
+
+  return useSelector((state: State) =>
+    selectors.some((selectCollectionItems) => {
+      const { isUninitialized, isLoading } = selectCollectionItems(state);
+      return isUninitialized || isLoading;
+    }),
   );
 }
 
@@ -147,109 +362,7 @@ function useSelectedDashboard(): SelectedEntity | undefined {
   );
 }
 
-export function useCanAddData(): boolean {
-  const canManageUploads = useSelector(canAccessSettings);
-  const { canUploadToDatabase } = useListDatabasesQuery(undefined, {
-    selectFromResult: ({ data }) => ({
-      canUploadToDatabase: getCanUploadToDatabase(data?.data),
-    }),
-  });
-
-  return canUploadToDatabase || canManageUploads;
-}
-
-export function useDataLinks(): DataLinks {
-  const canAddData = useCanAddData();
-  const hasTableEntityType = useSelector(getHasTableEntityType);
-  const hasModelEntityType = useSelector(getHasModelEntityType);
-  const { hasDataAccess } = useListDatabasesQuery(undefined, {
-    selectFromResult: ({ data }) => ({
-      hasDataAccess: (data?.data.length ?? 0) > 0,
-    }),
-  });
-  const isEmbeddingIframe = isWithinIframe();
-
-  return {
-    hasDatabasesLink:
-      hasDataAccess && (!isEmbeddingIframe || hasTableEntityType),
-    hasModelsLink: !isEmbeddingIframe || hasModelEntityType,
-    hasMetricsLink: !isEmbeddingIframe,
-    hasAddDataButton: canAddData && !isEmbeddingIframe,
-  };
-}
-
 export function useIsTenantsActive(): boolean {
   const useTenants = useSetting("use-tenants");
   return PLUGIN_TENANTS.isEnabled && useTenants;
-}
-
-export function useSharedTenantCollections(): CollectionItem[] | undefined {
-  const isTenantsActive = useIsTenantsActive();
-  const { data } = useListCollectionItemsQuery(
-    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
-  );
-  return data?.data;
-}
-
-export function useCanCreateSharedCollection(): {
-  canCreateSharedCollection: boolean;
-  isLoading: boolean;
-} {
-  const isTenantsActive = useIsTenantsActive();
-  const isTenantUser = useSelector(getIsTenantUser);
-  return useGetCollectionQuery(
-    isTenantsActive && !isTenantUser
-      ? { id: "root", namespace: "shared-tenant-collection" }
-      : skipToken,
-    {
-      selectFromResult: ({ data, isLoading }) => ({
-        canCreateSharedCollection: data?.can_write ?? false,
-        isLoading,
-      }),
-    },
-  );
-}
-
-export function useCanAccessTenantSpecificCollections(): {
-  canAccessTenantSpecificCollections: boolean;
-  isLoading: boolean;
-} {
-  const isTenantsActive = useIsTenantsActive();
-  const isTenantUser = useSelector(getIsTenantUser);
-  const isAdmin = useSelector(getUserIsAdmin);
-  const { hasRoot, isLoading } = useGetCollectionQuery(
-    isTenantsActive && !isTenantUser && !isAdmin
-      ? { id: "root", namespace: "tenant-specific" }
-      : skipToken,
-    {
-      selectFromResult: ({ data, isLoading }) => ({
-        hasRoot: data != null,
-        isLoading,
-      }),
-    },
-  );
-  return { canAccessTenantSpecificCollections: isAdmin || hasRoot, isLoading };
-}
-
-export function useHasExternalCollections(): boolean {
-  const isTenantsActive = useIsTenantsActive();
-  const isTenantUser = useSelector(getIsTenantUser);
-  const sharedCollection = useCanCreateSharedCollection();
-  const tenantSpecificCollections = useCanAccessTenantSpecificCollections();
-  const { hasSharedCollections } = useListCollectionItemsQuery(
-    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
-    {
-      selectFromResult: ({ data }) => ({
-        hasSharedCollections: (data?.data.length ?? 0) > 0,
-      }),
-    },
-  );
-
-  return (
-    isTenantsActive &&
-    !isTenantUser &&
-    (hasSharedCollections ||
-      sharedCollection.canCreateSharedCollection ||
-      tenantSpecificCollections.canAccessTenantSpecificCollections)
-  );
 }

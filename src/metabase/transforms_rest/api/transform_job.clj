@@ -31,7 +31,7 @@
    [:map {:closed true}
     [:tag_ids   {:optional true} [:sequential ms/PositiveInt]]
     [:last_run  {:optional true} [:maybe ::transforms.schema/transform-job-run]]
-    [:can_execute {:optional true} :boolean]]])
+    [:can_run   {:optional true} :boolean]]])
 
 (mr/def ::job-with-next-run
   [:merge
@@ -74,7 +74,7 @@
    [:tag_ids {:optional true} [:sequential pos-int?]]
    [:last_run {:optional true} [:maybe LastRunResponse]]
    [:next_run {:optional true} [:maybe NextRunResponse]]
-   [:can_execute {:optional true} :boolean]])
+   [:can_run {:optional true} :boolean]])
 
 (def ^:private CreatorResponse
   [:map {:closed true}
@@ -132,7 +132,7 @@
         _        (api/create-check :model/TransformJob (assoc job-data :tag_ids tag_ids))
         job      (first (transform-job/create-transform-jobs! [(cond-> job-data (seq tag_ids) (assoc :tag_ids tag_ids))]))]
     ;; Return with hydrated tag_ids
-    (t2/hydrate job :tag_ids :can_execute)))
+    (t2/hydrate job :tag_ids :can_run)))
 
 (api.macros/defendpoint :put "/active" :- [:map {:closed true}
                                            [:updated :int]
@@ -195,7 +195,7 @@
         (transform-job/activate-job! job-id)
         (transform-job/deactivate-job! job-id)))
     (-> (transforms-rest.db/job job-id)
-        (t2/hydrate :tag_ids :last_run :can_execute)
+        (t2/hydrate :tag_ids :last_run :can_run)
         (update :last_run transforms-base.u/present-run))))
 
 (api.macros/defendpoint :delete "/:job-id" :- nil
@@ -211,16 +211,18 @@
                                                  [:body [:map {:closed true}
                                                          [:message :any]
                                                          [:job_run_id [:maybe pos-int?]]]]]
-  "Run a transform job manually. Returns a 403 unless the job's `can_execute` is true: the user can read the job, it
+  "Run a transform job manually. Returns a 403 unless the job's `can_run` is true: the user can read the job, it
   has tags, and the request is in the default remote sync worktree. Otherwise returns a 202 with the created
   `job_run_id`, or a nil `job_run_id` when nothing was run (the job is already running, or its tags hold no
-  transforms). By default, fresh pulled-in dependencies are skipped; pass `run_all` to force-refresh the whole plan."
+  transforms). By default, the run skips each transform that it includes only as a dependency of a tagged transform,
+  if that transform has succeeded and none of its schedules has fired since its last success. With `run_all` true, it
+  runs them all."
   [{:keys [job-id]} :- [:map {:closed true} [:job-id ms/PositiveInt]]
    _query-params
    {:keys [run_all]} :- [:map {:closed true}
                          [:run_all {:default false} :boolean]]]
   (log/info "Manual run of transform job" job-id)
-  (api/check-403 (:can_execute (t2/hydrate (api/read-check (transforms-rest.db/job job-id)) :can_execute)))
+  (api/check-403 (:can_run (t2/hydrate (api/read-check (transforms-rest.db/job job-id)) :can_run)))
   (transforms-rest.api.u/async-run-response
    (deferred-tru "Job run started")
    :job_run_id
@@ -236,7 +238,7 @@
                         [:job-id ms/PositiveInt]]]
   (log/info "Getting transform job" job-id)
   (-> (api/read-check (transforms-rest.db/job job-id))
-      (t2/hydrate :tag_ids :last_run :can_execute)
+      (t2/hydrate :tag_ids :last_run :can_run)
       (update :last_run transforms-base.u/present-run)))
 
 (mu/defn- add-next-run :- ::job-with-next-run
@@ -279,7 +281,7 @@
                  (map #(update % :last_run transforms-base.u/present-run))
                  (map #(update % :next_run transforms-base.u/present-run)))
            (t2/hydrate jobs :tag_ids :last_run))
-     :can_execute)))
+     :can_run)))
 
 (def ^:private JobRunResponse
   [:map {:closed true}

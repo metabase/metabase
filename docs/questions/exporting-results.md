@@ -11,7 +11,7 @@ redirect_from:
 
 To export the results of a question, click on the **Download** button in the lower right of a question.
 
-![Exporting results of a question](./images/exporting-the-results-of-a-question.png)
+![Exporting results of a question](https://cdn.metabase.com/docs/e7442d31ae1651a00b0d380835b84844307c6bd5d56a46a113064c18e373eed4/exporting-the-results-of-a-question.png)
 
 You can export the results of a question as:
 
@@ -26,6 +26,10 @@ You can choose between downloading the results as:
 - **Unformatted**: Metabase will export the raw results of the question without applying any of the [formatting you applied](../data-modeling/metadata/formatting.md) to the columns in the question. For example, if you formatted a floating point number to display only the first two decimal digits in the table results, exporting the unformatted results would include additional decimal digits (if any) found in the raw results.
 
 If you don't see the option to export results, you may not have [permissions to download results](../permissions/data.md#download-results-permissions).
+
+### Durations in Excel exports
+
+In formatted .xlsx exports, Metabase writes columns formatted as a [duration](./visualizations/visualization-settings/formatting.md#duration-formatting-options) as Excel time values, with a number format that matches the column's duration style and precision. Excel counts durations in hours, even when Metabase shows days: `1d 6h 4m 5s` becomes `30h 4m 5s`. Excel can't display a negative time, so Metabase writes negative durations as text.
 
 ## Copying results of a question
 
@@ -43,15 +47,15 @@ By default, Metabase will export the pivoted results, but you'll have the option
 
 **Pivot table in Metabase**
 
-![Pivot table in Metabase](./images/pivot-table-in-metabase.png)
+![Pivot table in Metabase](https://cdn.metabase.com/docs/f7de87f05570e6e85406f962e47d5107ff2080cd9ffaa320954e06309af47ec0/pivot-table-in-metabase.png)
 
 **Exported unpivoted results**
 
-![Unpivoted results](./images/unpivoted-results.png)
+![Unpivoted results](https://cdn.metabase.com/docs/7d156753bf66f98e700e4766b0446c96245887190f7baed79d2989bf651d9e41/unpivoted-results.png)
 
 **Exported pivoted results**
 
-![Pivoted results](./images/pivoted-results.png)
+![Pivoted results](https://cdn.metabase.com/docs/188cea0e32e6ddd175ae1b9079dcbd023af9f4cd87fdc2a5536023663a2f3987/pivoted-results.png)
 
 The pivoted results will display as a flat table in Excel, not a native [Excel PivotTable](https://support.microsoft.com/en-us/excel/overview-of-pivottables-and-pivotcharts).
 
@@ -61,7 +65,7 @@ One thing to watch out for: some summarizations in Metabase include implicit joi
 
 **Raw table** (Orders table including joined Products table):
 
-![Raw table](./images/raw-table.png)
+![Raw table](https://cdn.metabase.com/docs/ebd40a59ed7728ce5c51af589f98b780f2061a4ee9e25e3fa5ce2c1c505b173c/raw-table.png)
 
 The reason Metabase doesn't try to export results as a native Excel PivotTable is that Excel doesn't support all of Metabase's aggregation functions. Trying to reconstruct Metabase pivot tables as Excel PivotTables without these functions can lead to correctness issues, which defeats the purpose of looking at the data in the first place.
 
@@ -117,7 +121,7 @@ You can export the results of a dashboard and its cards in different ways:
 
 To export a dashboard as a PDF, click **Share**, then select **Export as PDF**. On dashboards with multiple tabs, select **Export tab as PDF** to export the current tab.
 
-![Exporting a dashboard as a PDF](./images/export-dashboard-as-pdf.png)
+![Exporting a dashboard as a PDF](https://cdn.metabase.com/docs/4b89590f40f3d147962db50a171e20c8f98e26dbacd4c251c0b0f6ff17674ee6/export-dashboard-as-pdf.png)
 
 The PDF will only include screenshots of the charts as they are visible on the dashboard.
 
@@ -127,7 +131,7 @@ To get a PDF of a dashboard delivered on a schedule, [attach a PDF to a dashboar
 
 To export the results of a particular card, hover over the dashboard card, click on the three dot menu (**...**), and select **Download results**.
 
-![Export results of a dashboard card](./images/download-card-results.png)
+![Export results of a dashboard card](https://cdn.metabase.com/docs/db4d56ec13feba7de2c6d886dd990668230e44523dfa22ab7d2a18548e03b804/download-card-results.png)
 
 From here you can select:
 
@@ -148,7 +152,7 @@ You can use [dashboard subscriptions](../dashboards/subscriptions.md) to regular
 
 By default, data exports (PDFs, PNGs, alert and subscription emails, etc.) feature Metabase branding, like this "Made with Metabase" logo:
 
-![Question with Metabase logo](./images/question-with-metabase-logo.png)
+![Question with Metabase logo](https://cdn.metabase.com/docs/e603629bd4f7c3301853bcd7e4e2d3a9b42857f53a73fbee23571542f04cbd7e/question-with-metabase-logo.png)
 
 To remove the Metabase logo and branding on exports, you'll need to subscribe to a [Pro or Enterprise plan](https://www.metabase.com/pricing).
 

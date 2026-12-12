@@ -4,6 +4,7 @@ import type {
   Field,
   FieldId,
   FieldValue,
+  GetFieldTableIdsResponse,
   GetFieldValuesResponse,
 } from "metabase-types/api";
 import { createMockFieldValues } from "metabase-types/api/mocks";
@@ -33,6 +34,16 @@ export function setupFieldEndpoints(field: Field) {
  * other versions of the fields: fetch-mock answers with the first route that
  * matches.
  */
+/**
+ * Answers `POST /api/field/table-ids` with `response`.
+ */
+export function setupFieldTableIdsEndpoint(
+  response: GetFieldTableIdsResponse,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.post("path:/api/field/table-ids", response, { delay });
+}
+
 export function setupGetFieldsEndpoint(fields: Field[]) {
   fetchMock.get(
     "express:/api/field/:id",

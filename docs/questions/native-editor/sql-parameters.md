@@ -7,7 +7,7 @@ redirect_from:
 
 # SQL parameters
 
-![Variables](../images/filter-and-parameter.png)
+![Variables](https://cdn.metabase.com/docs/3ff613f1481dd003f91261bff0b37944e82f00b9bbec10b323e8a54eabfd48be/filter-and-parameter.png)
 
 Parameters (also called variables) create widgets that people can use to plug in values. You can also connect [dashboard widgets to these parameters](../../dashboards/filters.md).
 
@@ -80,7 +80,7 @@ The kind of dashboard filter that can be used with the SQL question depends on t
 
 If you add a basic **Date** variable to the question (i.e., not a field filter), then it's only possible to use the dashboard filter option **Single Date**. So if you're trying to use one of the other Time options on the dashboard, you'll need to change the variable to a [field filter](./field-filters.md) and map it to a date field.
 
-![Field filter](../images/state-field-filter.png)
+![Field filter](https://cdn.metabase.com/docs/14021e6d7f5eebf6baf44f605e598b6b3bcc8cbd3cbfc2e14be2449fcaa634c8/state-field-filter.png)
 
 ## Further reading
 

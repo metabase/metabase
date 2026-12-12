@@ -44,7 +44,7 @@
                                              [:include-archived {:default false} [:maybe ms/BooleanValue]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/segment-tests {:segment-id segment-id :include-archived? include-archived}))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/segment-test.response
   "Get a segment test with its newest run.
@@ -54,7 +54,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (-> (api/read-check :model/SegmentTest (eid-translation/->id-or-404 :model/SegmentTest id))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."
@@ -89,7 +89,9 @@
   definition names no database to check native query access on. A test of a segment on a table of the audit database
   returns 403 for every user, admins included: no one has native query access to the audit database. A test of a
   segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be
-  compiled."
+  compiled.
+
+  Refused with a 400 when another test of the segment has the same name as the new test."
   [_route-params
    _query-params
    {:keys [segment_id] :as body} :- ::create-request]
@@ -99,7 +101,10 @@
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/segment-test
   "Update a segment test. The update is refused when it leaves the test on an archived segment. `id` is a numeric id
-  or an entity id."
+  or an entity id.
+
+  Refused with a 400 when the update changes the test's name or its segment, and another test of the
+  resulting segment has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

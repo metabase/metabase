@@ -132,7 +132,8 @@
   expectation of `expectation-sql`."
   [card-id input-sql expectation-sql]
   {:card_id      card-id
-   :name         "impersonated"
+   ;; Random: several users save a test of one card.
+   :name         (mt/random-name)
    :inputs       [{:table orders :format "sql" :sql input-sql}]
    :expectations [{:type "empty" :name "check" :sql expectation-sql}]})
 

@@ -13,15 +13,15 @@ export function getIsDefaultWorktree(state: State): boolean {
 
 export function getCurrentBranch(state: State): string | null {
   return getIsDefaultWorktree(state)
-    ? (getSetting(state, "remote-sync-branch") ?? null)
+    ? (getSetting(state, "git-sync-branch") ?? null)
     : (getCurrentWorktree(state)?.branch ?? null);
 }
 
 export function getIsCurrentWorktreeReadOnly(state: State): boolean {
-  const isEnabled = Boolean(getSetting(state, "remote-sync-enabled"));
-  const isReadOnly = getSetting(state, "remote-sync-type") !== "read-write";
+  const isEnabled = Boolean(getSetting(state, "git-sync-enabled"));
+  const isReadOnly = getSetting(state, "git-sync-type") !== "read-write";
   const isBranchReadOnly = Boolean(
-    getSetting(state, "remote-sync-branch-read-only"),
+    getSetting(state, "git-sync-branch-read-only"),
   );
 
   return (
@@ -31,12 +31,12 @@ export function getIsCurrentWorktreeReadOnly(state: State): boolean {
 }
 
 export function getCanPush(state: State): boolean {
-  const isReadWrite = getSetting(state, "remote-sync-type") === "read-write";
+  const isReadWrite = getSetting(state, "git-sync-type") === "read-write";
   const isBranchReadOnly = Boolean(
-    getSetting(state, "remote-sync-branch-read-only"),
+    getSetting(state, "git-sync-branch-read-only"),
   );
   const isSyncedBranch =
-    getCurrentBranch(state) === getSetting(state, "remote-sync-branch");
+    getCurrentBranch(state) === getSetting(state, "git-sync-branch");
 
   return isReadWrite && !(isBranchReadOnly && isSyncedBranch);
 }
@@ -44,14 +44,14 @@ export function getCanPush(state: State): boolean {
 function getIsRemoteSyncConfigured(state: State): boolean {
   return (
     getUserIsAdmin(state) &&
-    Boolean(getSetting(state, "remote-sync-enabled")) &&
-    Boolean(getSetting(state, "remote-sync-branch"))
+    Boolean(getSetting(state, "git-sync-enabled")) &&
+    Boolean(getSetting(state, "git-sync-branch"))
   );
 }
 
 export function getIsSyncUiVisible(state: State): boolean {
   return (
     getIsRemoteSyncConfigured(state) &&
-    getSetting(state, "remote-sync-type") === "read-write"
+    getSetting(state, "git-sync-type") === "read-write"
   );
 }

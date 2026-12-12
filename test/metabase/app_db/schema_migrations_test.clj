@@ -6202,3 +6202,85 @@
         (migrate! :down 64)
         (is (some? (:recipient_external (subscription))))
         (is (some? (:recipient_external (alert))))))))
+
+(defn- library-collection-id!
+  "The id of the Library collection, inserted when the database has none."
+  []
+  (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+      (t2/insert-returning-pk! :collection {:name       "Library"
+                                            :slug       "library"
+                                            :location   "/"
+                                            :entity_id  "librarylibrarylibrary"
+                                            :created_at [:now]})))
+
+(defn- insert-snippet!
+  "Inserts a snippet and the user who created it."
+  []
+  (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                     :last_name     "User"
+                                                     :email         "user@example.com"
+                                                     :entity_id     "remotesynctestuser000"
+                                                     :date_joined   [:now]
+                                                     :password      "password"
+                                                     :password_salt "salt"})]
+    (t2/insert! :native_query_snippet {:name       "Snippet"
+                                       :content    "1 = 1"
+                                       :creator_id user-id
+                                       :entity_id  "remotesynctestsnippet"
+                                       :created_at [:now]
+                                       :updated_at [:now]})))
+
+(deftest remote-sync-auto-import-off-over-unsynced-content-test
+  (doseq [[label {:keys [library-synced? transforms-synced? content]} off?]
+          [["a snippet while the Library isn't synced turns auto-import off"
+            {:library-synced? false :content :snippet} true]
+           ["a snippet while the Library is synced keeps auto-import"
+            {:library-synced? true :content :snippet} false]
+           ["a collection in a Library that isn't synced turns auto-import off"
+            {:library-synced? false :content :library-collection} true]
+           ["a transform tag while transforms don't sync turns auto-import off"
+            {:library-synced? true :transforms-synced? false :content :transform-tag} true]
+           ["a transform tag while transforms sync keeps auto-import"
+            {:library-synced? true :transforms-synced? true :content :transform-tag} false]]]
+    (testing (str "zecel9: " label)
+      (impl/test-migrations "zecel9" [migrate!]
+        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+        (when transforms-synced?
+          (t2/insert! :setting {:key "remote-sync-transforms" :value "true"}))
+        (let [library-id (library-collection-id!)]
+          (t2/update! :collection :id library-id {:is_remote_synced library-synced?})
+          (case content
+            :snippet
+            (insert-snippet!)
+
+            :library-collection
+            (t2/insert! :collection {:name       "Library collection"
+                                     :slug       "library_collection"
+                                     :location   (format "/%d/" library-id)
+                                     :entity_id  "remotesynctestcollect"
+                                     :created_at [:now]})
+
+            :transform-tag
+            (t2/insert! :transform_tag {:name       "Tag"
+                                        :entity_id  "remotesynctesttag0000"
+                                        :created_at [:now]
+                                        :updated_at [:now]}))
+          (migrate!)
+          (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
+
+(deftest remote-sync-auto-import-off-runs-before-rename-test
+  (doseq [[label library-synced? auto-import-value]
+          [["with the Library unsynced, zecel9 deletes the row before tes70v could move it" false nil]
+           ["with the Library synced, the row survives zecel9 and tes70v moves it" true "true"]]]
+    (testing (str "zecel9 and tes70v: " label)
+      (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
+        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+        (t2/update! :collection :id (library-collection-id!) {:is_remote_synced library-synced?})
+        (insert-snippet!)
+        (migrate!)
+        (is (= {"git-sync-auto-import" auto-import-value}
+               (into {"git-sync-auto-import" nil}
+                     (map (juxt :key :value))
+                     (t2/query {:select [:key :value]
+                                :from   [:setting]
+                                :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))

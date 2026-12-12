@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.database-routing.e2e-test
+(ns metabase-enterprise.database-routing.e2e-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase-enterprise.database-routing.e2e-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase-enterprise.database-routing.e2e-test]}
                                                             metabase.test.data/query          {:namespaces [metabase-enterprise.database-routing.e2e-test]}}}}}}
@@ -454,7 +454,7 @@
                                           ["routed-bar"]]]])]
     (assoc dataset :hash-key (:hash-key router))))
 
-(deftest db-routing-e2e-test
+(deftest ^:mb/driver-tests db-routing-e2e-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:database-routing]})
     (mt/with-premium-features #{:database-routing}
       ;; Router: a normal synced DB that owns the Table/Field rows (matches prod + the H2 `with-routing-setup!`).
@@ -509,7 +509,7 @@
                     (is (=? {:updated-tables 0 :total-tables pos-int?}
                             (step-with-name "sync-tables")))))))))))))
 
-(deftest athena-region-bucket-routing-test
+(deftest ^:mb/driver-tests athena-region-bucket-routing-test
   (mt/test-driver :athena
     (mt/with-premium-features #{:database-routing}
       ;; Router: a normal synced DB that owns the Table/Field rows (matches prod + the H2 `with-routing-setup!`).
@@ -556,3 +556,52 @@
                            (->> (mt/query t_0)
                                 (mt/process-query)
                                 (mt/formatted-rows [int str]))))))))))))))
+
+(defn- routed-table-query
+  "A query of the one Table of `router-db`, built from its metadata."
+  [router-db]
+  (let [mp (lib.metadata.jvm/application-database-metadata-provider (u/the-id router-db))]
+    (lib/query mp (lib.metadata/table mp (t2/select-one-pk :model/Table :db_id (u/the-id router-db))))))
+
+(deftest stub-router-database-routes-to-destinations-test
+  (mt/with-premium-features #{:database-routing}
+    (binding [driver.settings/*allow-testing-h2-connections* true]
+      (met/with-user-attributes!
+        :crowberto
+        {"db_name" "__METABASE_ROUTER__"}
+        (met/with-user-attributes!
+          :rasta
+          {"db_name" "destination-db-1"}
+          (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+            (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                    :user_attribute "db_name"}
+                           :model/Card card {:name "Some Name", :dataset_query (routed-table-query router-db)}]
+              (execute-statement! destination-db-1 "INSERT INTO \"my_database_name\" (str) VALUES ('robin')")
+              (t2/update! :model/Database :id (u/the-id router-db) {:is_stub true})
+              (testing "a stub router still routes a query to the user's destination"
+                (is (= [["robin"]]
+                       (mt/rows (mt/user-http-request :rasta :post 202 (str "card/" (u/the-id card) "/query"))))))
+              (testing "a query on the stub router itself is refused"
+                (is (=? {:status "failed"
+                         :error  #".*placeholder with no connection details.*"}
+                        (mt/user-http-request :crowberto :post 400 (str "card/" (u/the-id card) "/query"))))))))))))
+
+(deftest stub-destination-database-is-refused-test
+  (mt/with-premium-features #{:database-routing}
+    (binding [driver.settings/*allow-testing-h2-connections* true]
+      (met/with-user-attributes!
+        :rasta
+        {"db_name" "destination-db-1"}
+        (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+          (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                  :user_attribute "db_name"}
+                         :model/Card card {:name "Some Name", :dataset_query (routed-table-query router-db)}]
+            (execute-statement! destination-db-1 "INSERT INTO \"my_database_name\" (str) VALUES ('wren')")
+            (testing "before the destination is a stub, a routed query opens its connection pool"
+              (is (= [["wren"]]
+                     (mt/rows (mt/user-http-request :rasta :post 202 (str "card/" (u/the-id card) "/query"))))))
+            (t2/update! :model/Database :id (u/the-id destination-db-1) {:is_stub true})
+            (testing "a routed query to a stub destination is refused, though its pool is open"
+              (is (=? {:status "failed"
+                       :error  #".*placeholder with no connection details.*"}
+                      (mt/user-http-request :rasta :post 400 (str "card/" (u/the-id card) "/query")))))))))))

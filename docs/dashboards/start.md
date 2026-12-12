@@ -7,7 +7,7 @@ redirect_from:
 
 # Dashboards overview
 
-![Example dashboard](./images/dashboard.png)
+![Example dashboard](https://cdn.metabase.com/docs/f68179bc0893c13291889849e31eba522ea884dc13c24ac6a93b5e8d7e9a3dcf/dashboard.png)
 
 ## [Introduction to dashboards](./introduction.md)
 

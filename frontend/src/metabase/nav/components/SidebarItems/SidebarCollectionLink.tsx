@@ -12,7 +12,10 @@ import CS from "metabase/css/core/index.css";
 import { getIsTenantUser, getUserId } from "metabase/current-user";
 import type { NavbarCollection } from "metabase/nav/types";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { Flex, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -29,6 +32,8 @@ type SidebarCollectionLinkProps = {
   hasChildren: boolean;
   onSelect: () => void;
   onToggleExpand: () => void;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
 };
 
 export const SidebarCollectionLink = forwardRef<
@@ -36,7 +41,11 @@ export const SidebarCollectionLink = forwardRef<
   SidebarCollectionLinkProps
 >(function SidebarCollectionLink(props, ref) {
   return (
-    <div data-testid="sidebar-collection-link-root">
+    <div
+      data-testid="sidebar-collection-link-root"
+      onPointerEnter={props.onPointerEnter}
+      onPointerLeave={props.onPointerLeave}
+    >
       {props.collection.non_navigable ? (
         <SidebarCollectionLinkContent {...props} isHovered={false} ref={ref} />
       ) : (
@@ -77,6 +86,7 @@ const SidebarCollectionLinkContent = forwardRef<
   const userId = useSelector(getUserId);
   const isTenantUser = useSelector(getIsTenantUser);
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
   const wasHovered = usePrevious(isHovered);
   const timeoutId = useRef<number>(undefined);
   const name =
@@ -87,6 +97,7 @@ const SidebarCollectionLinkContent = forwardRef<
   const icon = getCollectionIcon(collection, {
     isTenantUser,
     isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
   });
 
   useEffect(() => {

@@ -6,7 +6,7 @@ import { RevisionHistoryTimeline } from "metabase/common/components/RevisionHist
 import { getActivityTimelineEvents } from "metabase/common/components/RevisionHistoryTimeline/utils";
 import { getUser } from "metabase/current-user";
 import { useDispatch, useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import type Question from "metabase-lib/v1/Question";
 
 import { revertToRevision } from "../actions";
@@ -32,16 +32,16 @@ export function QuestionActivityTimeline({
 
   const moderationReviews = question.getModerationReviews();
 
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const events = useMemo(
     () =>
       getActivityTimelineEvents({
         revisions,
         moderationReviews,
         currentUser,
-        isRemoteSyncEnabled,
+        isSyncedContentOfficial,
       }),
-    [moderationReviews, revisions, currentUser, isRemoteSyncEnabled],
+    [moderationReviews, revisions, currentUser, isSyncedContentOfficial],
   );
 
   if (isLoading || error) {

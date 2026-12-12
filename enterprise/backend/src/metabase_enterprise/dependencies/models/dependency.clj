@@ -32,8 +32,10 @@
   - 9: Native SQL: `FROM (a)` reads `a`, a join in parentheses yields its tables' columns, and the name after a lock's
        `OF` is not a table
   - 10: Native SQL: the table an INSERT, UPDATE, DELETE or MERGE writes is not taken for a CTE of its name, except in
-        T-SQL and MySQL, and CTE names are matched as the dialect matches them"
-  10)
+        T-SQL and MySQL, and CTE names are matched as the dialect matches them
+  - 11: A metric created before v64 that stores no dimension list no longer depends on the tables reached through its
+        foreign keys, since its default list holds only the columns of its own table and its joins"
+  11)
 
 (methodical/defmethod t2/table-name :model/Dependency [_model] :dependency)
 

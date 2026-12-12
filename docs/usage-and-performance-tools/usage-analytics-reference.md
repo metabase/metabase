@@ -554,6 +554,11 @@ Some columns in the models above hold one of a fixed set of values.
 
 The Topic column on the [Activity log](#activity-log) model takes one of:
 
+- action-test-create
+- action-test-delete
+- action-test-run-start
+- action-test-run-timeout
+- action-test-update
 - action-v2-execute
 - alert-send
 - alert-unsubscribe
@@ -609,6 +614,11 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - mcp-jwt-token-issued
 - measure-create
 - measure-delete
+- measure-test-create
+- measure-test-delete
+- measure-test-run-start
+- measure-test-run-timeout
+- measure-test-update
 - measure-update
 - mfa-disabled
 - mfa-enrolled
@@ -620,8 +630,10 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - notification-unsubscribe-undo-ex
 - notification-update
 - password-changed
+- password-reset-forced
 - password-reset-initiated
 - password-reset-successful
+- permission-preview-start
 - remote-sync-create-branch
 - remote-sync-export
 - remote-sync-import
@@ -652,6 +664,9 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - table-unpublish
 - tenant-create
 - tenant-update
+- test-fixture-create
+- test-fixture-delete
+- test-fixture-update
 - test-suite-create
 - test-suite-delete
 - test-suite-run-start

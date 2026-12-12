@@ -19,7 +19,7 @@ import { getDashboardId, getSelectedTabId } from "metabase/dashboard/selectors";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useDispatch, useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { ActionIcon, Box, Flex, Icon, Tooltip } from "metabase/ui";
 import { DEFAULT_SEARCH_LIMIT } from "metabase/utils/constants";
 import { VisualizerModal } from "metabase/visualizer/components/VisualizerModal";
@@ -58,7 +58,7 @@ export function QuestionList({
 
   const selectedTabId = useSelector(getSelectedTabId);
   const dashboardId = useSelector(getDashboardId);
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   useEffect(() => {
     setQueryOffset(0);
@@ -157,7 +157,7 @@ export function QuestionList({
               onSelect={onSelect}
               rightIcon={getVisibleStatusIcon(
                 item.moderated_status ?? undefined,
-                { isRemoteSyncEnabled },
+                { isSyncedContentOfficial },
               )}
             />
             <Tooltip label={t`Visualize another way`}>

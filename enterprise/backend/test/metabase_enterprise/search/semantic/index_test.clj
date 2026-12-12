@@ -108,6 +108,13 @@
         (is (= [[7 nil] [8 nil]]
                (mapv (juxt :id :weak_match)
                      (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 1} matched))))))
+    (testing "a keyword hit counts toward k when its vector distance puts it among the nearest k"
+      (doseq [[distance expected] [[0.5 [[1 nil] [2 true]]]
+                                   [0.75 [[1 nil] [2 true]]]
+                                   [0.99 [[1 nil] [2 true] [3 true]]]]]
+        (let [hits [(doc 1 distance true) (doc 2 0.8 false) (doc 3 0.9 false)]]
+          (is (= expected (mapv (juxt :id :weak_match)
+                                (#'semantic.index/select-vector-hits {:vector-selection :floor, :vector-k 2} hits)))))))
     (testing "a rule or count given as nil takes its default"
       (is (= (select {:vector-selection :cutoff}) (select {:vector-selection nil})))
       (is (= (select {:vector-selection :floor :vector-k 10}) (select {:vector-selection :floor :vector-k nil}))))

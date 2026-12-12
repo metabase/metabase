@@ -7,7 +7,7 @@ redirect_from:
 
 # Collection permissions
 
-![Collection detail](./images/collection-detail.png)
+![Collection detail](https://cdn.metabase.com/docs/8d9e62b19c442d73ea2f6d962e54745ccfcdb54b3f27cd8cb0f9434570c02892/collection-detail.png)
 
 You can use [collections](../exploration-and-organization/collections.md) to organize questions, dashboards, models, timelines, and other collections. You can set permissions on those collections to determine which groups of people can view and curate collections' items.
 
@@ -57,7 +57,7 @@ When a group has their data permission set to [Blocked](./data.md#blocked-view-d
 
 If a dashboard includes questions saved to other collections, the group will need view or curate access to all of those collections to view those questions. If not, Metabase will apologize and tell you that you lack permissions to see the cards saved to the other collections.
 
-![Dashboard with questions from multiple collections, where the person is not in a group with access to one of the collections](./images/dashboard-no-permissions.png)
+![Dashboard with questions from multiple collections, where the person is not in a group with access to one of the collections](https://cdn.metabase.com/docs/66919e771f2366d5933646fb9e8ba8aa04ae5702a9a8ff60e503d3b0a3247e0b/dashboard-no-permissions.png)
 
 In general, it's easier to manage permissions when keeping all of a dashboard's questions in the same collection.
 
@@ -65,11 +65,11 @@ In general, it's easier to manage permissions when keeping all of a dashboard's 
 
 Admins can set permissions on a collection by clicking on the three-dot menu (**...**) in the top-right of the screen while viewing the collection, and selecting **Edit permissions**. For the Usage analytics collection, click the lock icon instead. Each [group](./introduction.md) can have either View, Curate, or No access to a collection:
 
-![Permissions](./images/collection-permissions.png)
+![Permissions](https://cdn.metabase.com/docs/8b0f25e5fe63339ee1e5478f8cc9e8a608615f0da12dae7682fda109fb4b030f/collection-permissions.png)
 
 If you want to see the bigger picture of what permissions your user groups have for all your collections, just click the link that says **See all collection permissions**, which takes you to the Admin Panel. You'll see a list of your collections down along the left, and clicking on any of those will bring up a list of each group's permission settings for that collection.
 
-![Collection Permissions](./images/admin-panel-collections.png)
+![Collection Permissions](https://cdn.metabase.com/docs/937903d44df5ae707598a039dea23bf6536bfd07bf2a2d4a8502faf178539e83/admin-panel-collections.png)
 
 Just like with data access permissions, collection permissions are _additive_, meaning that if a user belongs to more than one group, if one of their groups has a more restrictive setting for a collection than another one of their groups, they'll be given the _more permissive_ setting. This is especially important to remember when dealing with the All Users group: since all users are members of this group, if you give the All Users group Curate access to a collection, then _all_ users will be given Curate access for that collection, even if they also belong to a group with _less_ access than that.
 
@@ -91,7 +91,7 @@ To move a collection to the Trash, people need Curate access to the collection _
 
 ## Pinning items in collections
 
-![Pins](./images/pinned-items.png)
+![Pins](https://cdn.metabase.com/docs/c424abe8c4a2131666c629f569e36351d7b437f3d5757b4ee9d2c62e6358fd71/pinned-items.png)
 
 People in groups with Curate access to a collection can pin items in the collection. Pinning an item in a collection turns the item into a handsome card at the top of the collection.
 

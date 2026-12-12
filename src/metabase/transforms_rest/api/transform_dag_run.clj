@@ -41,19 +41,19 @@
                      [:transform :collection :transform_tag_ids])
          (map transforms-base.u/present-run))))
 
-(mu/defn- check-seed-can-execute :- ::transforms.schema/transform
-  "The Transform with `id`, after checking that the current user reads it and may run it, as its `:can_execute` says."
+(mu/defn- check-seed-can-run :- ::transforms.schema/transform
+  "Returns the Transform with `id`. Throws unless the current user can read it and its `:can_run` is true."
   [model :- [:= :model/Transform]
    id    :- ms/PositiveInt]
   (let [transform (api/read-check model id)]
-    (api/check-403 (:can_execute (t2/hydrate transform :can_execute)))
+    (api/check-403 (:can_run (t2/hydrate transform :can_run)))
     transform))
 
 (api.macros/defendpoint :post "/:run-id/cancel" :- :nil
   "Cancel an in-progress manual DAG run and request cancellation of its still-running transforms."
   [{:keys [run-id]} :- [:map {:closed true} [:run-id ms/PositiveInt]]]
   (let [dag-run (api/check-404 (transforms-rest.db/dag-run run-id))]
-    (check-seed-transform check-seed-can-execute dag-run)
+    (check-seed-transform check-seed-can-run dag-run)
     (api/check-400 (transforms.core/cancel-dag-run! run-id))
     nil))
 

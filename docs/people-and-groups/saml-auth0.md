@@ -20,18 +20,18 @@ For more information, check out our guide for [authenticating with SAML](./authe
 
 After you log in to your Auth0 account, navigate to **Applications** and select **Create Application**.
 
-![Auth0 Applications Page](images/auth0createapp.png)
+![Auth0 Applications Page](https://cdn.metabase.com/docs/65ac885cc939a07870f4ce486b47e508d34d73304a6a6361ed49f2feac94704b/auth0createapp.png)
 
 Enter “Metabase” as the application name with type “Regular Web Applications”.
 
-![Auth0 Application Selection](images/auth0regularapp.png)
+![Auth0 Application Selection](https://cdn.metabase.com/docs/048392d672b0d7e9d1a19fa87070371687aa61ee567856725c46c5de27bff1ae/auth0regularapp.png)
 
 Now go to the Settings tab inside Auth0's Metabase App and fill in the following values:
 
 - Application Login URI: the URL of your Metabase instance.
 - Allowed Callback URLs: the URL that's below **Identity provider (IdP) configuration** in SAML settings inside Metabase (it ends with `/auth/sso`).
 
-![Auth0 SAML Settings Page](images/auth0callbackurl.png)
+![Auth0 SAML Settings Page](https://cdn.metabase.com/docs/b162c58431da030ed851857ef2043670f66028830a276e6ae554bc959a8dd9d7/auth0callbackurl.png)
 
 Scroll to the bottom of the page and click **Save Changes**.
 
@@ -41,7 +41,7 @@ Next, we need to activate the SAML2 Web App Addon. Scroll back to the top of the
 
 In the **Addons** section, select the **SAML 2 Web App** to load the settings popup.
 
-![Auth0 Application Addons](images/auth0saml2addon.png)
+![Auth0 Application Addons](https://cdn.metabase.com/docs/b2f961197107916913aa430abb6af27edf855b7cd490b2e3d2dffa93c05332dc/auth0saml2addon.png)
 
 ### Mapping fields from users in Auth0 to Metabase
 
@@ -60,13 +60,13 @@ On the top of the **Settings** section on this page, you need to re-enter the va
 
 If you need to set additional user properties, you can always return to this step to add additional fields to the mappings object.
 
-![Auth0 SAML Mappings](images/auth0samlmappings.png)
+![Auth0 SAML Mappings](https://cdn.metabase.com/docs/85120d8dc04c03afc95c1c08bbe3826544afaf99abf3ecefe226310d308d93bc/auth0samlmappings.png)
 
 ## Configuring Metabase
 
 Next, in the Auth0 Addon: SAML2 Web App popup, click on the **Usage** tab and then configure in Metabase (column on the left) the values that this tab provides (column on the right).
 
-![Auth0 SAML usage](images/auth0samlusage.png)
+![Auth0 SAML usage](https://cdn.metabase.com/docs/811a75dedbaa6f03b4e8ad9af28bd38d76969d9b9dc1d5b7565fa3550c370f35/auth0samlusage.png)
 
 | Metabase                           | Auth0                                                                                      |
 | ---------------------------------- | ------------------------------------------------------------------------------------------ |

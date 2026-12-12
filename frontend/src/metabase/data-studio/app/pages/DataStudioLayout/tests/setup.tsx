@@ -4,6 +4,7 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
@@ -45,9 +46,9 @@ export const setup = ({
   transformsSetupComplete = false,
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
-    "remote-sync-enabled": remoteSyncBranch != null,
-    "remote-sync-branch": remoteSyncBranch,
-    "remote-sync-type": "read-write",
+    "git-sync-enabled": remoteSyncBranch != null,
+    "git-sync-branch": remoteSyncBranch,
+    "git-sync-type": "read-write",
     "transforms-enabled": transformsEnabled,
     "transforms-setup-complete": transformsSetupComplete,
     "token-features": createMockTokenFeatures(tokenFeatures),
@@ -71,6 +72,7 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
+  setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({

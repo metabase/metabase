@@ -25,7 +25,7 @@ To create headings, use number signs (`#`). The more number signs you use, the s
 
 This renders as:
 
-![Three headings rendered in a Metabase text card](./images/markdown-headings.png)
+![Three headings rendered in a Metabase text card](https://cdn.metabase.com/docs/c42234d264a345a7596178f67455bfd88636419fa5d91b5aa0a2183b1b9e01d1/markdown-headings.png)
 
 Metabase supports six heading levels, from `#` (largest) to `######` (smallest).
 
@@ -88,7 +88,7 @@ Markdown links aren't the same as [dashboard link cards](../dashboards/introduct
 
 ## Images and GIFs
 
-![Cat GIF](images/markdown-cat.gif)
+![Cat GIF](https://cdn.metabase.com/docs/00fad3248e83aa486d30d7f022fd204093b39bddaa9b91bb127d2a7314a33492/markdown-cat.gif)
 
 To add an image, type an exclamation point (`!`), then a description of the image in square brackets, then the image URL in parentheses. That description is called alt text. It appears if the image can't load, and screen readers read it aloud.
 

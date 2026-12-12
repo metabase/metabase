@@ -13,7 +13,7 @@ name: Profile Backend
 # anywhere else it runs only if the ref's diff from master touches the backend, and semantic-search
 # runs its Postgres-latest smoke leg alone.
 #
-# Renaming `tests` means updating its readers -- `grep -rn github.event.inputs.tests .github/`.
+# Renaming `tests` or `driver` means updating its readers -- `grep -rn github.event.inputs .github/`.
 # Nothing enforces that, deliberately: a stale name reads as empty, which profiles each leg's usual
 # set instead of the tests you named, on the run you are watching. It cannot affect a normal CI
 # run, where the reference is empty either way.
@@ -34,32 +34,37 @@ on:
         type: string
         required: false
         default: ''
+      driver:
+        description: 'Optional, drivers suite only: run only this driver job, e.g. bigquery. Blank runs the usual drivers. Run ./bin/mage -driver-decisions -h for the names.'
+        type: string
+        required: false
+        default: ''
 
 # These jobs gate on `inputs.suite` -- this workflow's own input. Only the called workflows reach
 # for `github.event.inputs.*`, because `inputs` there is their own `workflow_call` signature.
 jobs:
-  static-viz:
+  static-viz-profile:
     if: ${{ inputs.suite == 'backend' || inputs.suite == 'app-db' }}
     uses: ./.github/workflows/static-viz.yml
 
-  backend:
-    needs: static-viz
+  backend-profile:
+    needs: static-viz-profile
     if: ${{ inputs.suite == 'backend' }}
     uses: ./.github/workflows/backend.yml
     secrets: inherit
 
-  app-db:
-    needs: static-viz
+  app-db-profile:
+    needs: static-viz-profile
     if: ${{ inputs.suite == 'app-db' }}
     uses: ./.github/workflows/app-db.yml
     secrets: inherit
 
-  drivers:
+  drivers-profile:
     if: ${{ inputs.suite == 'drivers' }}
     uses: ./.github/workflows/drivers.yml
     secrets: inherit
 
-  semantic-search:
+  semantic-search-profile:
     if: ${{ inputs.suite == 'semantic-search' }}
     uses: ./.github/workflows/semantic-search.yml
     secrets: inherit

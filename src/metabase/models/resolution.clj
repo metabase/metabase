@@ -87,6 +87,8 @@
     :model/McpToolCallLog                    metabase.mcp.models.mcp-tool-call-log
     :model/Measure                           metabase.measures.models.measure
     :model/MeasureTest                       metabase-enterprise.data-testing.models.measure-test
+    :model/MetadataSyncHashCache             metabase.sync.models.metadata-sync-hash-cache
+    :model/MetadataSyncMergedHash            metabase.sync.models.metadata-sync-merged-hash
     :model/TableIndex                        metabase.indexes.models.table-index
     :model/Metabot                           metabase.metabot.models.metabot
     :model/MetabotConversation               metabase.metabot.models.metabot-conversation

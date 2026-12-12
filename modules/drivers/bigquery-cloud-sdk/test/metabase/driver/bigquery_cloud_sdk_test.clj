@@ -539,10 +539,12 @@
                                         :dataset-filters-type "inclusion"
                                         :dataset-filters-patterns "bls_qcew"))}]
       (mt/with-db db
-        (let [orig-describe-dataset-fields-reducible @#'bigquery/describe-dataset-fields-reducible]
+        ;; Each partition is one query. `bls_qcew` has ~120 tables, so 30 tables a partition gives a few queries.
+        (let [orig-describe-dataset-fields-reducible @#'bigquery/describe-dataset-fields-reducible
+              partition-size                         30]
           (testing "describe-fields queries tables on demand"
             (let [invocation-count (atom 0)]
-              (with-redefs [bigquery/num-table-partitions 4
+              (with-redefs [bigquery/num-table-partitions partition-size
                             bigquery/describe-dataset-fields-reducible
                             (fn [& args]
                               (swap! invocation-count inc)
@@ -551,13 +553,19 @@
                 (is (= 1 @invocation-count)))))
           (testing "describe-fields correctly partitions tables for a reducible result"
             (let [invocation-count (atom 0)]
-              (with-redefs [bigquery/num-table-partitions 4
+              (with-redefs [bigquery/num-table-partitions partition-size
                             bigquery/describe-dataset-fields-reducible
                             (fn [& args]
                               (swap! invocation-count inc)
                               (apply orig-describe-dataset-fields-reducible args))]
-                (is (<= 22000 (count (into [] (driver/describe-fields :bigquery-cloud-sdk (lib.metadata/database (mt/metadata-provider)))))))
-                (is (<= 20 @invocation-count))))))))))
+                (let [fields     (into [] (driver/describe-fields :bigquery-cloud-sdk (lib.metadata/database (mt/metadata-provider))))
+                      num-tables (count (distinct (map :table-name fields)))]
+                  (is (<= 22000 (count fields)))
+                  (is (< partition-size num-tables)
+                      "the dataset must have more tables than one partition holds")
+                  (testing "one query for each partition of tables"
+                    (is (= (long (Math/ceil (/ num-tables partition-size)))
+                           @invocation-count))))))))))))
 
 (deftest ^:parallel describe-fields-truncates-data-type-test
   (mt/test-driver :bigquery-cloud-sdk
@@ -1982,3 +1990,11 @@
   (testing "a SQL-injection payload in a clustering column is backtick-escaped, so it can only ever be an identifier"
     (is (= "CLUSTER BY `c\\`; DROP TABLE x; --`"
            (#'bigquery/clustering-clause [{:kind :clustering :columns [{:name "c`; DROP TABLE x; --"}]}])))))
+
+(deftest ^:parallel old-temp-dataset-names-test
+  (testing "GC takes the dataset name from each `schema_name` row, and keeps only old temp datasets"
+    (is (= ["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+           (#'bigquery.tx/old-temp-dataset-names
+            4
+            [["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+             ["temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]])))))

@@ -31,6 +31,7 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.queries.models.card :as card]
+   [metabase.request.core :as request]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.task.search-index :as task.search-index]
@@ -623,35 +624,60 @@
      :vector_k         (when (= rule :floor)
                          (setting/get :metabot-search-vector-k))}))
 
-(api.macros/defendpoint :post "/metabot/retrieve" :- [:map {:closed true} [:output :string]]
-  "Run one of Metabot's read-only retrieval tools with fixed arguments and no model, for search evals.
-  Admins only, because the testing routes are not behind the authentication middleware.
-  Answers 400 when the tool rejects the arguments, and 502 when the call or any of its queries fails.
-  That way a caller can tell a failed or partial search from one that found nothing.
-  The 502 for a partial search still carries the other queries' `output`, for debugging."
-  [_route-params
-   _query-params
-   {:keys [retriever arguments]} :- [:map {:closed true}
-                                     [:retriever (into [:enum] metabot.tools/retriever-names)]
-                                     [:arguments ::retriever-arguments]]]
-  (api/check-superuser)
-  (let [{:keys [output error failed-queries]} (metabot.tools/run-retriever retriever arguments
-                                                                           (metabot.config/resolve-metabot nil))]
-    (cond
-      error
+(def ^:private search-debug-schema
+  [:map {:closed true}
+   [:engines [:sequential :string]]
+   [:vector_selection [:enum :floor :cutoff]]
+   [:vector_k [:maybe ms/PositiveInt]]
+   [:candidates ms/IntGreaterThanOrEqualToZero]
+   [:close_candidates ms/IntGreaterThanOrEqualToZero]
+   [:page_candidates ms/IntGreaterThanOrEqualToZero]
+   [:visible ms/IntGreaterThanOrEqualToZero]
+   [:beyond_page ms/IntGreaterThanOrEqualToZero]])
+
+(defn- replay-retriever
+  [retriever arguments metabot-id debug?]
+  (let [metabot (metabot.config/resolve-metabot metabot-id)
+        {:keys [output error failed-queries debug]} (metabot.tools/run-retriever retriever arguments metabot :debug? debug?)]
+    (when error
       (throw (ex-info output {:status-code   (if (metabot.tools/retriever-caller-error? error) 400 502)
                               :error-code    (u/qualified-name (:code error))
                               :error-class   (:class error)
-                              :response/keys #{:error-class}}))
+                              :response/keys #{:error-class}})))
+    (let [response (cond-> {:output output}
+                     debug (assoc :debug debug))]
+      (when failed-queries
+        (throw (ex-info "The search failed for some of its queries."
+                        (assoc response
+                               :status-code 502
+                               :error-code "search-incomplete"
+                               :failed-queries failed-queries
+                               :response/keys (conj (set (keys response)) :failed-queries)))))
+      response)))
 
-      failed-queries
-      (throw (ex-info "The search failed for some of its queries."
-                      {:status-code    502
-                       :error-code     "search-incomplete"
-                       :failed-queries failed-queries
-                       :output         output
-                       :response/keys  #{:failed-queries :output}})))
-    {:output output}))
+(api.macros/defendpoint :post "/metabot/retrieve"
+  :- [:map {:closed true} [:output :string] [:debug {:optional true} search-debug-schema]]
+  "Replay a read-only retrieval tool as an admin, optionally under the permissions of `for_user_id` and using
+  `metabot_id`. The retriever selects the tool and its profile. For general, nlq and sql, `debug` includes the
+  engines invoked (including fallbacks), vector settings, and candidate counts before and after page validation.
+  Candidates beyond the page have not been validated. Tool argument errors return 400. Tool failures return 502.
+  A partial failure includes the surviving output and, when requested, its diagnostics."
+  [_route-params
+   _query-params
+   {:keys [retriever arguments debug for_user_id metabot_id]}
+   :- [:map {:closed true}
+       [:retriever (into [:enum] metabot.tools/retriever-names)]
+       [:arguments ::retriever-arguments]
+       [:debug {:optional true} :boolean]
+       [:for_user_id {:optional true} ms/PositiveInt]
+       [:metabot_id {:optional true} [:or ms/PositiveInt ms/NonBlankString]]]]
+  (api/check-superuser)
+  (api/check-400 (not (and debug (= retriever "library"))) "Search debug is available for general, nlq and sql.")
+  (if (and for_user_id (not= for_user_id api/*current-user-id*))
+    (request/with-current-user for_user_id
+      (api/check-404 (:is_active @api/*current-user*))
+      (replay-retriever retriever arguments metabot_id debug))
+    (replay-retriever retriever arguments metabot_id debug)))
 
 (api.macros/defendpoint :post "/mcp/seed-tool-call"
   :- [:map

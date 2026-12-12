@@ -44,11 +44,11 @@ Not all questions will have a time component, but business questions are usually
 
 There are two ways to find questions and dashboards that have already been created:
 
-![Exploring collections on the left to find information](./images/collections.png)
+![Exploring collections on the left to find information](https://cdn.metabase.com/docs/fc804a5e1920127a97ae59fa8c2322bffb283decce97a8021b5fbc8e2f358e8f/collections.png)
 
 **Browse collections.** In the left sidebar, open **Collections** and click through them like folders. Teams usually keep their important dashboards in a collection named after the team or the subject area, with the most important items pinned to the top. If you're looking for sales or revenue numbers, a collection called "Sales" is a good starting point.
 
-![Searching by revenue shows the existing questions and dashboards about revenue](./images/search-revenue.png)
+![Searching by revenue shows the existing questions and dashboards about revenue](https://cdn.metabase.com/docs/94adecf908d7cdecac2091b9dfe8303cfa11a308a2e1ff346fda782a2d929bc0/search-revenue.png)
 
 **Search.** Click the search bar at the top of the screen (or press Cmd+K on a Mac, Ctrl+K on Windows) and type the keywords from your question. Search looks across questions, dashboards, models, and even the descriptions people have written for them. You can also filter the results by type, creator, and date.
 

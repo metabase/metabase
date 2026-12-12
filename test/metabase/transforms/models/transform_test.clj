@@ -759,15 +759,45 @@
                      :model/Transform          transform         {}]
         (mt/with-current-user (mt/user->id :crowberto)
           (testing "default worktree"
-            (is (:can_execute (t2/hydrate transform :can_execute))))
+            (is (:can_run (t2/hydrate transform :can_run))))
           (mdb/with-worktree-scope worktree-id
             (testing "transform is queried and not run"
               (is (mi/can-query? (t2/hydrate transform :can_query)))
-              (is (false? (:can_execute (t2/hydrate transform :can_execute)))))
+              (is (false? (:can_run (t2/hydrate transform :can_run)))))
             (testing "run that reaches executor is refused"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                     #"Databases can only be written to in the default worktree"
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
+
+(mt/when-ee-evailable
+ (deftest can-run-hydration-skips-database-permission-prefetch-test
+   (testing "a non-admin's `:can_run` reads no Database permissions, while `:can_write` reads them once"
+     (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
+       (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                      :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}
+                      :model/Transform transform
+                      {:name   "MBQL Transform"
+                       :source {:type  :query
+                                :query (lib/query (mt/metadata-provider)
+                                                  (lib.metadata/table (mt/metadata-provider) (mt/id :orders)))}}]
+         (let [stored     (t2/select-one :model/Transform :id (:id transform))
+               prefetches (atom 0)
+               hydrate    (fn [k]
+                            (reset! prefetches 0)
+                            [(get (t2/hydrate stored k) k) @prefetches])]
+           (mt/with-data-analyst-role! (mt/user->id :rasta)
+             (mt/with-restored-data-perms!
+               (data-perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted)
+               (data-perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder-and-native)
+               (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :yes)
+               (mt/with-dynamic-fn-redefs [transform/prefetch-database-permissions
+                                           (let [prefetch (mt/original-fn #'transform/prefetch-database-permissions)]
+                                             (fn [transforms]
+                                               (swap! prefetches inc)
+                                               (prefetch transforms)))]
+                 (mt/with-current-user (mt/user->id :rasta)
+                   (is (= [true 0] (hydrate :can_run)))
+                   (is (= [true 1] (hydrate :can_write)))))))))))))
 
 (deftest import-of-changed-transform-restores-its-tags-test
   (mt/with-model-cleanup [:model/Transform :model/TransformTag]

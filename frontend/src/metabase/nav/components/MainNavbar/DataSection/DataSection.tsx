@@ -15,17 +15,20 @@ import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { trackAddDataModalOpened } from "../analytics";
-import { useDataLinks, useSelectedItems } from "../hooks";
+import type { DataLinks, NavbarSelection } from "../types";
 
-export function DataSection() {
-  const links = useDataLinks();
-  const selectedItems = useSelectedItems();
+type DataSectionProps = {
+  links: DataLinks;
+  navbarSelection: NavbarSelection;
+};
+
+export function DataSection({ links, navbarSelection }: DataSectionProps) {
   const handleItemSelect = useCloseNavbarOnSmallScreen();
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-browse-in-nav",
   );
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
-  const selectedUrl = selectedItems.nonEntity?.url;
+  const selectedUrl = navbarSelection.nonEntity?.url;
 
   const handleAddDataClick = () => {
     trackAddDataModalOpened("left-nav");

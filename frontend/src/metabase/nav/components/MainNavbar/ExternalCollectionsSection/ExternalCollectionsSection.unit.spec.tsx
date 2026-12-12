@@ -1,22 +1,16 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupCollectionsEndpoints,
   setupCreateCollectionEndpointWithError,
   setupGetCollectionEndpoint,
-  setupNamespacedRootCollectionEndpoints,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import { waitForRequestsToSettle } from "__support__/utils";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
-import type { Collection, User } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItemFromCollection,
-  createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -30,71 +24,56 @@ const MOCK_TENANT_COLLECTIONS = [
   }),
 ];
 
-const createTenantsSettings = () =>
-  mockSettings({
-    "use-tenants": true,
-    "token-features": createMockTokenFeatures({ tenants: true }),
-  });
-
 type SetupOpts = {
   isAdmin?: boolean;
-  tenantCollections?: Collection[];
-  currentUser?: User;
-  canWriteToSharedCollectionRoot?: boolean;
+  hasExternalCollections?: boolean;
+  canCreateSharedCollection?: boolean;
   canAccessTenantSpecificCollections?: boolean;
 };
 
-const setup = async ({
+const setup = ({
   isAdmin = false,
-  tenantCollections = MOCK_TENANT_COLLECTIONS,
-  currentUser = createMockUser({ is_superuser: isAdmin }),
-  canWriteToSharedCollectionRoot = false,
+  hasExternalCollections = true,
+  canCreateSharedCollection = false,
   canAccessTenantSpecificCollections = isAdmin,
 }: SetupOpts = {}) => {
-  const settings = createTenantsSettings();
-
-  setupNamespacedRootCollectionEndpoints({
-    rootCollection: createMockCollection({
-      id: "root",
-      name: "Root shared collection",
-      namespace: "shared-tenant-collection",
-      can_write: canWriteToSharedCollectionRoot,
-    }),
-    rootCollectionItems: [],
-    namespaceRootItems: {
-      "shared-tenant-collection": tenantCollections.map((collection) =>
-        createMockCollectionItemFromCollection(collection),
-      ),
-    },
-    forbiddenNamespaces: canAccessTenantSpecificCollections
-      ? []
-      : ["tenant-specific"],
-  });
-  setupCollectionsEndpoints({ collections: tenantCollections });
-  setupEnterpriseOnlyPlugin("tenants");
-
   renderWithProviders(
-    <Route path="/" element={<ExternalCollectionsSection />} />,
+    <Route
+      path="/"
+      element={
+        <ExternalCollectionsSection
+          hasExternalCollections={hasExternalCollections}
+          sharedTenantCollections={MOCK_TENANT_COLLECTIONS.map((collection) =>
+            createMockCollectionItemFromCollection(collection),
+          )}
+          canCreateSharedCollection={canCreateSharedCollection}
+          canAccessTenantSpecificCollections={
+            canAccessTenantSpecificCollections
+          }
+          treeSelection={{ selectedId: undefined, ancestorIds: [] }}
+        />
+      }
+    />,
     {
       withRouter: true,
       withDND: true,
-      storeInitialState: createMockState({ settings, currentUser }),
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
     },
   );
-
-  await waitForRequestsToSettle();
 };
 
 describe("ExternalCollectionsSection > create shared tenant collection button", () => {
-  it("shows the create button if the user can write to root collection", async () => {
-    await setup({ canWriteToSharedCollectionRoot: true });
+  it("shows create button when user can create shared collection", async () => {
+    setup({ canCreateSharedCollection: true });
     await screen.findByText("External collections");
 
     expect(screen.getByRole("button", { name: /add/i })).toBeInTheDocument();
   });
 
-  it("hides the create button for non-admin users", async () => {
-    await setup({ isAdmin: false });
+  it("hides create button when user cannot create shared collection", async () => {
+    setup({ canCreateSharedCollection: false });
     await screen.findByText("External collections");
 
     expect(
@@ -105,11 +84,12 @@ describe("ExternalCollectionsSection > create shared tenant collection button", 
 
 describe("ExternalCollectionsSection > new shared collection modal", () => {
   it("hides the authority level picker when creating a shared tenant collection", async () => {
-    await setup({ isAdmin: true, canWriteToSharedCollectionRoot: true });
+    setup({ isAdmin: true, canCreateSharedCollection: true });
     await screen.findByText("External collections");
 
     // Mock the initial collection fetch that CreateCollectionForm makes
     setupGetCollectionEndpoint(MOCK_TENANT_COLLECTIONS[0]);
+    setupGetCollectionEndpoint(createMockCollection(ROOT_COLLECTION));
 
     const addButton = screen.getByRole("button", { name: /add/i });
     await userEvent.click(addButton);
@@ -125,9 +105,10 @@ describe("ExternalCollectionsSection > new shared collection modal", () => {
   });
 
   it("keeps modal open and shows error when collection fails to be created", async () => {
-    await setup({ isAdmin: true, canWriteToSharedCollectionRoot: true });
+    setup({ isAdmin: true, canCreateSharedCollection: true });
     await screen.findByText("External collections");
     setupGetCollectionEndpoint(MOCK_TENANT_COLLECTIONS[0]);
+    setupGetCollectionEndpoint(createMockCollection(ROOT_COLLECTION));
     setupCreateCollectionEndpointWithError({ error: "Name is already taken" });
 
     await userEvent.click(screen.getByRole("button", { name: /add/i }));
@@ -145,28 +126,35 @@ describe("ExternalCollectionsSection > new shared collection modal", () => {
 });
 
 describe("ExternalCollectionsSection > section visibility", () => {
-  it("shows the section if they can write to root collection", async () => {
-    await setup({
-      canWriteToSharedCollectionRoot: true,
-      tenantCollections: [],
-    });
+  it("shows section and its collections when there are external collections", async () => {
+    setup({ hasExternalCollections: true });
 
     expect(await screen.findByText("External collections")).toBeInTheDocument();
+    expect(
+      screen.getByText(MOCK_TENANT_COLLECTIONS[0].name),
+    ).toBeInTheDocument();
   });
 
-  it("shows the section for non-admins when some collections exist", async () => {
-    await setup({ isAdmin: false, tenantCollections: MOCK_TENANT_COLLECTIONS });
-
-    expect(await screen.findByText("External collections")).toBeInTheDocument();
-  });
-
-  it("hides the section for non-admins when there are no collections", async () => {
-    await setup({
-      isAdmin: false,
-      tenantCollections: [],
-      canWriteToSharedCollectionRoot: false,
-    });
+  it("hides section when there are no external collections", () => {
+    setup({ hasExternalCollections: false });
 
     expect(screen.queryByText("External collections")).not.toBeInTheDocument();
+  });
+
+  it("shows tenant collections link when user can access tenant-specific collections", async () => {
+    setup({ canAccessTenantSpecificCollections: true });
+
+    expect(
+      await screen.findByRole("link", { name: /Tenant collections/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides tenant collections link when user cannot access tenant-specific collections", async () => {
+    setup({ canAccessTenantSpecificCollections: false });
+
+    await screen.findByText("External collections");
+    expect(
+      screen.queryByRole("link", { name: /Tenant collections/ }),
+    ).not.toBeInTheDocument();
   });
 });

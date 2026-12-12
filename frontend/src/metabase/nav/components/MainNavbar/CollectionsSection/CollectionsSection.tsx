@@ -2,10 +2,6 @@ import { useDisclosure } from "@mantine/hooks";
 import { useMemo } from "react";
 import { t } from "ttag";
 
-import {
-  useGetCollectionQuery,
-  useListCollectionItemsQuery,
-} from "metabase/api";
 import CreateCollectionModal from "metabase/common/collections/containers/CreateCollectionModal";
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
@@ -21,37 +17,50 @@ import {
 import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import { getIsRemoteSyncEnabled, useUserSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsSyncedContentOfficial,
+  useUserSetting,
+} from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { Collection } from "metabase-types/api";
+import type { Collection, CollectionItem } from "metabase-types/api";
 
-import { CollectionTree, CollectionTreeError } from "../CollectionTree";
-import { trackNewCollectionFromNavInitiated } from "../analytics";
-import { ROOT_COLLECTIONS_REQUEST } from "../constants";
 import {
-  useHasExternalCollections,
-  useIsTenantsActive,
-  useSelectedItems,
-  useSharedTenantCollections,
-} from "../hooks";
+  CollectionTree,
+  type CollectionTreeSelection,
+} from "../CollectionTree";
+import { trackNewCollectionFromNavInitiated } from "../analytics";
+import { useIsTenantsActive } from "../hooks";
+import type { NavbarSelection } from "../types";
 
 import { getUserTenantCollectionId } from "./selectors";
 import { getNavbarCollections } from "./utils";
 
-export function CollectionsSection() {
-  const selectedItems = useSelectedItems();
+type CollectionsSectionProps = {
+  rootCollection: Collection | undefined;
+  rootCollections: CollectionItem[];
+  sharedTenantCollections: CollectionItem[];
+  hasExternalCollections: boolean;
+  navbarSelection: NavbarSelection;
+  treeSelection: CollectionTreeSelection;
+};
+
+export function CollectionsSection({
+  rootCollection,
+  rootCollections,
+  sharedTenantCollections,
+  hasExternalCollections,
+  navbarSelection,
+  treeSelection,
+}: CollectionsSectionProps) {
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
   const isTenantUser = useSelector(getIsTenantUser);
   const isTenantsActive = useIsTenantsActive();
-  const hasExternalCollections = useHasExternalCollections();
   const tenantCollectionId = useSelector(getUserTenantCollectionId);
-  const sharedTenantCollections = useSharedTenantCollections();
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-  const { data: rootCollection } = useGetCollectionQuery({ id: "root" });
-  const { data: rootCollections, error: rootCollectionsError } =
-    useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-collections-in-nav",
   );
@@ -63,11 +72,12 @@ export function CollectionsSection() {
     () =>
       getNavbarCollections({
         rootCollection,
-        rootCollections: rootCollections?.data ?? [],
+        rootCollections,
         sharedTenantCollections,
         tenantCollectionId,
         isTenantUser: isTenantsActive && isTenantUser,
         isRemoteSyncEnabled,
+        isSyncedContentOfficial,
       }),
     [
       rootCollection,
@@ -77,6 +87,7 @@ export function CollectionsSection() {
       isTenantsActive,
       isTenantUser,
       isRemoteSyncEnabled,
+      isSyncedContentOfficial,
     ],
   );
 
@@ -123,16 +134,14 @@ export function CollectionsSection() {
         >
           <CollectionTree
             collections={collections}
+            treeSelection={treeSelection}
             aria-label="collection-tree"
           />
-          {rootCollectionsError != null && (
-            <CollectionTreeError depth={0} error={rootCollectionsError} />
-          )}
           {showOtherUsersCollections && (
             <SidebarLink
               icon="group"
               url={Urls.otherUsersPersonalCollections()}
-              isSelected={selectedItems.collection?.id === "users"}
+              isSelected={navbarSelection.collection?.id === "users"}
             >
               {t`Other users' personal collections`}
             </SidebarLink>

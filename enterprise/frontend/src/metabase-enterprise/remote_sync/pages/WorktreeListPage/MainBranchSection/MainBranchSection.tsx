@@ -22,8 +22,8 @@ export function MainBranchSection({
   isCheckedOut,
   onCheckout,
 }: MainBranchSectionProps) {
-  const branch = useSetting("remote-sync-branch");
-  const url = useSetting("remote-sync-url");
+  const branch = useSetting("git-sync-branch");
+  const url = useSetting("git-sync-url");
 
   return (
     <TitleSection

@@ -14,7 +14,10 @@ import { EditableText } from "metabase/common/components/EditableText";
 import { getIsTenantUser, getUser } from "metabase/current-user";
 import { PLUGIN_AUDIT, PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsSyncedContentOfficial,
+} from "metabase/settings";
 import { Box, Flex, Icon, rem } from "metabase/ui";
 import type { Collection } from "metabase-types/api";
 
@@ -93,6 +96,7 @@ export const CollectionCaption = ({
 const CollectionCaptionIcon = ({ collection }: { collection: Collection }) => {
   const isTenantUser = useSelector(getIsTenantUser);
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   if (isInstanceAnalyticsCollection(collection)) {
     return (
@@ -119,7 +123,7 @@ const CollectionCaptionIcon = ({ collection }: { collection: Collection }) => {
 
   if (
     collection.archived &&
-    isRegularCollection(collection, { isRemoteSyncEnabled })
+    isRegularCollection(collection, { isSyncedContentOfficial })
   ) {
     return <Icon name="folder" size={24} c="text-secondary" />;
   }

@@ -16,7 +16,7 @@ import * as Lib from "metabase-lib";
 import { FunctionMarkdown } from "../FunctionHelp";
 
 import S from "./FunctionBrowser.module.css";
-import { getFilteredClauses, getSearchPlaceholder } from "./utils";
+import { getFilteredClauses, getSearchPlaceholder, getSummary } from "./utils";
 
 export function FunctionBrowser({
   expressionMode,
@@ -128,7 +128,7 @@ function FunctionBrowserItem({
       </dt>
       <dd className={S.description}>
         <Text size="sm" c="text-secondary">
-          <FunctionMarkdown>{clause.description}</FunctionMarkdown>
+          <FunctionMarkdown>{getSummary(clause.description)}</FunctionMarkdown>
         </Text>
       </dd>
     </Box>

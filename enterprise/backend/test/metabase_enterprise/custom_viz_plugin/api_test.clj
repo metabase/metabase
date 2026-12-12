@@ -225,7 +225,7 @@
                                                           :enabled      true
                                                           :bundle_hash  "png-hash"
                                                           :icon         "icon.png"
-                                                          :manifest     {:sdk {:version "2.0.0"}}}]
+                                                          :manifest     {:sdk {:version "3.0.0"}}}]
         (doseq [[endpoint user] [["ee/custom-viz-plugin/" :crowberto]
                                  ["ee/custom-viz-plugin/list" :rasta]]]
           (testing endpoint
@@ -426,7 +426,7 @@
         (with-redefs [config/mb-version-info {:tag "v1.60.0"}
                       config/is-dev?         false]
           (let [zip  (cvp.tu/valid-bundle-bytes "warned-viz" {:metabase-version ">=1.99"
-                                                              :sdk-version      "2.0.0"})
+                                                              :sdk-version      "3.0.0"})
                 resp (multipart-upload! :crowberto 200 "ee/custom-viz-plugin/" zip)]
             (is (= ["metabase-version-mismatch"]
                    (map :type (:warnings resp)))))))
@@ -649,14 +649,14 @@
                                                  :enabled           true
                                                  :bundle_hash       "compat-hash"
                                                  :metabase_version  ">=1.59"
-                                                 :manifest          {:sdk {:version "2.0.0"}}}
+                                                 :manifest          {:sdk {:version "3.0.0"}}}
                        :model/CustomVizPlugin _ {:identifier        "incompat-viz"
                                                  :display_name      "Incompatible"
                                                  :status            :active
                                                  :enabled           true
                                                  :bundle_hash       "incompat-hash"
                                                  :metabase_version  ">=1.99"
-                                                 :manifest          {:sdk {:version "2.0.0"}}}
+                                                 :manifest          {:sdk {:version "3.0.0"}}}
                        :model/CustomVizPlugin _ {:identifier        "unstamped-viz"
                                                  :display_name      "Unstamped"
                                                  :status            :active

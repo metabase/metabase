@@ -10,7 +10,7 @@ import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import type { DataSource } from "metabase/embedding-sdk/types/components/data-picker";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box } from "metabase/ui";
 import type { CollectionId, DatabaseId } from "metabase-types/api";
 
@@ -35,7 +35,7 @@ export const SavedEntityList = ({
   onSelect,
 }: SavedEntityListProps): JSX.Element => {
   const tc = useTranslateContent();
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const emptyState = (
     <Box m="7.5rem 0">
       <EmptyState message={t`Nothing here`} />
@@ -95,7 +95,7 @@ export const SavedEntityList = ({
                   onSelect={() => onSelect(source)}
                   rightIcon={getVisibleStatusIcon(
                     moderated_status ?? undefined,
-                    { isRemoteSyncEnabled },
+                    { isSyncedContentOfficial },
                   )}
                 />
               );

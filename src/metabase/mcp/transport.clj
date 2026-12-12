@@ -422,6 +422,8 @@
                               user-id
                               {:supports-mcp-ui?        supports-mcp-ui?
                                :standard-input-schemas? (standard-input-schema-client? client-name)
+                               :query-json-text?        (= "query-json-text"
+                                                           (get-in request [:headers "x-metabase-mcp-input-schema"]))
                                :classic-copilot-studio? (classic-copilot-studio-client? client-name)})
             init-response (handle-initialize (:id body) params capabilities instructions)]
         ;; Record the session row (EE-only, best-effort). Identity + PII are captured once

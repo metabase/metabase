@@ -1,0 +1,29 @@
+name: Run Host App E2E suite
+description: Start an Embedding SDK host app on an isolated port, run its Cypress suite, stage failure artifacts, and stop the app.
+
+inputs:
+  suite:
+    description: Host app suite name (key in HOST_APP_SETUP_CONFIGS)
+    required: true
+  environment:
+    description: Bundle mode (production or development)
+    required: true
+  port:
+    description: Localhost port dedicated to this host app run
+    required: true
+  chrome-path:
+    description: Path to Chrome binary for Cypress
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Launch host app and run Cypress
+      shell: bash
+      env:
+        SUITE: ${{ inputs.suite }}
+        HOST_APP_ENVIRONMENT: ${{ inputs.environment }}
+        CLIENT_PORT: ${{ inputs.port }}
+        CYPRESS_BROWSER: ${{ inputs.chrome-path }}
+        HOST_APP_LABEL: ${{ inputs.suite }} - ${{ inputs.environment }}
+      run: exec "$GITHUB_ACTION_PATH/run.sh"

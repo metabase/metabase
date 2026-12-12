@@ -343,12 +343,36 @@
   "The models of the saved tests."
   [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest])
 
+(mu/defn saved-test-count :- :int
+  "The number of saved tests of `model`."
+  [model :- saved-test-model]
+  (t2/count model))
+
+(mu/defn test-run-count-since :- :int
+  "The number of DataTestRuns started at or after `since`."
+  [since :- ms/TemporalInstant]
+  (t2/count :model/DataTestRun :start_time [:>= since]))
+
 (mu/defn saved-test-ids-of-subjects :- [:sequential ms/PositiveInt]
   "The ids of the tests of `model` whose `subject-column` holds one of `subject-ids`."
   [model          :- saved-test-model
    subject-column :- :keyword
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
+
+(mu/defn saved-test-names-of-subjects :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
+  "The `:id`, `:name` and `subject-column` of each test of `model` whose `subject-column` holds one of `subject-ids`."
+  [model          :- saved-test-model
+   subject-column :- :keyword
+   subject-ids    :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched #(t2/select [model :id :name subject-column] subject-column [:in %]) subject-ids))
+
+(mu/defn saved-test-names-by-ids :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
+  "The `:id`, `:name` and `subject-column` of each test of `model` with one of `ids`."
+  [model          :- saved-test-model
+   subject-column :- :keyword
+   ids            :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched #(t2/select [model :id :name subject-column] :id [:in %]) ids))
 
 (mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
                                                              [:id ms/PositiveInt]
