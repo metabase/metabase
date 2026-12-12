@@ -28,20 +28,20 @@ import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import {
-  type FormulaGenerationResult,
-  type FormulaGenerator,
-  FormulaGeneratorProvider,
-} from "../../FormulaGeneratorProvider";
+  type AiFormulaResult,
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+} from "../../AiFormulaGeneratorProvider";
 import { Notebook } from "../Notebook";
 
 registerVisualizations();
 
 async function setup() {
-  const respond: ((result: FormulaGenerationResult) => void)[] = [];
-  const generator: FormulaGenerator = {
+  const respond: ((result: AiFormulaResult) => void)[] = [];
+  const generator: AiFormulaGenerator = {
     access: "available",
     generate: () => {
-      const response = defer<FormulaGenerationResult>();
+      const response = defer<AiFormulaResult>();
       respond.push(response.resolve);
       return response.promise;
     },
@@ -55,7 +55,7 @@ async function setup() {
     createProductsQuery(),
   );
   renderWithProviders(
-    <FormulaGeneratorProvider generator={generator}>
+    <AiFormulaGeneratorProvider generator={generator}>
       <Notebook
         question={question}
         reportTimezone="UTC"
@@ -66,11 +66,11 @@ async function setup() {
         runQuestionQuery={async () => undefined}
         updateQuestion={updateQuestion}
       />
-    </FormulaGeneratorProvider>,
+    </AiFormulaGeneratorProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Custom column" }));
 
-  async function answer(result: FormulaGenerationResult) {
+  async function answer(result: AiFormulaResult) {
     await act(async () => checkNotNull(respond.at(-1))(result));
   }
 

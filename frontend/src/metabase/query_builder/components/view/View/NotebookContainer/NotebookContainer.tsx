@@ -18,8 +18,8 @@ import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
 import { getUiControls } from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
+import { NotebookAiFormulaGeneratorProvider } from "./NotebookAiFormulaGeneratorProvider";
 import S from "./NotebookContainer.module.css";
-import { NotebookFormulaGeneratorProvider } from "./NotebookFormulaGeneratorProvider";
 import { NotebookNativePreview } from "./NotebookNativePreview";
 import { getSidePanelPlacement } from "./utils";
 
@@ -153,7 +153,7 @@ export const NotebookContainer = ({
           miw={{ lg: minNotebookWidth }}
           style={{ flex: 1, overflowY: "auto" }}
         >
-          <NotebookFormulaGeneratorProvider>
+          <NotebookAiFormulaGeneratorProvider>
             <Notebook
               question={question.setType("question")}
               isDirty={isDirty}
@@ -167,7 +167,7 @@ export const NotebookContainer = ({
               hasVisualizeButton={hasVisualizeButton}
               sidePanelContainer={sidePanelContainer}
             />
-          </NotebookFormulaGeneratorProvider>
+          </NotebookAiFormulaGeneratorProvider>
         </Box>
       )}
 

@@ -32,12 +32,12 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import {
-  type FormulaGenerationRequest,
-  type FormulaGenerationResult,
-  type FormulaGenerator,
-  type FormulaGeneratorAccess,
-  FormulaGeneratorProvider,
-} from "../../FormulaGeneratorProvider";
+  type AiFormulaRequest,
+  type AiFormulaResult,
+  type AiFormulaGenerator,
+  type AiFormulaGeneratorAccess,
+  AiFormulaGeneratorProvider,
+} from "../../AiFormulaGeneratorProvider";
 import {
   NotebookEditorProvider,
   type NotebookEditorTarget,
@@ -49,17 +49,17 @@ import { InlineExpressionEditor } from "./InlineExpressionEditor";
 const STEP_ID = "expression-step";
 
 type GeneratorCall = {
-  request: FormulaGenerationRequest;
+  request: AiFormulaRequest;
   signal: AbortSignal;
-  respond: (result: FormulaGenerationResult) => void;
+  respond: (result: AiFormulaResult) => void;
 };
 
-function createGenerator(access: FormulaGeneratorAccess = "available") {
+function createGenerator(access: AiFormulaGeneratorAccess = "available") {
   const calls: GeneratorCall[] = [];
-  const generator: FormulaGenerator = {
+  const generator: AiFormulaGenerator = {
     access,
     generate: (request, signal) => {
-      const response = defer<FormulaGenerationResult>();
+      const response = defer<AiFormulaResult>();
       calls.push({ request, signal, respond: response.resolve });
       return response.promise;
     },
@@ -157,7 +157,7 @@ type SetupOpts = {
   query?: Lib.Query;
   isEditing?: boolean;
   customName?: string;
-  generator?: FormulaGenerator;
+  generator?: AiFormulaGenerator;
 };
 
 async function setup({
@@ -187,9 +187,9 @@ async function setup({
       </NotebookWithSidePanel>
     );
     return generator !== undefined ? (
-      <FormulaGeneratorProvider generator={generator}>
+      <AiFormulaGeneratorProvider generator={generator}>
         {harness}
-      </FormulaGeneratorProvider>
+      </AiFormulaGeneratorProvider>
     ) : (
       harness
     );
@@ -501,21 +501,21 @@ describe("InlineExpressionEditor > Ask AI", () => {
       showPreview: jest.fn<void, [Lib.Query]>(),
     };
     const { rerender } = renderWithProviders(
-      <FormulaGeneratorProvider generator={loading.generator}>
+      <AiFormulaGeneratorProvider generator={loading.generator}>
         <NotebookEditorProvider>
           <Harness {...props} />
         </NotebookEditorProvider>
-      </FormulaGeneratorProvider>,
+      </AiFormulaGeneratorProvider>,
     );
     await screen.findByTestId("expression-editor");
     await pasteText("[Tax]");
 
     rerender(
-      <FormulaGeneratorProvider generator={available.generator}>
+      <AiFormulaGeneratorProvider generator={available.generator}>
         <NotebookEditorProvider>
           <Harness {...props} />
         </NotebookEditorProvider>
-      </FormulaGeneratorProvider>,
+      </AiFormulaGeneratorProvider>,
     );
 
     expect(

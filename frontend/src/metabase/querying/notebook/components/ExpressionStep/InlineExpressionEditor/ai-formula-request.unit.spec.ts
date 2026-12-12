@@ -2,13 +2,13 @@ import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { getFormulaGenerationRequest } from "./formula-generation-request";
+import { getAiFormulaRequest } from "./ai-formula-request";
 
 function getRequest({ prompt = "add tax", source = "" } = {}) {
   const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [{ source: { type: "table", id: ORDERS_ID } }],
   });
-  return getFormulaGenerationRequest({
+  return getAiFormulaRequest({
     query,
     stageIndex: 0,
     columns: Lib.expressionableColumns(query, 0),
@@ -17,7 +17,7 @@ function getRequest({ prompt = "add tax", source = "" } = {}) {
   });
 }
 
-describe("getFormulaGenerationRequest", () => {
+describe("getAiFormulaRequest", () => {
   it("sends the trimmed prompt and formula with the columns and the table", () => {
     const result = getRequest({ prompt: " add tax ", source: " [Tax] " });
 

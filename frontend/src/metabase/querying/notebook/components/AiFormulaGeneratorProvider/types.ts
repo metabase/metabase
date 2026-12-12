@@ -1,22 +1,22 @@
 import type { GenerateCustomExpressionRequest } from "metabase-types/api";
 
-export type FormulaGeneratorAccess = "loading" | "available" | "unavailable";
+export type AiFormulaGeneratorAccess = "loading" | "available" | "unavailable";
 
-export type FormulaGenerationRequest = Omit<
+export type AiFormulaRequest = Omit<
   GenerateCustomExpressionRequest,
   "metabot_id"
 >;
 
-export type FormulaGenerationResult =
+export type AiFormulaResult =
   | { status: "generated"; expression: string; name?: string }
   | { status: "error"; message: string }
   | { status: "cancelled" };
 
-export type FormulaGenerator = {
-  access: FormulaGeneratorAccess;
+export type AiFormulaGenerator = {
+  access: AiFormulaGeneratorAccess;
   /** Resolves to `cancelled` when `signal` aborts the request. */
   generate: (
-    request: FormulaGenerationRequest,
+    request: AiFormulaRequest,
     signal: AbortSignal,
-  ) => Promise<FormulaGenerationResult>;
+  ) => Promise<AiFormulaResult>;
 };

@@ -7,14 +7,14 @@ import { useGenerateCustomExpressionMutation } from "metabase/metabot/api";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { getMetabotEntityId } from "metabase/metabot/state";
 import type {
-  FormulaGenerationRequest,
-  FormulaGenerationResult,
-  FormulaGenerator,
-  FormulaGeneratorAccess,
-} from "metabase/querying/notebook/components/FormulaGeneratorProvider";
+  AiFormulaGenerator,
+  AiFormulaGeneratorAccess,
+  AiFormulaRequest,
+  AiFormulaResult,
+} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
 import { useSetting } from "metabase/settings";
 
-export function useNotebookFormulaGenerator(): FormulaGenerator {
+export function useNotebookAiFormulaGenerator(): AiFormulaGenerator {
   const [generateCustomExpression] = useGenerateCustomExpressionMutation();
   const { hasNlqAccess, isLoading } = useUserMetabotPermissions();
   // the endpoint runs on the mini model, whose connection can differ from Metabot's
@@ -22,9 +22,9 @@ export function useNotebookFormulaGenerator(): FormulaGenerator {
 
   const generate = useCallback(
     async (
-      request: FormulaGenerationRequest,
+      request: AiFormulaRequest,
       signal: AbortSignal,
-    ): Promise<FormulaGenerationResult> => {
+    ): Promise<AiFormulaResult> => {
       const mutation = generateCustomExpression({
         ...request,
         metabot_id: getMetabotEntityId(),
@@ -62,7 +62,7 @@ export function useNotebookFormulaGenerator(): FormulaGenerator {
 function getAccess(
   isLoading: boolean,
   isAvailable: boolean,
-): FormulaGeneratorAccess {
+): AiFormulaGeneratorAccess {
   if (isLoading) {
     return "loading";
   }

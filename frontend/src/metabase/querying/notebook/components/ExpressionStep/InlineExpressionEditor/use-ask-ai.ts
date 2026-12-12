@@ -6,7 +6,7 @@ import type * as Lib from "metabase-lib";
 
 import type { NotebookEditorTarget } from "../../NotebookEditorProvider";
 
-import { useFormulaGeneration } from "./use-formula-generation";
+import { useAiFormulaGeneration } from "./use-ai-formula-generation";
 
 export type EditorMode = "ai" | "code";
 
@@ -36,7 +36,7 @@ export function useAskAi({
   onGenerated,
   onEnterCode,
 }: UseAskAiOptions) {
-  const generation = useFormulaGeneration({
+  const generation = useAiFormulaGeneration({
     query,
     stageIndex,
     availableColumns,

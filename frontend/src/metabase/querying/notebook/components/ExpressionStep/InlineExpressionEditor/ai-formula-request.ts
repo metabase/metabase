@@ -4,7 +4,7 @@ import { formatIdentifier } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import type { GenerateCustomExpressionReference } from "metabase-types/api";
 
-import type { FormulaGenerationRequest } from "../../FormulaGeneratorProvider";
+import type { AiFormulaRequest } from "../../AiFormulaGeneratorProvider";
 
 const MAX_PROMPT_LENGTH = 500;
 const MAX_SOURCE_LENGTH = 2000;
@@ -14,11 +14,11 @@ const MAX_ERROR_MESSAGE_LENGTH = 200;
 
 type ColumnType = NonNullable<GenerateCustomExpressionReference["type"]>;
 
-export type FormulaGenerationRequestResult =
-  | { status: "ok"; request: FormulaGenerationRequest }
+export type AiFormulaRequestResult =
+  | { status: "ok"; request: AiFormulaRequest }
   | { status: "error"; message: string };
 
-type FormulaGenerationRequestOptions = {
+type AiFormulaRequestOptions = {
   query: Lib.Query;
   stageIndex: number;
   columns: Lib.ColumnMetadata[];
@@ -30,13 +30,13 @@ type FormulaGenerationRequestOptions = {
  * Columns are named the way the formula references them. Returns an error for the user
  * when the endpoint would reject the request.
  */
-export function getFormulaGenerationRequest({
+export function getAiFormulaRequest({
   query,
   stageIndex,
   columns,
   prompt,
   source,
-}: FormulaGenerationRequestOptions): FormulaGenerationRequestResult {
+}: AiFormulaRequestOptions): AiFormulaRequestResult {
   const trimmedPrompt = prompt.trim();
   const trimmedSource = source.trim();
   const databaseId = Lib.databaseID(query);

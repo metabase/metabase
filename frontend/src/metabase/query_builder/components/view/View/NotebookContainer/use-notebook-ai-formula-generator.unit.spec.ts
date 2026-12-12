@@ -9,16 +9,16 @@ import { createMockState } from "__support__/state";
 import { act, renderHookWithProviders, waitFor } from "__support__/ui";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
 import type {
-  FormulaGenerationRequest,
-  FormulaGenerationResult,
-} from "metabase/querying/notebook/components/FormulaGeneratorProvider";
+  AiFormulaRequest,
+  AiFormulaResult,
+} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
-import { useNotebookFormulaGenerator } from "./use-notebook-formula-generator";
+import { useNotebookAiFormulaGenerator } from "./use-notebook-ai-formula-generator";
 
 const GENERATE_ROUTE = "path:/api/metabot/custom-expression/generate";
 
-const REQUEST: FormulaGenerationRequest = {
+const REQUEST: AiFormulaRequest = {
   mode: "expression",
   prompt: "add tax to the subtotal",
   columns: [{ name: "[Subtotal]", type: "number" }],
@@ -44,7 +44,7 @@ async function setup({
   );
   setupGenerateCustomExpressionEndpoint(response);
   const { result } = renderHookWithProviders(
-    () => useNotebookFormulaGenerator(),
+    () => useNotebookAiFormulaGenerator(),
     {
       storeInitialState: createMockState({
         settings: mockSettings({
@@ -68,7 +68,7 @@ function getRequestBody(): unknown {
   return typeof body === "string" ? JSON.parse(body) : undefined;
 }
 
-describe("useNotebookFormulaGenerator", () => {
+describe("useNotebookAiFormulaGenerator", () => {
   it("generates a formula and its name with the request and the Metabot id", async () => {
     const { result, generate } = await setup({
       response: { expression: "[Subtotal] + [Tax]", name: "Total" },
@@ -108,7 +108,7 @@ describe("useNotebookFormulaGenerator", () => {
     const { result } = await setup({ response: new Promise(() => {}) });
     const controller = new AbortController();
 
-    let response: Promise<FormulaGenerationResult> | undefined;
+    let response: Promise<AiFormulaResult> | undefined;
     await act(async () => {
       response = result.current.generate(REQUEST, controller.signal);
     });

@@ -3,16 +3,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type * as Lib from "metabase-lib";
 
 import {
-  type FormulaGenerationResult,
-  useFormulaGenerator,
-} from "../../FormulaGeneratorProvider";
+  type AiFormulaResult,
+  useAiFormulaGenerator,
+} from "../../AiFormulaGeneratorProvider";
 
 import {
-  getFormulaGenerationRequest,
+  getAiFormulaRequest,
   truncateErrorMessage,
-} from "./formula-generation-request";
+} from "./ai-formula-request";
 
-type UseFormulaGenerationOptions = {
+type UseAiFormulaGenerationOptions = {
   query: Lib.Query;
   stageIndex: number;
   availableColumns: Lib.ColumnMetadata[];
@@ -22,12 +22,12 @@ type UseFormulaGenerationOptions = {
  * Runs one request at a time. `stop`, a newer request, and unmounting cancel the request
  * in flight, so its answer is never returned.
  */
-export function useFormulaGeneration({
+export function useAiFormulaGeneration({
   query,
   stageIndex,
   availableColumns,
-}: UseFormulaGenerationOptions) {
-  const generator = useFormulaGenerator();
+}: UseAiFormulaGenerationOptions) {
+  const generator = useAiFormulaGenerator();
   const controllerRef = useRef<AbortController | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
@@ -40,14 +40,11 @@ export function useFormulaGeneration({
   useEffect(() => stop, [stop]);
 
   const generate = useCallback(
-    async (
-      prompt: string,
-      source: string,
-    ): Promise<FormulaGenerationResult> => {
+    async (prompt: string, source: string): Promise<AiFormulaResult> => {
       if (generator === null) {
         return { status: "cancelled" };
       }
-      const result = getFormulaGenerationRequest({
+      const result = getAiFormulaRequest({
         query,
         stageIndex,
         columns: availableColumns,

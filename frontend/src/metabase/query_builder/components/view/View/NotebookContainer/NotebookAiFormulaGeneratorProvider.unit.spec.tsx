@@ -8,13 +8,13 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import { useFormulaGenerator } from "metabase/querying/notebook/components/FormulaGeneratorProvider";
+import { useAiFormulaGenerator } from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
-import { NotebookFormulaGeneratorProvider } from "./NotebookFormulaGeneratorProvider";
+import { NotebookAiFormulaGeneratorProvider } from "./NotebookAiFormulaGeneratorProvider";
 
 function FormulaGeneratorConsumer() {
-  const generator = useFormulaGenerator();
+  const generator = useAiFormulaGenerator();
   const [expression, setExpression] = useState<string | null>(null);
 
   const handleGenerate = async () => {
@@ -57,9 +57,9 @@ function setup() {
   }
 
   renderWithProviders(
-    <NotebookFormulaGeneratorProvider>
+    <NotebookAiFormulaGeneratorProvider>
       <Notebook />
-    </NotebookFormulaGeneratorProvider>,
+    </NotebookAiFormulaGeneratorProvider>,
     {
       storeInitialState: createMockState({
         settings: mockSettings({
@@ -74,7 +74,7 @@ function setup() {
   return { onNotebookRender };
 }
 
-describe("NotebookFormulaGeneratorProvider", () => {
+describe("NotebookAiFormulaGeneratorProvider", () => {
   it("generates a formula without rendering the notebook again", async () => {
     const { onNotebookRender } = setup();
     expect(await screen.findByText("Access: available")).toBeInTheDocument();
