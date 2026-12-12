@@ -18,7 +18,7 @@ export function PreviewEnded({ onPreviewAgain }: PreviewEndedProps) {
     >
       <Icon name="clock" size={28} />
       <Text c="text-secondary" mt="xxs">
-        {t`This preview ended after 10 minutes.`}
+        {t`Your preview ended. Each preview lasts 10 minutes, no matter how many items you open.`}
       </Text>
       <Button mt="lg" onClick={onPreviewAgain}>{t`Preview again`}</Button>
     </Flex>
