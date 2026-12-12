@@ -112,14 +112,13 @@
 (deftest children-name-their-parent-test
   (testing "each child model a spec names under :children names that model as its :parent, and only those do"
     (let [specs    (into {} (map (fn [[_ model spec]] [model spec])) (model-specs))
-          children (for [[model spec] specs, [_ child] (:children spec)] [child model])
+          children (for [model (keys specs), [_ {child :model}] (serialization.spec/children model)] [child model])
           parents  (for [[model spec] specs :when (:parent spec)] [model (:model (:parent spec))])]
       (is (= (set children) (set parents)))
       (doseq [[child parent] parents]
         (testing child
           (is (keyword? (:key (serialization.spec/parent child))))
-          (is (contains? (set (keys (:children (get specs parent)))) (some (fn [[k c]] (when (= c child) k))
-                                                                           (:children (get specs parent))))))))))
+          (is (some (fn [[_ {c :model}]] (= c child)) (serialization.spec/children parent))))))))
 
 (deftest primary-keys-match-models-test
   (testing "each serialized model has one primary key column, which serialization uses"
