@@ -1735,6 +1735,27 @@
                  "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
 
+(deftest curated-and-verified-filters-differ-test
+  (mt/with-premium-features #{:content-verification :official-collections}
+    (mt/with-temp [:model/Collection {coll-id :id} {:authority_level :official}]
+      (mt/with-model-cleanup [:model/Card]
+        (let [search-term (mt/random-name)
+              card-attrs  {:creator_id (mt/user->id :crowberto)
+                           :database_id (mt/id)
+                           :display :table
+                           :visualization_settings {}
+                           :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
+                           :name search-term}
+              [{official-id :id} {verified-id :id}]
+              (card/create-cards! [(assoc card-attrs :collection_id coll-id) card-attrs])]
+          (mt/with-verified! {:card [verified-id]}
+            (letfn [(search-ids [filter-key]
+                      (into #{} (map :id)
+                            (:data (mt/user-http-request :crowberto :get 200 "search"
+                                                         :q search-term :models "card" filter-key true))))]
+              (is (= #{official-id verified-id} (search-ids :curated)))
+              (is (= #{verified-id} (search-ids :verified))))))))))
+
 (deftest created-at-api-test
   (let [search-term "created-at-filtering"]
     (with-search-items-in-root-collection search-term

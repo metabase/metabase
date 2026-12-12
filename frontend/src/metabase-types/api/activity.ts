@@ -48,7 +48,11 @@ export type RecentTableItem = BaseRecentItem & {
   database: RecentTableDatabaseInfo;
 };
 
-export type RecentCollectionItem = BaseRecentItem & {
+/**
+ * Fields shared by every recent or popular item that lives in a collection,
+ * whatever its `model`.
+ */
+export type BaseRecentCollectionItem = BaseRecentItem & {
   model:
     | "collection"
     | "dashboard"
@@ -74,14 +78,29 @@ export type RecentCollectionItem = BaseRecentItem & {
   collection_type?: CollectionType;
 };
 
+export type RecentCollectionItem = BaseRecentCollectionItem & {
+  model: Exclude<BaseRecentCollectionItem["model"], "dataset">;
+};
+
 /**
  * Model retrieved through the recent views endpoint
  */
-export interface RecentModel extends RecentCollectionItem {
+export type RecentModel = BaseRecentCollectionItem & {
   model: "dataset";
-}
+  curated: boolean;
+  /** Present when a curated Model is in a personal collection or a descendant. */
+  collection_is_personal?: boolean;
+};
 
-export type RecentItem = RecentTableItem | RecentCollectionItem;
+/**
+ * Model retrieved through the popular items endpoint, which does not send
+ * `curated`
+ */
+export type PopularModel = BaseRecentCollectionItem & {
+  model: "dataset";
+};
+
+export type RecentItem = RecentTableItem | RecentCollectionItem | RecentModel;
 
 export const isRecentTableItem = (item: RecentItem): item is RecentTableItem =>
   item.model === "table";
@@ -101,7 +120,7 @@ export interface RecentsResponse {
   recents: RecentItem[];
 }
 
-export type PopularItem = RecentItem;
+export type PopularItem = RecentTableItem | RecentCollectionItem | PopularModel;
 
 export interface PopularItemsResponse {
   popular_items: PopularItem[];

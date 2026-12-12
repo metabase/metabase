@@ -1067,14 +1067,6 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Collection :id :name :authority_level] :id [:in %]) collection-ids))
 
-(mu/defn collection-curation-info-by-id
-  "A map of ID to the ID, authority level, remote-synced flag, location, and type of the Collections with
-  `collection-ids`."
-  [collection-ids :- [:set ::lib.schema.id/collection]]
-  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :is_remote_synced :location :type]
-                                             :id [:in %])
-                          collection-ids))
-
 (mu/defn navigable-collections
   "The presentable columns of the non-trash Collections in the default namespace, ordered by location and name.
   Restricted to top-level Collections unless `include-nested?`."
@@ -1190,17 +1182,6 @@
              :source_database_id database-id
              {:order-by [[[:lower :name] :asc]]}))
 
-(mu/defn verified-item-ids
-  "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."
-  [item-ids :- [:sequential ms/PositiveInt]
-   item-type :- :string]
-  (mdb/select-batched-set #(t2/select-fn-set :moderated_item_id :model/ModerationReview
-                                             :moderated_item_id   [:in %]
-                                             :moderated_item_type item-type
-                                             :most_recent         true
-                                             :status              "verified")
-                          item-ids))
-
 (mu/defn latest-review-status-row
   "The `:status` row of the most recent moderation review of the item with `item-id` of `item-type`, or nil."
   [item-id :- ms/PositiveInt
@@ -1260,11 +1241,6 @@
   [ids :- [:sequential ms/PositiveInt]]
   ;; select only the two columns: a full Card row runs its query-dependent after-select hooks
   (into {} (map (juxt :id :database_id)) (mdb/select-batched #(t2/select [:model/Card :id :database_id] :id [:in %]) ids)))
-
-(mu/defn card-curation-rows
-  "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
-  [ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :archived :document_id] :id [:in %]) ids))
 
 (mu/defn database-card-read-rows
   "The ID, Collection ID, and Document ID of the Cards of `database-id` with `ids`: the columns that the `:can_read`

@@ -27,6 +27,7 @@ import {
   createMockCollection,
   createMockCollectionItem,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockRecentTableItem,
 } from "metabase-types/api/mocks";
 import {
@@ -60,8 +61,7 @@ const TEST_RECENT_METRIC = createMockRecentCollectionItem({
   model: "metric",
   name: "Metric",
 });
-const TEST_RECENT_MODEL = createMockRecentCollectionItem({
-  model: "dataset",
+const TEST_RECENT_MODEL = createMockRecentModel({
   name: "Model",
 });
 

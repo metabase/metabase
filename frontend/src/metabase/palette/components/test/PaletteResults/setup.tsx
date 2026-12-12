@@ -34,6 +34,7 @@ import {
   createMockCollectionItem,
   createMockDatabase,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockTokenFeatures,
   createMockUser,
   createMockUserMetabotPermissions,
@@ -112,9 +113,8 @@ const dashboard = createMockCollectionItem({
   description: "Such Bar. Much Wow.",
 });
 
-const recents_1 = createMockRecentCollectionItem({
+const recents_1 = createMockRecentModel({
   ..._.pick(model_1, "id", "name"),
-  model: "dataset",
   moderated_status: "verified",
   parent_collection: {
     id: "root",

@@ -53,6 +53,7 @@ import {
   createMockDatabase,
   createMockField,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockTable,
 } from "metabase-types/api/mocks";
 import {
@@ -615,8 +616,7 @@ describe("Notebook Editor > Join Step", () => {
     setup({
       readOnly: false,
       recentItems: [
-        createMockRecentCollectionItem({
-          model: "dataset",
+        createMockRecentModel({
           id: MODEL.id,
           database_id: SAMPLE_DATABASE.id,
           name: MODEL.name,
