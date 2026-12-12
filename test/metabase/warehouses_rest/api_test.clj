@@ -1356,6 +1356,22 @@
                                              :table_name "FOO_TABLE"}}
                         (f (mt/user-http-request :rasta :get 200 (format "database/%d/fields" (mt/id)))))))))))
 
+(deftest fetch-database-fields-active-only-test
+  (mt/with-temp [:model/Database {db-id :id}       {}
+                 :model/Table    {active-id :id}   {:db_id db-id :name "active_table" :active true}
+                 :model/Table    {inactive-id :id} {:db_id db-id :name "inactive_table" :active false}
+                 :model/Field    _                 {:table_id active-id :name "active_field" :active true}
+                 :model/Field    _                 {:table_id active-id :name "inactive_field" :active false}
+                 :model/Field    _                 {:table_id inactive-id :name "field_of_inactive_table" :active true}]
+    (let [field-names (into #{} (map :name) (mt/user-http-request :rasta :get 200 (format "database/%d/fields" db-id)))]
+      (testing "GET /api/database/:id/fields"
+        (testing "lists an active Field of an active Table"
+          (is (contains? field-names "active_field")))
+        (testing "leaves out an inactive Field"
+          (is (not (contains? field-names "inactive_field"))))
+        (testing "leaves out the Fields of an inactive Table"
+          (is (not (contains? field-names "field_of_inactive_table"))))))))
+
 (deftest fetch-database-metadata-include-hidden-test
   ;; NOTE: test for the exclude_uneditable parameter lives in metabase-enterprise.advanced-permissions.common-test
   (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:data_layer :hidden}

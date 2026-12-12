@@ -48,7 +48,7 @@
    _query-params
    body :- ::wire/request]
   (api/check-superuser)
-  (mdb/with-default-worktree-scope
+  (mdb/with-stored-rows-scope
     (send/changes-response! body)))
 
 (api.macros/defendpoint :post "/metadata/request" :- ::wire/request
@@ -66,7 +66,7 @@
    {database-id :database_id} :- [:map {:closed true}
                                   [:database_id ::lib.schema.id/database]]]
   (api/check-superuser)
-  (mdb/with-default-worktree-scope
+  (mdb/with-stored-rows-scope
     (receive/request! database-id)))
 
 (mr/def ::answer
@@ -123,7 +123,7 @@
                                                    [:database_id ::lib.schema.id/database]
                                                    [:response    ::answer]]]
   (api/check-superuser)
-  (mdb/with-default-worktree-scope
+  (mdb/with-stored-rows-scope
     (u/prog1 (receive/apply-response! database-id response)
       (when-not (:more <>)
         (login/read-values! database-id)))))

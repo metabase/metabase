@@ -68,6 +68,23 @@
   [_stored-schema _new-schema]
   nil)
 
+(defenterprise call-refingerprinting-field
+  "Make a new fingerprint of `field`, usually after its type changed, and return its stats, or the Exception or
+  `:sync/no-connection` of a failure. Calls `refingerprint!`, which makes it from the table in the warehouse, unless a
+  transform wrote a copy of the table into the workspace: those who read that copy get the fingerprint of the copy. The
+  OSS fallback always calls `refingerprint!`."
+  metabase-enterprise.workspaces.table-copy
+  [_field refingerprint!]
+  (refingerprint!))
+
+(defenterprise table-copy-ids-in-database
+  "The ids of the records of the copies of tables of the Database with `_database-id` that a transform wrote into a
+  workspace and that the default worktree reads in place of the tables, in every scope. A later run that writes a copy
+  again changes its id. The OSS fallback is empty."
+  metabase-enterprise.workspaces.table-copy
+  [_database-id]
+  #{})
+
 (defn check-not-in-workspace-mode!
   "Throws an HTTP 400 `ex-info` if this instance is running in workspace mode.
 

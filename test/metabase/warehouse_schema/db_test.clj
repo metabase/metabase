@@ -6,6 +6,7 @@
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
    [toucan2.core :as t2]))
 
 (deftest ^:synchronized reads-over-partitions-test
@@ -34,6 +35,63 @@
           (is (= 5 (warehouse-schema.db/set-fields-active! ids false)))
           (is (= 5 (mt/with-partition-size 2 (warehouse-schema.db/set-fields-active! ids true))))
           (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids]))))))))
+
+(deftest ^:synchronized workspace-copies-over-partitions-test
+  (let [new-database! (fn []
+                        (let [db-id    (t2/insert-returning-pk! :model/Database (mt/with-temp-defaults :model/Database))
+                              table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active true})]
+                          {:db-id    db-id
+                           :table-id table-id
+                           :field-id (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                            :name          "F"
+                                                                            :base_type     :type/Integer
+                                                                            :database_type "INT"})}))]
+    (mt/with-model-cleanup [:model/Database]
+      (with-copy-worktrees []
+        (let [made      (vec (repeatedly 5 new-database!))
+              db-ids    (mapv :db-id made)
+              table-ids (mapv :table-id made)
+              field-ids (mapv :field-id made)
+              insert!   (fn []
+                          (warehouse-schema.db/insert-field-workspace-copies!
+                           (mapv #(hash-map :field_id % :name "F" :base_type :type/Integer) field-ids))
+                          (warehouse-schema.db/insert-table-workspace-copies!
+                           (mapv #(hash-map :table_id (:table-id %) :database_id (:db-id %)) made)))
+              records   #(hash-map :tables (t2/select-fn-set :table_id :model/TableWorkspaceCopy)
+                                   :fields (t2/select-fn-set :field_id :model/FieldWorkspaceCopy))
+              all       {:tables (set table-ids), :fields (set field-ids)}]
+          (testing "inserts insert every record, and return the id of each Table record"
+            (let [table-id->copy-id (mt/with-partition-size 2 (insert!))]
+              (is (= (set table-ids) (set (keys table-id->copy-id))))
+              (is (= all (records)))))
+          (testing "reads return every record"
+            (doseq [f [#(set (map :field_id (warehouse-schema.db/field-workspace-copies field-ids)))
+                       #(warehouse-schema.db/table-workspace-copy-ids table-ids)
+                       #(warehouse-schema.db/table-ids-of-fields field-ids)
+                       #(warehouse-schema.db/top-level-field-ids-by-table table-ids)
+                       #(set (map :table_id (warehouse-schema.db/table-workspace-copies-of-databases db-ids)))
+                       #(warehouse-schema.db/field-workspace-copy-ids-of-databases db-ids)
+                       ;; returns the records it locked
+                       #(set (warehouse-schema.db/lock-table-workspace-copies! (set table-ids)))]]
+              (testing "premise: the read finds all five"
+                (is (= 5 (count (f)))))
+              (is (= (f) (mt/with-partition-size 2 (f))))))
+          (testing "deletes delete every record"
+            (mt/with-partition-size 2
+              (is (= 5 (warehouse-schema.db/delete-table-workspace-copies!
+                        (vec (vals (warehouse-schema.db/table-workspace-copy-ids table-ids))))))
+              (is (= 5 (warehouse-schema.db/delete-field-workspace-copies!
+                        (vec (warehouse-schema.db/field-workspace-copy-ids-of-databases db-ids))))))
+            (is (= {:tables nil, :fields nil} (records)))
+            (insert!)
+            (mt/with-partition-size 2
+              (is (= 5 (warehouse-schema.db/delete-table-workspace-copies-of-tables! table-ids)))
+              (is (= 5 (warehouse-schema.db/delete-field-workspace-copies-of-fields! field-ids))))
+            (is (= {:tables nil, :fields nil} (records)))
+            (insert!)
+            (is (= 5 (mt/with-partition-size 2
+                       (warehouse-schema.db/delete-table-workspace-copies-of-databases! db-ids))))
+            (is (= {:tables nil, :fields (set field-ids)} (records)))))))))
 
 (deftest fk-target-lookups-in-worktree-test
   (when config/ee-available?

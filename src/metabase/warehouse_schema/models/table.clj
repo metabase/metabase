@@ -121,7 +121,8 @@
    :gold   :final})
 
 (t2/deftransforms :model/Table
-  {:entity_type             mi/transform-keyword
+  {:active                  mi/transform-boolean
+   :entity_type             mi/transform-keyword
    :show_in_getting_started mi/transform-boolean
    :data_layer              (mi/transform-validator-with-fixes
                              mi/transform-keyword

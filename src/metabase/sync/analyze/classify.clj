@@ -19,6 +19,7 @@
   (:require
    [clojure.data :as data]
    [metabase.analyze.core :as analyze]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.models.interface :as mi]
@@ -100,6 +101,17 @@
       (instance? Exception result)           (update :fields-failed inc)
       (seq (::updates (meta result)))        (update :updates conj [field (::updates (meta result))])
       (= :type/Name (:semantic_type result)) (update :tables-with-name conj table-id))))
+
+(mu/defn field-classifications :- [:map-of ::lib.schema.id/field :map]
+  "The values that classification sets on each of `fields`, Fields of the Table with `table-id`, by Field id, not saved.
+  Leaves out the Fields that it sets nothing on or fails on."
+  [table-id :- ::lib.schema.id/table
+   fields   :- [:sequential ::warehouse-schema.schema/field]]
+  (let [state {:fields-classified 0
+               :fields-failed     0
+               :updates           []
+               :tables-with-name  (set (keys (analyze/name-field-counts [table-id])))}]
+    (into {} (map (fn [[field changes]] [(:id field) changes])) (:updates (reduce classify-field state fields)))))
 
 (defn- save-field-updates!
   "Save `updates`, pairs of a Field of one of `tables` and the values classification sets on it, with one call, or

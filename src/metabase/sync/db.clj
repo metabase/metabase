@@ -156,6 +156,15 @@
              :transform_target false
              :deactivated_at [:< [:date-add [:now] amount unit]]))
 
+(mu/defn lock-tables! :- :nil
+  "Lock the stored rows of the Tables with `table-ids` until the transaction ends, in the order of their ids, so that
+  two callers cannot each wait for the other."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/with-stored-rows-scope
+    (doseq [table-ids (partition-all app-db/select-partition-size (sort (distinct table-ids)))]
+      (t2/select-pks-vec :model/Table :id [:in table-ids] {:order-by [[:id :asc]], :for :update})))
+  nil)
+
 (mu/defn table-database-ids
   "A map of Table ID to Database ID for `table-ids`."
   [table-ids :- [:set ::lib.schema.id/table]]
@@ -292,6 +301,16 @@
                                      :table_id table-id
                                      :parent_id parent-id
                                      :active false
+                                     {:where [:in [:lower :name] %]})
+                         (distinct lower-names)))
+
+(mu/defn top-level-fields-by-lower-name
+  "The top-level Fields of the Table with `table-id`, active or not, whose lower-cased name is one of `lower-names`."
+  [table-id    :- ::lib.schema.id/table
+   lower-names :- [:sequential :string]]
+  (app-db/select-batched #(t2/select :model/Field
+                                     :table_id table-id
+                                     :parent_id nil
                                      {:where [:in [:lower :name] %]})
                          (distinct lower-names)))
 

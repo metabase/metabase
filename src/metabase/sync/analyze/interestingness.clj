@@ -33,6 +33,11 @@
   (sync-util/with-error-handling (format "Error scoring interestingness for %s" (sync-util/name-for-logging field))
     (interestingness/dimension-interestingness field)))
 
+(mu/defn field-scores :- [:map-of ::lib.schema.id/field [:maybe number?]]
+  "The dimension interestingness score of each of `fields` by its id, not saved, without those that scoring fails on."
+  [fields :- [:sequential ::warehouse-schema.schema/field]]
+  (into {} (keep (fn [field] (let [s (score field)] (when-not (instance? Exception s) [(:id field) s])))) fields))
+
 (defn- save-scores!
   "Write the scores of `pairs`, each a Field and its update row, with one call."
   [pairs]

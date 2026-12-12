@@ -8,6 +8,7 @@
   namespace should ignore nested fields entirely; the will be invoked with those Fields as appropriate."
   (:require
    [medley.core :as m]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.sync.schema :as sync.schema]
@@ -62,7 +63,7 @@
   (when (seq new-field-metadatas)
     (sync.db/inactive-fields-by-lower-name (u/the-id table) parent-id (map common/canonical-name new-field-metadatas))))
 
-(mu/defn- new-field-rows :- [:sequential :map]
+(mu/defn new-field-rows :- [:sequential :map]
   "The rows to insert for all the Fields of `table` described by `new-field-metadatas`, in database position order."
   [table               :- ::warehouse-schema.schema/table
    new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
@@ -119,6 +120,39 @@
    parent-id           :- common/ParentID]
   (when (seq new-field-metadatas)
     (mapv :id (sync.updates/create-fields! (new-field-rows table new-field-metadatas parent-id)))))
+
+(defn- match-fields
+  "The Field of `fields` that each column of `field-metadatas` is, as sync matches them: by exact name first, then by
+  lower-cased name, each Field at most once. A map of column metadata to Field, without the columns with no Field."
+  [field-metadatas fields]
+  (let [by-name  (into {} (map (juxt :name identity)) fields)
+        by-lower (group-by common/canonical-name fields)
+        exact    (into {} (keep (fn [m] (when-let [field (by-name (:name m))] [m field]))) field-metadatas)]
+    (first (reduce (fn [[matched used] m]
+                     (if (contains? matched m)
+                       [matched used]
+                       (if-let [field (some #(when-not (used (:id %)) %) (by-lower (common/canonical-name m)))]
+                         [(assoc matched m field) (conj used (:id field))]
+                         [matched used])))
+                   [exact (into #{} (map :id) (vals exact))]
+                   field-metadatas))))
+
+(mu/defn ensure-fields! :- [:map-of ::sync.schema/table-metadata-field ::warehouse-schema.schema/field]
+  "The top-level Field of `table`, active or not, that each column of `field-metadatas` is, by its metadata. Inserts
+  the missing ones inactive, so that no one lists them until a sync finds them. Leaves the Fields there are unchanged."
+  [table           :- ::warehouse-schema.schema/table
+   field-metadatas :- [:sequential ::sync.schema/table-metadata-field]]
+  (sql-errors/call-retrying-duplicate-keys
+   #(let [matched (match-fields field-metadatas
+                                (sync.db/top-level-fields-by-lower-name (:id table)
+                                                                        (map common/canonical-name field-metadatas)))
+          missing (remove (partial contains? matched) field-metadatas)]
+      (if (empty? missing)
+        matched
+        (merge matched
+               (match-fields missing
+                             (sync.updates/create-fields! (map (fn [row] (assoc row :active false))
+                                                               (new-field-rows table missing nil)))))))))
 
 (mu/defn- create-or-reactivate-fields! :- [:maybe [:sequential ::warehouse-schema.schema/field]]
   "Create (or reactivate) Metabase Field object(s) for any Fields in `new-field-metadatas`. Does *NOT* recursively

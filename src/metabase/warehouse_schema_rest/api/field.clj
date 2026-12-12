@@ -29,6 +29,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouse-schema.table :as schema.table]
+   [metabase.workspaces.core :as workspaces]
    [metabase.xrays.core :as xrays]
    [toucan2.core :as t2]))
 
@@ -182,7 +183,10 @@
         (when (not= effective-type (:effective_type field))
           (analytics/track-event! :snowplow/simple_event {:event "field_effective_type_change" :target_id id})
           ;; Run with admin perms to match behavior during normal sync.
-          (quick-task/submit-task! (fn [] (request/as-admin (sync/refingerprint-field! updated)))))))))
+          (quick-task/submit-task! (fn [] (request/as-admin
+                                            (workspaces/call-refingerprinting-field
+                                             updated
+                                             #(sync/refingerprint-field! updated))))))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

@@ -81,6 +81,25 @@
   (sync.data-sensitivity/scan-table! table)
   (update-fields-last-analyzed! table))
 
+(mu/defn table-analysis :- [:sequential [:map [:id ::lib.schema.id/field]]]
+  "The update rows with what analysis finds in the columns of `table`, not saved: one for each Field that needs a
+  fingerprint, with its fingerprint, the values that classification sets and its interestingness score. The schema and
+  name of `table` can be those of another table with its columns, which is then the one sampled. Leaves out the steps of
+  [[analyze-table!]] whose results are not of the sample of one table: the entity type and the data sensitivity."
+  [table :- ::warehouse-schema.schema/table]
+  (let [{:keys [fields rows]} (sync.fingerprint/new-fingerprints table)
+        id->field             (u/index-by :id fields)
+        ;; each step reads what the one before it found, which nobody saved
+        fingerprinted         (mapv #(merge (id->field (:id %)) %) rows)
+        id->classification    (classify/field-classifications (:id table) fingerprinted)
+        id->score             (sync.interestingness/field-scores
+                               (mapv #(merge % (id->classification (:id %))) fingerprinted))
+        now                   (t/offset-date-time)]
+    (mapv (fn [{:keys [id] :as row}]
+            (cond-> (merge row (id->classification id) {:last_analyzed now})
+              (contains? id->score id) (assoc :dimension_interestingness (id->score id))))
+          rows)))
+
 (defn- maybe-log-progress [progress-bar-fn]
   (fn [step table]
     (let [progress-bar-result (progress-bar-fn)]
