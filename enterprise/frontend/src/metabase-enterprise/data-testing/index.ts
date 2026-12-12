@@ -6,6 +6,7 @@ import {
   getActionTestRoutes,
   getDataModelMeasureTestRoutes,
   getDataModelSegmentTestRoutes,
+  getDataStudioTestFixtureRoutes,
   getMetricTestRoutes,
   getPublishedTableMeasureTestRoutes,
   getPublishedTableSegmentTestRoutes,
@@ -28,5 +29,7 @@ export function initializePlugin() {
       getPublishedTableMeasureTestRoutes;
     PLUGIN_DATA_TESTING.getDataModelMeasureTestRoutes =
       getDataModelMeasureTestRoutes;
+    PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes =
+      getDataStudioTestFixtureRoutes;
   }
 }

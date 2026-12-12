@@ -17,10 +17,13 @@ import {
 import { SegmentTestOverviewPage } from "./pages/SegmentTestOverviewPage";
 import { SegmentTestRunPage } from "./pages/SegmentTestRunPage";
 import { SegmentTestRunsPage } from "./pages/SegmentTestRunsPage";
+import { TestFixtureListPage } from "./pages/TestFixtureListPage";
+import { TestFixturePage, TestFixtureTestsPage } from "./pages/TestFixturePage";
 import {
   getActionTestRoutes,
   getDataModelMeasureTestRoutes,
   getDataModelSegmentTestRoutes,
+  getDataStudioTestFixtureRoutes,
   getMetricTestRoutes,
   getPublishedTableMeasureTestRoutes,
   getPublishedTableSegmentTestRoutes,
@@ -221,4 +224,41 @@ describe("data test routes", () => {
       });
     },
   );
+});
+
+describe("test fixture routes", () => {
+  const [fixturesRoute] = toRouteObjects(getDataStudioTestFixtureRoutes());
+  const fixturePages = (fixturesRoute.children ?? []).map((route) => ({
+    path: route.index ? "test-fixtures" : `test-fixtures/${route.path}`,
+    lazy: route.lazy,
+  }));
+
+  function getFixturePagesForUrl(url: string) {
+    return fixturePages.filter(
+      ({ path }) => matchPath(`/data-studio/${path}`, url) !== null,
+    );
+  }
+
+  it.each([
+    { url: Urls.dataStudioTestFixtures(), path: "test-fixtures" },
+    { url: Urls.dataStudioTestFixture(7), path: "test-fixtures/:fixtureId" },
+    {
+      url: Urls.dataStudioTestFixtureTests(7),
+      path: "test-fixtures/:fixtureId/tests",
+    },
+  ])("has a page for $url", ({ url, path }) => {
+    expect(getFixturePagesForUrl(url).map((page) => page.path)).toEqual([path]);
+  });
+
+  it.each([
+    { url: Urls.dataStudioTestFixtures(), Page: TestFixtureListPage },
+    { url: Urls.dataStudioTestFixture(7), Page: TestFixturePage },
+    { url: Urls.dataStudioTestFixtureTests(7), Page: TestFixtureTestsPage },
+  ])("loads $Page.name for $url", async ({ url, Page }) => {
+    const [{ lazy }] = getFixturePagesForUrl(url);
+
+    expect(typeof lazy === "function" ? await lazy() : undefined).toEqual({
+      Component: Page,
+    });
+  });
 });

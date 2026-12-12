@@ -1,6 +1,19 @@
-import { msgid, ngettext, t } from "ttag";
+import { c, t } from "ttag";
 
-import type { DataTestInput } from "metabase-types/api";
+import { skipToken } from "metabase/api";
+import { Link } from "metabase/common/components/Link";
+import {
+  type NumberFormatter,
+  useNumberFormatter,
+} from "metabase/common/hooks/use-number-formatter";
+import { formatRowCount } from "metabase/common/utils/format-row-count";
+import * as Urls from "metabase/urls";
+import { useListTestFixturesQuery } from "metabase-enterprise/api";
+import type {
+  DataTestInput,
+  DataTestInputData,
+  TestFixture,
+} from "metabase-types/api";
 
 import { getTableName } from "../../utils";
 import { DataTestDataCard } from "../DataTestDataCard";
@@ -15,17 +28,33 @@ export function DataTestInputsSection({
   description,
   inputs,
 }: DataTestInputsSectionProps) {
+  const hasFixtureInput = inputs.some((input) => input.format === "fixture");
+  const { data: fixtures, isLoading } = useListTestFixturesQuery(
+    hasFixtureInput ? undefined : skipToken,
+  );
+  const formatNumber = useNumberFormatter();
+
   return (
     <DataTestSection label={t`Inputs`} description={description}>
       {inputs.map((input) => {
         const name = getTableName(input.table);
+        const fixture =
+          input.format === "fixture"
+            ? fixtures?.find(({ entity_id }) => entity_id === input.fixture_id)
+            : undefined;
         return (
           <DataTestDataCard
             key={name}
             name={name}
             icon="table2"
-            description={getInputDescription(input)}
-            data={input}
+            description={getInputDescription({
+              input,
+              fixtures,
+              fixture,
+              isLoading,
+              formatNumber,
+            })}
+            data={fixture != null ? getFixtureData(fixture) : input}
           />
         );
       })}
@@ -33,15 +62,52 @@ export function DataTestInputsSection({
   );
 }
 
-function getInputDescription(input: DataTestInput) {
+function getFixtureData({ columns, rows }: TestFixture): DataTestInputData {
+  return { format: "rows", columns, rows };
+}
+
+type InputDescriptionOpts = {
+  input: DataTestInput;
+  fixtures: TestFixture[] | undefined;
+  fixture: TestFixture | undefined;
+  isLoading: boolean;
+  formatNumber: NumberFormatter;
+};
+
+function getInputDescription({
+  input,
+  fixtures,
+  fixture,
+  isLoading,
+  formatNumber,
+}: InputDescriptionOpts) {
   switch (input.format) {
     case "sql":
       return t`Rows returned by a query`;
     case "fixture":
-      return t`Rows of test fixture ${input.fixture_id}`;
-    case "rows": {
-      const count = input.rows.length;
-      return ngettext(msgid`${count} row`, `${count} rows`, count);
-    }
+      if (fixture != null) {
+        const rowCount = formatRowCount(fixture.rows.length, formatNumber);
+        const fixtureLink = (
+          <Link
+            key="fixture"
+            to={Urls.dataStudioTestFixture(fixture.id)}
+            variant="brand"
+          >
+            {fixture.name}
+          </Link>
+        );
+        return c(
+          "{0} is a number of rows, such as '3 rows'. {1} is the name of a test fixture.",
+        ).jt`${rowCount} of test fixture ${fixtureLink}`;
+      }
+      if (isLoading) {
+        return t`Loading test fixture…`;
+      }
+      if (fixtures != null) {
+        return t`Missing test fixture ${input.fixture_id}`;
+      }
+      return t`Couldn't load test fixture ${input.fixture_id}`;
+    case "rows":
+      return formatRowCount(input.rows.length, formatNumber);
   }
 }

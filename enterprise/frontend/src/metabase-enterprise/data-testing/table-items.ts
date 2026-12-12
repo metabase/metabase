@@ -1,8 +1,11 @@
 import { t } from "ttag";
 
 import { useGetMeasureQuery, useGetSegmentQuery } from "metabase/api";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type {
+  DataTestId,
+  DataTestSubjectTable,
   DatabaseId,
   MeasureId,
   SchemaName,
@@ -60,3 +63,26 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
       Urls.dataStudioDataModelMeasure({ ...params, measureId }),
   },
 };
+
+export function getTableItemTestUrlOutsideSubject(
+  kind: TableItemKind,
+  table: DataTestSubjectTable | null,
+  itemId: TableItemId,
+  testId: DataTestId,
+): string | undefined {
+  if (table === null) {
+    return undefined;
+  }
+  const { getPublishedItemUrl, getDataModelItemUrl } = TABLE_ITEMS[kind];
+  const itemUrl = PLUGIN_LIBRARY.isEnabled
+    ? getPublishedItemUrl(table.id, itemId)
+    : getDataModelItemUrl(
+        {
+          databaseId: table.db_id,
+          schemaName: table.schema ?? "",
+          tableId: table.id,
+        },
+        itemId,
+      );
+  return Urls.dataTest(itemUrl, testId);
+}
