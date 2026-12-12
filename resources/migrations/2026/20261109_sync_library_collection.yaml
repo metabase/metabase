@@ -6,6 +6,8 @@ databaseChangeLog:
       author: ranquild
       comment: Sync the Library collections
       changes:
-        - customChange:
-            class: metabase.app_db.custom_migrations.SyncLibraryCollections
+        - sql:
+            sql: >-
+              UPDATE collection SET is_remote_synced = TRUE
+              WHERE type IN ('library', 'library-data', 'library-metrics', 'library-dashboards')
       rollback:

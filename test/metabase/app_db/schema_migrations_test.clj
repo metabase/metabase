@@ -5122,25 +5122,6 @@
         (testing "the Library syncs on every instance"
           (is (true? (t2/select-one-fn :is_remote_synced :collection :entity_id "librarylibrarylibrary"))))))))
 
-(deftest merged-changesets-recorded-as-run-test
-  (testing "naski0: an upgrade records every changeset of earlier v66 builds that later ones do, in its own deployment"
-    (impl/test-migrations ["naski0"] [migrate!]
-      (migrate!)
-      (let [changelog (if (= :postgres (mdb/db-type)) :databasechangelog :DATABASECHANGELOG)
-            rows      (t2/query {:select [:id :filename :deployment_id :exectype]
-                                 :from   [changelog]
-                                 :where  [:= :author "ranquild"]})
-            by-id     (group-by :id rows)
-            own       (first (by-id "naski0"))]
-        (is (=? {:filename      "migrations/2026/20261208_remote_sync_auto_import_off_over_unsynced_content.yaml"
-                 :exectype      "MARK_RAN"
-                 :deployment_id (:deployment_id own)}
-                (first (by-id "zecel9"))))
-        (is (=? {:filename      "migrations/2026/20261109_sync_library_collection.yaml"
-                 :deployment_id (:deployment_id own)}
-                (first (by-id "tlmp7c"))))
-        (is (= 1 (count (by-id "idq4ap"))))))))
-
 (deftest card-test-table-test
   (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"
     (impl/test-migrations ["t1jz0k" "c65vs3"] [migrate!]

@@ -45,7 +45,6 @@
    (liquibase Scope)
    (liquibase.change Change)
    (liquibase.change.custom CustomTaskChange CustomTaskRollback)
-   (liquibase.database Database)
    (liquibase.exception ValidationErrors)))
 
 (set! *warn-on-reflection* true)
@@ -2432,147 +2431,6 @@
                                                 (encryption/encrypt {:aad (mdb.setting/setting-aad
                                                                            "git-sync-mark-official")}))}]})))
 
-(def ^:private merged-changesets
-  "The `[filename id]` of each changeset by ranquild that earlier v66 builds carry and that a later changeset now does,
-  or that was a mistake."
-  [["migrations/2026/20261108_drop_remote_sync_object.yaml" "idq4ap"]
-   ["migrations/2026/20261112_metabase_table_published_index.yaml" "mwdy5s"]
-   ["migrations/2026/20261114_user_settings_ids.yaml" "dgca56"]
-   ["migrations/2026/20261114_user_settings_ids.yaml" "ll09w7"]
-   ["migrations/2026/20261114_user_settings_ids.yaml" "mjumxg"]
-   ["migrations/2026/20261114_user_settings_ids.yaml" "qbgtgr"]
-   ["migrations/2026/20261116_dashboardcard_series_position_unique.yaml" "dcs5n7"]
-   ["migrations/2026/20261116_transform_tag_name_unique.yaml" "tgx7k2"]
-   ["migrations/2026/20261122_drop_table_collection_id_and_is_published.yaml" "t5r8wm"]
-   ["migrations/2026/20261125_rename_personal_collection_owner_key.yaml" "ggsplp"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "a6ur36"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "a8cost"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ach9in"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "b677rb"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "bla9id"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "c4h4j3"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "cl2aqy"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "csg1oo"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "cyxd5c"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "d953t2"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ded0lv"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ductgy"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "e2mizs"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ewbgou"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "f0aujo"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "f83yod"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "fmwwew"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "g0zv3x"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "gum8dg"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "gush65"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "guw4el"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "h0n1na"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "hvaabp"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "i90d0r"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "io8fmk"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ipzna1"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "loeplp"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "lx3kdk"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "mqnngq"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "nw1jga"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "o134qi"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "obqt4q"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "og176i"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ogmfzd"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ovywkv"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "r6bo24"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "reca0g"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "skeb82"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "skzbfo"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "sys4nb"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "sznjlg"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "t0y84m"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "tgq14z"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "u45zyj"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "u8tmbs"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "uhhpcf"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "uwlox7"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "w4pw2h"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "w7a8jv"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "wf9dlm"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "x6c2xa"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "xwcxsg"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "y8lxkh"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "ywg2zb"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "zk108z"]
-   ["migrations/2026/20261128_remote_sync_worktrees.yaml" "zqadkk"]
-   ["migrations/2026/20261129_drop_table_visibility_type.yaml" "e7g5ua"]
-   ["migrations/2026/20261129_drop_table_visibility_type.yaml" "n8r4wd"]
-   ["migrations/2026/20261207_worktree_field_view_single_select.yaml" "r5vf8m"]
-   ["migrations/2026/20261208_remote_sync_auto_import_off_over_unsynced_content.yaml" "zecel9"]
-   ["migrations/2026/20261109_sync_library_collection.yaml" "tlmp7c"]])
-
-(defn- changelog-table-key
-  "The changelog table of `database`, cased as the application database stores it."
-  [^Database database]
-  (let [table (.getDatabaseChangeLogTableName database)]
-    (keyword (if (= :postgres (mdb.connection/db-type)) (lower-case-en table) (upper-case-en table)))))
-
-(def ^:private merged-changeset-description
-  "The `description` of the changelog rows that [[RememberMergedChangesets]] adds."
-  "Done by a later changeset")
-
-(defrecord RememberMergedChangesets []
-  CustomTaskChange
-  (execute [_ database]
-    (let [changelog (changelog-table-key database)
-          recorded  (into #{}
-                          (map (juxt :filename :id))
-                          (t2/query {:select [:filename :id]
-                                     :from   [changelog]
-                                     :where  [:= :author "ranquild"]}))]
-      (doseq [[filename id] merged-changesets
-              :when         (not (recorded [filename id]))]
-        (t2/query {:insert-into changelog
-                   :values      [{:id            id
-                                  :author        "ranquild"
-                                  :filename      filename
-                                  :dateexecuted  [:now]
-                                  :orderexecuted 0
-                                  :exectype      "MARK_RAN"
-                                  :description   merged-changeset-description
-                                  :liquibase     "4.33.0"}]}))))
-  (getConfirmationMessage [_]
-    "Custom migration: RememberMergedChangesets")
-  (setUp [_])
-  (validate [_ _database]
-    (ValidationErrors.))
-  (setFileOpener [_ _resourceAccessor])
-
-  CustomTaskRollback
-  (rollback [_ _database]))
-
-(defrecord DeployRememberedChangesets []
-  CustomTaskChange
-  (execute [_ database]
-    (let [changelog (changelog-table-key database)
-          {:keys [deployment_id orderexecuted dateexecuted]}
-          (t2/query-one {:select [:deployment_id :orderexecuted :dateexecuted]
-                         :from   [changelog]
-                         :where  [:and [:= :id "naski0"] [:= :author "ranquild"]]})]
-      (t2/query {:update changelog
-                 :set    {:deployment_id deployment_id
-                          :orderexecuted orderexecuted
-                          :dateexecuted  dateexecuted}
-                 :where  [:and
-                          [:= :author "ranquild"]
-                          [:= :description merged-changeset-description]
-                          [:= :deployment_id nil]]})))
-  (getConfirmationMessage [_]
-    "Custom migration: DeployRememberedChangesets")
-  (setUp [_])
-  (validate [_ _database]
-    (ValidationErrors.))
-  (setFileOpener [_ _resourceAccessor])
-
-  CustomTaskRollback
-  (rollback [_ _database]))
-
 (def ^:private library-collection-types
   "The `collection.type` of the Library collection, of the collections Metabase creates in it, and of every collection
   that users create in those."
@@ -2591,17 +2449,19 @@
     (get remote-sync-setting-renames remote-sync-key remote-sync-key)
     remote-sync-key))
 
-(defn- git-sync-setting-value
-  "The value of the git integration setting `remote-sync-key` that the application database stores, read under its
-  current key; nil when it stores none."
+(defn- git-sync-setting-row
+  "The `value` and `value_with_aad` of the setting row of the git integration setting `remote-sync-key`, under its
+  current key."
   [remote-sync-key]
-  (let [setting-key (git-sync-setting-key remote-sync-key)
-        {value :value, value-with-aad :value_with_aad} (t2/query-one {:select [:value :value_with_aad]
-                                                                       :from   [:setting]
-                                                                       :where  [:= :key setting-key]})]
-    (if (str/blank? value-with-aad)
-      (some-> value encryption/maybe-decrypt-accepting-plaintext)
-      (encryption/maybe-decrypt-accepting-plaintext value-with-aad {:aad (mdb.setting/setting-aad setting-key)}))))
+  (t2/query-one {:select [:value :value_with_aad]
+                 :from   [:setting]
+                 :where  [:= :key (git-sync-setting-key remote-sync-key)]}))
+
+(defn- git-sync-setting-value
+  "The value of the git integration setting `remote-sync-key`, one stored unencrypted in the legacy `value` column, as
+  every setting whose `:encryption` is `:no` is."
+  [remote-sync-key]
+  (:value (git-sync-setting-row remote-sync-key)))
 
 (defn- git-sync-setting-env
   "The value of the git integration setting `remote-sync-key` from an environment variable under either key."
@@ -2613,8 +2473,10 @@
 (defn- git-sync-url-set?
   "Whether a repository URL is set, in the application database or in an environment variable."
   []
-  (boolean (or (git-sync-setting-env "remote-sync-url")
-               (not (str/blank? (git-sync-setting-value "remote-sync-url"))))))
+  (let [{:keys [value value_with_aad]} (git-sync-setting-row "remote-sync-url")]
+    (boolean (or (git-sync-setting-env "remote-sync-url")
+                 (not (str/blank? value))
+                 (not (str/blank? value_with_aad))))))
 
 (defn- git-sync-type
   "The `remote-sync-type` that the application database stores, as a string, `read-only` when it stores none."
@@ -2697,8 +2559,3 @@
         (t2/query {:insert-into :setting :values [(assoc row :key type-key)]}))
       (t2/query {:delete-from :setting
                  :where       [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))
-
-(define-migration SyncLibraryCollections
-  (t2/query {:update :collection
-             :set    {:is_remote_synced true}
-             :where  [:in :type library-collection-types]}))
