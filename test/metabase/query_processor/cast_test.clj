@@ -253,12 +253,28 @@
                        (biginteger casted-value))
                     (str "Casting " (pr-str uncasted-value)))))))))))
 
+(defn- cast-example-results [examples expression-fn]
+  (let [mp     (mt/metadata-provider)
+        query  (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                   (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))])
+                   (lib/limit 1))
+        result (qp/process-query
+                (reduce (fn [q [i example]]
+                          (lib/expression q (str "cast_" i) (expression-fn example)))
+                        query
+                        (map-indexed vector examples)))
+        cols   (mt/cols result)
+        rows   (mt/rows result)]
+    (is (= 1 (count rows)))
+    (is (= (inc (count examples)) (count cols) (count (first rows))))
+    (for [[i example] (map-indexed vector examples)]
+      [example (nth cols (inc i)) (nth (first rows) (inc i))])))
+
 ;; Redshift seems to fail with the extreme (min/max) values. Postgres is fine.
 (deftest ^:parallel integer-cast-examples
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/integer)
     (mt/dataset test-data
-      (let [mp (mt/metadata-provider)
-            examples [{:original "123" :value 123 :msg "Easy case."}
+      (let [examples [{:original "123" :value 123 :msg "Easy case."}
                       {:original "+123" :value 123 :msg "Initial + sign."}
                       {:original "00123" :value 123 :msg "Initial zeros."}
                       {:original "-123" :value -123 :msg "Negative sign."}
@@ -267,21 +283,10 @@
                       {:original 123.3 :value 123 :msg "Easy case."}
                       {:original -123.4 :value -123 :msg "Easy negative case."}
                       {:original 123.9 :value 124 :msg "Check for correct rounding."}]]
-        (doseq [{:keys [original value msg]} examples]
-          (testing (str "integer cast: " msg)
-            (let [field-md (lib.metadata/field mp (mt/id :people :id))
-                  query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
-                            (lib/with-fields [field-md])
-                            (lib/expression "INTCAST" (lib/integer original))
-                            (lib/limit 1))
-                  result (-> query qp/process-query)
-                  cols (mt/cols result)
-                  rows (mt/rows result)]
-              (is (types/field-is-type? :type/Number (type-info (last cols))))
-              (doseq [[_id casted-value] rows]
-                (is (= (biginteger value)
-                       (biginteger casted-value))
-                    (str "Casting " (pr-str original) " " msg))))))))))
+        (doseq [[{:keys [original value msg]} col actual] (cast-example-results examples (comp lib/integer :original))]
+          (testing (str msg " " (pr-str original))
+            (is (types/field-is-type? :type/Number (type-info col)))
+            (is (= (biginteger value) (biginteger actual)))))))))
 
 ;; float()
 
@@ -488,28 +493,16 @@
 (deftest ^:parallel float-cast-examples
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/float)
     (mt/dataset test-data
-      (let [mp (mt/metadata-provider)
-            examples [{:original "123.0" :value 123.0 :msg "Easy case."}
+      (let [examples [{:original "123.0" :value 123.0 :msg "Easy case."}
                       {:original "+123.88" :value 123.88 :msg "Initial + sign."}
                       {:original "00123.34" :value 123.34 :msg "Initial zeros."}
                       {:original "-123.08" :value -123.08 :msg "Negative sign."}
                       {:original (pr-str Float/MAX_VALUE) :value Float/MAX_VALUE :msg "Big number."}
                       {:original (pr-str Float/MIN_VALUE) :value Float/MIN_VALUE :msg "Small number."}]]
-        (doseq [{:keys [original value msg]} examples]
-          (testing (str "float cast: " msg)
-            (let [field-md (lib.metadata/field mp (mt/id :people :id))
-                  query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
-                            (lib/with-fields [field-md])
-                            (lib/expression "FLOATCAST" (lib/float original))
-                            (lib/limit 1))
-                  result (-> query qp/process-query)
-                  cols (mt/cols result)
-                  rows (mt/rows result)]
-              (is (types/field-is-type? :type/Number (type-info (last cols))))
-              (doseq [[_id casted-value] rows]
-                (is (float= (double value)
-                            (double casted-value))
-                    (str "Text tested: " original " " msg))))))))))
+        (doseq [[{:keys [original value msg]} col actual] (cast-example-results examples (comp lib/float :original))]
+          (testing (str msg " " (pr-str original))
+            (is (types/field-is-type? :type/Number (type-info col)))
+            (is (float= (double value) (double actual)))))))))
 
 ;; date()
 
@@ -586,24 +579,12 @@
 
 (deftest ^:parallel text-cast-examples
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/text)
-    (let [mp (mt/metadata-provider)]
-      (doseq [[table fields] [[:people [{:value 10 :expected "10" :msg "integer"}
-                                        {:value 10.4 :expected "10.4" :msg "float"}
-                                        {:value "Hello!" :expected "Hello!" :msg "text"}]]]
-              {:keys [value expected msg compare] :or {compare =}} fields]
-        (testing (str "casting " (pr-str value) "(" msg ") to text")
-          (let [field-md (lib.metadata/field mp (mt/id table :id))
-                query (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
-                          (lib/with-fields [field-md])
-                          (lib/expression "TEXTCAST" (lib/text value))
-                          (lib/limit 1))
-                result (-> query qp/process-query)
-                cols (mt/cols result)
-                rows (mt/rows result)]
-            (is (types/field-is-type? :type/Text (type-info (last cols))))
-            (doseq [[_id casted-value] rows]
-              (is (string? casted-value))
-              (is (compare casted-value expected) (str "Not equal for " msg)))))))))
+    (let [examples [[10 "10"] [10.4 "10.4"] ["Hello!" "Hello!"]]]
+      (doseq [[[input expected] col actual] (cast-example-results examples (comp lib/text first))]
+        (testing (pr-str input)
+          (is (types/field-is-type? :type/Text (type-info col)))
+          (is (string? actual))
+          (is (= expected actual)))))))
 
 (deftest ^:parallel text-cast-examples-with-date
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/text :expressions/date)
@@ -819,44 +800,35 @@
 
 (deftest ^:parallel datetime-cast
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions/datetime)
-    (let [mp (mt/metadata-provider)]
-      (doseq [[table expressions] [[:people [;; no mode
-                                             {:expression (lib/concat "2025-05-15T22:20:01" "")
-                                              :mode nil
-                                              :expected #{"2025-05-15T22:20:01Z"
-                                                          "2025-05-15 22:20:01"}}
-                                             {:expression (lib/concat "2025-05-15 22:20:01" "")
-                                              :mode nil
-                                              :expected #{"2025-05-15T22:20:01Z"
-                                                          "2025-05-15 22:20:01"}}
-                                             ;; iso mode
-                                             {:expression (lib/concat "2025-05-15T22:20:01" "")
-                                              :mode :iso
-                                              :expected #{"2025-05-15T22:20:01Z"
-                                                          "2025-05-15 22:20:01"}}
-                                             {:expression (lib/concat "2025-05-15 22:20:01" "")
-                                              :mode :iso
-                                              :expected #{"2025-05-15T22:20:01Z"
-                                                          "2025-05-15 22:20:01"}}
-                                             ;; simple mode
-                                             {:expression (lib/concat "20250515222001" "")
-                                              :mode :simple
-                                              :expected #{"2025-05-15T22:20:01Z"
-                                                          "2025-05-15 22:20:01"}}]]]
-              {:keys [expression mode expected]} expressions]
-        (testing (str "Parsing " expression " as datetime with " (or mode "no mode") ".")
-          (let [query (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
-                          (lib/with-fields [(lib.metadata/field mp (mt/id table :id))])
-                          (lib/expression "DATETIME_PARSE" (if mode
-                                                             (lib/datetime expression mode)
-                                                             (lib/datetime expression)))
-                          (lib/limit 1))
-                result (-> query qp/process-query)
-                cols (mt/cols result)
-                rows (mt/rows result)]
-            (is (datetime-type? (last cols)))
-            (doseq [[_id casted-value] rows]
-              (is (contains? expected casted-value)))))))))
+    (let [examples [;; no mode
+                    {:expression (lib/concat "2025-05-15T22:20:01" "")
+                     :mode nil
+                     :expected #{"2025-05-15T22:20:01Z"
+                                 "2025-05-15 22:20:01"}}
+                    {:expression (lib/concat "2025-05-15 22:20:01" "")
+                     :mode nil
+                     :expected #{"2025-05-15T22:20:01Z"
+                                 "2025-05-15 22:20:01"}}
+                    ;; iso mode
+                    {:expression (lib/concat "2025-05-15T22:20:01" "")
+                     :mode :iso
+                     :expected #{"2025-05-15T22:20:01Z"
+                                 "2025-05-15 22:20:01"}}
+                    {:expression (lib/concat "2025-05-15 22:20:01" "")
+                     :mode :iso
+                     :expected #{"2025-05-15T22:20:01Z"
+                                 "2025-05-15 22:20:01"}}
+                    ;; simple mode
+                    {:expression (lib/concat "20250515222001" "")
+                     :mode :simple
+                     :expected #{"2025-05-15T22:20:01Z"
+                                 "2025-05-15 22:20:01"}}]
+          parse    (fn [{:keys [expression mode]}]
+                     (if mode (lib/datetime expression mode) (lib/datetime expression)))]
+      (doseq [[{:keys [expression mode expected]} col actual] (cast-example-results examples parse)]
+        (testing (str expression " with " (or mode "no mode"))
+          (is (datetime-type? col))
+          (is (contains? expected actual)))))))
 
 (mt/defdataset yyyymmddhhss-binary-simple-cast
   [["times" [{:field-name "name"
@@ -1042,31 +1014,26 @@
       (datetime-number-cast-expected driver mode))))
 
 (deftest ^:parallel datetime-number-cast
-  (let [seconds-timestamp 1751481215]
-    (mt/test-drivers (mt/normal-drivers-with-feature :expressions/datetime)
-      (doseq [{:keys [multiple mode]}
-              [{:multiple (long 1e0)
-                :mode :unix-seconds}
-               {:multiple (long 1e3)
-                :mode :unix-milliseconds}
-               {:multiple (long 1e6)
-                :mode :unix-microseconds}
-               {:multiple (long 1e9)
-                :mode :unix-nanoseconds}]]
-        (testing (str "Parsing number"  " as datetime with " mode ".")
-          (let [mp (mt/metadata-provider)
-                query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                          (lib/with-fields [(lib.metadata/field mp (mt/id :orders :id))])
-                          (lib/expression "date_number" (lib/+ 0 (* seconds-timestamp multiple)))
-                          (as-> q
-                                (let [column (->> q lib/visible-columns (m/find-first #(= "date_number" (u/lower-case-en (:name %)))))]
-                                  (lib/expression q "FCALL" (lib/datetime column mode))))
-                          (lib/limit 1))
-                result (-> query qp/process-query)
-                rows (mt/rows result)]
-            (mt/with-native-query-testing-context query
-              (is (= (datetime-number-cast-expected* driver/*driver* mode)
-                     (-> rows first (get 2)))))))))))
+  (mt/test-drivers (mt/normal-drivers-with-feature :expressions/datetime)
+    (let [mp    (mt/metadata-provider)
+          modes [[:unix-seconds 1] [:unix-milliseconds 1000]
+                 [:unix-microseconds 1000000] [:unix-nanoseconds 1000000000]]
+          base  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                    (lib/with-fields [(lib.metadata/field mp (mt/id :orders :id))])
+                    (lib/limit 1))
+          query (reduce (fn [q [mode multiple]]
+                          (let [input (str "date_number_" multiple)
+                                q     (lib/expression q input (lib/+ 0 (* 1751481215 multiple)))
+                                col   (m/find-first #(= input (u/lower-case-en (:name %))) (lib/visible-columns q))]
+                            (lib/expression q (str "parsed_" multiple) (lib/datetime col mode))))
+                        base modes)]
+      (mt/with-native-query-testing-context query
+        (let [row (first (mt/rows (qp/process-query query)))]
+          (doseq [[i [mode]] (map-indexed vector modes)]
+            (is (= (datetime-number-cast-expected* driver/*driver* mode)
+                   (nth row (+ 2 (* 2 i))))
+                (name mode))))))))
+
 ;; today()
 
 (deftest ^:parallel today-test
