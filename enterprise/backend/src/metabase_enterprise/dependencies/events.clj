@@ -376,28 +376,23 @@
           :model/FieldValues (mark-field-values! batched lookups previous-object object)
           false))))
 
-(mu/defn- analyzed-now? :- :boolean
-  "Whether the analysis job analyzes the entities of `entity-type` now, as the `:analyzed?` of its spec says."
-  [entity-type :- ::deps.dependency-types/dependency-types]
-  (let [{:keys [analyzed?]} (dependencies/entity-spec entity-type)]
-    (boolean (or (nil? analyzed?) (analyzed?)))))
-
 (mu/defn- mark-upstream-analysis-stale!
   "Mark stale the analysis of the transitive dependents of each type in `changes`, `{dependent-type {entity-type
-  #{entity-id}}}`, of the entities it names, with one walk of the graph, while that type is analyzed."
+  #{entity-id}}}`, of the entities it names, with one walk of the graph. It marks whether or not the analysis of the
+  type is on in this process: the statuses are in the app DB, which other processes share, and while the analysis is
+  off its type has no statuses to mark."
   [changes :- [:maybe [:map-of :keyword [:map-of :keyword [:set ms/PositiveInt]]]]]
-  (let [changes (into {} (filter (comp analyzed-now? key)) changes)]
-    (when (seq changes)
-      (let [starts     (apply merge-with into (vals changes))
-            dependents (models.dependency/transitive-dependents
-                        (update-vals starts (fn [ids] (mapv #(hash-map :id %) ids))))
-            marked     (into {}
-                             (keep (fn [dependent-type]
-                                     (when-let [ids (not-empty (get dependents dependent-type))]
-                                       [dependent-type (set ids)])))
-                             (keys changes))]
-        (when (seq marked)
-          (models.analysis-finding-status/mark-analysis-finding-statuses-stale! marked))))))
+  (when (seq changes)
+    (let [starts     (apply merge-with into (vals changes))
+          dependents (models.dependency/transitive-dependents
+                      (update-vals starts (fn [ids] (mapv #(hash-map :id %) ids))))
+          marked     (into {}
+                           (keep (fn [dependent-type]
+                                   (when-let [ids (not-empty (get dependents dependent-type))]
+                                     [dependent-type (set ids)])))
+                           (keys changes))]
+      (when (seq marked)
+        (models.analysis-finding-status/mark-analysis-finding-statuses-stale! marked)))))
 
 (defn- flush-marks!
   "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks` hold:
@@ -436,7 +431,6 @@
      dependent-type entity-type entity-ids))
   (mark-upstream-analysis-stale! analysis-upstream-changes)
   (doseq [[entity-type database-ids] analysis-databases
-          :when                      (analyzed-now? entity-type)
           :let                       [ids (get ((:reads-default-schema-of (dependencies/entity-spec entity-type))
                                                 (vec database-ids))
                                                entity-type)]
@@ -481,7 +475,8 @@
     nil))
 
 (mu/defn- mark-delete!
-  "Mark what deleting `row` of `model` changes, the entity it is a part of and what reads a deleted entity."
+  "Mark what deleting `row` of `model` changes: the entity it is a part of, what reads a deleted entity, and the
+  analysis of the dependents, at any depth, whose specs name its type in `:analysis-columns-upstream`."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
@@ -497,7 +492,9 @@
     :model/FieldUserSettings    (mark-remap-targets! batched #{(:field_id row)})
     nil)
   (when-let [entity-type (dependencies/model-type model)]
-    (mark-output-changed! batched entity-type row)))
+    (mark-output-changed! batched entity-type row)
+    (doseq [[dependent-type _columns] (get-in lookups [:analysis-columns-upstream entity-type])]
+      (swap! batched update-in [:analysis-upstream-changes dependent-type entity-type] (fnil conj #{}) (:id row)))))
 
 (def ^:private spec-less-models
   "The models without a dependencies spec whose writes the jobs read all the same: the remaps of Dimensions and
