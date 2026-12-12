@@ -50,7 +50,7 @@
 (defn record-copy!
   "What a run does after it wrote the copy of `PUBLIC.<table-name>` of `database`, in the worktree this thread works in."
   [database table-name]
-  (ws.table-copy/record-table-copy! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
+  (ws.table-copy/record! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
                                     {:schema "PUBLIC" :name table-name}
                                     (fn [save-records!]
                                       (save-records!)

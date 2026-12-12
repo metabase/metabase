@@ -5,6 +5,7 @@
   read the copy read its fingerprints and semantic types too."
   (:require
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.app-db.sql-errors :as sql-errors]
    [metabase.database-routing.core :as database-routing]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -17,8 +18,6 @@
    [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
-(set! *warn-on-reflection* true)
-
 (defn- copy-place
   "The `{:db :schema :name}` of the copy of `table`, a Table of the Database with `database-id` or a map with its
   `:schema` and `:name`, or nil when nothing is remapped from it."
@@ -29,11 +28,6 @@
   "`table` with the schema and name of `place`, for a driver that samples a table by those."
   [table place]
   (merge table (select-keys place [:schema :name])))
-
-(defn- copy-id
-  "The id of the copy record of the Table with `table-id` in the worktree this thread works in, or nil."
-  [table-id]
-  (:copy_id (first (table-workspace-copy/tables-with-copy-ids [table-id]))))
 
 (defn- field-copy
   "The copy record of the column `field-metadata` of `table`, whose Field row is `field`: what sync would store of the
@@ -46,24 +40,22 @@
       (assoc :field_id (:id field))))
 
 (defn- analyze-copy!
-  "Analyze the copy of `table` at `place`. The run has written the copy, so a failure is only logged: the records then
-  lack what analysis finds."
-  [table place]
+  "Analyze the copy of `table` at `place`, whose Table record has the id `copy-id`. The run has written the copy, so a
+  failure is only logged: the records then lack what analysis finds."
+  [table place copy-id]
   (try
-    ;; read before the sample, so that what it finds is not saved to the record of a later run
-    (let [sampled-copy-id (copy-id (:id table))]
-      (table-workspace-copy/update-analysis! (database-routing/with-anonymous-router-access
-                                               (sync/table-analysis (at-place table place)))
-                                             sampled-copy-id))
+    (table-workspace-copy/update-analysis! (database-routing/with-anonymous-router-access
+                                             (sync/table-analysis (at-place table place)))
+                                           copy-id)
     (catch Exception e
       (log/warnf e "Error analyzing the copy of %s.%s: %s" (:schema table) (:name table) (ex-message e)))))
 
-(mu/defn record-table-copy! :- [:maybe ::warehouse-schema.schema/table]
+(mu/defn record! :- [:maybe ::warehouse-schema.schema/table]
   "Record the copy of `target`, a table of `database`, that a transform run wrote into the workspace of the worktree
-  this thread works in, analyze it, and return the Table row of `target`. Records nothing, and returns nil, when
-  `target` has no remapping, as when a schema change deleted it during the run, when the copy has no columns, or when
-  `call-saving` returns false: it gets a function that writes the records to the app DB, and returns whether it called
-  it."
+  this thread works in, analyze it, and return the Table row of `target`. `call-saving` gets a thunk that writes the
+  records to the app DB, and returns whether it called the thunk. Records nothing, and returns nil, when `target` has
+  no remapping (for example, a schema change deleted it during the run), when the copy has no columns, or when
+  `call-saving` returns false."
   [database    :- ::lib.schema.metadata/database
    target      :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]
    call-saving :- [:=> [:cat fn?] :boolean]]
@@ -73,34 +65,40 @@
       (if (empty? field-metadatas)
         (log/warnf "The copy of %s.%s in Database %d has no columns, so nothing is recorded"
                    (:schema target) (:name target) (:id database))
-        (let [copies (mapv (partial field-copy table) (sync/ensure-fields! table field-metadatas))]
+        (let [copies   (mapv (partial field-copy table) (sync/ensure-fields! table field-metadatas))
+              ;; the id of the record this run writes, so that what analysis finds is not saved to that of a later run
+              copy-ids (volatile! {})]
           (when (call-saving (fn []
-                               (sql-errors/call-retrying-duplicate-keys
-                                #(table-workspace-copy/replace-table-copy! (:id table) copies))))
-            (analyze-copy! table place)
+                               (vreset! copy-ids (sql-errors/call-retrying-duplicate-keys
+                                                  #(table-workspace-copy/replace-table-copies!
+                                                    [{:table_id (:id table), :fields copies}])))))
+            (analyze-copy! table place (get @copy-ids (:id table)))
             table))))
     (log/warnf "%s.%s in Database %d has no remapping, so no copy is recorded"
                (:schema target) (:name target) (:id database))))
 
 (defn- refingerprint-copied-field!
-  "Refingerprint `field` from the copy of `table`, its Table, at `place`, on the record with `sampled-copy-id` only, and
-  return the stats, or the Exception that it threw."
+  "Refingerprint `field`, as this thread reads it, from the copy of `table`, its Table, at `place`, on the record of the
+  default worktree with `sampled-copy-id` only, and return the stats, or the Exception that it threw."
   [field table place sampled-copy-id]
   (sync-util/with-error-handling (format "Error refingerprinting the copy of field %s"
                                          (sync-util/name-for-logging field))
     (let [{:keys [rows stats]} (database-routing/with-anonymous-router-access
                                  (sync/field-fingerprint field (at-place table place)))]
-      (table-workspace-copy/update-analysis! rows sampled-copy-id)
+      ;; every worktree reads the records of the default worktree
+      (app-db/with-default-worktree-scope
+        (table-workspace-copy/update-analysis! rows sampled-copy-id))
       stats)))
 
 (defenterprise call-refingerprinting-field
-  "Refingerprints the copy of the Table of `field` when the worktree this thread works in has one, on the records of the
-  copy, and calls `refingerprint!` otherwise. Not gated on premium features: a copy record must be respected whatever
-  the current token."
+  "Refingerprints the copy of the Table of `field` when the default worktree has one, which every worktree reads, on
+  the records of the copy, and calls `refingerprint!` otherwise. Not gated on premium features: a copy record must be
+  respected whatever the current token."
   :feature :none
   [field refingerprint!]
   (let [table           (field/table field)
-        sampled-copy-id (copy-id (:id table))
+        ;; read before the sample, so that what it finds is not saved to the record of a later run
+        sampled-copy-id (get (table-workspace-copy/read-copy-ids [(:id table)]) (:id table))
         place           (when sampled-copy-id
                           (copy-place (:db_id table) table))]
     (if place

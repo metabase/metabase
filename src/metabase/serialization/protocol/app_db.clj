@@ -223,24 +223,34 @@
                     :on-retry    (fn [_result e] (log/warnf "Transient DB error, retrying: %s" (ex-message e)))}
       (f))))
 
+(defn- call-reading-stored-rows
+  "Call `thunk`. In the default worktree it reads the stored Table and Field rows, which describe the warehouse, and not
+  the copy records on top of them, which stay on this instance."
+  [thunk]
+  (if (= mdb/default-worktree-id (mdb/worktree-id))
+    (mdb/with-stored-rows-scope (thunk))
+    (thunk)))
+
 (def store
-  "The store of the application database."
+  "The store of the application database. In the default worktree it reads the stored Table and Field rows, also in
+  its transactions, and not the copy records of the worktree."
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
       (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])
             rows (fn [] (protocol.util/in-batches pks #(serialization.db/rows-by-pks model % cols)))]
         (if (and (= :model/Field model) (only-field-ref-columns? columns))
           (call-with-stored-names rows)
-          (rows))))
+          (call-reading-stored-rows rows))))
     (select-by-refs [_ model refs columns]
-      (rows-by-refs model refs columns))
+      (call-reading-stored-rows #(rows-by-refs model refs columns)))
     (select-by-parent-pks [_ model parent-pks columns]
-      (rows-by-parent-pks model parent-pks columns))
+      (call-reading-stored-rows #(rows-by-parent-pks model parent-pks columns)))
     (transact [_ {:keys [isolation retries]} f]
       (let [run (fn []
-                  (if (= isolation :repeatable-read)
-                    (serialization.db/do-in-repeatable-read-transaction f)
-                    (serialization.db/do-in-transaction f)))]
+                  (call-reading-stored-rows
+                   #(if (= isolation :repeatable-read)
+                      (serialization.db/do-in-repeatable-read-transaction f)
+                      (serialization.db/do-in-transaction f))))]
         (if retries
           (with-retries retries run)
           (run))))))

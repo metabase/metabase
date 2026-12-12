@@ -9,8 +9,6 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 ;;; --------------------------------------------------- Definition ---------------------------------------------------
 
 (methodical/defmethod t2/table-name :model/FieldWorkspaceCopy [_model] :metabase_field_workspace_copy)

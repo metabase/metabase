@@ -1407,3 +1407,35 @@
             (testing "the same edit in the default worktree starts a sync"
               (mt/user-http-request :crowberto :put 200 url {:json_unfolding true})
               (is (= [table-id] @synced)))))))))
+
+(def ^:private copied-orders
+  "A production table, and a copy of it with another range."
+  ["CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, TOTAL INT)"
+   "INSERT INTO PUBLIC.ORDERS SELECT X, X FROM SYSTEM_RANGE(1, 100)"
+   "CREATE SCHEMA WS"
+   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, TOTAL INT)"
+   "INSERT INTO WS.PUBLIC__ORDERS SELECT X, 1000 + X FROM SYSTEM_RANGE(1, 100)"])
+
+(defn- earliest-after-coercion-of-copied-field!
+  "The earliest date of the fingerprint of TOTAL, a Field of a Table that the default worktree has a copy record of,
+  read after crowberto coerces TOTAL to a date, with `request-options`, if any, sent with each request."
+  [& request-options]
+  (mt/with-additional-premium-features #{:workspaces}
+    ((requiring-resolve 'metabase-enterprise.workspaces.table-copy-test-util/do-with-copied-table!)
+     copied-orders "ORDERS"
+     (fn [_database table-id]
+       (let [path    (str "field/" (t2/select-one-pk :model/Field :table_id table-id :name "TOTAL"))
+             request #(apply mt/user-http-request :crowberto %1 200 path (concat request-options %&))]
+         (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+           (request :put {:coercion_strategy "Coercion/UNIXSeconds->DateTime"}))
+         (get-in (request :get) [:fingerprint :type :type/DateTime :earliest]))))))
+
+(deftest refingerprint-of-a-copied-field-is-read-in-every-worktree-test
+  (when config/ee-available?
+    (testing "after a type change of a Field of a copied Table, the new fingerprint is that of the copy"
+      (testing "in the default worktree"
+        (is (= "1970-01-01T00:16:41Z" (earliest-after-coercion-of-copied-field!))))
+      (testing "in another worktree"
+        (worktree.tu/with-worktree [worktree-id]
+          (is (= "1970-01-01T00:16:41Z"
+                 (earliest-after-coercion-of-copied-field! (worktree.tu/worktree-request-options worktree-id)))))))))

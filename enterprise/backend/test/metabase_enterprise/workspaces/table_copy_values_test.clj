@@ -76,7 +76,8 @@
   `value`."
   [field-id constraint-field-id value]
   (mt/with-current-user (mt/user->id :crowberto)
-    (mapv first (:values (chain-filter/chain-filter field-id [{:field-id constraint-field-id, :op :=, :value value}])))))
+    (mapv first (:values (chain-filter/chain-filter field-id
+                                                    [{:field-id constraint-field-id, :op :=, :value value}])))))
 
 (defn- full-values
   "The values that the full FieldValues of the Field with `field-id` hold."
@@ -104,8 +105,9 @@
        (is (= [:full] (t2/select-fn-vec :type :model/FieldValues :field_id city))))
      (testing "another worktree, which reads the same copy, gets the same values"
        (worktree.tu/with-worktree [worktree-id]
-         (is (= ["copy"] (mapv first (:values (mt/user-http-request :crowberto :get 200 (format "field/%d/values" status)
-                                                                    (worktree.tu/worktree-request-options worktree-id))))))))
+         (is (= ["copy"] (mapv first (:values (mt/user-http-request
+                                               :crowberto :get 200 (format "field/%d/values" status)
+                                               (worktree.tu/worktree-request-options worktree-id))))))))
      (testing "after another run the list has the new values"
        (copy.tu/exec! (:details database) "UPDATE WS.PUBLIC__ORDERS SET STATUS = 'run 2'")
        (copy.tu/record-copy! database "ORDERS")
@@ -142,9 +144,10 @@
 (deftest cache-key-test
   (do-with-orders!
    (fn [database {:keys [status]}]
-     (let [query {:database (:id database), :type :native, :native {:query "SELECT 1"}}
-           key   #(vec (#'cache/cache-key query))
-           other (vec (#'cache/cache-key (assoc query :database (mt/id))))
+     (let [native #(lib/native-query (lib-be/application-database-metadata-provider %) "SELECT 1")
+           query  (native (:id database))
+           key    #(vec (#'cache/cache-key query))
+           other  (vec (#'cache/cache-key (native (mt/id))))
            keys  (reduce (fn [ks change!] (change!) (conj ks (key)))
                          [(key)]
                          [#(copy-orders! database) #(copy.tu/record-copy! database "ORDERS") #(forget-copy! database)])]
@@ -154,7 +157,7 @@
          (is (= (first keys) (last keys))))
        (testing "the copies of one Database do not change the key of a query on another"
          (copy-orders! database)
-         (is (= other (vec (#'cache/cache-key (assoc query :database (mt/id)))))))))))
+         (is (= other (vec (#'cache/cache-key (native (mt/id)))))))))))
 
 (deftest statement-counts-do-not-grow-with-the-copied-tables-test
   (testing "the list values of Fields of many copied Tables take as many reads of the copy records as those of few"
@@ -164,7 +167,7 @@
        (let [table-ids (t2/insert-returning-pks! :model/Table (for [i (range 6)]
                                                                 {:db_id (:id database) :name (str "T" i) :active true}))
              count-for #(copy.tu/statement-count (fn [] (table-workspace-copy/read-copy-ids (vec (take % table-ids)))))]
-         (run! #(table-workspace-copy/replace-table-copy! % []) table-ids)
+         (table-workspace-copy/replace-table-copies! (mapv #(hash-map :table_id %, :fields []) table-ids))
          (is (= 6 (count (table-workspace-copy/read-copy-ids (vec table-ids)))))
          (is (= (count-for 2) (count-for 6))))))))
 

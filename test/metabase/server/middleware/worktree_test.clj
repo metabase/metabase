@@ -25,11 +25,12 @@
       (if (:scope result) (:scope result) (:status result)))))
 
 (deftest request-without-worktree-runs-across-every-worktree-test
-  (testing "signed-in request runs in every worktree while none but default one exists"
+  (testing "signed-in request runs in every worktree while none but the default one exists"
     (with-copy-worktrees []
       (is (= {:type :all} (run-middleware (mt/user->id :crowberto) true nil)))
       (is (= {:type :all} (run-middleware (mt/user->id :rasta) false nil)))))
-  (testing "but in default worktree while that one has copy records, which only a worktree's scope reads"
+  (testing "but in the default worktree while that one has copy records, which the scope of every worktree does not
+            read"
     (with-copy-worktrees [mdb/default-worktree-id]
       (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :crowberto) true nil)))
       (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :rasta) false nil)))))

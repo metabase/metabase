@@ -6325,8 +6325,8 @@
             boundary (deployment-boundary)]
         (migrate!)
         (let [other-id    (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch"})
-              ;; MySQL and MariaDB compute `active` as a number
-              active      #(case % (true 1) true (false 0) false %)
+              ;; MySQL and MariaDB compute `active` as a number, which can be a decimal
+              active      #(if (number? %) (== 1 %) %)
               table-view  (fn [view & where]
                             (active (:active (apply t2/select-one view :id table-id where))))
               field-view  (fn [view & where]
@@ -6376,6 +6376,16 @@
             (is (zero? (t2/count :metabase_table_workspace_copy))))
           (roll-back-to-deployment! boundary)
           (testing "the rollback drops the copy tables and the workspace views"
-            (doseq [table [:metabase_table_workspace_copy :metabase_field_workspace_copy :v_workspace_table
-                           :v_workspace_field :v_worktree_workspace_table :v_worktree_workspace_field]]
-              (is (thrown? Exception (t2/select table)) (name table)))))))))
+            ;; a select from a view whose tables are gone also throws on MySQL, so read the catalog; it spans every
+            ;; database on a shared MySQL server, so keep to this app DB's schema
+            (is (= #{}
+                   (into #{}
+                         (map (comp u/lower-case-en first vals))
+                         (t2/query {:select [:table_name]
+                                    :from   [:information_schema.tables]
+                                    :where  (cond-> [:and [:in [:lower :table_name]
+                                                           ["metabase_table_workspace_copy" "metabase_field_workspace_copy"
+                                                            "v_workspace_table" "v_workspace_field"
+                                                            "v_worktree_workspace_table" "v_worktree_workspace_field"]]]
+                                              (= :mysql (mdb/db-type))    (conj [:= :table_schema [:database]])
+                                              (= :postgres (mdb/db-type)) (conj [:= :table_schema [:current_schema]]))}))))))))))

@@ -1,6 +1,6 @@
 create view v_workspace_field as
 select
-    case when c.id is not null then true when tc.id is not null and b.parent_id is null then false else b.active end as active,
+    case when c.id is not null then true when tc.id is not null and b.parent_id is null then false else b.active = true end as active,
     coalesce(c.base_type, b.base_type) as base_type,
     b.caveats,
     case
@@ -13,13 +13,13 @@ select
     b.data_sensitivity,
     case when c.id is not null then c.database_default else b.database_default end as database_default,
     b.database_indexed,
-    case when c.id is not null then c.database_is_auto_increment else b.database_is_auto_increment end as database_is_auto_increment,
-    case when c.id is not null then c.database_is_generated else b.database_is_generated end as database_is_generated,
-    case when c.id is not null then c.database_is_nullable else b.database_is_nullable end as database_is_nullable,
-    case when c.id is not null then c.database_is_pk else b.database_is_pk end as database_is_pk,
-    case when c.id is not null then c.database_partitioned else b.database_partitioned end as database_partitioned,
+    case when c.id is not null then c.database_is_auto_increment = true else b.database_is_auto_increment = true end as database_is_auto_increment,
+    case when c.id is not null then c.database_is_generated = true else b.database_is_generated = true end as database_is_generated,
+    case when c.id is not null then c.database_is_nullable = true else b.database_is_nullable = true end as database_is_nullable,
+    case when c.id is not null then c.database_is_pk = true else b.database_is_pk = true end as database_is_pk,
+    case when c.id is not null then c.database_partitioned = true else b.database_partitioned = true end as database_partitioned,
     coalesce(c.database_position, b.database_position) as database_position,
-    case when c.id is not null then c.database_required else b.database_required end as database_required,
+    case when c.id is not null then c.database_required = true else b.database_required = true end as database_required,
     coalesce(c.database_type, b.database_type) as database_type,
     b.description,
     case when c.id is not null then c.dimension_interestingness else b.dimension_interestingness end as dimension_interestingness,
@@ -48,7 +48,7 @@ select
     b.parent_id,
     b.points_of_interest,
     b.position,
-    case when c.id is not null then c.preview_display else b.preview_display end as preview_display,
+    case when c.id is not null then c.preview_display = true else b.preview_display = true end as preview_display,
     case
         when c.id is null then b.semantic_type
         when d.semantic_type_set then d.semantic_type

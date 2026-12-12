@@ -140,24 +140,25 @@
            once!          (fn [what f] (when-not (contains? (first (swap-vals! raced conj what)) what) (f)))
            create-fields! (mt/original-fn #'sync.updates/create-fields!)
            find-table     (mt/original-fn #'sync.db/table-by-schema-and-name)
-           delete-copies! (mt/original-fn #'warehouse-schema.db/delete-workspace-copies-of-table!)]
+           delete-copies! (mt/original-fn #'warehouse-schema.db/delete-table-workspace-copies-of-tables!)]
        (mt/with-dynamic-fn-redefs
          [sync.db/table-by-schema-and-name
           (fn [& args]
             (u/prog1 (apply find-table args)
               (once! :table (fn [] (sync-metadata.tables/create-table!
-                                    (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
+                                    (lib.metadata/database
+                                     (lib-be/application-database-metadata-provider (:id database)))
                                     {:schema "PUBLIC" :name "NEW_ONE"})))))
           ;; another writer inserts the row of EXTRA only
           sync.updates/create-fields!
           (fn [rows]
             (once! :field (fn [] (create-fields! (filter #(= "EXTRA" (:name %)) rows))))
             (create-fields! rows))
-          warehouse-schema.db/delete-workspace-copies-of-table!
-          (fn [table-id field-ids]
-            (u/prog1 (delete-copies! table-id field-ids)
+          warehouse-schema.db/delete-table-workspace-copies-of-tables!
+          (fn [table-ids]
+            (u/prog1 (delete-copies! table-ids)
               (once! :record (fn [] (warehouse-schema.db/insert-table-workspace-copies!
-                                     [{:table_id table-id, :database_id (:id database)}])))))]
+                                     [{:table_id (first table-ids), :database_id (:id database)}])))))]
          (let [{table-id :id} (copy.tu/record-copy! database "NEW_ONE")]
            (testing "a run records its copy when another writer inserts the Table, a Field or the record first"
              (is (= #{:table :field :record} @raced))
@@ -226,7 +227,7 @@
                      ;; the first run with new columns inserts their stored rows
                      (copy.tu/record-copy! database "ORDERS")
                      {:record (copy.tu/statement-count (fn [] (copy.tu/record-copy! database "ORDERS")))
-                      :renew  (copy.tu/statement-count (fn [] (table-workspace-copy/renew-table-copy! table-id)))})
+                      :renew  (copy.tu/statement-count (fn [] (table-workspace-copy/renew-table-copies! [table-id])))})
            few    (counts)]
        (copy.tu/exec! (:details database)
                       (str "ALTER TABLE WS.PUBLIC__ORDERS ADD COLUMN ("
@@ -330,14 +331,17 @@
    warehouse "ORDERS"
    (fn [database table-id]
      (let [fail! (fn [& _] (throw (ex-info "It failed" {})))]
-       (doseq [[step redefs] {"the sample"         {#'table-rows-sample/table-rows-sample fail!}
-                              "the whole analysis" {#'analyze/table-analysis fail!}}]
+       (doseq [[step call-failing] {"the sample"         #(mt/with-dynamic-fn-redefs
+                                                            [table-rows-sample/table-rows-sample fail!]
+                                                            (%))
+                                    "the whole analysis" #(mt/with-dynamic-fn-redefs [analyze/table-analysis fail!]
+                                                            (%))}]
          (testing (str step " fails")
            (copy.tu/record-copy! database "ORDERS")
            (is (some? (:fingerprint (get (fields table-id) "TOTAL"))))
            (mt/with-log-messages-for-level [oss-messages [metabase :warn] ee-messages [metabase-enterprise :warn]]
-             (with-redefs-fn redefs
-               #(is (= table-id (:id (copy.tu/record-copy! database "ORDERS")))))
+             (call-failing
+              #(is (= table-id (:id (copy.tu/record-copy! database "ORDERS")))))
              (is (some #(re-find #"It failed" (:message %)) (concat (oss-messages) (ee-messages)))))
            (testing "readers see no fingerprint of production, nor of the copy before"
              (is (nil? (:fingerprint (get (fields table-id) "TOTAL")))))
@@ -436,11 +440,12 @@
            update!  (fn [field-id changes]
                       (table-workspace-copy/update-analysis! [(assoc changes :id field-id)] nil))]
        (testing "a column that only the stored row has is refused"
-         (is (thrown-with-msg? ExceptionInfo #"Only the analysis"
+         (is (thrown-with-msg? ExceptionInfo #"Invalid input"
                                (update! total-id {:fingerprint_version 3 :display_name "Other"}))))
        (testing "the columns that are not in the update stay"
          (update! total-id {:preview_display false})
-         (is (=? {:name "TOTAL" :fingerprint map? :preview_display false :active true} (get (fields table-id) "TOTAL"))))
+         (is (=? {:name "TOTAL" :fingerprint map? :preview_display false :active true}
+                 (get (fields table-id) "TOTAL"))))
        (testing "a Field with no record, as a nested one, is left alone"
          (mt/with-temp [:model/Field {nested-id :id} {:table_id table-id :parent_id total-id :name "NESTED"}]
            (update! nested-id {:fingerprint_version 99})

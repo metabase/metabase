@@ -30,7 +30,8 @@ A new table fails the test until it lands in one of these, so decide in the same
 Follow `resources/migrations/2026/20261128_remote_sync_worktrees.yaml`, which works on every app DB:
 
 - `worktree_id INTEGER DEFAULT 1 NOT NULL`;
-- `idx_<table>_worktree_id`, created before the foreign key so that MySQL makes no index of its own;
+- `idx_<table>_worktree_id`, or `idx_<table>_worktree_<column>` for an index on `(worktree_id, <column>)` that also
+  serves the queries of one worktree, created before the foreign key so that MySQL makes no index of its own;
 - `fk_<table>_worktree_id` → `remote_sync_worktree (id)` `ON DELETE CASCADE`, logs included, which a deleted worktree
   takes with it; a job that sweeps such rows by age, a cleanup or a run timeout, takes `:worktree-scope :each`;
 - every constraint and index named explicitly (`uq_`, `fk_`, `idx_`), at most 63 characters.
@@ -49,6 +50,12 @@ the same leading column, which keeps the old uniqueness: drop that foreign key f
 columns of their tables plus `worktree_id`, `v_worktree_field` with two more: `field_fk_target_field_id` and
 `settings_fk_target_field_id`, the stored and the user-set FK target.
 
+These two views and the four views of copies of tables (`v_workspace_table`, `v_workspace_field`,
+`v_worktree_workspace_table` and `v_worktree_workspace_field`) name each column of `metabase_table`, `metabase_field` and
+their user settings tables. A changeset that drops, renames or changes the type of such a column drops the six views
+first and creates them again after it. PostgreSQL refuses the change while a view reads the column; MySQL makes it and
+leaves the view broken.
+
 ## Models and upserts
 
 A model of a table with `worktree_id` derives `:hook/worktree-id` (`metabase.models.interface`), which marks the table
@@ -64,7 +71,8 @@ writes its value.
 `metabase.app-db.worktree/*scope*` is the worktree a thread works in: the default one by default, another one, or every
 worktree at once. Bind it with `mdb/with-worktree-scope` and a worktree id, `mdb/with-default-worktree-scope` or
 `mdb/with-all-worktrees-scope`; requests bind it from `remote_sync_worktree_user` or the `X-Metabase-Worktree-Id`
-header, and every worktree while no worktree but the default one exists. Setup, migrations and the app DB copy run in
+header, and every worktree while no worktree but the default one exists and that one has no copy records of Tables.
+Setup, migrations and the app DB copy run in
 every worktree.
 
 Every Quartz job (`task/defjob`) names its `:worktree-scope`: `:main` runs it in the default worktree, the main app,
@@ -78,8 +86,9 @@ An endpoint that changes what every worktree shares, such as Databases, synced m
 400 before the body of the endpoint runs. When only some values of a request, or callers other than an endpoint, must
 be refused, the write function or hook calls `mdb/check-default-worktree`.
 
-Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
-queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
+Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`). It reads the
+app DB only to learn which worktrees have copy records of Tables, outside a transaction, when the last answer of the
+process is older than 60 seconds. It gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
 than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox
 filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into
 inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
@@ -89,8 +98,9 @@ or selecting `*`, and an upsert with RETURNING. The hooked-table list is built o
 ## Copies of tables in a workspace
 
 A transform run on a workspace writes a copy of its target table and leaves the target as it is. Sync describes the
-warehouse, so it never records the copy: the run records it, in `metabase_table_workspace_copy` and
-`metabase_field_workspace_copy`, through the write functions of `metabase.warehouse-schema.models.table-workspace-copy`.
+warehouse, so it never records the copy. The copy is recorded in `metabase_table_workspace_copy` and
+`metabase_field_workspace_copy`, only through the write functions of
+`metabase.warehouse-schema.models.table-workspace-copy`. No transform run calls them yet.
 The stored Table and Field rows keep describing the warehouse.
 
 - For now the views read only the copy records of the default worktree, and every worktree reads those. While
@@ -98,9 +108,9 @@ The stored Table and Field rows keep describing the warehouse.
   `metabase_table`/`metabase_field`, and another worktree `v_worktree_workspace_table`/`v_worktree_workspace_field` in
   place of `v_worktree_table`/`v_worktree_field`. In them the Table is active, and a top-level Field has the copy's
   name, types and analysis, and is active only when the copy has it.
-- A process learns of the records from `mdb/add-copy-worktree!`, which a writer calls before its insert and again after
-  the commit, and reads the worktrees with records again at most every 60 seconds. Another process can therefore read
-  the stored rows for up to 60 seconds after a first copy is recorded.
+- A process learns of copy records when it writes one, from `mdb/add-copy-worktree!`, which a writer calls before its
+  insert and again after the commit. Outside a transaction, it asks the app DB again which worktrees have records when
+  its answer is older than 60 seconds; inside a transaction it uses its last answer, however old.
 - `mdb/with-stored-rows-scope` reads the stored rows in the default worktree, without the records. Sync, its jobs, and
   code that compares rows with the warehouse or reads a row in order to write it run in it; a write of a Table or
   Field compares its changes with the stored row.

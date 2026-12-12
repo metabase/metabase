@@ -145,20 +145,23 @@
 
 (mu/defn tables-to-archive
   "The inactive, unarchived, non-transform-target Tables of the Database with `database-id` deactivated more than
-  `amount` `unit`s (e.g. `-14 :day`) before the app DB's now, but for those that a remote sync worktree has a copy
-  record of: that worktree still lists the Table, under its name."
+  `amount` `unit`s (e.g. `-14 :day`) before the app DB's now."
   [database-id :- ::lib.schema.id/database
    amount      :- :int
    unit        :- :keyword]
-  (app-db/with-all-worktrees-scope
-    (t2/select :model/Table
-               :db_id database-id
-               :active false
-               :archived_at nil
-               :transform_target false
-               :deactivated_at [:< [:date-add [:now] amount unit]]
-               :id [:not-in ^:allow-subquery {:select [:table_id]
-                                              :from   [(t2/table-name :model/TableWorkspaceCopy)]}])))
+  (t2/select :model/Table
+             :db_id database-id
+             :active false
+             :archived_at nil
+             :transform_target false
+             :deactivated_at [:< [:date-add [:now] amount unit]]))
+
+(mu/defn lock-tables! :- :nil
+  "Lock the stored rows of the Tables with `table-ids` until the transaction ends."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/with-stored-rows-scope
+    (app-db/select-batched #(t2/select-pks-vec :model/Table :id [:in %] {:for :update}) table-ids))
+  nil)
 
 (mu/defn table-database-ids
   "A map of Table ID to Database ID for `table-ids`."

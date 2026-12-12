@@ -79,8 +79,8 @@
 
 (defenterprise table-copy-ids-in-database
   "The ids of the records of the copies of tables of the Database with `_database-id` that a transform wrote into a
-  workspace and that this thread reads in place of the tables. A later run that writes a copy again changes its id.
-  The OSS fallback is empty."
+  workspace and that the default worktree reads in place of the tables, in every scope. A later run that writes a copy
+  again changes its id. The OSS fallback is empty."
   metabase-enterprise.workspaces.table-copy
   [_database-id]
   #{})

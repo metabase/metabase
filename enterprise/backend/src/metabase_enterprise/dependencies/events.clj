@@ -417,12 +417,13 @@
 (events/derive! :event/table-workspace-copy-delete ::table-workspace-copy-delete)
 
 (methodical/defmethod events/publish-event! ::table-workspace-copy-delete
-  "Mark what reads the Tables that no longer have a copy in a workspace: it reads the columns of the Tables themselves
+  "Mark what reads the Tables whose copy records the event deletes: it reads the columns of the Tables themselves
   again."
-  [_topic {:keys [table-ids]}]
+  [_topic {:keys [changes]}]
   (when (premium-features/has-feature? :dependencies)
-    (flush-marks! {:dependents {:table table-ids}})
-    (trigger-jobs!)))
+    (when-let [table-ids (not-empty (into #{} (map (comp :table_id :previous-object)) changes))]
+      (flush-marks! {:dependents {:table table-ids}})
+      (trigger-jobs!))))
 
 (events/derive! ::premium-token :metabase/event)
 (events/derive! :event/premium-token-update ::premium-token)

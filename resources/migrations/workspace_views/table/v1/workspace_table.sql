@@ -1,6 +1,6 @@
 create view v_workspace_table as
 select
-    case when c.id is not null then true else b.active end as active,
+    case when c.id is not null then true else b.active = true end as active,
     b.archived_at,
     b.caveats,
     b.created_at,

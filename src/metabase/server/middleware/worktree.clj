@@ -1,9 +1,11 @@
 (ns metabase.server.middleware.worktree
-  "Runs a request in a remote sync worktree: in the default worktree without a user, so that a health check or a public
-  link reads no worktree row, across every worktree while none but the default one exists and that one has no copy
-  records of Tables, which only the scope of a worktree reads, else in the worktree its
-  `X-Metabase-Worktree-Id` header names, which only superusers can send, else in the one a superuser checked out, else
-  in the default worktree."
+  "Runs a request in a remote sync worktree, the first of:
+    - the worktree that its `X-Metabase-Worktree-Id` header names, which only superusers can send;
+    - the default worktree, without a user, so that a health check or a public link reads no worktree row;
+    - every worktree, while none but the default one exists, unless that one has copy records of Tables: the scope of
+      every worktree does not read them;
+    - the worktree that a superuser checked out;
+    - the default worktree."
   (:require
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]

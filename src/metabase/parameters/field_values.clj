@@ -52,9 +52,9 @@
   "The part of the [[hash-input-for-field-values]] of `field`, in the Database with `database-id`, that names the copies
   of tables that the query for its values reads in place of the tables: that of the Table of `field`, and with
   `constraints`, whose query also reads other Tables, every one in the Database."
-  [{:keys [table_id] :as _field} database-id constraints]
-  (when-let [copy-ids (not-empty (if (and table_id (empty? constraints))
-                                   (set (vals (table-workspace-copy/read-copy-ids [table_id])))
+  [{table-id :table_id :as _field} database-id constraints]
+  (when-let [copy-ids (not-empty (if (and table-id (empty? constraints))
+                                   (set (vals (table-workspace-copy/read-copy-ids [table-id])))
                                    (table-workspace-copy/read-copy-ids-in-database database-id)))]
     {:table-copy-ids copy-ids}))
 
@@ -153,7 +153,9 @@
   FieldValues, or whose restrictions can't be keyed for the current User, maps to an empty map."
   [field-ids]
   (let [fields                 (when (seq field-ids)
-                                 (t2/hydrate (parameters.db/fields (set field-ids)) :table))
+                                 (-> (parameters.db/fields (set field-ids))
+                                     field/readable-fields-only
+                                     (t2/hydrate :table)))
         hash-input             (hash-inputs-by-table fields)
         {normal-fields   false
          advanced-fields true} (group-by #(not= (hash-input %) {:field-id (:id %)}) fields)]

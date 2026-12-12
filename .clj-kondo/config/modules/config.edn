@@ -3234,8 +3234,7 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
-                    :model/TableUserSettings
-                    :model/TableWorkspaceCopy}}
+                    :model/TableUserSettings}}
 
   sync.analyze
   {:team "Querying"
@@ -3864,8 +3863,7 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
-                    :model/TableUserSettings
-                    :model/TableWorkspaceCopy}
+                    :model/TableUserSettings}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database

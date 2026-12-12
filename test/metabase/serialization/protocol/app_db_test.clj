@@ -1,6 +1,7 @@
 (ns metabase.serialization.protocol.app-db-test
   (:require
    [clojure.test :refer :all]
+   [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
@@ -8,6 +9,8 @@
    [metabase.test :as mt]
    [metabase.users.models.user]
    [metabase.util :as u]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
    [toucan2.core :as t2]))
 
 (comment metabase.users.models.user/keep-me)
@@ -174,3 +177,33 @@
       (testing "of Databases, by name"
         (is (= {"serdes-db" db-id}
                (update-vals (protocol/select-by-refs store :model/Database #{"serdes-db" "missing"} [:id]) :id)))))))
+
+(deftest default-worktree-reads-stored-tables-and-fields-test
+  (testing "in the default worktree, the store reads the stored Tables and Fields, not the copy records on top of them"
+    (with-copy-worktrees []
+      (mt/with-temp [:model/Database {db-id :id}     {:name "serdes-db"}
+                     :model/Table    {orders :id}    {:db_id db-id :name "ORDERS" :schema "PUBLIC"}
+                     :model/Field    {amount :id}    {:table_id orders :name "AMOUNT" :base_type :type/Integer
+                                                      :database_type "INTEGER"}
+                     :model/Table    {new-table :id} {:db_id db-id :name "NEW" :schema "PUBLIC" :active false}]
+        (table-workspace-copy/replace-table-copies!
+         [{:table_id orders
+           :fields   [{:field_id amount :name "AMOUNT" :base_type :type/Text :database_type "VARCHAR"
+                       :database_position 0}]}
+          {:table_id new-table :fields []}])
+        (testing "premise: this thread reads the copy records"
+          (is (=? {:base_type :type/Text :database_type "VARCHAR"} (t2/select-one :model/Field :id amount)))
+          (is (true? (t2/select-one-fn :active :model/Table :id new-table))))
+        (let [stored-field {:base_type :type/Integer :database_type "INTEGER"}]
+          (testing "by primary key"
+            (is (=? stored-field (first (protocol/select-by-pks store :model/Field #{amount} nil))))
+            (is (false? (:active (first (protocol/select-by-pks store :model/Table #{new-table} nil))))))
+          (testing "by ref"
+            (is (=? stored-field
+                    (get (protocol/select-by-refs store :model/Field #{["serdes-db" "PUBLIC" "ORDERS" "AMOUNT"]} nil)
+                         ["serdes-db" "PUBLIC" "ORDERS" "AMOUNT"])))
+            (is (false? (:active (get (protocol/select-by-refs store :model/Table #{["serdes-db" "PUBLIC" "NEW"]} nil)
+                                      ["serdes-db" "PUBLIC" "NEW"])))))
+          (testing "in an export, whose rows are read in the store's transaction"
+            (is (=? stored-field (serialization/with-export-transaction
+                                   (t2/select-one :model/Field :id amount))))))))))

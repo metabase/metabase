@@ -25,9 +25,11 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.humanization :as warehouse-schema.humanization]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.models.database :as database]
-   [metabase.workspaces.table-remapping :as ws.table-remapping])
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
+   [toucan2.core :as t2])
   (:import
    (clojure.lang ITransientSet)))
 
@@ -398,17 +400,14 @@
   ^{:doc "threshold after which deactivated tables will be archived"}
   archive-tables-threshold [-14 :day])
 
-(mu/defn- archive-tables! :- :int
-  "Archive the Tables deactivated for longer than the configured threshold, suffixing their names and skipping
-  provisional transform targets, with one update call, or one Table at a time when it fails so that a name clash fails
-  only its own Table, and return the number archived."
-  [database :- ::lib.schema.metadata/database]
+(mu/defn- archive-uncopied-tables! :- :int
+  "Archive `tables-to-archive`, suffixing their names, with one update call, or one Table at a time when it fails so
+  that a name clash fails only its own Table, and return the number archived."
+  [tables-to-archive :- [:sequential ::warehouse-schema.schema/table]]
   (let [;; we use UTC offset time for suffix, may not match db time but
         ;; it doesn't matter much, the source of time truth is `archived_at`,
         ;; we're just using this as a cheap namespace
         suffix (str "__mbarchiv__" (.toEpochSecond (t/offset-date-time)))
-        [amount unit] archive-tables-threshold
-        tables-to-archive (sync.db/tables-to-archive (u/the-id database) amount unit)
         archive-row       (fn [table] {:id (:id table) :archived_at (t/offset-date-time) :name (str (:name table) suffix)})
         rows              (into []
                                 (keep (fn [table]
@@ -439,6 +438,22 @@
         (count rows)
         (catch Throwable _
           (transduce (map archive-one!) + 0 rows))))))
+
+(mu/defn- archive-tables! :- :int
+  "Archive the Tables deactivated for longer than the configured threshold, as [[archive-uncopied-tables!]] does, but
+  for provisional transform targets and the Tables that the default worktree has a copy record of, which it still
+  lists under their names, and return the number archived."
+  [database :- ::lib.schema.metadata/database]
+  (let [[amount unit] archive-tables-threshold
+        candidates    (sync.db/tables-to-archive (u/the-id database) amount unit)]
+    (if (empty? candidates)
+      0
+      (t2/with-transaction [_conn]
+        ;; on PostgreSQL and MySQL the insert of a copy record locks the row of its Table for the foreign key, so this
+        ;; lock waits for a copy write of these Tables that is not committed yet, and the read below sees its record
+        (sync.db/lock-tables! (mapv :id candidates))
+        (let [copied (table-workspace-copy/read-copy-ids (mapv :id candidates))]
+          (archive-uncopied-tables! (remove (comp copied :id) candidates)))))))
 
 (def ^:private SyncContext
   "State threaded through [[sync-table-batch!]] across the single reconcile pass."

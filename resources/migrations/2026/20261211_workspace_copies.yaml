@@ -7,11 +7,17 @@
 ##
 ## v_workspace_table and v_workspace_field are what the default worktree reads while it has copy records.
 ## v_worktree_workspace_table and v_worktree_workspace_field are what another worktree reads then: the same, under its own
-## user settings. With no copy record, the stored rows and v_worktree_table and v_worktree_field hold the same values.
+## user settings. With no copy record, v_workspace_table and v_workspace_field return the stored rows, and
+## v_worktree_workspace_table and v_worktree_workspace_field return what v_worktree_table and v_worktree_field return.
+##
+## The views name each column of metabase_table, metabase_field and their user settings tables. A later changeset that
+## drops, renames or changes the type of such a column must drop these four views, and v_worktree_table and
+## v_worktree_field, first and create them again after it. PostgreSQL refuses the change while a view reads the column,
+## and MySQL makes it and leaves the view broken.
 ##
 ## On MySQL, `coalesce` of two BIT columns reads as true whatever its value, and a `case` that mixes a BIT with `false`
-## is a decimal that the driver cannot read. So the views compute each such boolean as a number on MySQL and MariaDB,
-## which the models read back as a boolean.
+## is a decimal that the driver cannot read. So the views compare each boolean column with `= true`, which is a boolean
+## on H2 and PostgreSQL and a number on MySQL and MariaDB, which the models read back as a boolean.
 
 databaseChangeLog:
   - changeSet:
@@ -141,19 +147,19 @@ databaseChangeLog:
               - column:
                   name: base_type
                   type: varchar(255)
-                  remarks: The base type of the column in the copy, when the copy has it
+                  remarks: The base type of the column in the copy
               - column:
                   name: name
                   type: varchar(254)
-                  remarks: The name of the column in the copy, which can differ from the Field's in case, when the copy has it
+                  remarks: The name of the column in the copy, which can differ in case from the name of the Field
               - column:
                   name: database_type
                   type: ${text.type}
-                  remarks: The warehouse type of the column in the copy, when the copy has it
+                  remarks: The warehouse type of the column in the copy
               - column:
                   name: database_position
                   type: int
-                  remarks: The position of the column in the copy, when the copy has it
+                  remarks: The position of the column in the copy
               - column:
                   name: database_is_pk
                   type: ${boolean.type}
@@ -298,12 +304,7 @@ databaseChangeLog:
       comment: Create v_workspace_table, the Tables as the default worktree reads them while it has copy records
       changes:
         - sqlFile:
-            dbms: postgresql,h2
             path: ../workspace_views/table/v1/workspace_table.sql
-            relativeToChangelogFile: true
-        - sqlFile:
-            dbms: mysql,mariadb
-            path: ../workspace_views/table/v1/workspace_table_mysql.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
@@ -315,12 +316,7 @@ databaseChangeLog:
       comment: Create v_workspace_field, the Fields as the default worktree reads them while it has copy records
       changes:
         - sqlFile:
-            dbms: postgresql,h2
             path: ../workspace_views/field/v1/workspace_field.sql
-            relativeToChangelogFile: true
-        - sqlFile:
-            dbms: mysql,mariadb
-            path: ../workspace_views/field/v1/workspace_field_mysql.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
@@ -332,12 +328,7 @@ databaseChangeLog:
       comment: Create v_worktree_workspace_table, the Tables as another worktree reads them while the default one has copy records
       changes:
         - sqlFile:
-            dbms: postgresql,h2
             path: ../workspace_views/table/v1/worktree_workspace_table.sql
-            relativeToChangelogFile: true
-        - sqlFile:
-            dbms: mysql,mariadb
-            path: ../workspace_views/table/v1/worktree_workspace_table_mysql.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
@@ -349,12 +340,7 @@ databaseChangeLog:
       comment: Create v_worktree_workspace_field, the Fields as another worktree reads them while the default one has copy records
       changes:
         - sqlFile:
-            dbms: postgresql,h2
             path: ../workspace_views/field/v1/worktree_workspace_field.sql
-            relativeToChangelogFile: true
-        - sqlFile:
-            dbms: mysql,mariadb
-            path: ../workspace_views/field/v1/worktree_workspace_field_mysql.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
