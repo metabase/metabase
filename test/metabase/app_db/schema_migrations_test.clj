@@ -6247,3 +6247,24 @@
     (is (= {"git-sync-auto-import" "true"}
            (t2/select-fn->fn :key :value :setting
                              :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
+
+(deftest collapsed-migration-checksums-rollback-test
+  (impl/test-migrations "csmr6k" [migrate!]
+    (let [changelog (liquibase/changelog-table-name (mdb/data-source))
+          checksum #(t2/select-one-fn :md5sum changelog :id %)
+          rewritten (checksum "w3nb6y")
+          unchanged (checksum "k4zf7x")
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (some? rewritten))
+      (is (some? unchanged))
+      (migrate!)
+      (testing "the upgrade preserves existing checksums"
+        (is (= rewritten (checksum "w3nb6y"))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback lets older builds recalculate rewritten checksums and preserves unrelated ones"
+        (is (nil? (checksum "w3nb6y")))
+        (is (= unchanged (checksum "k4zf7x")))))))
