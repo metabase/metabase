@@ -420,8 +420,8 @@
             (is (= 66 (versions/latest-applied-major-version conn db)) "older binaries now correctly see 66")
             (is (= #{"d66"} (changelog-deployments conn ct)) "only the v66 deployment remains")))))))
 
-(deftest rollback-failure-preserves-history-test
-  (testing "a rollback that cannot reverse a changeset throws and leaves the deployment's history intact"
+(deftest rollback-failure-preserves-version-test
+  (testing "a rollback that cannot reverse a changeset throws and leaves the deployment's version intact"
     ;; Otherwise we would clear the deployment's rows -- including its legacy-version-tracking row -- while the schema
     ;; is still (partly) at the higher major, so an older binary would read the lower major and start against it.
     (mt/test-drivers #{:h2 :mysql :postgres}

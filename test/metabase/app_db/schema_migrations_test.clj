@@ -5065,7 +5065,24 @@
                                                   :location   "/"
                                                   :namespace  "data-actions"
                                                   :entity_id  (u/generate-nano-id)
-                                                  :created_at [:now]})))
+                                                  :created_at [:now]})
+    :lone-action         (t2/insert! :action {:name       "Refund"
+                                              :type       "query"
+                                              :entity_id  (u/generate-nano-id)
+                                              :created_at [:now]
+                                              :updated_at [:now]})
+    :data-app-action     (t2/insert! :action {:name          "Refund"
+                                              :type          "query"
+                                              :collection_id (t2/insert-returning-pk! :collection
+                                                                                      {:name       "App"
+                                                                                       :slug       "app"
+                                                                                       :location   "/"
+                                                                                       :namespace  "data-apps"
+                                                                                       :entity_id  (u/generate-nano-id)
+                                                                                       :created_at [:now]})
+                                              :entity_id     (u/generate-nano-id)
+                                              :created_at    [:now]
+                                              :updated_at    [:now]})))
 
 (defn- record-setting-rename!
   "Inserts the changelog row of `tes70v`, as a v66 build that renamed the git integration settings leaves it."
@@ -5097,6 +5114,14 @@
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
              :content  :data-actions-folder}
             true]
+           ["an action without a model or a collection makes the instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :lone-action}
+            true]
+           ["an action without a model in a data app's collection, which v65 synced with the app, leaves the instance read-only"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :data-app-action}
+            false]
            ["a read-write instance stays read-write, with auto-import back to its default"
             {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
              :content  :transform-tag}
@@ -6406,3 +6431,94 @@
       (testing "running the merged worktree changesets again leaves the columns, unique keys and foreign keys as they were"
         (is (= schema (schema-worktrees-test/app-db-schema))))
       (worktree-keys-hold "after-rerun" other-worktree))))
+
+(defn- unique-index-columns
+  "The lower-case columns of the unique index or key `index-name` of `table`, nil when it has none."
+  [table index-name]
+  (t2/with-connection [^java.sql.Connection conn]
+    (let [h2? (= :h2 (mdb/db-type))
+          tbl (cond-> table h2? u/upper-case-en)
+          idx (u/upper-case-en index-name)]
+      (with-open [rs (.getIndexInfo (.getMetaData conn) nil nil tbl true false)]
+        (some->> (resultset-seq rs)
+                 (filter #(let [n (u/upper-case-en (str (:index_name %)))]
+                            (or (= n idx) (str/starts-with? n (str idx "_INDEX")))))
+                 (sort-by :ordinal_position)
+                 (mapv (comp u/lower-case-en :column_name))
+                 not-empty)))))
+
+(defn- relation-exists?
+  "Whether the app DB has a table or view named `relation`."
+  [relation]
+  (try
+    (t2/query {:select [1] :from [relation] :limit 1})
+    true
+    (catch Exception _
+      false)))
+
+(defn- record-earlier-build-rows!
+  "Inserts, in the deployment `deployment-id`, the changelog rows of the earlier changesets named `ids`."
+  [deployment-id ids]
+  (let [clog       (keyword (liquibase/changelog-table-name (mdb/data-source)))
+        last-order (:orderexecuted (t2/select-one clog {:order-by [[:orderexecuted :desc]]}))]
+    (t2/insert! clog (map-indexed (fn [i id]
+                                    {:id            id
+                                     :author        "ranquild"
+                                     :filename      "2026/earlier-build.yaml"
+                                     :dateexecuted  [:now]
+                                     :orderexecuted (+ last-order i 1)
+                                     :exectype      "EXECUTED"
+                                     :deployment_id deployment-id})
+                                  ids))))
+
+(deftest merged-changesets-roll-back-to-earlier-builds-test
+  (doseq [[label build-ids expected-keys views?]
+          [["an earlier v66 build with worktrees keeps its views, its table and its per-worktree keys"
+            (fn [db-type]
+              (into ["o134qi" "tgq14z" "idq4ap"]
+                    (case db-type
+                      :postgres ["cyxd5c" "ogmfzd" "u8tmbs" "gum8dg" "d953t2"]
+                      :mysql    ["ded0lv" "zqadkk" "wf9dlm" "h0n1na" "ductgy"]
+                      :h2       ["nw1jga" "g0zv3x" "obqt4q" "skeb82" "gush65"])))
+            {:position ["position" "dashboardcard_id" "worktree_id"]
+             :field    ["field_id" "worktree_id"]
+             :table    ["table_id" "worktree_id"]
+             :tag      ["name" "worktree_id"]
+             :owner    ["personal_owner_id" "worktree_id"]}
+            true]
+           ["a v66 build from before worktrees gets its keys back without worktree_id"
+            (constantly ["dcs5n7" "qbgtgr" "ll09w7" "tgx7k2"])
+            {:position ["position" "dashboardcard_id"]
+             :field    ["field_id"]
+             :table    ["table_id"]
+             :tag      ["name"]
+             :owner    ["personal_owner_id"]}
+            false]
+           ["an app DB that ran none of the earlier changesets has the merged changesets undone"
+            (constantly [])
+            {:position nil
+             :field    nil
+             :table    nil
+             :tag      nil
+             :owner    ["personal_owner_id"]}
+            false]]]
+    (testing label
+      (impl/test-migrations ["h8z3ns"] [migrate!]
+        (let [boundary (with-open [conn (.getConnection (mdb/data-source))]
+                         (liquibase/with-liquibase [liquibase conn]
+                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+          (record-earlier-build-rows! boundary (build-ids (mdb/db-type)))
+          (migrate!)
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= expected-keys
+                 {:position (unique-index-columns "dashboardcard_series" "idx_dashboardcard_series_position_dashboardcard_id")
+                  :field    (unique-index-columns "metabase_field_user_settings" "idx_uniq_metabase_field_user_settings_field_id")
+                  :table    (unique-index-columns "metabase_table_user_settings" "idx_uniq_metabase_table_user_settings_table_id")
+                  :tag      (unique-index-columns "transform_tag" "idx_transform_tag_name")
+                  :owner    (unique-index-columns "collection" "unique_collection_personal_owner_id")}))
+          (testing "the worktree views and the empty remote_sync_object stay with the build that made them"
+            (is (= {:v_worktree_table views? :v_worktree_field views? :remote_sync_object (not views?)}
+                   (into {} (map (juxt identity relation-exists?))
+                         [:v_worktree_table :v_worktree_field :remote_sync_object])))))))))

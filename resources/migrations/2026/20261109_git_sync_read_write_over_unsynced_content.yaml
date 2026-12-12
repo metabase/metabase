@@ -1,7 +1,7 @@
 ## Git integration now always syncs the Library and transforms. v65 synced the Library only while its collection was
 ## remote-synced, and transforms only while remote-sync-transforms was on. A read-only instance that pulls with
-## auto-import deletes local content that the repository lacks, so an instance with a repository URL that holds content
-## v65 did not sync becomes read-write, and its auto-import setting returns to its default.
+## auto-import deletes local content that the repository lacks, so an instance that has a repository URL and holds
+## content that v65 did not sync becomes read-write, and its auto-import setting returns to its default.
 
 databaseChangeLog:
   - changeSet:

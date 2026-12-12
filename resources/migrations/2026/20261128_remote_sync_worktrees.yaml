@@ -7257,23 +7257,23 @@ databaseChangeLog:
             dbms: postgresql
             splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'ggsplp' AND author = 'ranquild') THEN
+              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'cyxd5c' AND author = 'ranquild') THEN
               ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id);
               END IF; END $$
         - sql:
             dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE collection DROP INDEX unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'ggsplp' AND AUTHOR = 'ranquild');
+              SET @ddl = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE collection DROP INDEX unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'ded0lv' AND AUTHOR = 'ranquild');
               PREPARE ddl FROM @ddl;
               EXECUTE ddl;
               DEALLOCATE PREPARE ddl
         - sql:
             dbms: h2
             sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection DROP CONSTRAINT fk_collection_personal_owner_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ggsplp' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ggsplp' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ggsplp' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection ADD CONSTRAINT fk_collection_personal_owner_id FOREIGN KEY (personal_owner_id) REFERENCES core_user (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ggsplp' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection DROP CONSTRAINT fk_collection_personal_owner_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection ADD CONSTRAINT fk_collection_personal_owner_id FOREIGN KEY (personal_owner_id) REFERENCES core_user (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: m9mza7
@@ -7387,20 +7387,29 @@ databaseChangeLog:
             dbms: postgresql
             splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'dcs5n7' AND author = 'ranquild') THEN
+              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'ogmfzd' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'dcs5n7' AND author = 'ranquild') THEN
+              DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id;
+              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("position", dashboardcard_id);
+              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'ogmfzd' AND author = 'ranquild') THEN
               DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id;
               END IF; END $$
         - sql:
             dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'DROP INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild');
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'zqadkk' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild'), 'ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id)', 'DO 0'));
+              PREPARE ddl FROM @ddl;
+              EXECUTE ddl;
+              DEALLOCATE PREPARE ddl;
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'zqadkk' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild'), 'DROP INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series', 'DO 0'));
               PREPARE ddl FROM @ddl;
               EXECUTE ddl;
               DEALLOCATE PREPARE ddl
         - sql:
             dbms: h2
             sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'g0zv3x' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("POSITION", dashboardcard_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'g0zv3x' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'g0zv3x' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: jhldt8
@@ -7729,21 +7738,31 @@ databaseChangeLog:
             dbms: postgresql
             splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'qbgtgr' AND author = 'ranquild') THEN
+              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'u8tmbs' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'qbgtgr' AND author = 'ranquild') THEN
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id);
+              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'u8tmbs' AND author = 'ranquild') THEN
               ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id, DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id;
               END IF; END $$
         - sql:
             dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE metabase_field_user_settings DROP FOREIGN KEY fk_field_user_setting_field_id, DROP INDEX idx_uniq_metabase_field_user_settings_field_id', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild');
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'wf9dlm' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)', 'DO 0'));
+              PREPARE ddl FROM @ddl;
+              EXECUTE ddl;
+              DEALLOCATE PREPARE ddl;
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'wf9dlm' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_field_user_settings DROP FOREIGN KEY fk_field_user_setting_field_id, DROP INDEX idx_uniq_metabase_field_user_settings_field_id', 'DO 0'));
               PREPARE ddl FROM @ddl;
               EXECUTE ddl;
               DEALLOCATE PREPARE ddl
         - sql:
             dbms: h2
             sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: p212hp
@@ -7792,21 +7811,31 @@ databaseChangeLog:
             dbms: postgresql
             splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'll09w7' AND author = 'ranquild') THEN
+              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'gum8dg' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'll09w7' AND author = 'ranquild') THEN
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id);
+              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'gum8dg' AND author = 'ranquild') THEN
               ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id, DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id;
               END IF; END $$
         - sql:
             dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE metabase_table_user_settings DROP FOREIGN KEY fk_table_user_settings_table_id, DROP INDEX idx_uniq_metabase_table_user_settings_table_id', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild');
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'h0n1na' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)', 'DO 0'));
+              PREPARE ddl FROM @ddl;
+              EXECUTE ddl;
+              DEALLOCATE PREPARE ddl;
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'h0n1na' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_table_user_settings DROP FOREIGN KEY fk_table_user_settings_table_id, DROP INDEX idx_uniq_metabase_table_user_settings_table_id', 'DO 0'));
               PREPARE ddl FROM @ddl;
               EXECUTE ddl;
               DEALLOCATE PREPARE ddl
         - sql:
             dbms: h2
             sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: pnuzkv
@@ -8270,20 +8299,29 @@ databaseChangeLog:
             dbms: postgresql
             splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'tgx7k2' AND author = 'ranquild') THEN
+              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'd953t2' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'tgx7k2' AND author = 'ranquild') THEN
+              DROP INDEX IF EXISTS idx_transform_tag_name;
+              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name);
+              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'd953t2' AND author = 'ranquild') THEN
               DROP INDEX IF EXISTS idx_transform_tag_name;
               END IF; END $$
         - sql:
             dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'DROP INDEX idx_transform_tag_name ON transform_tag', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild');
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ductgy' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild'), 'ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name)', 'DO 0'));
+              PREPARE ddl FROM @ddl;
+              EXECUTE ddl;
+              DEALLOCATE PREPARE ddl;
+              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ductgy' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild'), 'DROP INDEX idx_transform_tag_name ON transform_tag', 'DO 0'));
               PREPARE ddl FROM @ddl;
               EXECUTE ddl;
               DEALLOCATE PREPARE ddl
         - sql:
             dbms: h2
             sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_transform_tag_name' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_transform_tag_name' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'gush65' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'gush65' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
+              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_transform_tag_name' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'gush65' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
 
   - changeSet:
       id: hlnn8j

@@ -184,9 +184,8 @@
          (remove (fn [[filename]] (versions/legacy-version-tracking-marker? {:filename filename}))))))
 
 (defn- delete-unreversible-rows!
-  "Delete the [[unreversible-rows]] of `changesets-to-drop` before any changeset is reversed, so that a changeset that
-  took the place of removed ones sees in its rollback whether the changeset it replaced stays in the changelog, and so
-  whether to undo its work. Any schema change they made stays behind, which is logged."
+  "Delete and log the [[unreversible-rows]] of `changesets-to-drop` before any changeset is reversed, so that the
+  rollback of a changeset that replaced removed ones finds their rows only when they stay in the changelog."
   [conn ^Liquibase liquibase changelog-table changesets-to-drop]
   (let [rows (unreversible-rows liquibase changesets-to-drop)]
     (doseq [[filename author id] rows]
@@ -244,7 +243,8 @@
         (let [_         (delete-unreversible-rows! conn liquibase changelog-table changesets-to-drop)
               error-ids (when (seq changesets-to-drop)
                           (run-liquibase-rollback! liquibase lb-db changesets-to-drop))]
-          ;; If any changeset failed to reverse, do NOT clear the deployments' history. Doing so would leave the
+          ;; If any changeset failed to reverse, do NOT clear the rest of the deployments' history (the rows that
+          ;; this changelog lacks are already gone, see [[delete-unreversible-rows!]]). Doing so would leave the
           ;; changelog claiming a rollback that only partly happened, and would drop the `legacy-version-tracking`
           ;; row with it -- so an older binary would read a *lower* major than the schema actually has and happily
           ;; start against it. Fail loudly instead: the caller ([[metabase.app-db.setup/migrate!]]) rolls the

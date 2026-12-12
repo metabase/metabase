@@ -2501,8 +2501,8 @@
   (t2/exists? :collection :entity_id "librarylibrarylibrary" :is_remote_synced true))
 
 (defn- transforms-synced?
-  "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true` in any case; an
-  encrypted value counts as off."
+  "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case;
+  an encrypted value counts as off."
   []
   (= "true" (some-> (or (git-sync-setting-env "remote-sync-transforms")
                         (git-sync-setting-value "remote-sync-transforms"))

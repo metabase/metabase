@@ -1,7 +1,7 @@
 ## Keep the serialized YAML of each entity that remote sync syncs, so a sync compares it without exporting the app DB.
 ## The dependencies module marks a row stale when a write changes what the entity's YAML holds, and its job exports
-## the entity again. Rolling back its creation brings back the empty table of earlier versions, unless the earlier
-## changeset that dropped that table stays in the changelog.
+## the entity again. Rolling back the creation of this table brings back the empty remote_sync_object of earlier
+## versions, unless the earlier changeset that dropped that table stays in the changelog.
 
 databaseChangeLog:
   - changeSet:
