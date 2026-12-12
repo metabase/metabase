@@ -37,31 +37,16 @@ databaseChangeLog:
             relativeToChangelogFile: true
 
   - changeSet:
-      id: n5r1xg
+      id: n8r4wd
       author: ranquild
-      comment: Create v_worktree_table, a row of metabase_table for each worktree with the values set in its metabase_table_user_settings, in place of any earlier version, which read visibility_type
+      comment: Drop v_worktree_table, which reads visibility_type
       changes:
-        - sqlFile:
-            path: ../worktree_views/worktree_table.sql
-            relativeToChangelogFile: true
+        - sql:
+            sql: DROP VIEW v_worktree_table
       rollback:
-        - sql:
-            dbms: postgresql
-            splitStatements: false
-            sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'o134qi' AND author = 'ranquild')
-              THEN DROP VIEW IF EXISTS v_worktree_table; END IF; END $$
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'DROP VIEW IF EXISTS v_worktree_table', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'o134qi' AND AUTHOR = 'ranquild');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP VIEW IF EXISTS v_worktree_table' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'o134qi' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+        - sqlFile:
+            path: ../worktree_views/table/v1/worktree_table.sql
+            relativeToChangelogFile: true
 
   - changeSet:
       id: y3m7qp
@@ -137,3 +122,15 @@ databaseChangeLog:
                     nullable: false
         - sql:
             sql: UPDATE metabase_table_user_settings SET visibility_type_set = data_layer_set
+
+  - changeSet:
+      id: e7g5ua
+      author: ranquild
+      comment: Add v_worktree_table without visibility_type
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table

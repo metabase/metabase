@@ -30,7 +30,6 @@
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
-   [metabase.app-db.schema-worktrees-test :as schema-worktrees-test]
    [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.cmd.load-from-h2 :as load-from-h2]
    [metabase.cmd.load-from-h2-test :as load-from-h2-test]
@@ -5011,176 +5010,34 @@
             (is (nil? (t2/select-one :transform_test_run :id card-run)))))))))
 
 (deftest sync-library-collection-test
-  (doseq [[label settings] [["read-write instance syncs the Library"
-                             {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}]
-                            ["read-only instance syncs the Library"
-                             {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}]
-                            ["instance without remote sync syncs the Library"
-                             {}]]]
-    (testing (str "n1nhpj: " label)
-      (impl/test-migrations ["n1nhpj"] [migrate!]
+  (doseq [[label settings synced?] [["read-write instance syncing a repository syncs the Library"
+                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
+                                     true]
+                                    ["read-only instance leaves the Library"
+                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+                                     false]
+                                    ["instance without remote sync leaves the Library"
+                                     {"remote-sync-type" "read-write"}
+                                     false]]]
+    (testing (str "tlmp7c: " label)
+      (impl/test-migrations ["tlmp7c" "tlmp7c"] [migrate!]
         (doseq [[k v] settings]
           (t2/insert! :setting {:key k :value v}))
-        (let [insert!    (fn [location collection-type entity-id]
+        (let [insert!    (fn [location entity-id]
                            (t2/insert-returning-pk! :collection {:name       (mt/random-name)
                                                                  :slug       "c"
                                                                  :location   location
-                                                                 :type       collection-type
                                                                  :entity_id  entity-id
                                                                  :created_at [:now]}))
               library-id (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-                             (insert! "/" "library" "librarylibrarylibrary"))
-              child-id   (insert! (format "/%d/" library-id) "library-metrics" (u/generate-nano-id))
-              other-id   (insert! (format "/%d/" library-id) nil (u/generate-nano-id))
+                             (insert! "/" "librarylibrarylibrary"))
+              child-id   (insert! (format "/%d/" library-id) (u/generate-nano-id))
+              other-id   (insert! "/" (u/generate-nano-id))
               synced?*   #(t2/select-one-fn :is_remote_synced :collection :id %)]
           (migrate!)
-          (is (true? (synced?* library-id)))
-          (is (true? (synced?* child-id)))
-          (is (false? (synced?* other-id)) "a collection without a Library type stays unsynced"))))))
-
-(defn- insert-unsynced-content!
-  "Inserts a row of `kind`, content that v65 synced only with the Library or with transforms. A `:library-folder` is
-  remote-synced when `synced?`."
-  [kind synced?]
-  (case kind
-    :transform-tag       (t2/insert! :transform_tag {:name       "nightly"
-                                                     :entity_id  (u/generate-nano-id)
-                                                     :created_at [:now]
-                                                     :updated_at [:now]})
-    :python-library      (t2/insert! :python_library {:path       "other.py"
-                                                      :source     "def f(): pass"
-                                                      :is_default false
-                                                      :entity_id  (u/generate-nano-id)
-                                                      :created_at [:now]
-                                                      :updated_at [:now]})
-    :library-folder      (t2/insert! :collection {:name             "Revenue"
-                                                  :slug             "revenue"
-                                                  :location         "/"
-                                                  :type             "library-metrics"
-                                                  :is_remote_synced (boolean synced?)
-                                                  :entity_id        (u/generate-nano-id)
-                                                  :created_at       [:now]})
-    :data-actions-folder (t2/insert! :collection {:name       "Actions"
-                                                  :slug       "actions"
-                                                  :location   "/"
-                                                  :namespace  "data-actions"
-                                                  :entity_id  (u/generate-nano-id)
-                                                  :created_at [:now]})
-    :lone-action         (t2/insert! :action {:name       "Refund"
-                                              :type       "query"
-                                              :entity_id  (u/generate-nano-id)
-                                              :created_at [:now]
-                                              :updated_at [:now]})
-    :data-app-action     (t2/insert! :action {:name          "Refund"
-                                              :type          "query"
-                                              :collection_id (t2/insert-returning-pk! :collection
-                                                                                      {:name       "App"
-                                                                                       :slug       "app"
-                                                                                       :location   "/"
-                                                                                       :namespace  "data-apps"
-                                                                                       :entity_id  (u/generate-nano-id)
-                                                                                       :created_at [:now]})
-                                              :entity_id     (u/generate-nano-id)
-                                              :created_at    [:now]
-                                              :updated_at    [:now]})))
-
-(defn- record-setting-rename!
-  "Inserts the changelog row of `tes70v`, as a v66 build that renamed the git integration settings leaves it."
-  []
-  (let [clog       (keyword (liquibase/changelog-table-name (mdb/data-source)))
-        last-order (:orderexecuted (t2/select-one clog {:order-by [[:orderexecuted :desc]]}))]
-    (t2/insert! clog [{:id            "tes70v"
-                       :author        "ranquild"
-                       :filename      "2026/20261208_rename_remote_sync_settings_to_git_sync.yaml"
-                       :dateexecuted  [:now]
-                       :orderexecuted (inc last-order)
-                       :exectype      "EXECUTED"}])))
-
-(deftest git-sync-read-write-over-unsynced-content-test
-  (doseq [[label {:keys [settings content library-synced? content-synced? renamed?]} read-write?]
-          [["a user transform tag makes a read-only instance read-write"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content  :transform-tag}
-            true]
-           ["a Python library other than the default makes the instance read-write"
-            {:settings {"remote-sync-url" "https://example.com/repo.git"}
-             :content  :python-library}
-            true]
-           ["a collection users made in the Library makes the instance read-write"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content  :library-folder}
-            true]
-           ["a data-actions folder makes the instance read-write"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content  :data-actions-folder}
-            true]
-           ["an action without a model or a collection makes the instance read-write"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content  :lone-action}
-            true]
-           ["an action without a model in a data app's collection, which v65 synced with the app, leaves the instance read-only"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content  :data-app-action}
-            false]
-           ["a read-write instance stays read-write, with auto-import back to its default"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
-             :content  :transform-tag}
-            true]
-           ["settings already under their git-sync keys are read and written under those keys"
-            {:settings {"git-sync-url" "https://example.com/repo.git" "git-sync-type" "read-only"}
-             :content  :transform-tag
-             :renamed? true}
-            true]
-           ["built-in transform tags and the default Python library leave the instance read-only"
-            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}}
-            false]
-           ["a collection in the Library that v65 already synced leaves the instance read-only"
-            {:settings         {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content          :library-folder
-             :library-synced?  true
-             :content-synced?  true}
-            false]
-           ["a collection in a synced Library leaves the instance read-only, whatever its own flag"
-            {:settings         {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-             :content          :library-folder
-             :library-synced?  true}
-            false]
-           ["a user transform tag that v65 already synced leaves the instance read-only"
-            {:settings {"remote-sync-url"        "https://example.com/repo.git"
-                        "remote-sync-type"       "read-only"
-                        "remote-sync-transforms" "TRUE"}
-             :content  :transform-tag}
-            false]
-           ["an instance without a repository URL is left alone"
-            {:settings {"remote-sync-type" "read-only"}
-             :content  :transform-tag}
-            false]]]
-    (testing (str "dx32ga: " label)
-      (impl/test-migrations ["dx32ga"] [migrate!]
-        (is (t2/exists? :transform_tag :built_in_type [:not= nil]) "built-in tags exist")
-        (is (t2/exists? :python_library :is_default true) "the default Python library exists")
-        (when renamed?
-          (record-setting-rename!))
-        (doseq [[k v] (assoc settings (if renamed? "git-sync-auto-import" "remote-sync-auto-import") "true")]
-          (t2/insert! :setting {:key k :value v}))
-        (when-not (t2/exists? :collection :entity_id "librarylibrarylibrary")
-          (t2/insert! :collection {:name       "Library"
-                                   :slug       "library"
-                                   :location   "/"
-                                   :type       "library"
-                                   :entity_id  "librarylibrarylibrary"
-                                   :created_at [:now]}))
-        (t2/update! :collection {:entity_id "librarylibrarylibrary"} {:is_remote_synced (boolean library-synced?)})
-        (some-> content (insert-unsynced-content! content-synced?))
-        (migrate!)
-        (let [settings* (t2/select-fn->fn :key :value :setting
-                                          :key [:in ["git-sync-type" "git-sync-auto-import"
-                                                     "remote-sync-type" "remote-sync-auto-import"]])]
-          (if read-write?
-            (is (= {"git-sync-type" "read-write"} settings*))
-            (is (= "true" (settings* "git-sync-auto-import")))))
-        (testing "the Library syncs on every instance"
-          (is (true? (t2/select-one-fn :is_remote_synced :collection :entity_id "librarylibrarylibrary"))))))))
+          (is (= synced? (synced?* library-id)))
+          (is (= synced? (synced?* child-id)))
+          (is (false? (synced?* other-id))))))))
 
 (deftest card-test-table-test
   (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"
@@ -5593,7 +5450,7 @@
           (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
 
 (deftest user-settings-id-primary-key-test
-  (impl/test-migrations ["zr3x3c" "q6e2vh"] [migrate!]
+  (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5734,8 +5591,8 @@
         (is (= {} (definition empty-one)))))))
 
 (deftest transform-tag-name-unique-test
-  (testing "tgn4u7 renames duplicate transform tag names and q6e2vh makes the names unique"
-    (impl/test-migrations ["tgn4u7" "q6e2vh"] [migrate!]
+  (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
+    (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
       (let [counter (atom 0)
             insert! (fn [tag-name]
                       (t2/insert-returning-pk! :transform_tag {:name      tag-name
@@ -5787,8 +5644,8 @@
           (is (= "no" (transforms builder-id))))))))
 
 (deftest dashboardcard-series-position-unique-test
-  (testing "dcs8w3 renumbers the series of a dashcard that share a position and c9g3ra makes the positions unique"
-    (impl/test-migrations ["dcs8w3" "c9g3ra"] [migrate!]
+  (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
+    (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                              :last_name   "User"
                                                              :email       "user@example.com"
@@ -5951,7 +5808,7 @@
                (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
 
 (deftest drop-table-collection-id-and-is-published-test
-  (impl/test-migrations ["k2q7dm" "m6d9fx"] [migrate!]
+  (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -6023,7 +5880,7 @@
         (is (thrown? Exception (table! {:data_layer nil})))))))
 
 (deftest drop-table-visibility-type-test
-  (impl/test-migrations ["h5v2kc" "k4d1ms"] [migrate!]
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                  :engine     "h2"
                                                                  :created_at [:now]
@@ -6067,7 +5924,7 @@
                                  :table_id [:in [hidden user-only]])))))))
 
 (deftest drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
-  (impl/test-migrations ["h5v2kc" "k4d1ms"] [migrate!]
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
                                                                 :created_at [:now]
@@ -6097,7 +5954,7 @@
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
 
 (deftest drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
-  (impl/test-migrations ["h5v2kc" "k4d1ms"] [migrate!]
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
                                                                 :created_at [:now]
@@ -6346,179 +6203,230 @@
         (is (some? (:recipient_external (subscription))))
         (is (some? (:recipient_external (alert))))))))
 
-(defn- earlier-v66-worktree-keys!
-  "Adds the keys that v66 builds before the merged worktree changesets left, with the Postgres personal collection key
-  under the name that old development builds gave it."
+(defn- library-collection-id!
+  "The id of the Library collection, inserted when the database has none."
   []
-  (t2/with-connection [conn]
-    (let [position (case (mdb/db-type) :mysql "`position`" :h2 "\"POSITION\"" :postgres "\"position\"")]
-      (doseq [sql (cond-> ["ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)"
-                           "ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE"
-                           "ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)"
-                           "ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE"
-                           (str "CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series (" position ", dashboardcard_id)")
-                           "CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)"]
-                    (= (mdb/db-type) :postgres)
-                    (conj "ALTER TABLE collection RENAME CONSTRAINT unique_collection_personal_owner_id TO collection_personal_owner_id_key"))]
-        (jdbc/execute! {:connection conn} [sql])))))
+  (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+      (t2/insert-returning-pk! :collection {:name       "Library"
+                                            :slug       "library"
+                                            :location   "/"
+                                            :entity_id  "librarylibrarylibrary"
+                                            :created_at [:now]})))
 
-(def ^:private merged-worktree-changesets
-  "The changesets of the remote sync worktree changelog that take the place of earlier v66 changesets."
-  ["h8z3ns" "c9g3ra" "x8c5lf" "k3vq8d" "q6e2vh" "s8d3wq" "p4r7mz"])
-
-(defn- rerun-merged-worktree-changesets!
-  "Runs the merged worktree changesets again over a schema that already has their result."
+(defn- insert-snippet!
+  "Inserts a snippet and the user who created it."
   []
-  (t2/with-connection [conn]
-    (t2/delete! (keyword (liquibase/changelog-table-name conn)) :id [:in merged-worktree-changesets])
-    (impl/run-migrations-in-range! conn ["dtq608" "p4r7mz"] {:skip-ran? true})))
+  (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                     :last_name     "User"
+                                                     :email         "user@example.com"
+                                                     :entity_id     "remotesynctestuser000"
+                                                     :date_joined   [:now]
+                                                     :password      "password"
+                                                     :password_salt "salt"})]
+    (t2/insert! :native_query_snippet {:name       "Snippet"
+                                       :content    "1 = 1"
+                                       :creator_id user-id
+                                       :entity_id  "remotesynctestsnippet"
+                                       :created_at [:now]
+                                       :updated_at [:now]})))
 
-(defn- worktree-keys-hold
-  "Asserts that each key a merged worktree changeset made refuses a second row in one worktree and takes one in
-  `other-worktree`, and that settings are deleted with their Table and Field."
-  [label other-worktree]
-  (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
-                                                      :last_name   "User"
-                                                      :email       (str label "@example.com")
-                                                      :password    "superstrong"
-                                                      :entity_id   (u/generate-nano-id)
-                                                      :date_joined [:now]})
-        db-id    (t2/insert-returning-pk! :metabase_database {:name label :engine "h2" :details "{}"
-                                                              :created_at [:now] :updated_at [:now]})
-        table-id (t2/insert-returning-pk! :metabase_table {:active true :db_id db-id :name label
-                                                           :created_at [:now] :updated_at [:now]})
-        field-id (t2/insert-returning-pk! :metabase_field {:table_id table-id :name label :display_name label
-                                                           :active true :base_type "type/Text" :database_type "TEXT"
-                                                           :created_at [:now] :updated_at [:now]})
-        card-id  (t2/insert-returning-pk! :report_card {:name label :entity_id (u/generate-nano-id) :display "table"
-                                                        :dataset_query "{}" :visualization_settings "{}"
-                                                        :creator_id user-id :database_id db-id
-                                                        :created_at [:now] :updated_at [:now]})
-        dash-id  (t2/insert-returning-pk! :report_dashboard {:name label :creator_id user-id :parameters "[]"
-                                                             :entity_id (u/generate-nano-id)
-                                                             :created_at [:now] :updated_at [:now]})
-        dashcard (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id dash-id :card_id card-id
-                                                                 :parameter_mappings "[]" :visualization_settings "{}"
-                                                                 :entity_id (u/generate-nano-id) :size_x 4 :size_y 4
-                                                                 :row 0 :col 0 :created_at [:now] :updated_at [:now]})
-        rows     {:metabase_table_user_settings {:table_id table-id}
-                  :metabase_field_user_settings {:field_id field-id}
-                  :transform_tag                {:name label :created_at [:now] :updated_at [:now]}
-                  :dashboardcard_series         {:dashboardcard_id dashcard :card_id card-id :position 0}
-                  :collection                   {:name label :slug label :personal_owner_id user-id}}]
-    (doseq [[table row] rows
-            :let [row! (fn [worktree-id]
-                         (t2/insert! table (cond-> (assoc row :worktree_id worktree-id)
-                                             (#{:transform_tag :collection} table) (assoc :entity_id (u/generate-nano-id)))))]]
-      (testing (str label ": " table)
-        (row! 1)
-        (is (thrown? Exception (row! 1)) "unique in a worktree")
-        (is (= 1 (row! other-worktree)) "another worktree holds its own row")))
-    (testing (str label ": settings are deleted with their Field and Table")
-      (t2/delete! :metabase_field :id field-id)
-      (t2/delete! :metabase_table :id table-id)
-      (is (not (t2/exists? :metabase_table_user_settings :table_id table-id)))
-      (is (not (t2/exists? :metabase_field_user_settings :field_id field-id))))))
+(deftest remote-sync-auto-import-off-over-unsynced-content-test
+  (doseq [[label {:keys [library-synced? transforms-synced? content]} off?]
+          [["a snippet while the Library isn't synced turns auto-import off"
+            {:library-synced? false :content :snippet} true]
+           ["a snippet while the Library is synced keeps auto-import"
+            {:library-synced? true :content :snippet} false]
+           ["a collection in a Library that isn't synced turns auto-import off"
+            {:library-synced? false :content :library-collection} true]
+           ["a transform tag while transforms don't sync turns auto-import off"
+            {:library-synced? true :transforms-synced? false :content :transform-tag} true]
+           ["a transform tag while transforms sync keeps auto-import"
+            {:library-synced? true :transforms-synced? true :content :transform-tag} false]]]
+    (testing (str "zecel9: " label)
+      (impl/test-migrations "zecel9" [migrate!]
+        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+        (when transforms-synced?
+          (t2/insert! :setting {:key "remote-sync-transforms" :value "true"}))
+        (let [library-id (library-collection-id!)]
+          (t2/update! :collection :id library-id {:is_remote_synced library-synced?})
+          (case content
+            :snippet
+            (insert-snippet!)
 
-(deftest merged-worktree-keys-from-earlier-v66-builds-test
-  (impl/test-migrations ["dtq608" "p4r7mz"] [migrate!]
-    (earlier-v66-worktree-keys!)
-    (migrate!)
-    (let [other-worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "merged-keys-test"})
-          schema         (schema-worktrees-test/app-db-schema)]
-      (worktree-keys-hold "from-earlier-keys" other-worktree)
-      (rerun-merged-worktree-changesets!)
-      (testing "running the merged worktree changesets again leaves the columns, unique keys and foreign keys as they were"
-        (is (= schema (schema-worktrees-test/app-db-schema))))
-      (worktree-keys-hold "after-rerun" other-worktree))))
+            :library-collection
+            (t2/insert! :collection {:name       "Library collection"
+                                     :slug       "library_collection"
+                                     :location   (format "/%d/" library-id)
+                                     :entity_id  "remotesynctestcollect"
+                                     :created_at [:now]})
 
-(defn- unique-index-columns
-  "The lower-case columns of the unique index or key `index-name` of `table`, nil when it has none."
-  [table index-name]
-  (t2/with-connection [^java.sql.Connection conn]
-    (let [h2? (= :h2 (mdb/db-type))
-          tbl (cond-> table h2? u/upper-case-en)
-          idx (u/upper-case-en index-name)]
-      (with-open [rs (.getIndexInfo (.getMetaData conn) nil nil tbl true false)]
-        (some->> (resultset-seq rs)
-                 (filter #(let [n (u/upper-case-en (str (:index_name %)))]
-                            (or (= n idx) (str/starts-with? n (str idx "_INDEX")))))
-                 (sort-by :ordinal_position)
-                 (mapv (comp u/lower-case-en :column_name))
-                 not-empty)))))
+            :transform-tag
+            (t2/insert! :transform_tag {:name       "Tag"
+                                        :entity_id  "remotesynctesttag0000"
+                                        :created_at [:now]
+                                        :updated_at [:now]}))
+          (migrate!)
+          (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
 
-(defn- relation-exists?
-  "Whether the app DB has a table or view named `relation`."
-  [relation]
-  (try
-    (t2/query {:select [1] :from [relation] :limit 1})
-    true
-    (catch Exception _
-      false)))
+(deftest remote-sync-auto-import-off-runs-before-rename-test
+  (doseq [[label library-synced? auto-import-value]
+          [["with the Library unsynced, zecel9 deletes the row before tes70v could move it" false nil]
+           ["with the Library synced, the row survives zecel9 and tes70v moves it" true "true"]]]
+    (testing (str "zecel9 and tes70v: " label)
+      (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
+        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+        (t2/update! :collection :id (library-collection-id!) {:is_remote_synced library-synced?})
+        (insert-snippet!)
+        (migrate!)
+        (is (= {"git-sync-auto-import" auto-import-value}
+               (into {"git-sync-auto-import" nil}
+                     (map (juxt :key :value))
+                     (t2/query {:select [:key :value]
+                                :from   [:setting]
+                                :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))
 
-(defn- record-earlier-build-rows!
-  "Inserts, in the deployment `deployment-id`, the changelog rows of the earlier changesets named `ids`."
-  [deployment-id ids]
+(defn- insert-unsynced-content!
+  "Inserts a row of `kind`, content that v65 synced only with the Library or with transforms. A `:library-folder` is
+  remote-synced when `synced?`."
+  [kind synced?]
+  (case kind
+    :transform-tag       (t2/insert! :transform_tag {:name       "nightly"
+                                                     :entity_id  (u/generate-nano-id)
+                                                     :created_at [:now]
+                                                     :updated_at [:now]})
+    :python-library      (t2/insert! :python_library {:path       "other.py"
+                                                      :source     "def f(): pass"
+                                                      :is_default false
+                                                      :entity_id  (u/generate-nano-id)
+                                                      :created_at [:now]
+                                                      :updated_at [:now]})
+    :library-folder      (t2/insert! :collection {:name             "Revenue"
+                                                  :slug             "revenue"
+                                                  :location         "/"
+                                                  :type             "library-metrics"
+                                                  :is_remote_synced (boolean synced?)
+                                                  :entity_id        (u/generate-nano-id)
+                                                  :created_at       [:now]})
+    :data-actions-folder (t2/insert! :collection {:name       "Actions"
+                                                  :slug       "actions"
+                                                  :location   "/"
+                                                  :namespace  "data-actions"
+                                                  :entity_id  (u/generate-nano-id)
+                                                  :created_at [:now]})
+    :lone-action         (t2/insert! :action {:name       "Refund"
+                                              :type       "query"
+                                              :entity_id  (u/generate-nano-id)
+                                              :created_at [:now]
+                                              :updated_at [:now]})
+    :data-app-action     (t2/insert! :action {:name          "Refund"
+                                              :type          "query"
+                                              :collection_id (t2/insert-returning-pk! :collection
+                                                                                      {:name       "App"
+                                                                                       :slug       "app"
+                                                                                       :location   "/"
+                                                                                       :namespace  "data-apps"
+                                                                                       :entity_id  (u/generate-nano-id)
+                                                                                       :created_at [:now]})
+                                              :entity_id     (u/generate-nano-id)
+                                              :created_at    [:now]
+                                              :updated_at    [:now]})))
+
+(defn- record-setting-rename!
+  "Inserts the changelog row of `tes70v`, as a v66 build that renamed the git integration settings leaves it."
+  []
   (let [clog       (keyword (liquibase/changelog-table-name (mdb/data-source)))
         last-order (:orderexecuted (t2/select-one clog {:order-by [[:orderexecuted :desc]]}))]
-    (t2/insert! clog (map-indexed (fn [i id]
-                                    {:id            id
-                                     :author        "ranquild"
-                                     :filename      "2026/earlier-build.yaml"
-                                     :dateexecuted  [:now]
-                                     :orderexecuted (+ last-order i 1)
-                                     :exectype      "EXECUTED"
-                                     :deployment_id deployment-id})
-                                  ids))))
+    (t2/insert! clog [{:id            "tes70v"
+                       :author        "ranquild"
+                       :filename      "2026/20261208_rename_remote_sync_settings_to_git_sync.yaml"
+                       :dateexecuted  [:now]
+                       :orderexecuted (inc last-order)
+                       :exectype      "EXECUTED"}])))
 
-(deftest merged-changesets-roll-back-to-earlier-builds-test
-  (doseq [[label build-ids expected-keys views?]
-          [["an earlier v66 build with worktrees keeps its views, its table and its per-worktree keys"
-            (fn [db-type]
-              (into ["o134qi" "tgq14z" "idq4ap"]
-                    (case db-type
-                      :postgres ["cyxd5c" "ogmfzd" "u8tmbs" "gum8dg" "d953t2"]
-                      :mysql    ["ded0lv" "zqadkk" "wf9dlm" "h0n1na" "ductgy"]
-                      :h2       ["nw1jga" "g0zv3x" "obqt4q" "skeb82" "gush65"])))
-            {:position ["position" "dashboardcard_id" "worktree_id"]
-             :field    ["field_id" "worktree_id"]
-             :table    ["table_id" "worktree_id"]
-             :tag      ["name" "worktree_id"]
-             :owner    ["personal_owner_id" "worktree_id"]}
+(deftest git-sync-read-write-over-unsynced-content-test
+  (doseq [[label {:keys [settings content library-synced? content-synced? renamed?]} read-write?]
+          [["a user transform tag makes a read-only instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :transform-tag}
             true]
-           ["a v66 build from before worktrees gets its keys back without worktree_id"
-            (constantly ["dcs5n7" "qbgtgr" "ll09w7" "tgx7k2"])
-            {:position ["position" "dashboardcard_id"]
-             :field    ["field_id"]
-             :table    ["table_id"]
-             :tag      ["name"]
-             :owner    ["personal_owner_id"]}
+           ["a Python library other than the default makes the instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git"}
+             :content  :python-library}
+            true]
+           ["a collection users made in the Library makes the instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :library-folder}
+            true]
+           ["a data-actions folder makes the instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :data-actions-folder}
+            true]
+           ["an action without a model or a collection makes the instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :lone-action}
+            true]
+           ["an action without a model in a data app's collection, which v65 synced with the app, leaves the instance read-only"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :data-app-action}
             false]
-           ["an app DB that ran none of the earlier changesets has the merged changesets undone"
-            (constantly [])
-            {:position nil
-             :field    nil
-             :table    nil
-             :tag      nil
-             :owner    ["personal_owner_id"]}
+           ["a read-write instance stays read-write, with auto-import back to its default"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
+             :content  :transform-tag}
+            true]
+           ["settings already under their git-sync keys are read and written under those keys"
+            {:settings {"git-sync-url" "https://example.com/repo.git" "git-sync-type" "read-only"}
+             :content  :transform-tag
+             :renamed? true}
+            true]
+           ["built-in transform tags and the default Python library leave the instance read-only"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}}
+            false]
+           ["a collection in the Library that v65 already synced leaves the instance read-only"
+            {:settings         {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content          :library-folder
+             :library-synced?  true
+             :content-synced?  true}
+            false]
+           ["a collection in a synced Library leaves the instance read-only, whatever its own flag"
+            {:settings         {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content          :library-folder
+             :library-synced?  true}
+            false]
+           ["a user transform tag that v65 already synced leaves the instance read-only"
+            {:settings {"remote-sync-url"        "https://example.com/repo.git"
+                        "remote-sync-type"       "read-only"
+                        "remote-sync-transforms" "TRUE"}
+             :content  :transform-tag}
+            false]
+           ["an instance without a repository URL is left alone"
+            {:settings {"remote-sync-type" "read-only"}
+             :content  :transform-tag}
             false]]]
-    (testing label
-      (impl/test-migrations ["h8z3ns"] [migrate!]
-        (let [boundary (with-open [conn (.getConnection (mdb/data-source))]
-                         (liquibase/with-liquibase [liquibase conn]
-                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
-          (record-earlier-build-rows! boundary (build-ids (mdb/db-type)))
-          (migrate!)
-          (with-open [conn (.getConnection (mdb/data-source))]
-            (liquibase/with-liquibase [liquibase conn]
-              (rollback/rollback-to-deployment! conn liquibase boundary)))
-          (is (= expected-keys
-                 {:position (unique-index-columns "dashboardcard_series" "idx_dashboardcard_series_position_dashboardcard_id")
-                  :field    (unique-index-columns "metabase_field_user_settings" "idx_uniq_metabase_field_user_settings_field_id")
-                  :table    (unique-index-columns "metabase_table_user_settings" "idx_uniq_metabase_table_user_settings_table_id")
-                  :tag      (unique-index-columns "transform_tag" "idx_transform_tag_name")
-                  :owner    (unique-index-columns "collection" "unique_collection_personal_owner_id")}))
-          (testing "the worktree views and the empty remote_sync_object stay with the build that made them"
-            (is (= {:v_worktree_table views? :v_worktree_field views? :remote_sync_object (not views?)}
-                   (into {} (map (juxt identity relation-exists?))
-                         [:v_worktree_table :v_worktree_field :remote_sync_object])))))))))
+    (testing (str "dx32ga: " label)
+      (impl/test-migrations ["dx32ga" "n1nhpj"] [migrate!]
+        (is (t2/exists? :transform_tag :built_in_type [:not= nil]) "built-in tags exist")
+        (is (t2/exists? :python_library :is_default true) "the default Python library exists")
+        (when renamed?
+          (record-setting-rename!))
+        (doseq [[k v] (assoc settings (if renamed? "git-sync-auto-import" "remote-sync-auto-import") "true")]
+          (t2/insert! :setting {:key k :value v}))
+        (when-not (t2/exists? :collection :entity_id "librarylibrarylibrary")
+          (t2/insert! :collection {:name       "Library"
+                                   :slug       "library"
+                                   :location   "/"
+                                   :type       "library"
+                                   :entity_id  "librarylibrarylibrary"
+                                   :created_at [:now]}))
+        (t2/update! :collection {:entity_id "librarylibrarylibrary"} {:is_remote_synced (boolean library-synced?)})
+        (some-> content (insert-unsynced-content! content-synced?))
+        (migrate!)
+        (let [settings* (t2/select-fn->fn :key :value :setting
+                                          :key [:in ["git-sync-type" "git-sync-auto-import"
+                                                     "remote-sync-type" "remote-sync-auto-import"]])
+              type-key (if renamed? "git-sync-type" "remote-sync-type")
+              auto-import-key (if renamed? "git-sync-auto-import" "remote-sync-auto-import")]
+          (if read-write?
+            (is (= {type-key "read-write"} settings*))
+            (is (= {type-key "read-only" auto-import-key "true"} settings*))))
+        (testing "the Library syncs after the safety migration on every instance"
+          (is (true? (t2/select-one-fn :is_remote_synced :collection :entity_id "librarylibrarylibrary"))))))))

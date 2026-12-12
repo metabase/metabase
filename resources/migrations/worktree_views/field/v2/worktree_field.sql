@@ -1,6 +1,4 @@
-drop view if exists v_worktree_field;
-
-create view v_worktree_field as
+create or replace view v_worktree_field as
 select
     w.id as worktree_id,
     b.active,

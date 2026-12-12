@@ -420,8 +420,8 @@
             (is (= 66 (versions/latest-applied-major-version conn db)) "older binaries now correctly see 66")
             (is (= #{"d66"} (changelog-deployments conn ct)) "only the v66 deployment remains")))))))
 
-(deftest rollback-failure-preserves-version-test
-  (testing "a rollback that cannot reverse a changeset throws and leaves the deployment's version intact"
+(deftest rollback-failure-preserves-history-test
+  (testing "a rollback that cannot reverse a changeset throws and leaves the deployment's history intact"
     ;; Otherwise we would clear the deployment's rows -- including its legacy-version-tracking row -- while the schema
     ;; is still (partly) at the higher major, so an older binary would read the lower major and start against it.
     (mt/test-drivers #{:h2 :mysql :postgres}
@@ -444,9 +444,8 @@
                       "transactional DDL: the transaction rollback really does leave the database unchanged")
                   (is (re-find #"may (already )?have been committed" (ex-message e))
                       "auto-committing DDL: the error must not claim the database is unchanged"))))
-            (testing "the row of a changeset this changelog lacks is cleared before the reversal, as it is never reversed"
-              (is (not (has-changeset? conn ct "c67"))))
-            (testing "the deployment's version is left alone, so the changelog does not claim a rollback that failed"
+            (testing "the deployment's history is left alone, so the changelog does not claim a rollback that failed"
+              (is (has-changeset? conn ct "c67"))
               (is (has-changeset? conn ct "v67.legacy-version-tracking"))
               (is (= 67 (versions/latest-applied-major-version conn db))
                   "older binaries still see 67 -- the schema really is still at 67"))))))))

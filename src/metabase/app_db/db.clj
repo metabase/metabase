@@ -671,16 +671,6 @@
                 :set    {:deployment_id deployment-id}
                 :where  [:and [:= :filename filename] [:= :author author] [:= :id id]]}))
 
-(mu/defn delete-changelog-row!
-  "Delete the row of the `changelog` table on `conn` for the changeset `[filename author id]`."
-  [conn      :- JdbcConnection
-   changelog :- :keyword
-   filename  :- :string
-   author    :- :string
-   id        :- :string]
-  (write! conn {:delete-from changelog
-                :where       [:and [:= :filename filename] [:= :author author] [:= :id id]]}))
-
 (mu/defn delete-deployment-rows!
   "Delete the rows of `table` on `conn` of the deployments `deployment-ids`."
   [conn           :- JdbcConnection

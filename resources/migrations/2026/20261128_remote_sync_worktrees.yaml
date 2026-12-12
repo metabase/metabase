@@ -3,10 +3,7 @@
 ## column, but for sandboxes and permissions, which are shared across worktrees like data permissions. Their unique
 ## keys are unique per worktree, what is in a Collection is deleted with it, and the rows and logs of a worktree are
 ## deleted with it. Each changeset runs one statement, since MySQL commits each DDL statement, so that an upgrade that
-## stops part way resumes where it stopped. A changeset that takes the place of several earlier ones runs several
-## statements, which can all run again: each one checks the schema first, or works on what an earlier statement of the
-## changeset dropped. Its rollback undoes its work only when the earlier changeset leaves the changelog with it, so that
-## a rollback to an earlier v66 build keeps that build's schema.
+## stops part way resumes where it stopped.
 
 databaseChangeLog:
   - changeSet:
@@ -2443,6 +2440,19 @@ databaseChangeLog:
               ALTER TABLE parameter_card DROP COLUMN worktree_id
 
   - changeSet:
+      id: uhhpcf
+      author: ranquild
+      comment: Add worktree_id, the worktree of a row, the default one (1) for the main app, to permissions
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP COLUMN worktree_id
+
+  - changeSet:
       id: o16pyh
       author: ranquild
       comment: Add worktree_id, the worktree of a row, the default one (1) for the main app, to persisted_info
@@ -2675,6 +2685,19 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE revision DROP COLUMN worktree_id
+
+  - changeSet:
+      id: t0y84m
+      author: ranquild
+      comment: Add worktree_id, the worktree of a row, the default one (1) for the main app, to sandboxes
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP COLUMN worktree_id
 
   - changeSet:
       id: f180m7
@@ -3933,6 +3956,24 @@ databaseChangeLog:
               DROP INDEX idx_parameter_card_worktree_id ON parameter_card
 
   - changeSet:
+      id: ewbgou
+      author: ranquild
+      comment: Index the rows of each worktree in permissions, which deleting a worktree deletes
+      changes:
+        - sql:
+            sql: >-
+              CREATE INDEX idx_permissions_worktree_id ON permissions (worktree_id)
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              DROP INDEX idx_permissions_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              DROP INDEX idx_permissions_worktree_id ON permissions
+
+  - changeSet:
       id: ola1ix
       author: ranquild
       comment: Index the rows of each worktree in persisted_info, which deleting a worktree deletes
@@ -4255,6 +4296,24 @@ databaseChangeLog:
             dbms: mysql,mariadb
             sql: >-
               DROP INDEX idx_revision_worktree_id ON revision
+
+  - changeSet:
+      id: w4pw2h
+      author: ranquild
+      comment: Index the rows of each worktree in sandboxes, which deleting a worktree deletes
+      changes:
+        - sql:
+            sql: >-
+              CREATE INDEX idx_sandboxes_worktree_id ON sandboxes (worktree_id)
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              DROP INDEX idx_sandboxes_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              DROP INDEX idx_sandboxes_worktree_id ON sandboxes
 
   - changeSet:
       id: x76r6a
@@ -5607,6 +5666,24 @@ databaseChangeLog:
               ALTER TABLE parameter_card DROP FOREIGN KEY fk_parameter_card_worktree_id
 
   - changeSet:
+      id: x6c2xa
+      author: ranquild
+      comment: Delete the permissions rows of a worktree with it
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions ADD CONSTRAINT fk_permissions_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT fk_permissions_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE permissions DROP FOREIGN KEY fk_permissions_worktree_id
+
+  - changeSet:
       id: aspv1z
       author: ranquild
       comment: Delete the persisted_info rows of a worktree with it
@@ -5911,6 +5988,24 @@ databaseChangeLog:
             dbms: mysql,mariadb
             sql: >-
               ALTER TABLE revision DROP FOREIGN KEY fk_revision_worktree_id
+
+  - changeSet:
+      id: sys4nb
+      author: ranquild
+      comment: Delete the sandboxes rows of a worktree with it
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes ADD CONSTRAINT fk_sandboxes_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT fk_sandboxes_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE sandboxes DROP FOREIGN KEY fk_sandboxes_worktree_id
 
   - changeSet:
       id: cwn0s8
@@ -7233,47 +7328,18 @@ databaseChangeLog:
               ALTER TABLE collection DROP CONSTRAINT uq_collection_entity_id_worktree_id, ADD CONSTRAINT collection_entity_id_key UNIQUE (entity_id)
 
   - changeSet:
-      id: h8z3ns
+      id: cyxd5c
       author: ranquild
-      comment: Make the unique key unique_collection_personal_owner_id of collection unique per worktree, ending it with worktree_id; on H2 the foreign key on personal_owner_id is dropped around it, since H2 keeps the old unique index for that key otherwise
+      comment: Make the unique key unique_collection_personal_owner_id of collection unique per worktree, ending it with worktree_id
+      dbms: postgresql
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              ALTER TABLE collection DROP CONSTRAINT IF EXISTS collection_personal_owner_id_key, DROP CONSTRAINT IF EXISTS unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id, worktree_id)
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE collection DROP INDEX unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id, worktree_id)
-        - sql:
-            dbms: h2
-            sql: >-
-              ALTER TABLE collection DROP CONSTRAINT IF EXISTS fk_collection_personal_owner_id;
-              ALTER TABLE collection DROP CONSTRAINT IF EXISTS unique_collection_personal_owner_id;
-              ALTER TABLE collection ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id, worktree_id);
-              ALTER TABLE collection ADD CONSTRAINT fk_collection_personal_owner_id FOREIGN KEY (personal_owner_id) REFERENCES core_user (id) ON DELETE CASCADE
+              ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id, worktree_id)
       rollback:
         - sql:
-            dbms: postgresql
-            splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'cyxd5c' AND author = 'ranquild') THEN
-              ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id);
-              END IF; END $$
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE collection DROP INDEX unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)', 'DO 0') FROM DATABASECHANGELOG WHERE ID = 'ded0lv' AND AUTHOR = 'ranquild');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection DROP CONSTRAINT fk_collection_personal_owner_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE collection ADD CONSTRAINT fk_collection_personal_owner_id FOREIGN KEY (personal_owner_id) REFERENCES core_user (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'nw1jga' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)
 
   - changeSet:
       id: m9mza7
@@ -7360,56 +7426,32 @@ databaseChangeLog:
               ALTER TABLE dashboard_tab DROP CONSTRAINT uq_dashboard_tab_entity_id_worktree_id, ADD CONSTRAINT dashboard_tab_entity_id_key UNIQUE (entity_id)
 
   - changeSet:
-      id: c9g3ra
+      id: b677rb
       author: ranquild
-      comment: Make the unique index idx_dashboardcard_series_position_dashboardcard_id of dashboardcard_series unique per worktree, ending it with worktree_id, in place of the one without worktree_id that earlier builds created
+      comment: Drop the unique index idx_dashboardcard_series_position_dashboardcard_id, to create it again ending with worktree_id
+      dbms: postgresql
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id;
-              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("position", dashboardcard_id, worktree_id)
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'dashboardcard_series' AND index_name = 'idx_dashboardcard_series_position_dashboardcard_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series (`position`, dashboardcard_id, worktree_id)
-        - sql:
-            dbms: h2
-            sql: >-
-              DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id;
-              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("POSITION", dashboardcard_id, worktree_id)
+              DROP INDEX idx_dashboardcard_series_position_dashboardcard_id
       rollback:
         - sql:
-            dbms: postgresql
-            splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'ogmfzd' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'dcs5n7' AND author = 'ranquild') THEN
-              DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id;
-              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("position", dashboardcard_id);
-              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'ogmfzd' AND author = 'ranquild') THEN
-              DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id;
-              END IF; END $$
+              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("position", dashboardcard_id)
+
+  - changeSet:
+      id: ogmfzd
+      author: ranquild
+      comment: Create the unique index idx_dashboardcard_series_position_dashboardcard_id again, ending with worktree_id
+      dbms: postgresql
+      changes:
         - sql:
-            dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'zqadkk' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild'), 'ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id)', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'zqadkk' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild'), 'DROP INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
+              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("position", dashboardcard_id, worktree_id)
+      rollback:
         - sql:
-            dbms: h2
             sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'g0zv3x' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("POSITION", dashboardcard_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'g0zv3x' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_dashboardcard_series_position_dashboardcard_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'g0zv3x' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'dcs5n7' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              DROP INDEX idx_dashboardcard_series_position_dashboardcard_id
 
   - changeSet:
       id: jhldt8
@@ -7706,63 +7748,18 @@ databaseChangeLog:
               ALTER TABLE measure DROP CONSTRAINT uq_measure_entity_id_worktree_id, ADD CONSTRAINT measure_entity_id_key UNIQUE (entity_id)
 
   - changeSet:
-      id: x8c5lf
+      id: u8tmbs
       author: ranquild
-      comment: Keep one settings row per Field and worktree in metabase_field_user_settings, with a foreign key that deletes the settings with their Field, in place of the keys that earlier builds left
+      comment: Make the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings unique per worktree, ending it with worktree_id
+      dbms: postgresql
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT IF EXISTS fk_field_user_setting_field_id, DROP CONSTRAINT IF EXISTS idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id), ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE metabase_field_user_settings DROP FOREIGN KEY fk_field_user_setting_field_id', 'DO 0') FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND table_name = 'metabase_field_user_settings' AND constraint_name = 'fk_field_user_setting_field_id' AND constraint_type = 'FOREIGN KEY');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'metabase_field_user_settings' AND index_name = 'idx_uniq_metabase_field_user_settings_field_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id), ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE
-        - sql:
-            dbms: h2
-            sql: >-
-              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT IF EXISTS fk_field_user_setting_field_id;
-              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT IF EXISTS idx_uniq_metabase_field_user_settings_field_id;
-              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id);
-              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
       rollback:
         - sql:
-            dbms: postgresql
-            splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'u8tmbs' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'qbgtgr' AND author = 'ranquild') THEN
-              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id);
-              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'u8tmbs' AND author = 'ranquild') THEN
-              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id, DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id;
-              END IF; END $$
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'wf9dlm' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'wf9dlm' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_field_user_settings DROP FOREIGN KEY fk_field_user_setting_field_id, DROP INDEX idx_uniq_metabase_field_user_settings_field_id', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'obqt4q' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'qbgtgr' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)
 
   - changeSet:
       id: p212hp
@@ -7779,63 +7776,18 @@ databaseChangeLog:
               ALTER TABLE metabase_table_indexes DROP CONSTRAINT uq_table_indexes_transform_id_index_name, ADD CONSTRAINT uq_table_indexes_transform_id_index_name UNIQUE (transform_id, index_name)
 
   - changeSet:
-      id: k3vq8d
+      id: gum8dg
       author: ranquild
-      comment: Keep one settings row per Table and worktree in metabase_table_user_settings, with a foreign key that deletes the settings with their Table, in place of the keys that earlier builds left
+      comment: Make the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings unique per worktree, ending it with worktree_id
+      dbms: postgresql
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT IF EXISTS fk_table_user_settings_table_id, DROP CONSTRAINT IF EXISTS idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id), ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE metabase_table_user_settings DROP FOREIGN KEY fk_table_user_settings_table_id', 'DO 0') FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND table_name = 'metabase_table_user_settings' AND constraint_name = 'fk_table_user_settings_table_id' AND constraint_type = 'FOREIGN KEY');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'metabase_table_user_settings' AND index_name = 'idx_uniq_metabase_table_user_settings_table_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id), ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE
-        - sql:
-            dbms: h2
-            sql: >-
-              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT IF EXISTS fk_table_user_settings_table_id;
-              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT IF EXISTS idx_uniq_metabase_table_user_settings_table_id;
-              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id);
-              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
       rollback:
         - sql:
-            dbms: postgresql
-            splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'gum8dg' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'll09w7' AND author = 'ranquild') THEN
-              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id);
-              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'gum8dg' AND author = 'ranquild') THEN
-              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id, DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id;
-              END IF; END $$
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'h0n1na' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'h0n1na' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild'), 'ALTER TABLE metabase_table_user_settings DROP FOREIGN KEY fk_table_user_settings_table_id, DROP INDEX idx_uniq_metabase_table_user_settings_table_id', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'skeb82' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'll09w7' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)
 
   - changeSet:
       id: pnuzkv
@@ -7906,6 +7858,20 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE parameter_card DROP CONSTRAINT unique_parameterized_object_card_parameter, ADD CONSTRAINT unique_parameterized_object_card_parameter UNIQUE (parameterized_object_id, parameterized_object_type, parameter_id)
+
+  - changeSet:
+      id: e2mizs
+      author: ranquild
+      comment: Make the unique key permissions_group_id_object_key of permissions unique per worktree, ending it with worktree_id, as uq_permissions_group_id_object_worktree_id
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT permissions_group_id_object_key, ADD CONSTRAINT uq_permissions_group_id_object_worktree_id UNIQUE (group_id, object, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT uq_permissions_group_id_object_worktree_id, ADD CONSTRAINT permissions_group_id_object_key UNIQUE (group_id, object)
 
   - changeSet:
       id: ndh6hy
@@ -8090,6 +8056,20 @@ databaseChangeLog:
               ALTER TABLE result_metadata_status DROP CONSTRAINT idx_unique_result_metadata_status, ADD CONSTRAINT idx_unique_result_metadata_status UNIQUE (entity_type, entity_id)
 
   - changeSet:
+      id: io8fmk
+      author: ranquild
+      comment: Make the unique key unique_gtap_table_id_group_id of sandboxes unique per worktree, ending it with worktree_id
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id)
+
+  - changeSet:
       id: t56shu
       author: ranquild
       comment: Make the unique key segment_entity_id_key of segment unique per worktree, ending it with worktree_id, as uq_segment_entity_id_worktree_id
@@ -8272,56 +8252,32 @@ databaseChangeLog:
               ALTER TABLE transform_tag DROP CONSTRAINT uq_transform_tag_entity_id_worktree_id, ADD CONSTRAINT transform_tag_entity_id_key UNIQUE (entity_id)
 
   - changeSet:
-      id: q6e2vh
+      id: og176i
       author: ranquild
-      comment: Make the unique index idx_transform_tag_name of transform_tag unique per worktree, ending it with worktree_id, in place of the one without worktree_id that earlier builds created
+      comment: Drop the unique index idx_transform_tag_name, to create it again ending with worktree_id
+      dbms: postgresql
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              DROP INDEX IF EXISTS idx_transform_tag_name;
-              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name, worktree_id)
+              DROP INDEX idx_transform_tag_name
+      rollback:
         - sql:
-            dbms: mysql,mariadb
             sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'transform_tag' AND index_name = 'idx_transform_tag_name');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name, worktree_id)
+              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)
+
+  - changeSet:
+      id: d953t2
+      author: ranquild
+      comment: Create the unique index idx_transform_tag_name again, ending with worktree_id
+      dbms: postgresql
+      changes:
         - sql:
-            dbms: h2
             sql: >-
-              DROP INDEX IF EXISTS idx_transform_tag_name;
               CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name, worktree_id)
       rollback:
         - sql:
-            dbms: postgresql
-            splitStatements: false
             sql: >-
-              DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'd953t2' AND author = 'ranquild') AND EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'tgx7k2' AND author = 'ranquild') THEN
-              DROP INDEX IF EXISTS idx_transform_tag_name;
-              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name);
-              ELSIF NOT EXISTS (SELECT 1 FROM databasechangelog WHERE id = 'd953t2' AND author = 'ranquild') THEN
-              DROP INDEX IF EXISTS idx_transform_tag_name;
-              END IF; END $$
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ductgy' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild'), 'ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name)', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'ductgy' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild'), 'DROP INDEX idx_transform_tag_name ON transform_tag', 'DO 0'));
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_transform_tag_name' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'gush65' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'gush65' AND AUTHOR = 'ranquild') AND EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0');
-              EXECUTE IMMEDIATE COALESCE((SELECT 'DROP INDEX IF EXISTS idx_transform_tag_name' WHERE NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'gush65' AND AUTHOR = 'ranquild') AND NOT EXISTS (SELECT 1 FROM DATABASECHANGELOG WHERE ID = 'tgx7k2' AND AUTHOR = 'ranquild')), 'SET @noop = 0')
+              DROP INDEX idx_transform_tag_name
 
   - changeSet:
       id: hlnn8j
@@ -8537,6 +8493,20 @@ databaseChangeLog:
               ALTER TABLE collection DROP INDEX uq_collection_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
 
   - changeSet:
+      id: ded0lv
+      author: ranquild
+      comment: Make the unique key unique_collection_personal_owner_id of collection unique per worktree, ending it with worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE collection DROP INDEX unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE collection DROP INDEX unique_collection_personal_owner_id, ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)
+
+  - changeSet:
       id: lba5ga
       author: ranquild
       comment: Make the unique key unique_collection_bookmark_user_id_collection_id of collection_bookmark unique per worktree, ending it with worktree_id
@@ -8619,6 +8589,20 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE dashboard_tab DROP INDEX uq_dashboard_tab_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
+
+  - changeSet:
+      id: zqadkk
+      author: ranquild
+      comment: Make the unique key idx_dashboardcard_series_position_dashboardcard_id of dashboardcard_series unique per worktree, ending it with worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id)
 
   - changeSet:
       id: e4ubxw
@@ -8901,6 +8885,20 @@ databaseChangeLog:
               ALTER TABLE measure DROP INDEX uq_measure_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
 
   - changeSet:
+      id: wf9dlm
+      author: ranquild
+      comment: Make the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings unique per worktree, ending it with worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings DROP INDEX idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)
+
+  - changeSet:
       id: kp3nho
       author: ranquild
       comment: Make the unique key uq_table_indexes_transform_id_index_name of metabase_table_indexes unique per worktree, ending it with worktree_id
@@ -8913,6 +8911,20 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE metabase_table_indexes DROP INDEX uq_table_indexes_transform_id_index_name, ADD CONSTRAINT uq_table_indexes_transform_id_index_name UNIQUE (transform_id, index_name)
+
+  - changeSet:
+      id: h0n1na
+      author: ranquild
+      comment: Make the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings unique per worktree, ending it with worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings DROP INDEX idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)
 
   - changeSet:
       id: fisfwf
@@ -8983,6 +8995,20 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE parameter_card DROP INDEX unique_parameterized_object_card_parameter, ADD CONSTRAINT unique_parameterized_object_card_parameter UNIQUE (parameterized_object_id, parameterized_object_type, parameter_id)
+
+  - changeSet:
+      id: a6ur36
+      author: ranquild
+      comment: Make the unique key group_id of permissions unique per worktree, ending it with worktree_id, as uq_permissions_group_id_object_worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP INDEX group_id, ADD CONSTRAINT uq_permissions_group_id_object_worktree_id UNIQUE (group_id, object, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP INDEX uq_permissions_group_id_object_worktree_id, ADD CONSTRAINT group_id UNIQUE (group_id, object)
 
   - changeSet:
       id: drswif
@@ -9167,6 +9193,20 @@ databaseChangeLog:
               ALTER TABLE result_metadata_status DROP INDEX idx_unique_result_metadata_status, ADD CONSTRAINT idx_unique_result_metadata_status UNIQUE (entity_type, entity_id)
 
   - changeSet:
+      id: c4h4j3
+      author: ranquild
+      comment: Make the unique key unique_gtap_table_id_group_id of sandboxes unique per worktree, ending it with worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP INDEX unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP INDEX unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id)
+
+  - changeSet:
       id: g66nb6
       author: ranquild
       comment: Make the unique key entity_id of segment unique per worktree, ending it with worktree_id, as uq_segment_entity_id_worktree_id
@@ -9347,6 +9387,20 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE transform_tag DROP INDEX uq_transform_tag_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
+
+  - changeSet:
+      id: ductgy
+      author: ranquild
+      comment: Make the unique key idx_transform_tag_name of transform_tag unique per worktree, ending it with worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name)
 
   - changeSet:
       id: y4igye
@@ -9730,6 +9784,34 @@ databaseChangeLog:
               ALTER TABLE collection DROP CONSTRAINT uq_collection_entity_id_worktree_id
 
   - changeSet:
+      id: bla9id
+      author: ranquild
+      comment: Drop the unique key unique_collection_personal_owner_id of collection, to add it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE collection ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id)
+
+  - changeSet:
+      id: nw1jga
+      author: ranquild
+      comment: Add the unique key unique_collection_personal_owner_id of collection again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE collection ADD CONSTRAINT unique_collection_personal_owner_id UNIQUE (personal_owner_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE collection DROP CONSTRAINT unique_collection_personal_owner_id
+
+  - changeSet:
       id: aqrz7v
       author: ranquild
       comment: Drop the unique key unique_collection_bookmark_user_id_collection_id of collection_bookmark, to add it again ending with worktree_id
@@ -9896,6 +9978,34 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE dashboard_tab DROP CONSTRAINT uq_dashboard_tab_entity_id_worktree_id
+
+  - changeSet:
+      id: reca0g
+      author: ranquild
+      comment: Drop the unique index idx_dashboardcard_series_position_dashboardcard_id, to create it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              DROP INDEX idx_dashboardcard_series_position_dashboardcard_id
+      rollback:
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("POSITION", dashboardcard_id)
+
+  - changeSet:
+      id: g0zv3x
+      author: ranquild
+      comment: Create the unique index idx_dashboardcard_series_position_dashboardcard_id again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id ON dashboardcard_series ("POSITION", dashboardcard_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              DROP INDEX idx_dashboardcard_series_position_dashboardcard_id
 
   - changeSet:
       id: d066hv
@@ -10486,6 +10596,62 @@ databaseChangeLog:
               ALTER TABLE measure DROP CONSTRAINT uq_measure_entity_id_worktree_id
 
   - changeSet:
+      id: u45zyj
+      author: ranquild
+      comment: Drop the foreign key fk_field_user_setting_field_id of metabase_field_user_settings, to add it again after the unique key on its column, which H2 would otherwise keep for it
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE
+
+  - changeSet:
+      id: hvaabp
+      author: ranquild
+      comment: Drop the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings, to add it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id)
+
+  - changeSet:
+      id: obqt4q
+      author: ranquild
+      comment: Add the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id
+
+  - changeSet:
+      id: zk108z
+      author: ranquild
+      comment: Add the foreign key fk_field_user_setting_field_id of metabase_field_user_settings again, after the unique key on its column
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings ADD CONSTRAINT fk_field_user_setting_field_id FOREIGN KEY (field_id) REFERENCES metabase_field (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT fk_field_user_setting_field_id
+
+  - changeSet:
       id: f6jixf
       author: ranquild
       comment: Drop the unique key uq_table_indexes_transform_id_index_name of metabase_table_indexes, to add it again ending with worktree_id
@@ -10512,6 +10678,62 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE metabase_table_indexes DROP CONSTRAINT uq_table_indexes_transform_id_index_name
+
+  - changeSet:
+      id: y8lxkh
+      author: ranquild
+      comment: Drop the foreign key fk_table_user_settings_table_id of metabase_table_user_settings, to add it again after the unique key on its column, which H2 would otherwise keep for it
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE
+
+  - changeSet:
+      id: sznjlg
+      author: ranquild
+      comment: Drop the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings, to add it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id)
+
+  - changeSet:
+      id: skeb82
+      author: ranquild
+      comment: Add the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id
+
+  - changeSet:
+      id: i90d0r
+      author: ranquild
+      comment: Add the foreign key fk_table_user_settings_table_id of metabase_table_user_settings again, after the unique key on its column
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings ADD CONSTRAINT fk_table_user_settings_table_id FOREIGN KEY (table_id) REFERENCES metabase_table (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT fk_table_user_settings_table_id
 
   - changeSet:
       id: ustzva
@@ -10652,6 +10874,34 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE parameter_card DROP CONSTRAINT unique_parameterized_object_card_parameter
+
+  - changeSet:
+      id: ipzna1
+      author: ranquild
+      comment: Drop the unique key of permissions on group_id, object, whose name H2 generated, to add it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              EXECUTE IMMEDIATE 'ALTER TABLE permissions DROP CONSTRAINT ' || QUOTE_IDENT((SELECT tc.CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc WHERE tc.CONSTRAINT_SCHEMA = 'PUBLIC' AND tc.TABLE_NAME = 'PERMISSIONS' AND tc.CONSTRAINT_TYPE = 'UNIQUE' AND (SELECT LISTAGG(k.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY k.ORDINAL_POSITION) FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k WHERE k.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME) = 'GROUP_ID,OBJECT'))
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions ADD UNIQUE (group_id, object)
+
+  - changeSet:
+      id: guw4el
+      author: ranquild
+      comment: Add the unique key uq_permissions_group_id_object_worktree_id of permissions again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions ADD CONSTRAINT uq_permissions_group_id_object_worktree_id UNIQUE (group_id, object, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT uq_permissions_group_id_object_worktree_id
 
   - changeSet:
       id: ue6crx
@@ -11046,6 +11296,34 @@ databaseChangeLog:
               ALTER TABLE result_metadata_status DROP CONSTRAINT idx_unique_result_metadata_status
 
   - changeSet:
+      id: mqnngq
+      author: ranquild
+      comment: Drop the unique key unique_gtap_table_id_group_id of sandboxes, to add it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id)
+
+  - changeSet:
+      id: f0aujo
+      author: ranquild
+      comment: Add the unique key unique_gtap_table_id_group_id of sandboxes again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id
+
+  - changeSet:
       id: a231fv
       author: ranquild
       comment: Drop the unique key of segment on entity_id, whose name H2 generated, to add it again ending with worktree_id
@@ -11408,6 +11686,34 @@ databaseChangeLog:
         - sql:
             sql: >-
               ALTER TABLE transform_tag DROP CONSTRAINT uq_transform_tag_entity_id_worktree_id
+
+  - changeSet:
+      id: f83yod
+      author: ranquild
+      comment: Drop the unique index idx_transform_tag_name, to create it again ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              DROP INDEX idx_transform_tag_name
+      rollback:
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name)
+
+  - changeSet:
+      id: gush65
+      author: ranquild
+      comment: Create the unique index idx_transform_tag_name again, ending with worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              DROP INDEX idx_transform_tag_name
 
   - changeSet:
       id: wj3kzr
@@ -11976,6 +12282,35 @@ databaseChangeLog:
               ALTER TABLE transform_job RENAME CONSTRAINT uq_transform_job_entity_id TO CONSTRAINT_FFF17
 
   - changeSet:
+      id: o134qi
+      author: ranquild
+      comment: Add v_worktree_table, a row of metabase_table for each worktree with the values set in its metabase_table_user_settings, and its worktree_id
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v1/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+
+  - changeSet:
+      id: tgq14z
+      author: ranquild
+      comment: Add v_worktree_field, a row of metabase_field for each worktree with the values set in its metabase_field_user_settings, and its worktree_id; on Postgres and H2 a union of the rows whose fk_target_field_id is stored and those whose user set it, so that both use an index on it, which MySQL cannot since it materializes a view with a union
+      changes:
+        - sqlFile:
+            dbms: postgresql,h2
+            path: ../worktree_views/field/v1/worktree_field_postgres_h2.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../worktree_views/field/v1/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+
+  - changeSet:
       id: zx82rk
       author: ranquild
       comment: Drop fk_card_collection_id, to add it again with ON DELETE CASCADE
@@ -12215,86 +12550,222 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
-      id: s8d3wq
+      id: csg1oo
       author: ranquild
-      comment: Leave sandboxes without the worktree_id column, index and foreign key that earlier builds added and took out again, with its unique key on table_id and group_id
+      comment: Make the unique key of sandboxes leave out worktree_id again, on PostgreSQL
+      dbms: postgresql
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              ALTER TABLE sandboxes DROP CONSTRAINT IF EXISTS fk_sandboxes_worktree_id, DROP CONSTRAINT IF EXISTS unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id);
-              DROP INDEX IF EXISTS idx_sandboxes_worktree_id;
-              ALTER TABLE sandboxes DROP COLUMN IF EXISTS worktree_id
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE sandboxes DROP FOREIGN KEY fk_sandboxes_worktree_id', 'DO 0') FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND table_name = 'sandboxes' AND constraint_name = 'fk_sandboxes_worktree_id' AND constraint_type = 'FOREIGN KEY');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE sandboxes DROP INDEX idx_sandboxes_worktree_id', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'sandboxes' AND index_name = 'idx_sandboxes_worktree_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              ALTER TABLE sandboxes DROP INDEX unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id);
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE sandboxes DROP COLUMN worktree_id', 'DO 0') FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sandboxes' AND column_name = 'worktree_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              ALTER TABLE sandboxes DROP CONSTRAINT IF EXISTS fk_sandboxes_worktree_id;
-              DROP INDEX IF EXISTS idx_sandboxes_worktree_id;
-              ALTER TABLE sandboxes DROP CONSTRAINT IF EXISTS unique_gtap_table_id_group_id;
-              ALTER TABLE sandboxes ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id);
-              ALTER TABLE sandboxes DROP COLUMN IF EXISTS worktree_id
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id)
       rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id, worktree_id)
 
   - changeSet:
-      id: p4r7mz
+      id: uwlox7
       author: ranquild
-      comment: Leave permissions without the worktree_id column, index and foreign key that earlier builds added and took out again, with its unique key on group_id and object
+      comment: Make the unique key of sandboxes leave out worktree_id again, on MySQL and MariaDB
+      dbms: mysql,mariadb
       changes:
         - sql:
-            dbms: postgresql
             sql: >-
-              ALTER TABLE permissions DROP CONSTRAINT IF EXISTS fk_permissions_worktree_id, DROP CONSTRAINT IF EXISTS uq_permissions_group_id_object_worktree_id, DROP CONSTRAINT IF EXISTS permissions_group_id_object_key, ADD CONSTRAINT permissions_group_id_object_key UNIQUE (group_id, object);
-              DROP INDEX IF EXISTS idx_permissions_worktree_id;
-              ALTER TABLE permissions DROP COLUMN IF EXISTS worktree_id
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              SET @ddl = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE permissions ADD CONSTRAINT group_id UNIQUE (group_id, object)', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'permissions' AND index_name = 'group_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE permissions DROP FOREIGN KEY fk_permissions_worktree_id', 'DO 0') FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND table_name = 'permissions' AND constraint_name = 'fk_permissions_worktree_id' AND constraint_type = 'FOREIGN KEY');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE permissions DROP INDEX uq_permissions_group_id_object_worktree_id', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'permissions' AND index_name = 'uq_permissions_group_id_object_worktree_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE permissions DROP INDEX idx_permissions_worktree_id', 'DO 0') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'permissions' AND index_name = 'idx_permissions_worktree_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl;
-              SET @ddl = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE permissions DROP COLUMN worktree_id', 'DO 0') FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'permissions' AND column_name = 'worktree_id');
-              PREPARE ddl FROM @ddl;
-              EXECUTE ddl;
-              DEALLOCATE PREPARE ddl
-        - sql:
-            dbms: h2
-            sql: >-
-              ALTER TABLE permissions DROP CONSTRAINT IF EXISTS fk_permissions_worktree_id;
-              DROP INDEX IF EXISTS idx_permissions_worktree_id;
-              ALTER TABLE permissions DROP CONSTRAINT IF EXISTS uq_permissions_group_id_object_worktree_id;
-              EXECUTE IMMEDIATE COALESCE((SELECT 'ALTER TABLE permissions DROP CONSTRAINT ' || QUOTE_IDENT(MIN(tc.CONSTRAINT_NAME)) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc WHERE tc.CONSTRAINT_SCHEMA = 'PUBLIC' AND tc.TABLE_NAME = 'PERMISSIONS' AND tc.CONSTRAINT_TYPE = 'UNIQUE' AND (SELECT LISTAGG(k.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY k.ORDINAL_POSITION) FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k WHERE k.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME) = 'GROUP_ID,OBJECT' HAVING COUNT(*) > 0), 'SET @noop = 0');
-              ALTER TABLE permissions ADD CONSTRAINT permissions_group_id_object_key UNIQUE (group_id, object);
-              ALTER TABLE permissions DROP COLUMN IF EXISTS worktree_id
+              ALTER TABLE sandboxes DROP INDEX unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id)
       rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP INDEX unique_gtap_table_id_group_id, ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id, worktree_id)
+
+  - changeSet:
+      id: xwcxsg
+      author: ranquild
+      comment: Drop the unique key unique_gtap_table_id_group_id of sandboxes, to add it again without worktree_id, on H2
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id, worktree_id)
+
+  - changeSet:
+      id: loeplp
+      author: ranquild
+      comment: Make the unique key of sandboxes leave out worktree_id again, on H2
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes ADD CONSTRAINT unique_gtap_table_id_group_id UNIQUE (table_id, group_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE sandboxes DROP CONSTRAINT unique_gtap_table_id_group_id
+
+  - changeSet:
+      id: cl2aqy
+      author: ranquild
+      comment: Drop the foreign key from sandboxes to remote_sync_worktree
+      changes:
+        - dropForeignKeyConstraint:
+            baseTableName: sandboxes
+            constraintName: fk_sandboxes_worktree_id
+      rollback:
+        - addForeignKeyConstraint:
+            baseTableName: sandboxes
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_sandboxes_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: lx3kdk
+      author: ranquild
+      comment: Drop the worktree_id index of sandboxes
+      changes:
+        - dropIndex:
+            tableName: sandboxes
+            indexName: idx_sandboxes_worktree_id
+      rollback:
+        - createIndex:
+            tableName: sandboxes
+            indexName: idx_sandboxes_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: a8cost
+      author: ranquild
+      comment: Drop the worktree_id column of sandboxes
+      changes:
+        - dropColumn:
+            tableName: sandboxes
+            columnName: worktree_id
+      rollback:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: worktree_id
+                  type: INTEGER
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row, 1 being the main app
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: w7a8jv
+      author: ranquild
+      comment: Make the unique key of permissions leave out worktree_id again, on PostgreSQL
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT uq_permissions_group_id_object_worktree_id, ADD CONSTRAINT permissions_group_id_object_key UNIQUE (group_id, object)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT permissions_group_id_object_key, ADD CONSTRAINT uq_permissions_group_id_object_worktree_id UNIQUE (group_id, object, worktree_id)
+
+  - changeSet:
+      id: ywg2zb
+      author: ranquild
+      comment: Make the unique key of permissions leave out worktree_id again, on MySQL and MariaDB
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP INDEX uq_permissions_group_id_object_worktree_id, ADD CONSTRAINT group_id UNIQUE (group_id, object)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP INDEX group_id, ADD CONSTRAINT uq_permissions_group_id_object_worktree_id UNIQUE (group_id, object, worktree_id)
+
+  - changeSet:
+      id: ach9in
+      author: ranquild
+      comment: Drop the unique key uq_permissions_group_id_object_worktree_id of permissions, to add it again without worktree_id, on H2
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT uq_permissions_group_id_object_worktree_id
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions ADD CONSTRAINT uq_permissions_group_id_object_worktree_id UNIQUE (group_id, object, worktree_id)
+
+  - changeSet:
+      id: ovywkv
+      author: ranquild
+      comment: Make the unique key of permissions leave out worktree_id again, on H2
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions ADD CONSTRAINT permissions_group_id_object_key UNIQUE (group_id, object)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE permissions DROP CONSTRAINT permissions_group_id_object_key
+
+  - changeSet:
+      id: r6bo24
+      author: ranquild
+      comment: Drop the foreign key from permissions to remote_sync_worktree
+      changes:
+        - dropForeignKeyConstraint:
+            baseTableName: permissions
+            constraintName: fk_permissions_worktree_id
+      rollback:
+        - addForeignKeyConstraint:
+            baseTableName: permissions
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_permissions_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: skzbfo
+      author: ranquild
+      comment: Drop the worktree_id index of permissions
+      changes:
+        - dropIndex:
+            tableName: permissions
+            indexName: idx_permissions_worktree_id
+      rollback:
+        - createIndex:
+            tableName: permissions
+            indexName: idx_permissions_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: fmwwew
+      author: ranquild
+      comment: Drop the worktree_id column of permissions
+      changes:
+        - dropColumn:
+            tableName: permissions
+            columnName: worktree_id
+      rollback:
+        - addColumn:
+            tableName: permissions
+            columns:
+              - column:
+                  name: worktree_id
+                  type: INTEGER
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row, 1 being the main app
+                  constraints:
+                    nullable: false
 
   - changeSet:
       id: ge00l6
