@@ -1,0 +1,17 @@
+## v_worktree_field is a row of metabase_field for each worktree. It is one SELECT on every app DB, so that Postgres
+## merges it into the query that reads it and a join or IN over its id uses the primary key of metabase_field. Since no
+## index serves its computed fk_target_field_id, it also returns the stored and the user-set FK target, so that a lookup
+## by FK target can filter on them through their indexes.
+
+databaseChangeLog:
+  - changeSet:
+      id: e3p6ws
+      author: ranquild
+      comment: Create v_worktree_field, a row of metabase_field for each worktree with the values set in its metabase_field_user_settings and the stored and the user-set FK target of each Field, in place of any earlier version
+      changes:
+        - sqlFile:
+            path: ../worktree_views/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field

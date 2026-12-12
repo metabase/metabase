@@ -37,16 +37,16 @@ databaseChangeLog:
             relativeToChangelogFile: true
 
   - changeSet:
-      id: n8r4wd
+      id: n5r1xg
       author: ranquild
-      comment: Drop v_worktree_table, which reads visibility_type
+      comment: Create v_worktree_table, a row of metabase_table for each worktree with the values set in its metabase_table_user_settings, in place of any earlier version, which read visibility_type
       changes:
+        - sqlFile:
+            path: ../worktree_views/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
         - sql:
             sql: DROP VIEW v_worktree_table
-      rollback:
-        - sqlFile:
-            path: ../worktree_views/table/v1/worktree_table.sql
-            relativeToChangelogFile: true
 
   - changeSet:
       id: y3m7qp
@@ -122,15 +122,3 @@ databaseChangeLog:
                     nullable: false
         - sql:
             sql: UPDATE metabase_table_user_settings SET visibility_type_set = data_layer_set
-
-  - changeSet:
-      id: e7g5ua
-      author: ranquild
-      comment: Add v_worktree_table without visibility_type
-      changes:
-        - sqlFile:
-            path: ../worktree_views/table/v2/worktree_table.sql
-            relativeToChangelogFile: true
-      rollback:
-        - sql:
-            sql: DROP VIEW v_worktree_table

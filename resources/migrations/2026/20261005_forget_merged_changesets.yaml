@@ -1,0 +1,19 @@
+## Changesets that a later changeset now does in one step, or that were a mistake, are gone from the changelog. Their
+## rows go first, before any v66 changeset runs, so that a rollback by deployment finds every changeset it rolls back.
+
+databaseChangeLog:
+  - changeSet:
+      id: a7m2tk
+      author: ranquild
+      comment: Forget the v66 changesets that later ones now merge, and the one that turned remote sync auto-import off
+      changes:
+        - sql:
+            sql: >-
+              DELETE FROM DATABASECHANGELOG WHERE id IN (
+              'idq4ap', 'mwdy5s', 't5r8wm', 'll09w7', 'dgca56', 'qbgtgr', 'mjumxg', 'dcs5n7', 'tgx7k2', 'ggsplp', 'cyxd5c', 'b677rb',
+              'ogmfzd', 'zqadkk', 'reca0g', 'g0zv3x', 'og176i', 'd953t2', 'ductgy', 'f83yod', 'gush65', 'gum8dg', 'h0n1na', 'y8lxkh',
+              'sznjlg', 'skeb82', 'i90d0r', 'u8tmbs', 'wf9dlm', 'u45zyj', 'hvaabp', 'obqt4q', 'zk108z', 'o134qi', 'tgq14z', 'n8r4wd',
+              'e7g5ua', 'r5vf8m', 'zecel9', 'a6ur36', 'a8cost', 'ach9in', 'bla9id', 'c4h4j3', 'cl2aqy', 'csg1oo', 'ded0lv', 'e2mizs',
+              'ewbgou', 'f0aujo', 'fmwwew', 'guw4el', 'io8fmk', 'ipzna1', 'loeplp', 'lx3kdk', 'mqnngq', 'nw1jga', 'ovywkv', 'r6bo24',
+              'skzbfo', 'sys4nb', 't0y84m', 'uhhpcf', 'uwlox7', 'w4pw2h', 'w7a8jv', 'x6c2xa', 'xwcxsg', 'ywg2zb') AND author = 'ranquild'
+      rollback:
