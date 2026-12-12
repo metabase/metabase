@@ -236,6 +236,8 @@
      metabase.oauth-server.core/reset-provider!
      metabase.pulse.send/send-pulse!
      metabase-enterprise.transforms-python.python-runner-test/execute!
+     ;; creates a unique per-run S3 prefix and deletes only its own keys on close
+     metabase-enterprise.transforms-python.s3/open-shared-storage!
      ;; MCP usage tests isolate their rows by unique keys (session id / tool name / duration /
      ;; client version) and clean up only those, so these deletes are safe in parallel.
      metabase-enterprise.mcp.usage-test/cleanup!

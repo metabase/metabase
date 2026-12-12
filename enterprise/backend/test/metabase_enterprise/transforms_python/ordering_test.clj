@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests ^:mb/transforms-python-test metabase-enterprise.transforms-python.ordering-test
+(ns metabase-enterprise.transforms-python.ordering-test
   (:require
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
@@ -37,7 +37,7 @@
   (mt/with-metadata-provider (mt/id)
     (transforms-base.i/table-dependencies transform)))
 
-(deftest python-transform-basic-dependencies-test
+(deftest ^:parallel python-transform-basic-dependencies-test
   (testing "Python transforms with source-tables dependencies are extracted correctly"
     (mt/with-temp [:model/Transform {t1 :id} (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))
                                                      (transforms.tu/source-table-entry "products" (mt/id :products))])]
@@ -45,58 +45,55 @@
                {:table (mt/id :products)}}
              (transform-deps-for-db (t2/select-one :model/Transform :id t1)))))))
 
-(deftest python-transform-ordering-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)
-    (testing "Python transforms are ordered correctly based on source-tables dependencies"
-      (let [schema (transforms.tu/default-schema-or-public)]
-        (mt/with-temp [:model/Table     {table1 :id} {:schema schema    :name "output_1"}
-                       :model/Field     _            {:table_id table1  :name "foo"}
-                       :model/Transform {t1 :id}     (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))] "output_1")
-                       :model/Transform {t2 :id}     (py-tx [(transforms.tu/source-table-entry "output_1" table1)] "output_2")]
-          (t2/update! :model/Transform :id t1 {:target_table_id table1})
-          (is (= {t1 #{}
-                  t2 #{t1}}
-                 (:dependencies (ordering/transform-ordering #{t1 t2} (t2/select :model/Transform :id [:in [t1 t2]]))))))))))
+(deftest ^:parallel python-transform-ordering-test
+  (testing "Python transforms are ordered correctly based on source-tables dependencies"
+    (let [schema (transforms.tu/default-schema-or-public)]
+      (mt/with-temp [:model/Table     {table1 :id} {:schema schema   :name "output_1"}
+                     :model/Field     _            {:table_id table1 :name "foo"}
+                     :model/Transform {t1 :id}     (assoc (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))] "output_1")
+                                                          :target_table_id table1)
+                     :model/Transform {t2 :id}     (py-tx [(transforms.tu/source-table-entry "output_1" table1)] "output_2")]
+        (is (= {t1 #{}
+                t2 #{t1}}
+               (:dependencies (ordering/transform-ordering #{t1 t2} (t2/select :model/Transform :id [:in [t1 t2]])))))))))
 
-(deftest python-transform-multiple-dependencies-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)
-    (testing "Python transforms with multiple table dependencies"
-      (let [schema (transforms.tu/default-schema-or-public)]
-        (mt/with-temp [:model/Table     {table1 :id} {:schema   schema  :name "output_1"}
-                       :model/Field     _            {:table_id table1  :name "foo"}
-                       :model/Table     {table2 :id} {:schema   schema  :name "output_2"}
-                       :model/Field     _            {:table_id table2  :name "bar"}
-                       :model/Transform {t1 :id}     (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))]     "output_1")
-                       :model/Transform {t2 :id}     (py-tx [(transforms.tu/source-table-entry "products" (mt/id :products))] "output_2")
-                       :model/Transform {t3 :id}     (py-tx [(transforms.tu/source-table-entry "output_1" table1)
-                                                             (transforms.tu/source-table-entry "output_2" table2)]
-                                                            "final_output")]
-          (t2/update! :model/Transform :id t1 {:target_table_id table1})
-          (t2/update! :model/Transform :id t2 {:target_table_id table2})
-          (is (= {t1 #{}
-                  t2 #{}
-                  t3 #{t1 t2}}
-                 (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]]))))))))))
+(deftest ^:parallel python-transform-multiple-dependencies-test
+  (testing "Python transforms with multiple table dependencies"
+    (let [schema (transforms.tu/default-schema-or-public)]
+      (mt/with-temp [:model/Table     {table1 :id} {:schema   schema :name "output_1"}
+                     :model/Field     _            {:table_id table1 :name "foo"}
+                     :model/Table     {table2 :id} {:schema   schema :name "output_2"}
+                     :model/Field     _            {:table_id table2 :name "bar"}
+                     :model/Transform {t1 :id}     (assoc (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))] "output_1")
+                                                          :target_table_id table1)
+                     :model/Transform {t2 :id}     (assoc (py-tx [(transforms.tu/source-table-entry "products" (mt/id :products))] "output_2")
+                                                          :target_table_id table2)
+                     :model/Transform {t3 :id}     (py-tx [(transforms.tu/source-table-entry "output_1" table1)
+                                                           (transforms.tu/source-table-entry "output_2" table2)]
+                                                          "final_output")]
+        (is (= {t1 #{}
+                t2 #{}
+                t3 #{t1 t2}}
+               (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]])))))))))
 
-(deftest mixed-transform-ordering-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python :transforms/table)
-    (testing "Python and query transforms are ordered together correctly"
-      (let [schema (transforms.tu/default-schema-or-public)]
-        (mt/with-temp [:model/Table     {table1 :id} {:schema   schema  :name "sql_output"}
-                       :model/Field     _            {:table_id table1  :name "foo"}
-                       :model/Table     {table2 :id} {:schema   schema  :name "python_output"}
-                       :model/Field     _            {:table_id table2  :name "bar"}
-                       ;; SQL transform that depends on orders table
-                       :model/Transform {t1 :id}     (sql-tx (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :orders)))
-                                                             "sql_output")
-                       ;; Python transform that depends on the SQL transform's output
-                       :model/Transform {t2 :id}     (py-tx [(transforms.tu/source-table-entry "sql_output" table1)] "python_output")
-                       ;; Another SQL transform that depends on the Python transform's output
-                       :model/Transform {t3 :id}     (sql-tx (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) table2))
-                                                             "final_output")]
-          (t2/update! :model/Transform :id t1 {:target_table_id table1})
-          (t2/update! :model/Transform :id t2 {:target_table_id table2})
-          (is (= {t1 #{}
-                  t2 #{t1}
-                  t3 #{t2}}
-                 (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]]))))))))))
+(deftest ^:parallel mixed-transform-ordering-test
+  (testing "Python and query transforms are ordered together correctly"
+    (let [schema (transforms.tu/default-schema-or-public)]
+      (mt/with-temp [:model/Table     {table1 :id} {:schema   schema :name "sql_output"}
+                     :model/Field     _            {:table_id table1 :name "foo"}
+                     :model/Table     {table2 :id} {:schema   schema :name "python_output"}
+                     :model/Field     _            {:table_id table2 :name "bar"}
+                     ;; SQL transform that depends on orders table
+                     :model/Transform {t1 :id}     (assoc (sql-tx (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :orders)))
+                                                                  "sql_output")
+                                                          :target_table_id table1)
+                     ;; Python transform that depends on the SQL transform's output
+                     :model/Transform {t2 :id}     (assoc (py-tx [(transforms.tu/source-table-entry "sql_output" table1)] "python_output")
+                                                          :target_table_id table2)
+                     ;; Another SQL transform that depends on the Python transform's output
+                     :model/Transform {t3 :id}     (sql-tx (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) table2))
+                                                           "final_output")]
+        (is (= {t1 #{}
+                t2 #{t1}
+                t3 #{t2}}
+               (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]])))))))))
