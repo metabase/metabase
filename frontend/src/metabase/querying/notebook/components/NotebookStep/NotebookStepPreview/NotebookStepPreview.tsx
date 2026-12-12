@@ -2,7 +2,7 @@ import cx from "classnames";
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { getErrorMessage } from "metabase/api/utils";
+import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import CS from "metabase/css/core/index.css";
 import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
 import {
@@ -11,23 +11,33 @@ import {
 } from "metabase/metadata-store";
 import { Box, Button, Flex, Icon } from "metabase/ui";
 import { getScrollBarSize } from "metabase/utils/dom";
-import { checkNotNull } from "metabase/utils/types";
+import { checkNotNull, isNotNull } from "metabase/utils/types";
 import Visualization from "metabase/visualizations/components/Visualization";
 import * as Lib from "metabase-lib";
 import type { Dataset } from "metabase-types/api";
 
 import type { NotebookStep } from "../../../types";
 
+import {
+  CustomColumnPreview,
+  CustomColumnPreviewError,
+  type CustomColumnPreviewSpec,
+  getCustomColumnPreview,
+} from "./CustomColumnPreview";
 import S from "./NotebookStepPreview.module.css";
 import type { QuestionResultLoaderChildrenProps } from "./QuestionResultLoader";
 import { QuestionResultLoader } from "./QuestionResultLoader";
-
-const PREVIEW_ROWS_LIMIT = 10;
+import { PREVIEW_ROWS_LIMIT } from "./constants";
+import { PREVIEW_BOX_CLASS_NAME, getPreviewErrorMessage } from "./utils";
 
 const getPreviewQuestion = (
   step: NotebookStep,
+  customColumnPreview: CustomColumnPreviewSpec | null,
   buildQuestion: DraftQuestionBuilder,
 ) => {
+  if (customColumnPreview !== null) {
+    return buildTableQuestion(customColumnPreview.query, buildQuestion);
+  }
   const { stageIndex } = step;
   const previewQuery = checkNotNull(step.previewQuery);
   const limit = Lib.currentLimit(previewQuery, stageIndex);
@@ -36,9 +46,27 @@ const getPreviewQuestion = (
     ? previewQuery
     : Lib.limit(previewQuery, stageIndex, PREVIEW_ROWS_LIMIT);
 
-  return buildQuestion({ dataset_query: Lib.toJsQuery(queryWithLimit) })
+  return buildTableQuestion(queryWithLimit, buildQuestion);
+};
+
+const buildTableQuestion = (
+  query: Lib.Query,
+  buildQuestion: DraftQuestionBuilder,
+) =>
+  buildQuestion({ dataset_query: Lib.toJsQuery(query) })
     .setDisplay("table")
     .setSettings({ "table.pivot": false });
+
+/** Null shows the step's standard preview, also when the focused query can't be built. */
+const getCustomColumnPreviewForStep = (step: NotebookStep) => {
+  if (step.type !== "expression" || !isNotNull(step.previewQuery)) {
+    return null;
+  }
+  try {
+    return getCustomColumnPreview(step.previewQuery, step.stageIndex);
+  } catch {
+    return null;
+  }
 };
 
 type NotebookStepPreviewProps = {
@@ -51,9 +79,13 @@ export const NotebookStepPreview = ({
   onClose,
 }: NotebookStepPreviewProps) => {
   const buildQuestion = useQuestionFromOptsBuilder();
+  const customColumnPreview = useMemo(
+    () => getCustomColumnPreviewForStep(step),
+    [step],
+  );
   const previewQuestion = useMemo(
-    () => getPreviewQuestion(step, buildQuestion),
-    [step, buildQuestion],
+    () => getPreviewQuestion(step, customColumnPreview, buildQuestion),
+    [step, customColumnPreview, buildQuestion],
   );
   const [activeQuestion, setActiveQuestion] = useState(previewQuestion);
 
@@ -98,13 +130,24 @@ export const NotebookStepPreview = ({
         </Flex>
       ) : (
         <QuestionResultLoader question={activeQuestion}>
-          {({ rawSeries, result, error }) => (
-            <VisualizationPreview
-              rawSeries={rawSeries}
-              result={result}
-              error={error}
-            />
-          )}
+          {({ rawSeries, result, error }) =>
+            customColumnPreview !== null ? (
+              <ErrorBoundary errorComponent={CustomColumnPreviewError}>
+                <CustomColumnPreview
+                  preview={customColumnPreview}
+                  rawSeries={rawSeries}
+                  result={result}
+                  error={error}
+                />
+              </ErrorBoundary>
+            ) : (
+              <VisualizationPreview
+                rawSeries={rawSeries}
+                result={result}
+                error={error}
+              />
+            )
+          }
         </QuestionResultLoader>
       )}
     </Box>
@@ -121,26 +164,16 @@ export const VisualizationPreview = ({
   result,
   error,
 }: VisualizationPreviewProps) => {
-  const errorPayload = error || result?.error;
-  const err = errorPayload
-    ? getErrorMessage(errorPayload, t`Could not fetch preview`)
-    : null;
+  const err = getPreviewErrorMessage(error, result);
 
   return (
     <Visualization
       rawSeries={rawSeries ?? undefined}
       error={err}
       queryBuilderMode="notebook"
-      className={cx(
-        S.PreviewVisualization,
-        CS.bordered,
-        CS.shadowed,
-        CS.rounded,
-        CS.bgWhite,
-        {
-          [CS.p2]: err,
-        },
-      )}
+      className={cx(S.PreviewVisualization, PREVIEW_BOX_CLASS_NAME, {
+        [CS.p2]: err,
+      })}
       style={{
         height: err ? "auto" : getPreviewHeightForResult(result),
       }}
