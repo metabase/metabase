@@ -5011,34 +5011,135 @@
             (is (nil? (t2/select-one :transform_test_run :id card-run)))))))))
 
 (deftest sync-library-collection-test
-  (doseq [[label settings synced?] [["read-write instance syncing a repository syncs the Library"
-                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
-                                     true]
-                                    ["read-only instance leaves the Library"
-                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-                                     false]
-                                    ["instance without remote sync leaves the Library"
-                                     {"remote-sync-type" "read-write"}
-                                     false]]]
-    (testing (str "tlmp7c: " label)
-      (impl/test-migrations ["tlmp7c"] [migrate!]
+  (doseq [[label settings] [["read-write instance syncs the Library"
+                             {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}]
+                            ["read-only instance syncs the Library"
+                             {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}]
+                            ["instance without remote sync syncs the Library"
+                             {}]]]
+    (testing (str "n1nhpj: " label)
+      (impl/test-migrations ["n1nhpj"] [migrate!]
         (doseq [[k v] settings]
           (t2/insert! :setting {:key k :value v}))
-        (let [insert!    (fn [location entity-id]
+        (let [insert!    (fn [location collection-type entity-id]
                            (t2/insert-returning-pk! :collection {:name       (mt/random-name)
                                                                  :slug       "c"
                                                                  :location   location
+                                                                 :type       collection-type
                                                                  :entity_id  entity-id
                                                                  :created_at [:now]}))
               library-id (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-                             (insert! "/" "librarylibrarylibrary"))
-              child-id   (insert! (format "/%d/" library-id) (u/generate-nano-id))
-              other-id   (insert! "/" (u/generate-nano-id))
+                             (insert! "/" "library" "librarylibrarylibrary"))
+              child-id   (insert! (format "/%d/" library-id) "library-metrics" (u/generate-nano-id))
+              other-id   (insert! (format "/%d/" library-id) nil (u/generate-nano-id))
               synced?*   #(t2/select-one-fn :is_remote_synced :collection :id %)]
           (migrate!)
-          (is (= synced? (synced?* library-id)))
-          (is (= synced? (synced?* child-id)))
-          (is (false? (synced?* other-id))))))))
+          (is (true? (synced?* library-id)))
+          (is (true? (synced?* child-id)))
+          (is (false? (synced?* other-id)) "a collection without a Library type stays unsynced"))))))
+
+(defn- insert-unsynced-content!
+  "Inserts the row of `kind`, content that only Library or transforms sync syncs, a Library collection remote-synced
+  when `synced?`."
+  [kind synced?]
+  (case kind
+    :transform-tag  (t2/insert! :transform_tag {:name       "nightly"
+                                                :entity_id  (u/generate-nano-id)
+                                                :created_at [:now]
+                                                :updated_at [:now]})
+    :python-library (t2/insert! :python_library {:path       "other.py"
+                                                 :source     "def f(): pass"
+                                                 :is_default false
+                                                 :entity_id  (u/generate-nano-id)
+                                                 :created_at [:now]
+                                                 :updated_at [:now]})
+    :library-folder (t2/insert! :collection {:name       "Revenue"
+                                             :slug       "revenue"
+                                             :location   "/"
+                                             :type             "library-metrics"
+                                             :is_remote_synced (boolean synced?)
+                                             :entity_id        (u/generate-nano-id)
+                                             :created_at       [:now]})))
+
+(deftest git-sync-read-write-over-unsynced-content-test
+  (doseq [[label {:keys [settings content library-synced? content-synced?]} read-write?]
+          [["a user transform tag makes a read-only instance read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :transform-tag}
+            true]
+           ["a Python library other than the default makes it read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git"}
+             :content  :python-library}
+            true]
+           ["a collection users made in the Library makes it read-write"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content  :library-folder}
+            true]
+           ["built-in transform tags and the default Python library leave it read-only"
+            {:settings {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}}
+            false]
+           ["a collection in the Library that v65 already synced leaves it read-only"
+            {:settings         {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content          :library-folder
+             :library-synced?  true
+             :content-synced?  true}
+            false]
+           ["a collection in a synced Library leaves it read-only, whatever its own flag"
+            {:settings         {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+             :content          :library-folder
+             :library-synced?  true}
+            false]
+           ["a user transform tag that v65 already synced leaves it read-only"
+            {:settings {"remote-sync-url"        "https://example.com/repo.git"
+                        "remote-sync-type"       "read-only"
+                        "remote-sync-transforms" "true"}
+             :content  :transform-tag}
+            false]
+           ["an instance without a repository URL is left alone"
+            {:settings {"remote-sync-type" "read-only"}
+             :content  :transform-tag}
+            false]]]
+    (testing (str "dx32ga: " label)
+      (impl/test-migrations ["dx32ga"] [migrate!]
+        (is (t2/exists? :transform_tag :built_in_type [:not= nil]) "built-in tags exist")
+        (is (t2/exists? :python_library :is_default true) "the default Python library exists")
+        (doseq [[k v] (assoc settings "remote-sync-auto-import" "true")]
+          (t2/insert! :setting {:key k :value v}))
+        (when-not (t2/exists? :collection :entity_id "librarylibrarylibrary")
+          (t2/insert! :collection {:name       "Library"
+                                   :slug       "library"
+                                   :location   "/"
+                                   :type       "library"
+                                   :entity_id  "librarylibrarylibrary"
+                                   :created_at [:now]}))
+        (t2/update! :collection {:entity_id "librarylibrarylibrary"} {:is_remote_synced (boolean library-synced?)})
+        (some-> content (insert-unsynced-content! content-synced?))
+        (migrate!)
+        (let [settings* (t2/select-fn->fn :key :value :setting :key [:in ["git-sync-type" "git-sync-auto-import"]])]
+          (if read-write?
+            (is (= {"git-sync-type" "read-write"} settings*))
+            (is (= "true" (settings* "git-sync-auto-import")))))
+        (testing "the Library syncs on every instance"
+          (is (true? (t2/select-one-fn :is_remote_synced :collection :entity_id "librarylibrarylibrary"))))))))
+
+(deftest merged-changesets-recorded-as-run-test
+  (testing "naski0: an upgrade records every changeset of earlier v66 builds that later ones do, in its own deployment"
+    (impl/test-migrations ["naski0"] [migrate!]
+      (migrate!)
+      (let [changelog (if (= :postgres (mdb/db-type)) :databasechangelog :DATABASECHANGELOG)
+            rows      (t2/query {:select [:id :filename :deployment_id :exectype]
+                                 :from   [changelog]
+                                 :where  [:= :author "ranquild"]})
+            by-id     (group-by :id rows)
+            own       (first (by-id "naski0"))]
+        (is (=? {:filename      "migrations/2026/20261208_remote_sync_auto_import_off_over_unsynced_content.yaml"
+                 :exectype      "MARK_RAN"
+                 :deployment_id (:deployment_id own)}
+                (first (by-id "zecel9"))))
+        (is (=? {:filename      "migrations/2026/20261109_sync_library_collection.yaml"
+                 :deployment_id (:deployment_id own)}
+                (first (by-id "tlmp7c"))))
+        (is (= 1 (count (by-id "idq4ap"))))))))
 
 (deftest card-test-table-test
   (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"

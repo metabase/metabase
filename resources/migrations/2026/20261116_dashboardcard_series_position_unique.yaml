@@ -11,4 +11,3 @@ databaseChangeLog:
         - customChange:
             class: metabase.app_db.custom_migrations.RenumberDuplicateDashboardCardSeriesPositions
       rollback:
-

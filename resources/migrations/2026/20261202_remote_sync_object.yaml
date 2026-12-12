@@ -1,6 +1,6 @@
 ## Keep the serialized YAML of each entity that remote sync syncs, so a sync compares it without exporting the app DB.
 ## The dependencies module marks a row stale when a write changes what the entity's YAML holds, and its job exports
-## the entity again.
+## the entity again. Rolling back the creation of the table brings back the empty table of earlier versions.
 
 databaseChangeLog:
   - changeSet:
@@ -18,68 +18,6 @@ databaseChangeLog:
         - dropTable:
             tableName: remote_sync_object
       rollback:
-        - createTable:
-            tableName: remote_sync_object
-            remarks: The sync state of the entities remote sync tracks
-            columns:
-              - column:
-                  name: id
-                  type: int
-                  autoIncrement: true
-                  constraints:
-                    primaryKey: true
-                    nullable: false
-              - column:
-                  name: model_type
-                  type: varchar(32)
-                  constraints:
-                    nullable: false
-              - column:
-                  name: model_id
-                  type: int
-                  constraints:
-                    nullable: false
-              - column:
-                  name: status
-                  type: varchar(32)
-                  constraints:
-                    nullable: false
-              - column:
-                  name: status_changed_at
-                  type: ${timestamp_type}
-                  constraints:
-                    nullable: false
-              - column:
-                  name: model_name
-                  type: varchar(255)
-                  constraints:
-                    nullable: false
-              - column:
-                  name: model_collection_id
-                  type: int
-              - column:
-                  name: model_display
-                  type: varchar(50)
-              - column:
-                  name: model_table_id
-                  type: int
-              - column:
-                  name: model_table_name
-                  type: varchar(255)
-              - column:
-                  name: file_path
-                  type: ${text.type}
-              - column:
-                  name: content_hash
-                  type: ${text.type}
-        - createIndex:
-            tableName: remote_sync_object
-            indexName: idx_remote_sync_object_model_lookup
-            columns:
-              - column:
-                  name: model_type
-              - column:
-                  name: model_id
 
   - changeSet:
       id: ieqgfs
@@ -157,6 +95,71 @@ databaseChangeLog:
                   remarks: The remote sync worktree of the row, the default one (1) for the main app
                   constraints:
                     nullable: false
+      rollback:
+        - dropTable:
+            tableName: remote_sync_object
+        - createTable:
+            tableName: remote_sync_object
+            remarks: The sync state of the entities remote sync tracks
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: model_type
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_id
+                  type: int
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status_changed_at
+                  type: ${timestamp_type}
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_name
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_collection_id
+                  type: int
+              - column:
+                  name: model_display
+                  type: varchar(50)
+              - column:
+                  name: model_table_id
+                  type: int
+              - column:
+                  name: model_table_name
+                  type: varchar(255)
+              - column:
+                  name: file_path
+                  type: ${text.type}
+              - column:
+                  name: content_hash
+                  type: ${text.type}
+        - createIndex:
+            tableName: remote_sync_object
+            indexName: idx_remote_sync_object_model_lookup
+            columns:
+              - column:
+                  name: model_type
+              - column:
+                  name: model_id
 
   - changeSet:
       id: 8g1ebo

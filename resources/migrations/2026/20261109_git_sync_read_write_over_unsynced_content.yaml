@@ -1,0 +1,13 @@
+## Git integration always syncs the Library and transforms, which v65 synced only when turned on. A read-only instance
+## that pulled with auto-import would delete such content that the repository lacks, so an instance with a repository
+## URL that holds any becomes read-write, with auto-import back to its default.
+
+databaseChangeLog:
+  - changeSet:
+      id: dx32ga
+      author: ranquild
+      comment: Make read-only git integration read-write over content v65 did not sync, and reset auto-import
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.MakeGitSyncReadWriteOverUnsyncedContent
+      rollback:
