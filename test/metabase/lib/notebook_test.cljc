@@ -1,0 +1,84 @@
+(ns metabase.lib.notebook-test
+  (:require
+   [clojure.test :refer [deftest is testing]]
+   [metabase.lib.notebook :as notebook]))
+
+;;; The fixtures are hand-written stages, not queries built with Lib, because Lib cannot build several of these
+;;; shapes (a summary inside a join source, an empty intervening stage), and the diagnostics read only which clause
+;;; keys each stage has. Agent queries reach `hidden-clauses` in the same unresolved shape.
+
+(def ^:private table {:lib/type :mbql.stage/mbql, :source-table 1})
+(def ^:private summary (assoc table :aggregation [[:count {}]]))
+(def ^:private breakout [[:field {} 2]])
+
+(defn- query [& stages]
+  {:lib/type :mbql/query, :stages (vec stages)})
+
+(defn- diagnostics [& stages]
+  (notebook/hidden-clauses (apply query stages)))
+
+(deftest ^:parallel join-source-test
+  (let [join (fn [& stages] {:stages (vec stages), :fields :all})]
+    (testing "Only operations inside the join source are hidden"
+      (is (= [{:path [:stages 0 :joins 2 :stages 0 :aggregation], :reason :join-source}]
+             (diagnostics (assoc table :joins [(join table) (join {:source-card 42}) (join summary)])))))
+    (testing "Operations in later stages of a join source are also hidden"
+      (is (= [{:path [:stages 0 :joins 0 :stages 1 :limit], :reason :join-source}]
+             (diagnostics (assoc table :joins [(join table {:limit 3})])))))))
+
+(deftest ^:parallel later-stage-fields-test
+  (let [projection {:fields [[:field {} 2]]}]
+    (is (empty? (diagnostics (merge table projection))))
+    (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields}]
+           (diagnostics table projection)))))
+
+(deftest ^:parallel after-ungrouped-summary-test
+  (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}
+        empty-stage {:lib/type :mbql.stage/mbql}]
+    (testing "Empty intervening stages preserve the restriction and the input stage index"
+      (is (= [{:path [:stages 2 :filters], :reason :after-ungrouped-summary}]
+             (diagnostics summary empty-stage filtered))))
+    (testing "A breakout after an ungrouped summary is hidden"
+      (is (= [{:path [:stages 1 :breakout], :reason :after-ungrouped-summary}]
+             (diagnostics summary {:breakout [[:field {} "count"]]}))))
+    (testing "A nonempty intervening stage ends the restriction"
+      (is (empty? (diagnostics summary {:limit 2} filtered))))
+    (testing "A grouped summary allows filtering in the next stage"
+      (is (empty? (diagnostics (assoc summary :breakout breakout) filtered))))))
+
+(deftest ^:parallel ungrouped-summary-test
+  (let [agg-id  (str (random-uuid))
+        stage   (assoc table :aggregation [[:count {:lib/uuid agg-id}]])
+        clauses {:order-by [[:asc {} [:aggregation {} agg-id]]], :limit 1}]
+    (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary, :rewrite :remove-clause}
+            {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
+           (diagnostics (merge stage clauses))))
+    (testing "LIMIT 0 returns no rows even on a summary"
+      (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary}
+              {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
+             (diagnostics (merge stage clauses {:limit 0})))))
+    (is (empty? (diagnostics (merge stage clauses {:breakout breakout}))))))
+
+(deftest ^:parallel later-stage-summary-fields-rewrite-test
+  (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields, :rewrite :remove-clause}]
+         (diagnostics table {:aggregation [[:count {}]], :fields [[:field {} 2]]}))))
+
+(deftest ^:parallel keep-join-source-clauses-test
+  (doseq [strategy [:inner-join :left-join :right-join :full-join]]
+    (testing (str strategy)
+      (let [source (assoc summary :breakout breakout :limit 1)
+            join   {:strategy strategy, :stages [source]}]
+        (is (= (mapv (fn [clause] {:path [:stages 0 :joins 0 :stages 0 clause], :reason :join-source})
+                     [:aggregation :breakout :limit])
+               (diagnostics (assoc table :joins [join]))))))))
+
+(deftest ^:parallel step-restriction-stage-number-test
+  (let [q (query summary {:filters [[:> {} [:field {} "count"] 1]]})]
+    (testing "A negative stage number counts from the last stage"
+      (is (= [:after-ungrouped-summary :later-stage-fields nil]
+             [(notebook/step-restriction q -1 :filters)
+              (notebook/step-restriction q -1 :data)
+              (notebook/step-restriction q -2 :data)])))
+    (testing "A stage that does not exist is an error"
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"Stage -3 does not exist"
+                            (notebook/step-restriction q -3 :filters))))))

@@ -33,6 +33,7 @@
    [metabase.metabot.tools.field-stats :as field-stats]
    [metabase.metabot.tools.recovery-hints :as v1-hints]
    [metabase.metabot.tools.resources :as resources]
+   [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
@@ -3624,13 +3625,98 @@
   (with-mp-and-stubs!
     (fn []
       (testing "a ref to the grouped join's aggregation by name builds a query with the ref typed"
-        (let [result (construct/execute-representations-query (query-data (smallest-order-query "min")))]
+        (let [result   (construct/execute-representations-query (query-data (smallest-order-query "min")))
+              warnings (get-in result [:structured-output :notebook-warnings])]
+          (is (= 2 (count warnings)))
+          (is (some #(str/includes? % "stages[0].joins[0].stages[0].aggregation") warnings))
+          (is (some #(str/includes? % "stages[0].joins[0].stages[0].breakout") warnings))
+          (is (not-any? #(str/includes? % "Safe rewrite:") warnings))
+          (is (not (get-in result [:structured-output :notebook-rewrite?])))
           (is (=? [:field {:join-alias "First" :base-type :type/Float} "min"]
                   (get-in result [:structured-output :query :stages 0 :expressions 0 3])))))
       (testing "an unknown name is a retryable agent error"
         (let [e (editor-rejection (smallest-order-query "nope"))]
           (is (=? {:agent-error? true :status-code 400} (ex-data e)))
           (is (str/includes? (ex-message e) "join \"First\" doesn't return \"nope\"")))))))
+
+(deftest repaired-filter-notebook-warning-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [query  {:lib/type "mbql/query"
+                    :stages   [{:lib/type     "mbql.stage/mbql"
+                                :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                :aggregation  [["count" {}]]
+                                :filters      [["<" {} ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]] 50]
+                                               [">" {} ["aggregation" {} 0] 10]]}]}
+            result (tools/handle construct/construct-notebook-query-tool {:query query} {})
+            stages (get-in result [:structured-output :query-json "stages"])
+            output (tools/render-text (:output result))]
+        (is (= [["<"] [">"]] (mapv #(mapv first (get % "filters")) stages)))
+        (is (str/includes? output "stages[1].filters (stages[0].filters in the input query)"))))))
+
+(deftest projected-fields-in-later-stage-warning-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [source     {:lib/type "mbql.stage/mbql", :source-table ["Sample" "PUBLIC" "ORDERS"]}
+            projection {:lib/type "mbql.stage/mbql", :fields [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}
+            construct  (fn [stages]
+                         (:structured-output
+                          (construct/execute-representations-query
+                           {:lib/type "mbql/query", :database "Sample", :stages stages})))
+            first-only (construct [(merge source projection)])
+            later      (construct [source projection])]
+        (is (empty? (:notebook-warnings first-only)))
+        (is (= ["TOTAL"] (mapv :name (:result-columns later))))
+        (is (= 1 (count (:notebook-warnings later))))
+        (is (not (:notebook-rewrite? later)))
+        (is (not-any? #(str/includes? % "Safe rewrite:") (:notebook-warnings later)))
+        (is (some #(str/includes? % "stages[1].fields") (:notebook-warnings later)))))))
+
+(deftest ungrouped-summary-limit-rewrite-test
+  (with-mp-and-stubs!
+    (fn []
+      (doseq [limit [0 1]]
+        (testing (str "limit " limit)
+          (let [query {:lib/type "mbql/query"
+                       :stages   [{:lib/type     "mbql.stage/mbql"
+                                   :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                   :aggregation  [["count" {}]]
+                                   :limit        limit}]}
+                result (:structured-output (construct/execute-representations-query query))]
+            (is (= limit (get-in result [:query-json "stages" 0 "limit"])))
+            (is (= (pos? limit) (true? (:notebook-rewrite? result))))
+            (is (= (pos? limit)
+                   (str/includes? (first (:notebook-warnings result)) "Safe rewrite:")))))))))
+
+(deftest unknown-notebook-restriction-still-warns-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [lib/hidden-clauses (constantly [{:path [:stages 0 :limit], :reason ::unknown}])]
+        (is (= ["The notebook has no control for stages[0].limit."]
+               (-> (construct/execute-representations-query
+                    {:lib/type "mbql/query"
+                     :database "Sample"
+                     :stages   [{:lib/type "mbql.stage/mbql", :source-table ["Sample" "PUBLIC" "ORDERS"], :limit 1}]})
+                   (get-in [:structured-output :notebook-warnings]))))))))
+
+(deftest hidden-join-clauses-in-model-output-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)]
+        (let [query (query-data (smallest-order-query "min"))]
+          (doseq [[tool args] [[construct/construct-notebook-query-tool {:show_chart true}]
+                               [construct/construct-notebook-query-tool {:show_chart false}]
+                               [slackbot-query/slackbot-construct-notebook-query-tool {}]]]
+            (testing (str (type tool) " " args)
+              (let [result (tools/handle tool (assoc args :query query) {})
+                    output (tools/render-text (:output result))]
+                (is (< -1
+                       (str/index-of output "Notebook editing notes.")
+                       (str/index-of output "stages[0].joins[0].stages[0].aggregation")))
+                (is (str/includes? output "stages[0].joins[0].stages[0].breakout")))))
+          (testing "no notes without warnings"
+            (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
+                                    "Notebook editing notes")))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"

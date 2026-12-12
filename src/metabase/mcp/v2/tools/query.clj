@@ -75,7 +75,8 @@
     (first provided)))
 
 (defn- resolve-input
-  "Resolve the supplied input to `{:query <serialized MBQL map> :prompt <string-or-nil>}`.
+  "Return the serialized MBQL query and its optional prompt.
+   A fresh query also returns `:notebook-warnings`, a sequence of warning strings or nil.
 
    The fresh path rejects native stages up front, then runs the representations pipeline
    (validate → repair → resolve; permission-checked, teaching errors on unknown names) and
@@ -98,11 +99,11 @@
                             "\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":<TABLE_ID>}]}. "
                             "Use a numeric table ID from browse_data or a numeric card ID in source-card.")])))
       (query-guards/reject-native-query! query)
-      {:query  (-> (v2.queries/execute-representations-query query)
-                   (get-in [:structured-output :query])
-                   lib/prepare-for-serialization
-                   v2.query/strip-caller-keyset-markers)
-       :prompt prompt})
+      (let [{resolved :query, :keys [notebook-warnings]}
+            (:structured-output (v2.queries/execute-representations-query query))]
+        {:query             (v2.query/strip-caller-keyset-markers (lib/prepare-for-serialization resolved))
+         :prompt            prompt
+         :notebook-warnings notebook-warnings}))
 
     (:query_handle :cursor)
     (let [{stored :query stored-prompt :prompt}
@@ -209,16 +210,17 @@
                                  prompt))
 
 (defn- validate-only-response!
-  [session-id serialized-query prompt]
-  (let [counts {:query_handle (mint-handle! session-id serialized-query prompt)
-                :returned     0
-                :truncated    false}]
+  [session-id serialized-query prompt warnings]
+  (let [counts (cond-> {:query_handle (mint-handle! session-id serialized-query prompt)
+                        :returned     0
+                        :truncated    false}
+                 (seq warnings) (assoc :notebook_warnings warnings))]
     (common/success-content
      (message/msg ["%s" "Query validated, not executed — execute or save it later by passing this query_handle."]
                   (message/data counts)))))
 
 (defn- execute-response!
-  [session-id serialized-query prompt row-limit]
+  [session-id serialized-query prompt row-limit warnings]
   (let [{:keys [cols rows returned truncated?]} (execute-page! serialized-query row-limit)
         ;; `truncated?` is observed, so the query's own limit needs no separate accounting here:
         ;; a `limit 3` query can never yield a 4th row to trip the probe. `remaining` is still
@@ -234,7 +236,8 @@
         counts      (cond-> {:query_handle handle
                              :returned     returned
                              :truncated    truncated?}
-                      next-cursor (assoc :next_cursor next-cursor))
+                      next-cursor    (assoc :next_cursor next-cursor)
+                      (seq warnings) (assoc :notebook_warnings warnings))
         payload     (assoc counts
                            :cols (query-execution/response-cols cols)
                            :rows rows)]
@@ -265,6 +268,8 @@
 
 Supply exactly one of query for a fresh query, query_handle to rerun a stored query, or cursor to continue. If a page has next_cursor, copy its value into cursor and omit query and query_handle. Repeat until truncated is false. Use row_limit for page size. To retrieve the first N rows, set limit and order-by in the query stage.
 
+A fresh query can return notebook_warnings, which name clauses the notebook editor cannot show or change. If a warning gives a rewrite with the same result, use it. Otherwise tell the user which part they cannot edit in the notebook.
+
 Get numeric table and field IDs from browse_data or search. Set source-table or source-card only in the first stage. Each clause is [\"op\", {}, ...args] with an options map. A field reference uses a numeric ID, or a column name from the previous stage.
 
 Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":5,\"fields\":[[\"field\",{},6]],\"order-by\":[[\"asc\",{},[\"field\",{},6]]],\"limit\":10}]}. Other stage keys include filters, aggregation, breakout, expressions, and joins. Get a query in this shape with get_content and include definition. For joins, expressions, or multi-stage queries, call learn(\"query-dialect\"). Use learn(\"query-dialect\", \"operators\") for the operator list."
@@ -276,14 +281,14 @@ Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/t
    :args                    execute-query-args-schema}
   [{:keys [validate_only row_limit] :as args} {:keys [session-id]}]
   (let [input (query-input args)
-        {resolved :query prompt :prompt} (resolve-input input args session-id)
+        {resolved :query, :keys [prompt notebook-warnings]} (resolve-input input args session-id)
         ;; The total order goes on before the query runs, not when the cursor is minted: a page
         ;; is continuable only if it was served in the order the keyset seeks past. Handles are
         ;; minted from this query, so what a later call re-runs is what ran here.
         serialized-query (v2.query/with-total-order resolved)]
     (if (true? validate_only)
-      (validate-only-response! session-id serialized-query prompt)
-      (execute-response! session-id serialized-query prompt (or row_limit default-row-limit)))))
+      (validate-only-response! session-id serialized-query prompt notebook-warnings)
+      (execute-response! session-id serialized-query prompt (or row_limit default-row-limit) notebook-warnings))))
 
 ;;; ------------------------------------------------ execute_sql ---------------------------------------------------
 
