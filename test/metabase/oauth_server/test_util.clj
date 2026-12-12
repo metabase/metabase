@@ -10,6 +10,16 @@
   (doseq [throttler [@#'api.oauth/token-client-throttler @#'api.oauth/token-ip-throttler]]
     (reset! (:attempts throttler) '())))
 
+(defn fresh-token-throttlers-fixture!
+  "An `:each` fixture that runs `thunk` with no failed attempts counted by the OAuth token endpoint, and clears those
+  it made afterwards."
+  [thunk]
+  (reset-token-throttlers!)
+  (try
+    (thunk)
+    (finally
+      (reset-token-throttlers!))))
+
 (defmacro with-oauth-client
   "Execute `body` with a freshly registered `oauth_client` row, binding `client-id-binding` to its
    `client_id`, and delete the row when `body` exits. Save test tokens against this client id —

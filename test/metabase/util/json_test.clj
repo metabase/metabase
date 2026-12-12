@@ -35,3 +35,9 @@
     "{\"a\": 1} and more"
     "{\"a\": 1}{\"b\": 2}"
     "[1] [2]"))
+
+(deftest ^:parallel decode-document-test
+  (are [s expected] (= expected (json/decode-document s))
+    "{\"a/b\": [1], \"c\": {\"d\": null}}" {"a/b" [1] "c" {"d" nil}}
+    " \"x\" \n"                       "x")
+  (is (thrown? Exception (json/decode-document "{\"a\": 1} and more"))))

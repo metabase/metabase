@@ -1,0 +1,45 @@
+(ns metabase-enterprise.http-request.service-test
+  (:require
+   [clojure.test :refer :all]
+   [metabase-enterprise.http-request.service :as service]))
+
+(def ^:private linear
+  {:secrets  [{:name "linear_api_key" :description "A personal API key" :allowed_hosts ["https://api.linear.app"]}]
+   :env      [{:name "linear_api_url" :description "The API root" :default "https://api.linear.app"}]
+   :request  {:url           "{{env.linear_api_url}}/graphql"
+              :headers       {:Authorization "{{secrets.linear_api_key}}"}
+              :timeout_ms    10000
+              :sign_identity false}
+   :response {:success_status [200]
+              :error_message  "errors[0].message"}})
+
+(defn- problem-paths [service]
+  (set (map first (service/service-problems service))))
+
+(deftest ^:parallel service-problems-test
+  (testing "a service with its secrets, env values, request and response has no problems"
+    (is (= [] (vec (service/service-problems linear)))))
+  (testing "a service sends no parameters, which only its actions have"
+    (is (= #{[:request :headers :X-Deal]}
+           (problem-paths (assoc-in linear [:request :headers :X-Deal] "{{params.deal_id}}")))))
+  (testing "the URL of a service has no query or fragment: its actions add them"
+    (is (= #{[:request :url]} (problem-paths (assoc-in linear [:request :url] "https://a.example/x?v=1"))))
+    (is (= #{[:request :url]} (problem-paths (assoc-in linear [:request :url] "https://a.example/x#top")))))
+  (testing "the scheme and host of the URL are literal or come from an env value"
+    (is (= #{[:request :url]} (problem-paths (assoc-in linear [:request :url] "https://{{secrets.linear_api_key}}/x")))))
+  (testing "two headers whose names differ only in case"
+    (is (= #{[:request :headers]}
+           (problem-paths (assoc-in linear [:request :headers :authorization] "{{secrets.linear_api_key}}")))))
+  (testing "the same name twice in a list, ignoring case"
+    (is (= #{[:secrets]} (problem-paths (update linear :secrets conj {:name "LINEAR_API_KEY"}))))
+    (is (= #{[:env]} (problem-paths (update linear :env conj {:name "linear_api_url"})))))
+  (testing "what the schema refuses"
+    (is (= #{[:request :method]} (problem-paths (assoc-in linear [:request :method] "GET"))))
+    (is (= #{[:request]} (problem-paths (dissoc linear :request))))))
+
+(deftest ^:parallel names-test
+  (testing "the names a service lists or its request uses"
+    (is (= {:secrets #{"linear_api_key" "linear_other_key"} :env #{"linear_api_url" "linear_region"}}
+           (service/names (-> linear
+                              (update :secrets conj {:name "linear_other_key"})
+                              (assoc-in [:request :headers :X-Region] "{{env.linear_region}}")))))))

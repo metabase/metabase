@@ -5,6 +5,7 @@
    [malli.util :as mut]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
+   [metabase.actions.schema :as actions.schema]
    [metabase.app-db.core :as mdb]
    [metabase.dependencies.core :as dependencies]
    [metabase.funnysql.schema :as funnysql.schema]
@@ -638,6 +639,30 @@
                                                           :from   [(t2/table-name :model/DataApp)]
                                                           :where  [:in :resource_collection_id (vec batch)]}]]})))
 
+(mu/defn mark-http-action-dependency-statuses-stale!
+  "Mark the DependencyStatuses of every HTTP action stale, in one UPDATE."
+  []
+  (t2/query {:update (t2/table-name :model/DependencyStatus)
+             :set    (assoc fresh-attempts :stale one-more-write)
+             :where  [:and
+                      [:= :entity_type (name :action)]
+                      [:in :entity_id ^:allow-subquery {:select [:id]
+                                                        :from   [(t2/table-name :model/Action)]
+                                                        :where  [:in :type actions.schema/http-type-names]}]]}))
+
+(mu/defn mark-http-service-dependency-statuses-stale!
+  "Mark the DependencyStatuses of the HttpServices with `entity-ids` stale, in one UPDATE for each
+  `mdb/update-partition-size` of them."
+  [entity-ids :- [:sequential ms/NanoIdString]]
+  (doseq [batch (partition-all mdb/update-partition-size (distinct entity-ids))]
+    (t2/query {:update (t2/table-name :model/DependencyStatus)
+               :set    (assoc fresh-attempts :stale one-more-write)
+               :where  [:and
+                        [:= :entity_type (name :http-action-service)]
+                        [:in :entity_id ^:allow-subquery {:select [:id]
+                                                          :from   [(t2/table-name :model/HttpService)]
+                                                          :where  [:in :entity_id (vec batch)]}]]})))
+
 (mu/defn mark-result-metadata-statuses-stale!
   "Mark the ResultMetadataStatuses of the entities `type->ids` stale, so the result metadata job re-derives them."
   [type->ids :- ::dependencies.schema/type->ids]
@@ -715,6 +740,15 @@
       (remote-sync/synced-filter-clause model table-alias nil)
       [:= 1 0])))
 
+(mu/defn- http-action-clause
+  "Whether the entity of `entity-type` in the table aliased `table-alias` is an HTTP action or a service, as Honey SQL."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   table-alias :- :keyword]
+  (case entity-type
+    :action              [:in (u/qualified-key table-alias :type) actions.schema/http-type-names]
+    :http-action-service [:= 1 1]
+    [:= 1 0]))
+
 (mr/def ::pending-statuses-opts
   [:merge ::dependencies.schema/job-opts
    [:map {:closed true}
@@ -727,12 +761,13 @@
   with their `stale` counts, nil without a status; `user-mbql-only?` narrows cards to MBQL ones that Metabase did not create itself, and `dependency-version`
   to the entities whose dependencies are current. `reported-only?` narrows them to the ones that are neither archived
   nor internal content, `depended-on-only?` to the ones that an entity the analysis checks depends on, directly
-  or through what it expands inline, and `synced-only?` to the ones remote sync syncs."
+  or through what it expands inline, `synced-only?` to the ones remote sync syncs, and `http-actions-only?` to HTTP
+  actions and services."
   [entity-type     :- ::deps.dependency-types/dependency-types
    status-model    :- StatusModel
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
-   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only? synced-only?]}
+   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only? synced-only? http-actions-only?]}
    :- ::pending-statuses-opts]
   (let [table-name (t2/table-name (dependencies/entity-model entity-type))
         id-field   (u/qualified-key table-name :id)
@@ -753,7 +788,8 @@
                                                    entity-type id-field dependency-version))
                          reported-only?     (conj (reported-clause entity-type table-name))
                          depended-on-only?  (conj (depended-on-clause entity-type id-field))
-                         synced-only?       (conj (synced-clause entity-type table-name)))
+                         synced-only?       (conj (synced-clause entity-type table-name))
+                         http-actions-only? (conj (http-action-clause entity-type table-name)))
             :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
             :limit     batch-size}))))
 

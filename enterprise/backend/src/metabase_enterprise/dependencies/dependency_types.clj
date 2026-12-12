@@ -6,7 +6,8 @@
 (def dependency-types
   "The entity types of the dependency graph, the `:type`s that the dependencies specs of the models declare, which the
   API takes as parameters."
-  #{:action :card :dashboard :data-app :document :measure :sandbox :segment :snippet :table :transform})
+  #{:action :card :dashboard :data-app :document :http-action-env :http-action-secret :http-action-service :measure
+    :sandbox :segment :snippet :table :transform})
 
 (mr/def ::dependency-types
   (ms/enum-decode-keyword dependency-types))

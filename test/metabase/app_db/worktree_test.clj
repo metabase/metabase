@@ -99,6 +99,8 @@
     :model/DatabaseRouter
     :model/EmbeddingSdkReact18Host
     :model/EmbeddingTheme
+    :model/HttpRequestEnv
+    :model/HttpRequestSecret
     :model/ImpersonationQueryCache
     :model/LoginHistory
     :model/McpFeedback

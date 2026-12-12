@@ -191,7 +191,7 @@
                                      (log/debug "Updated" processed "entities."))
                                    (- remaining removed processed))))
                              batch-size
-                             (deps.calculation/computed-types))]
+                             (if (:http-actions-only? opts) [:http-action-service :action] (deps.calculation/computed-types)))]
       (when (< remaining batch-size)
         (task.analysis-finding/trigger-analysis-finding-job!)
         (task.result-metadata/trigger-result-metadata-job!)
@@ -249,6 +249,17 @@
     ;; join it
     (mdb/with-worktree-scope (or (mdb/worktree-id) mdb/default-worktree-id)
       (task.util/drain! [#(run-batch-in-place! {})])))
+  nil)
+
+(mu/defn compute-pending-http-actions! :- :nil
+  "Compute the dependencies of the HTTP actions and services that writes left pending now rather than when the job next
+  runs, with batches of the job, in the worktree this thread works in or the default one, until one finds nothing to
+  do. A write of a service, secret or env value makes every HTTP action and service pending, and the lists of them
+  read their users right after it. Does nothing in read-only mode."
+  []
+  (when-not (cloud-migration/read-only-mode)
+    (mdb/with-worktree-scope (or (mdb/worktree-id) mdb/default-worktree-id)
+      (task.util/drain! [#(run-batch-in-place! {:http-actions-only? true})])))
   nil)
 
 (mu/defn enabled? :- :boolean

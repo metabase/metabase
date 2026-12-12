@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.events :as deps.events]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase-enterprise.http-request.models :as http-request.models]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
    [metabase.batch-processing.core :as grouper]
@@ -401,6 +402,61 @@
               (is (=? one-update? (marks #(card/update-cards! [{:id (:id card) :collection_id collection-id}])))))
             (testing "deleting a card"
               (is (=? one-update? (marks #(card/delete-cards! [(:id card)])))))))))))
+
+(deftest http-request-writes-mark-in-one-statement-test
+  (mt/with-premium-features #{:dependencies}
+    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestEnv]
+      (mt/with-temp [:model/HttpService {service-id :id service-eid :entity_id} {:name    "Marked"
+                                                                                 :request {:url "https://marked.example.com"}}
+                     :model/HttpService {other-id :id}                         {:name    "Unmarked"
+                                                                                :request {:url "https://other.example.com"}}
+                     :model/Action      {action-id :id}                        {:type        :http_action
+                                                                                :http_action {:request {:method "GET"}}}]
+        (let [marks    (fn [write!]
+                         (computed! :http-action-service service-id)
+                         (computed! :http-action-service other-id)
+                         (computed! :action action-id)
+                         {:statements (filterv (partial re-find #"(?i)\bdependency_status\b")
+                                               (deps.test/app-db-statements write!))
+                          :service?   (pending? :http-action-service service-id)
+                          :other?     (pending? :http-action-service other-id)
+                          :action?    (pending? :action action-id)})
+              nothing? {:statements [] :service? false :other? false :action? false}]
+          (testing "creating or deleting a secret or an env value marks its service stale in one statement, and no other
+                   service nor any HTTP action, and changing only its value or its name marks nothing"
+            (let [service-update? {:statements [#"(?is)UPDATE\b.*"] :service? true :other? false :action? false}]
+              (doseq [[kind create! update! delete! row new-value]
+                      [["a secret"
+                        http-request.models/create-http-request-secrets!
+                        http-request.models/update-http-request-secrets!
+                        http-request.models/delete-http-request-secrets!
+                        {:service_entity_id service-eid
+                         :name              "crm_api_token"
+                         :value             "token-123"
+                         :allowed_hosts     ["https://crm.example.com"]}
+                        "token-456"]
+                       ["an env value"
+                        http-request.models/create-http-request-envs!
+                        http-request.models/update-http-request-envs!
+                        http-request.models/delete-http-request-envs!
+                        {:service_entity_id service-eid :name "crm_base_url" :value "https://crm.example.com"}
+                        "https://other.example.com"]]]
+                (testing kind
+                  (let [id (atom nil)]
+                    (is (=? service-update? (marks #(reset! id (:id (first (create! [row])))))))
+                    (is (=? nothing? (marks #(update! [{:id @id :value new-value}]))))
+                    (is (=? nothing? (marks #(update! [{:id @id :name "renamed"}]))))
+                    (is (=? service-update? (marks #(delete! [@id])))))))))
+          (testing "creating or deleting a service marks every HTTP action stale in one statement, and no service, and
+                   changing it marks nothing"
+            (let [actions-update? {:statements [#"(?is)UPDATE\b.*"] :service? false :other? false :action? true}
+                  id              (atom nil)]
+              (is (=? actions-update?
+                      (marks #(reset! id (:id (first (http-request.models/create-http-services!
+                                                      [{:name "Created" :request {:url "https://created.example.com"}}])))))))
+              (is (=? nothing? (marks #(http-request.models/update-http-services!
+                                        [{:id @id :request {:url "https://changed.example.com"}}]))))
+              (is (=? actions-update? (marks #(http-request.models/delete-http-services! [@id])))))))))))
 
 (deftest entity-delete-test
   (testing "the dependency job drops the dependencies and status of a deleted entity"

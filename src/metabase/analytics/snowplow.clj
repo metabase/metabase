@@ -48,7 +48,7 @@
    :snowplow/timeline         "1-0-1"
    :snowplow/task             "1-0-0"
    :snowplow/upsell           "1-0-0"
-   :snowplow/action           "1-0-0"
+   :snowplow/action           "1-0-1"
    :snowplow/embed_share      "1-0-2"
    :snowplow/llm_usage        "1-0-0"
    :snowplow/token_usage      "1-0-6"
