@@ -12,6 +12,8 @@ import * as Lib from "metabase-lib";
 import type { NotebookStepDraftPreview } from "../../types";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
+import { useAiFormulaGeneration } from "./use-ai-formula-generation";
+
 type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
 
 export type InlineExpressionEditorProps = {
@@ -28,6 +30,8 @@ export type InlineExpressionEditorProps = {
   draftPreview: NotebookStepDraftPreview | undefined;
   previewClauseType: Lib.ClauseType;
   hasExpressionList?: boolean;
+  /** Offers Ask AI mode when the notebook has an AI formula generator. */
+  hasAskAi?: boolean;
   /** The user named the draft, which counts as a change to discard. */
   hasNameChange?: boolean;
   getDraftQuery: FormulaDraftOptions["getDraftQuery"];
@@ -49,6 +53,7 @@ export function InlineExpressionEditor({
   draftPreview,
   previewClauseType,
   hasExpressionList = false,
+  hasAskAi = false,
   hasNameChange = false,
   getDraftQuery,
   updateQuery,
@@ -94,6 +99,12 @@ export function InlineExpressionEditor({
     }
   }, [isClauseRemoved, draft.isApplying, closeEditor]);
 
+  const aiGeneration = useAiFormulaGeneration({
+    query,
+    stageIndex,
+    availableColumns,
+  });
+
   const isDirty = draft.isDirty || hasNameChange;
   useEffect(() => setIsDirty(isDirty), [isDirty, setIsDirty]);
   useEffect(() => {
@@ -112,6 +123,14 @@ export function InlineExpressionEditor({
       database={database}
       reportTimezone={reportTimezone}
       initialClauseName={initialClauseName}
+      askAi={
+        hasAskAi
+          ? {
+              generation: aiGeneration,
+              isNewClause: clause === undefined && !isClauseRemoved,
+            }
+          : undefined
+      }
       expressionListContainer={hasExpressionList ? sidePanelContainer : null}
       onCancel={closeEditor}
       onEscape={() => runAfterDiscard(closeEditor)}
