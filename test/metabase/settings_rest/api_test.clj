@@ -52,6 +52,11 @@
   :visibility :admin-write-authed-read
   :encryption :when-encryption-key-set)
 
+(defsetting test-admin-write-public-read-visibility
+  (deferred-tru "Setting to test the `:admin-write-public-read` visibility level. This only shows up in dev.")
+  :visibility :admin-write-public-read
+  :encryption :when-encryption-key-set)
+
 ;; ## Helper Fns
 (defn- fetch-test-settings
   "Fetch the provided settings using the API. Settings not present in the response are ignored."
@@ -221,6 +226,26 @@
     (testing "Check that a generic 403 error is returned if a non-superuser tries to set a Setting that doesn't exist"
       (is (= "You don't have permissions to do that."
              (mt/user-http-request :rasta :put 403 "setting/bad-setting" {:value "NICE!"}))))))
+
+(deftest admin-write-public-read-visibility-test
+  (testing "`:admin-write-public-read` settings are readable by anyone but writable only by admins"
+    (mt/with-temporary-setting-values [test-admin-write-public-read-visibility nil]
+      (mt/user-http-request :crowberto :put 204 "setting/test-admin-write-public-read-visibility" {:value "ADMIN_SET"})
+      (is (= "ADMIN_SET" (test-admin-write-public-read-visibility)))
+      (testing "an admin's GET /api/setting lists them"
+        (is (= ["test-admin-write-public-read-visibility"]
+               (map :key (fetch-test-settings [:test-admin-write-public-read-visibility])))))
+      (testing "GET /api/session/properties serves them without a session"
+        (is (= "ADMIN_SET"
+               (:test-admin-write-public-read-visibility (mt/client :get 200 "session/properties")))))
+      (testing "a settings manager can neither list nor write them"
+        (with-mocked-settings-manager-access!
+          (is (empty? (fetch-test-settings :rasta [:test-admin-write-public-read-visibility])))
+          (mt/user-http-request :rasta :put 403 "setting/test-admin-write-public-read-visibility" {:value "MANAGER_SET"})
+          (mt/user-http-request :rasta :put 403 "setting" {:test-admin-write-public-read-visibility "MANAGER_SET"})))
+      (testing "a non-admin cannot write them"
+        (mt/user-http-request :rasta :put 403 "setting/test-admin-write-public-read-visibility" {:value "RASTA_SET"}))
+      (is (= "ADMIN_SET" (test-admin-write-public-read-visibility))))))
 
 (deftest update-setting-without-premium-feature-test
   (testing "PUT /api/setting/:key for a setting whose premium feature is unavailable returns a 402, not a 500"

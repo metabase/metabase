@@ -15,7 +15,7 @@
 (defsetting ldap-enabled
   (deferred-tru "Is LDAP currently enabled?")
   :type       :boolean
-  :visibility :public
+  :visibility :admin-write-public-read
   :setter     (fn [new-value]
                 (let [new-value (boolean new-value)]
                   (when new-value

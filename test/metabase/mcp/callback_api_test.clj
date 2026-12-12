@@ -228,6 +228,8 @@
       (is (not (contains? admin-settings :custom-geojson-enabled)))
       (is (contains? admin-settings :site-locale)
           "Settings a non-admin may read are still served")
+      (is (contains? admin-settings :enable-password-login)
+          "`:admin-write-public-read` settings are served too")
       (is (= (set (keys (:settings (bootstrap-for! :rasta))))
              (set (keys admin-settings)))
           "the projection is the same whoever holds the credential"))))

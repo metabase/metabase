@@ -23,7 +23,7 @@
 
 (defsetting mfa-requirement-deadline
   (deferred-tru "Time after which mfa-enforcement will take effect for all users")
-  :visibility :public
+  :visibility :admin-write-authed-read
   :type       :timestamp
   :default    nil
   :export?    false
