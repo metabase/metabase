@@ -146,15 +146,39 @@ describe("toActionExecuteError", () => {
       });
     });
 
-    it("omits errorCode and upstreamStatus when the body has none, or they are mistyped", () => {
+    it("omits errorCode, upstreamStatus and retryAfter when the body has none, or they are mistyped", () => {
       const result = toActionExecuteError({
         status: 400,
-        data: { message: "x", "error-code": 7, "upstream-status": "422" },
+        data: {
+          message: "x",
+          "error-code": 7,
+          "upstream-status": "422",
+          "retry-after": "540",
+        },
         isCancelled: false,
       });
 
       expect(result.data).not.toHaveProperty("errorCode");
       expect(result.data).not.toHaveProperty("upstreamStatus");
+      expect(result).not.toHaveProperty("retryAfter");
+    });
+
+    it("passes the body's retry-after as retryAfter", () => {
+      const result = toActionExecuteError({
+        status: 429,
+        data: {
+          message: "Too many attempts",
+          "error-code": "too-many-requests",
+          "retry-after": 540,
+        },
+      });
+
+      expect(result).toEqual({
+        status: 429,
+        data: { message: "Too many attempts", errorCode: "too-many-requests" },
+        isCancelled: false,
+        retryAfter: 540,
+      });
     });
 
     it("omits `errors` when the body has none", () => {

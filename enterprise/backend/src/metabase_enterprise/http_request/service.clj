@@ -47,9 +47,7 @@
                      (call-only-problem [:request :headers k]
                                         {:method "GET" :url "https://service.example" :headers {k template}})))))
      (when (and (not (contains? errors [:url])) (re-find #"[?#]" url))
-       [[[:request :url] (tru "The URL of a service has no query or fragment: its actions add them.")]])
-     (when-let [twice (twice-ignoring-case (map u/qualified-name (keys headers)))]
-       [[[:request :headers] (tru "Each header needs its own name, ignoring case: {0}." twice)]]))))
+       [[[:request :url] (tru "The URL of a service has no query or fragment: its actions add them.")]]))))
 
 (defn service-problems
   "The problems of `service`, a map with the definition columns of an HTTP service (`:secrets`, `:env`, `:request` and
@@ -59,6 +57,10 @@
     (or (seq (problems/schema-problems ::http-request.schema/service.definition definition []))
         (concat
          (own-request-problems (:request definition))
+         (when (get-in definition [:response :cache])
+           (when-let [message (render/write-reason (assoc (:request definition) :method "GET")
+                                                   (render/template-names (assoc (:request definition) :method "GET")))]
+             [[[:response :cache] message]]))
          (for [k     [:secrets :env]
                :let  [twice (twice-ignoring-case (map :name (get definition k)))]
                :when twice]

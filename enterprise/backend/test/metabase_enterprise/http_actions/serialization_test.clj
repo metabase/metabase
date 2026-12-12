@@ -1,6 +1,7 @@
 (ns metabase-enterprise.http-actions.serialization-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -43,6 +44,18 @@
       (t2/update! :model/Action :id id {:creator_id (mt/user->id :crowberto)})
       (testing "an HTTP action created by a user exports without its creator"
         (is (not (contains? (export id) :creator_id)))))))
+
+(deftest cache-invalidated-at-not-serialized-test
+  (mt/with-model-cleanup [:model/Action]
+    (let [{:keys [id]} (import! (http-actions.tu/request-discount-entity))
+          cleared      (t/offset-date-time "2026-12-01T10:00:00Z")
+          cleared-at   #(some-> (t2/select-one-fn :cache_invalidated_at :model/Action :id id) t/instant)]
+      (t2/update! :model/Action :id id {:cache_invalidated_at cleared})
+      (testing "an HTTP action whose cache was cleared exports without the time"
+        (is (not (contains? (export id) :cache_invalidated_at))))
+      (testing "an import leaves the time as it was"
+        (import! (http-actions.tu/request-discount-entity))
+        (is (= (t/instant cleared) (cleared-at)))))))
 
 (deftest creator-import-test
   ;; Read before the cleanup starts: test users created inside it would be deleted with it.

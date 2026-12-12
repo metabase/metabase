@@ -21,7 +21,8 @@ type ChangeConfirmModalProps = {
   confirmButtonProps?: ComponentProps<
     typeof ConfirmModal
   >["confirmButtonProps"];
-  successMessage: string;
+  /** Toasted once the change is made; none when `onConfirm` says it itself. */
+  successMessage?: string;
   /** Makes the change. A rejection keeps the confirmation open with its error. */
   onConfirm: () => Promise<unknown>;
   /** Called after the change is made, before `onClose`. */
@@ -50,7 +51,9 @@ export function ChangeConfirmModal({
   const handleConfirm = async () => {
     try {
       await onConfirm();
-      sendSuccessToast(successMessage);
+      if (successMessage !== undefined) {
+        sendSuccessToast(successMessage);
+      }
       onSuccess?.();
       onClose();
     } catch (error) {

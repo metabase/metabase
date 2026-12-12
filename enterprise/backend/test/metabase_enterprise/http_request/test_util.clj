@@ -11,7 +11,7 @@
   "A raw upstream response with `status` and `body`, JSON unless it is a string, as `send!` returns one, with `more`."
   [status body & {:as more}]
   (merge {:status     status
-          :headers    {"Content-Type" "application/json"}
+          :headers    {"content-type" "application/json"}
           :body-bytes (.getBytes ^String (if (string? body) body (json/encode body)) "UTF-8")
           :truncated? false}
          more))

@@ -27,12 +27,18 @@
     (is (= #{[:request :url]} (problem-paths (assoc-in linear [:request :url] "https://a.example/x#top")))))
   (testing "the scheme and host of the URL are literal or come from an env value"
     (is (= #{[:request :url]} (problem-paths (assoc-in linear [:request :url] "https://{{secrets.linear_api_key}}/x")))))
-  (testing "two headers whose names differ only in case"
-    (is (= #{[:request :headers]}
+  (testing "two headers whose names differ only in case, each named"
+    (is (= #{[:request :headers :Authorization] [:request :headers :authorization]}
            (problem-paths (assoc-in linear [:request :headers :authorization] "{{secrets.linear_api_key}}")))))
   (testing "the same name twice in a list, ignoring case"
     (is (= #{[:secrets]} (problem-paths (update linear :secrets conj {:name "LINEAR_API_KEY"}))))
     (is (= #{[:env]} (problem-paths (update linear :env conj {:name "linear_api_url"})))))
+  (testing "a service that caches can't send an idempotency key, which means its calls write"
+    (is (= #{[:response :cache]}
+           (problem-paths (-> linear
+                              (assoc-in [:response :cache] {:ttl_seconds 300})
+                              (assoc-in [:request :headers :X-Key] "{{request.id}}")))))
+    (is (= [] (vec (service/service-problems (assoc-in linear [:response :cache] {:ttl_seconds 300}))))))
   (testing "what the schema refuses"
     (is (= #{[:request :method]} (problem-paths (assoc-in linear [:request :method] "GET"))))
     (is (= #{[:request]} (problem-paths (dissoc linear :request))))))

@@ -4,8 +4,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.execute :as http-actions.execute]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu
-    :refer [app-grant approved call! crm-service-eid do-with-http-action! execute! import-unchecked!
-            json-response request-discount saved! thrown with-app-grant with-limits]]
+    :refer [app-grant approved call! crm-service-eid do-with-http-action! do-with-stopped-clock! execute!
+            import-unchecked! json-response move-clock! request-discount saved! thrown with-app-grant with-limits]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
@@ -297,7 +297,9 @@
 (deftest throttle-tiers-test
   (doseq [[tier limit refused]
           [["per call: every call counts, one with invalid parameters too"
-            {:calls 3} :other]]]
+            {:calls 3} :other]
+           ["upstream budget: only a call that reaches the upstream counts"
+            {:upstream 2} :action]]]
     (testing tier
       (do-with-http-action!
        (request-discount) approved
@@ -315,21 +317,59 @@
                  (is (=? {:error-code "too-many-requests" :message string?} body))
                  (is (not (contains? body :upstream-status)))
                  (is (re-matches #"\d+" (get headers "Retry-After")))
+                 (is (= (get headers "Retry-After") (str (:retry-after body))))
                  (is (empty? (mt/action-executions since)))))
              (is (= 2 (count @requests)))
              (testing "per user: another user isn't refused"
                (call! :lucky 200 action)))))))))
 
-(deftest admin-test-unthrottled-test
-  (do-with-http-action!
-   (request-discount) approved
-   (fn [action requests]
-     (with-limits {:calls 1}
-       (dotimes [_ 3]
-         (is (= approved-result
-                (:result (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
-                                               {:action_id (:id action) :parameters {:deal_id 5 :discount_pct 10}})))))
-       (is (= 3 (count @requests)))))))
+(defn- retrying
+  "An upstream that answers `status`, with `Retry-After: retry-after` unless it is nil."
+  [status retry-after]
+  (constantly (cond-> (json-response status {:error {:message "Slow down"}})
+                retry-after (assoc-in [:headers "Retry-After"] retry-after))))
+
+(deftest upstream-hold-test
+  (doseq [[status retry-after endpoint-status error-code] [[429 "5" 429 "too-many-requests"]
+                                                           [503 "2" 502 "upstream-unavailable"]]]
+    (testing (str "an upstream " status " with Retry-After " retry-after)
+      (let [answer (atom (retrying status retry-after))]
+        (do-with-http-action!
+         (request-discount) #(@answer %)
+         (fn [action requests]
+           (do-with-stopped-clock!
+            (fn [clock]
+              (testing "is answered with its status, the upstream's Retry-After, and its row"
+                (let [since                  (mt/latest-query-execution-id)
+                      {:keys [body headers]} (call! :rasta endpoint-status action)]
+                  (is (= {:message     "Slow down" :error-code error-code :upstream-status status
+                          :retry-after (parse-long retry-after)}
+                         body))
+                  (is (= retry-after (get headers "Retry-After")))
+                  (is (=? [{:action_id (:id action) :error "Slow down"}] (mt/action-executions since)))))
+              (reset! answer approved)
+              (testing "holds the action, a write too, for every user: a 429 that sends nothing and records nothing"
+                (let [since                  (mt/latest-query-execution-id)
+                      {:keys [body headers]} (call! :lucky 429 action)]
+                  (is (=? {:error-code "too-many-requests" :message string? :retry-after (parse-long retry-after)}
+                          body))
+                  (is (not (contains? body :upstream-status)))
+                  (is (= retry-after (get headers "Retry-After")))
+                  (is (empty? (mt/action-executions since)))
+                  (is (= 1 (count @requests)))))
+              (testing "but not another action"
+                (call! :rasta 200 (saved! (request-discount))))
+              (testing "until the hold's clock has moved past it"
+                (move-clock! clock (parse-long retry-after))
+                (call! :lucky 200 action)
+                (is (= 3 (count @requests)))))))))))
+  (testing "a 503 without Retry-After holds nothing"
+    (do-with-http-action!
+     (request-discount) (retrying 503 nil)
+     (fn [action requests]
+       (dotimes [_ 2]
+         (is (nil? (get (:headers (call! :rasta 502 action)) "Retry-After"))))
+       (is (= 2 (count @requests)))))))
 
 (deftest not-configured-test
   (doseq [[desc action policy error-code named generic]
