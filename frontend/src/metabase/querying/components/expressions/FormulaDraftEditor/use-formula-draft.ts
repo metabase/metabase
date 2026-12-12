@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMount } from "react-use";
 import { t } from "ttag";
 
+import { isSameQuery } from "metabase/querying/common/utils/queries";
 import {
   type ExpressionError,
   diagnoseAndCompile,
@@ -9,8 +10,6 @@ import {
 } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
-
-import { isSameQuery } from "../../../notebook/utils/queries";
 
 /** The editor shows the formula on lines of this width, as the base editor does. */
 const DISPLAY_PRINT_WIDTH = 55;

@@ -1,17 +1,8 @@
 import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  type Ref,
-  forwardRef,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type Ref, forwardRef } from "react";
 import { t } from "ttag";
 
-import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
 import {
   Box,
   Ellipsified,
@@ -21,20 +12,14 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 
-import { ExpressionNameInput } from "../ExpressionNameInput";
+import {
+  ExpressionNameInput,
+  type PillRename,
+  useClausePill,
+} from "../../ClauseStep";
 import { PILL_HEIGHT, PILL_MARGIN } from "../constants";
-import { useFocusAfterClose } from "../use-focus-after-close";
 
 import S from "./ExpressionPill.module.css";
-import { getPillDescription } from "./utils";
-
-export type ExpressionPillRename = {
-  /** The untranslated name. The pill can show a translated one. */
-  name: string;
-  /** Return false to keep the name field closed. */
-  onStart: () => boolean;
-  onRename: (name: string) => void;
-};
 
 type ExpressionPillProps = {
   name: string;
@@ -42,7 +27,7 @@ type ExpressionPillProps = {
   isSelected?: boolean;
   hasUnappliedChanges?: boolean;
   readOnly?: boolean;
-  rename?: ExpressionPillRename;
+  rename?: PillRename;
   onOpen?: () => void;
   onRemove?: () => void;
 };
@@ -64,68 +49,29 @@ export const ExpressionPill = forwardRef(function ExpressionPill(
   }: ExpressionPillProps,
   ref: Ref<HTMLDivElement>,
 ) {
-  const pillRef = useFocusAfterClose<HTMLDivElement>(isSelected);
-  const mergedRef = useMergedRef(pillRef, ref);
-  const descriptionId = useId();
-  const description = getPillDescription({
-    canOpen: onOpen !== undefined,
-    canRename: rename !== undefined,
+  const {
+    pillRef,
+    isRenaming,
+    description,
+    descriptionId,
+    dropRename,
+    handleRename,
+    handleRenameClose,
+    handleKeyDown,
+    pillProps,
+  } = useClausePill({
+    isSelected,
+    rename,
+    renamedItem: "column",
+    renameKeyTarget: "pill-and-controls",
+    onOpen,
   });
-  const [isRenaming, setIsRenaming] = useState(false);
-  const isRenameDroppedRef = useRef(false);
-  const handleClick = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
+  const mergedRef = useMergedRef(pillRef, ref);
   const isInteractive = !readOnly;
 
-  const startRename = () => {
-    if (rename?.onStart()) {
-      isRenameDroppedRef.current = false;
-      setIsRenaming(true);
-    }
-  };
-
-  const handleRename = (nextName: string) => {
-    if (!isRenameDroppedRef.current) {
-      rename?.onRename(nextName);
-    }
-  };
-
   const handleRemove = () => {
-    if (isRenaming) {
-      isRenameDroppedRef.current = true;
-      setIsRenaming(false);
-    }
+    dropRename();
     onRemove?.();
-  };
-
-  const handleDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
-    const isOnButton =
-      event.target instanceof Element &&
-      event.target.closest("button") !== null;
-    if (!isRenaming && !isOnButton) {
-      startRename();
-    }
-  };
-
-  const handleRenameClose = (moveFocus: boolean) => {
-    setIsRenaming(false);
-    if (moveFocus) {
-      pillRef.current?.focus();
-    }
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const isPillFocused = event.target === event.currentTarget;
-    if (rename !== undefined && event.key === "F2") {
-      event.preventDefault();
-      startRename();
-    } else if (
-      onOpen !== undefined &&
-      isPillFocused &&
-      (event.key === "Enter" || event.key === " ")
-    ) {
-      event.preventDefault();
-      onOpen();
-    }
   };
 
   return (
@@ -149,13 +95,10 @@ export const ExpressionPill = forwardRef(function ExpressionPill(
       lh={1.22}
       role={isInteractive ? "group" : undefined}
       aria-label={isInteractive ? name : undefined}
-      aria-describedby={description !== undefined ? descriptionId : undefined}
       aria-current={isSelected ? "true" : undefined}
-      aria-keyshortcuts={rename !== undefined ? "F2" : undefined}
       tabIndex={isInteractive ? 0 : undefined}
       data-testid="expression-pill"
-      onClick={handleClick}
-      onDoubleClick={rename !== undefined ? handleDoubleClick : undefined}
+      {...pillProps}
       onKeyDown={isInteractive ? handleKeyDown : undefined}
     >
       {description !== undefined && (

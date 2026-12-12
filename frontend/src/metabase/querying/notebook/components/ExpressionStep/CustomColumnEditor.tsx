@@ -6,7 +6,10 @@ import { isDefaultFormulaName } from "../../../components/FormulaEditor";
 import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
 import type { NotebookStepDraftPreview } from "../../types";
 import { InlineExpressionEditor } from "../InlineExpressionEditor";
-import type { NotebookEditorTarget } from "../NotebookEditorProvider";
+import {
+  type NotebookEditorTarget,
+  getTargetClause,
+} from "../NotebookEditorProvider";
 
 import { getExpressionDraftQuery } from "./utils";
 
@@ -31,22 +34,19 @@ export function CustomColumnEditor({
   updateQuery,
   onDraftNameChange,
 }: CustomColumnEditorProps) {
-  const expression = useMemo(() => {
-    if (target.type !== "edit") {
-      return undefined;
-    }
-    return Lib.expressions(query, stageIndex)
-      .map((clause, index) => ({ clause, index }))
-      .find(({ clause }) => Lib.isSameClause(clause, target.clause));
-  }, [query, stageIndex, target]);
-  const editedClause = expression?.clause;
-  const expressionIndex = expression?.index;
+  const expressions = useMemo(
+    () => Lib.expressions(query, stageIndex),
+    [query, stageIndex],
+  );
+  const {
+    clause: editedClause,
+    index: expressionIndex,
+    isClauseRemoved,
+  } = getTargetClause(expressions, target);
   const availableColumns = useMemo(
     () => Lib.expressionableColumns(query, stageIndex, expressionIndex),
     [query, stageIndex, expressionIndex],
   );
-
-  const isClauseRemoved = target.type === "edit" && editedClause === undefined;
 
   const getDraftQuery = useCallback(
     (query: Lib.Query, draft: FormulaDraft, initialFormula?: string) => {

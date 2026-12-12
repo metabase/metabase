@@ -5,7 +5,10 @@ import * as Lib from "metabase-lib";
 import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
 import type { NotebookStepDraftPreview } from "../../types";
 import { InlineExpressionEditor } from "../InlineExpressionEditor";
-import type { NotebookEditorTarget } from "../NotebookEditorProvider";
+import {
+  type NotebookEditorTarget,
+  getTargetClause,
+} from "../NotebookEditorProvider";
 
 type CustomAggregationEditorProps = {
   query: Lib.Query;
@@ -30,17 +33,12 @@ export function CustomAggregationEditor({
     () => Lib.aggregations(query, stageIndex),
     [query, stageIndex],
   );
-  const aggregationIndex =
-    target.type === "edit"
-      ? aggregations.findIndex((clause) =>
-          Lib.isSameClause(clause, target.clause),
-        )
-      : -1;
-  const editedAggregation =
-    aggregationIndex >= 0 ? aggregations[aggregationIndex] : undefined;
-  const expressionIndex = aggregationIndex >= 0 ? aggregationIndex : undefined;
-  const isClauseRemoved =
-    target.type === "edit" && editedAggregation === undefined;
+  const {
+    clause: editedAggregation,
+    index: expressionIndex,
+    initialClauseName,
+    isClauseRemoved,
+  } = getTargetClause(aggregations, target);
   const availableColumns = useMemo(
     () => Lib.aggregableColumns(query, stageIndex, expressionIndex),
     [query, stageIndex, expressionIndex],
@@ -89,9 +87,7 @@ export function CustomAggregationEditor({
       expressionMode="aggregation"
       expressionIndex={expressionIndex}
       clause={editedAggregation}
-      initialClauseName={
-        target.type === "new" ? target.initialClauseName : undefined
-      }
+      initialClauseName={initialClauseName}
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}
       availableMetrics={availableMetrics}

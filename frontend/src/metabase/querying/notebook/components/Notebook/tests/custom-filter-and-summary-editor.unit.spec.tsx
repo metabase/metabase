@@ -645,6 +645,20 @@ describe("Notebook > rename a summary", () => {
       aggregations: [...originalNames.aggregations.slice(0, 3), "Revenue"],
     });
   });
+
+  it("should not rename a summary on F2 on its remove button", async () => {
+    setup();
+
+    const removeButton = within(getSummarizeStep()).getByRole("button", {
+      name: "Remove Average order",
+    });
+    act(() => removeButton.focus());
+    await userEvent.keyboard("{F2}");
+
+    expect(
+      screen.queryByLabelText("Rename Average order"),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("Notebook > custom filter and summary pills from the keyboard", () => {
