@@ -811,16 +811,17 @@ def _swap_refusal(reason, detail):
     return json.dumps({"reason": reason, "reason_detail": detail})
 
 
-def _renamed_replacement(name, unaliased, other_names):
+def _renamed_replacement(name, unaliased_replacements, other_names):
     """`(replacement, None)` for `name`, a renamed table name, folded, where it stands alone as a column qualifier or
     a lock target; or `(None, refusal)` when `name` is also one of `other_names`, or names tables with different
-    replacements. `unaliased` holds each replaced reference that has no alias, with its replacement."""
+    replacements. `unaliased_replacements` holds the replacements, JSON-encoded, of the replaced references that have no
+    alias, by table name folded."""
     if name in other_names:
         return None, _swap_refusal("unaliased-name-reused", name)
-    candidates = {json.dumps(r, sort_keys=True) for table, r in unaliased if table.name.lower() == name}
+    candidates = unaliased_replacements[name]
     if len(candidates) > 1:
         return None, _swap_refusal("ambiguous-table-name", name)
-    return json.loads(candidates.pop()), None
+    return json.loads(next(iter(candidates))), None
 
 
 # The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
@@ -950,6 +951,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             for table, replacement in replaced
             if table.args.get("alias") is None or _partition_clause(table, dialect)
         ]
+        unaliased_replacements = {}
+        for table, replacement in unaliased:
+            unaliased_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
         # The table names, folded, of the references that are given no alias. An alias on another reference of
         # that name would take over the qualifiers that name this one.
         renamed = {
@@ -1000,7 +1004,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 if not replacement:
                     continue
             elif name in renamed:
-                replacement, refusal = _renamed_replacement(name, unaliased, other_names)
+                replacement, refusal = _renamed_replacement(name, unaliased_replacements, other_names)
                 if refusal:
                     return refusal
             else:
@@ -1027,7 +1031,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             for target in lock.expressions:
                 if not isinstance(target, exp.Table) or target.db or target.name.lower() not in renamed:
                     continue
-                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased, other_names)
+                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased_replacements, other_names)
                 if refusal:
                     return refusal
                 try:

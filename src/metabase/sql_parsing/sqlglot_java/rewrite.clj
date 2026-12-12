@@ -535,14 +535,15 @@
                                   (remove #(instance? Expressions$Lock (ast/parent %)))
                                   (map table-name))
                             (ast/find-all stmt Expressions$Table)))
+        ;; The distinct replacements of the references that are given no alias, by table name lower-cased.
+        unaliased-replacements (delay (update-vals (group-by (comp table-name first) unaliased)
+                                                   #(distinct (map second %))))
         ;; For a renamed name that stands alone as a column qualifier or a lock target: `edit` of its replacement, or
         ;; a refusal.
         renamed-edit (fn [renamed-name edit]
                        (if (contains? @other-names renamed-name)
                          (refusal "unaliased-name-reused" renamed-name)
-                         (let [candidates (distinct (for [[table replacement] unaliased
-                                                          :when (= renamed-name (table-name table))]
-                                                      replacement))]
+                         (let [candidates (get @unaliased-replacements renamed-name)]
                            (if (next candidates)
                              (refusal "ambiguous-table-name" renamed-name)
                              (edit (first candidates))))))]
