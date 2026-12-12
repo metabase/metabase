@@ -781,6 +781,19 @@ def _query_source(table):
     return isinstance(parent, (exp.From, exp.Join, exp.Subquery))
 
 
+def _partition_clause(table, dialect):
+    """Whether what the parser holds as the alias of `table` is Oracle's `PARTITION (...)` or `SUBPARTITION (...)`
+    clause, which SQLGlot reads as an alias with a column list. Oracle takes no column list after a table alias."""
+    alias = table.args.get("alias")
+    return (
+        dialect == "oracle"
+        and alias is not None
+        and bool(alias.args.get("columns"))
+        and not alias.this.quoted
+        and alias.name.lower() in ("partition", "subpartition")
+    )
+
+
 def _swapped_name(node, table_arg, replacement, dialect):
     """The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`,
     as SQL in `dialect`. `node` keeps the table's name under `table_arg`."""
@@ -798,16 +811,17 @@ def _swap_refusal(reason, detail):
     return json.dumps({"reason": reason, "reason_detail": detail})
 
 
-def _renamed_replacement(name, unaliased, other_names):
+def _renamed_replacement(name, unaliased_replacements, other_names):
     """`(replacement, None)` for `name`, a renamed table name, folded, where it stands alone as a column qualifier or
     a lock target; or `(None, refusal)` when `name` is also one of `other_names`, or names tables with different
-    replacements. `unaliased` holds each replaced reference that has no alias, with its replacement."""
+    replacements. `unaliased_replacements` holds the replacements, JSON-encoded, of the replaced references that have no
+    alias, by table name folded."""
     if name in other_names:
         return None, _swap_refusal("unaliased-name-reused", name)
-    candidates = {json.dumps(r, sort_keys=True) for table, r in unaliased if table.name.lower() == name}
+    candidates = unaliased_replacements[name]
     if len(candidates) > 1:
         return None, _swap_refusal("ambiguous-table-name", name)
-    return json.loads(candidates.pop()), None
+    return json.loads(next(iter(candidates))), None
 
 
 # The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
@@ -867,14 +881,17 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     Returns JSON: `{"sql": ...}`, or `{"reason": ..., "reason_detail": ...}` when a reference cannot be replaced in
     the text. Nothing in `sql` is reconstructed from the parsed tree: the tree only says where each name is.
 
+    `alias?` in `replacements_json`, true by default, says whether a replaced reference can be given an alias.
+
     What changes in the text:
       - The whole name of a replaced reference, `orders`, `public.orders` or `"s"."Orders"`, becomes the name
         `replace_names` would give it, written by the dialect's generator.
-      - A replaced reference in FROM or a JOIN that has no alias takes its own table name, as written, as its alias:
-        `FROM public.orders` becomes `FROM mb_tmp AS orders`. Column qualifiers that name the table, `orders.id`,
-        then resolve as they did, and are not changed.
-      - A column qualifier that names a replaced table with its schema, `public.orders.id`, loses the schema, since
-        an alias has none.
+      - When `alias?` is true, a replaced reference in FROM or a JOIN that has no alias takes its own table name, as
+        written, as its alias: `FROM public.orders` becomes `FROM mb_tmp AS orders`. Column qualifiers that name the
+        table, `orders.id`, then resolve as they did, and are not changed.
+      - When `alias?` is true, a column qualifier that names a replaced table with its schema, `public.orders.id`,
+        loses the schema, since an alias has none. When `alias?` is false, the qualifier becomes the replacement's
+        name instead.
       - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
         in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
         `public.order.id` becomes `"order".id`.
@@ -884,7 +901,10 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         name takes an alias, and each column qualifier that names it, `orders.id` or `public.orders.id`, becomes
         the replacement's name, unquoted even for a reserved word: `UPDATE orders SET n = 0 WHERE orders.id = 1`
         and `UPDATE public.order SET n = 0 WHERE public.order.id = 1` both become
-        `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
+        `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. When `alias?` is false, a replaced reference in FROM or a
+        JOIN that has no alias is treated the same way.
+      - On Oracle, a replaced reference with a `PARTITION (...)` or `SUBPARTITION (...)` clause and no alias is
+        also given no alias, and its table name is renamed.
 
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
     A renamed name there becomes the replacement's name, as a column qualifier does.
@@ -893,9 +913,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
       - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
         position for one of the reference's name parts, the text at that position is not that name, something other
         than a dot stands between two parts (a comment), or the reference is a T-SQL `#` temp table.
-      - "ambiguous-table-name", detail the table name: two references in FROM or a JOIN without an alias have the
-        same table name and different replacements, so one alias cannot stand for both; or a column qualifier
-        without a schema has a renamed name that two replaced tables with different replacements have.
+      - "ambiguous-table-name", detail the table name: a column qualifier without a schema has a renamed name that two
+        replaced tables with different replacements have; or (when `alias?` is true) two references in FROM or a JOIN
+        without an alias have the same table name and different replacements, so one alias cannot stand for both.
       - "unaliased-name-reused", detail the table name: a column qualifier without a schema, or a lock target, has
         a renamed name that the statement also gives to an alias, a CTE or a table that is not replaced.
 
@@ -905,6 +925,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     if replacements.get("schemas") or replacements.get("columns"):
         raise ValueError("swap_tables replaces tables only")
     table_map = _table_map(replacements)
+    aliasing = replacements.get("alias?", True)
     inserts = _placeholder_cast_offsets(sql, dialect)
     tokens = list(sqlglot.tokenize(sql, read=dialect))
     tokens_by_start = {token.start: token for token in tokens}
@@ -925,10 +946,21 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             )
             if replacement:
                 replaced.append((table, replacement))
-        unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
+        unaliased = [
+            (table, replacement)
+            for table, replacement in replaced
+            if table.args.get("alias") is None or _partition_clause(table, dialect)
+        ]
+        unaliased_replacements = {}
+        for table, replacement in unaliased:
+            unaliased_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
         # The table names, folded, of the references that are given no alias. An alias on another reference of
         # that name would take over the qualifiers that name this one.
-        renamed = {table.name.lower() for table, _ in unaliased if not _query_source(table)}
+        renamed = {
+            table.name.lower()
+            for table, _ in unaliased
+            if not aliasing or not _query_source(table) or _partition_clause(table, dialect)
+        }
         for table, replacement in replaced:
             label = ".".join(part for part in table_parts(table) if part)
             try:
@@ -972,7 +1004,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 if not replacement:
                     continue
             elif name in renamed:
-                replacement, refusal = _renamed_replacement(name, unaliased, other_names)
+                replacement, refusal = _renamed_replacement(name, unaliased_replacements, other_names)
                 if refusal:
                     return refusal
             else:
@@ -984,7 +1016,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 label = ".".join(part for part in (column.catalog, column.db, column.table) if part)
                 return _swap_refusal("reference-not-located", label)
             name_start, name_end = spans[-1]
-            if name in renamed:
+            if name in renamed or not aliasing:
                 edits.append((spans[0][0], name_end, _swapped_name(column, "table", replacement, dialect)))
             else:
                 # The reference took the table's name as its alias, and an alias has no schema.
@@ -999,7 +1031,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             for target in lock.expressions:
                 if not isinstance(target, exp.Table) or target.db or target.name.lower() not in renamed:
                     continue
-                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased, other_names)
+                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased_replacements, other_names)
                 if refusal:
                     return refusal
                 try:

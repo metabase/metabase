@@ -3,10 +3,13 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.lib.core :as lib]
+   [metabase.lib.parameters.parse :as lib.params.parse]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.source-swap.native :as source-swap.native]
-   [metabase.sql-tools.settings :as sql-tools.settings]))
+   [metabase.sql-tools.core :as sql-tools]
+   [metabase.sql-tools.settings :as sql-tools.settings]
+   [metabase.test :as mt]))
 
 (def ^:private metadata-provider-with-cards
   (lib.tu/mock-metadata-provider meta/metadata-provider
@@ -202,16 +205,79 @@
       (is (str/includes? result "NEW_ORDERS"))
       (is (str/includes? result "{{status}}")))))
 
+(defn- replace-table-by-regenerating
+  "Call [[source-swap.native/replace-table-in-native-sql]] with [[sql-tools/swap-tables]] stubbed to refuse.
+
+  The SQL is then regenerated."
+  [driver sql old-table new-table]
+  (mt/with-dynamic-fn-redefs [sql-tools/swap-tables (constantly {:reason "refused" :detail "by the test"})]
+    (#'source-swap.native/replace-table-in-native-sql driver sql old-table new-table)))
+
 (deftest replace-table-keeps-optional-clauses-on-both-sqlglot-backends-test
-  (testing "the comment markers that hold [[optional]] clauses survive the rename on both backends (QUE-985)"
-    (doseq [[sql expected] [["SELECT * FROM orders WHERE 1=1 [[AND category IN ({{cat}})]]"
-                             "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND category IN ({{cat}}) ]]"]
-                            ["SELECT * FROM orders WHERE true [[AND created_at >= ({{start}})]]"
-                             "SELECT * FROM orders_v2 WHERE TRUE [[ AND created_at >= ({{start}}) ]]"]]
+  (testing "[[optional]] clauses survive the rename on both backends (QUE-985)"
+    (doseq [[sql in-place regenerated] [["SELECT * FROM orders WHERE 1=1 [[AND category IN ({{cat}})]]"
+                                         "SELECT * FROM orders_v2 WHERE 1=1 [[AND category IN ({{cat}})]]"
+                                         "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND category IN ({{cat}}) ]]"]
+                                        ["SELECT * FROM orders WHERE true [[AND created_at >= ({{start}})]]"
+                                         "SELECT * FROM orders_v2 WHERE true [[AND created_at >= ({{start}})]]"
+                                         "SELECT * FROM orders_v2 WHERE TRUE [[ AND created_at >= ({{start}}) ]]"]]
             backend [:sqlglot :sqlglot-java]]
       (binding [sql-tools.settings/*parser-backend-override* backend]
-        (is (= expected (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "orders_v2"))
+        (is (= in-place (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "orders_v2"))
+            [backend sql])
+        (is (= regenerated (replace-table-by-regenerating :postgres sql "orders" "orders_v2"))
             [backend sql])))))
+
+(deftest ^:parallel replace-table-in-native-sql-keeps-sql-as-written-test
+  (testing "Only the table names change: optional clauses and formatting stay as written (#83274, #83273)"
+    (let [sql      (str "WITH signed_up_users AS (\n"
+                        "    SELECT\n"
+                        "    DISTINCT users.*\n"
+                        "FROM\n"
+                        "    users\n"
+                        "    JOIN states ON users.state_id = states.id\n"
+                        "    WHERE\n"
+                        "    users.deactivated_at is null\n"
+                        "    AND users.created_at >= '01-01-2023' [[ and {{signed_up_in}}]]\n"
+                        "    [[ and {{state}}]]\n"
+                        "    [[ and users.cohort = {{cohort}} ]]\n"
+                        ")\n"
+                        "SELECT count(DISTINCT id) AS count -- users\n"
+                        "FROM signed_up_users s")
+          expected (-> sql
+                       (str/replace "users." "users_with_extras.")
+                       (str/replace "    users\n" "    users_with_extras\n"))]
+      (doseq [backend [:sqlglot :sqlglot-java]]
+        (binding [sql-tools.settings/*parser-backend-override* backend]
+          (is (= expected
+                 (#'source-swap.native/replace-table-in-native-sql :postgres sql "users" "users_with_extras"))
+              backend))))))
+
+(deftest ^:parallel replace-table-in-native-sql-regenerates-when-in-place-rename-is-refused-test
+  (testing "A reference that cannot be renamed in place is renamed by regenerating the SQL"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (let [sql (str "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`\n"
+                       "[[WHERE `ds.orders`.`id` = {{id}}]]\n"
+                       "LIMIT 10) AS `source`")]
+          (is (=? {:reason some?}
+                  (sql-tools/swap-tables :bigquery-cloud-sdk
+                                         (:sql (#'source-swap.native/sql->placeholders sql))
+                                         {{:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}}
+                                         {:alias? false}))
+              backend)
+          (is (= (str "SELECT * FROM (SELECT `ds.orders_v2`.`id` FROM `ds.orders_v2` "
+                      "[[ WHERE `ds.orders_v2`.`id` = {{id}} ]] LIMIT 10) AS `source`")
+                 (#'source-swap.native/replace-table-in-native-sql
+                  :bigquery-cloud-sdk sql {:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}))
+              backend))))))
+
+(deftest ^:parallel replace-table-in-native-sql-regenerates-when-in-place-rename-throws-test
+  (testing "When the in-place rename throws, the SQL is regenerated"
+    (mt/with-dynamic-fn-redefs [sql-tools/swap-tables (fn [& _] (throw (ex-info "Parser error" {})))]
+      (is (= "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND orders_v2.status = {{s}} ]]"
+             (#'source-swap.native/replace-table-in-native-sql
+              :postgres "SELECT * FROM orders WHERE 1=1 [[AND orders.status = {{s}}]]" "orders" "orders_v2"))))))
 
 (deftest ^:parallel replace-table-in-native-sql-with-optional-clause-test
   (testing "Table rename works with optional clauses"
@@ -514,3 +580,48 @@
           (is (not (re-find #"(?<![_.\w])users\." result)) backend)
           (is (str/includes? result "users_with_extras.state_id") backend)
           (is (str/includes? result "users_with_extras.cohort") backend))))))
+
+(deftest ^:parallel replace-table-leaves-sql-without-a-reference-to-the-table-as-written-test
+  (testing "SQL in which no reference to the old table is found is not regenerated"
+    (doseq [backend [:sqlglot :sqlglot-java]
+            :let    [sql "SELECT *\nFROM {{my_table}}\nWHERE 1=1 [[AND a = {{a}}]]\n[[AND b = {{b}}]]"]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= sql (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "t2"))
+            backend)))))
+
+(deftest ^:parallel replace-table-renames-qualifiers-of-oracle-partitioned-table-test
+  (testing "On Oracle, the qualifiers of a table read with a PARTITION clause are renamed in place"
+    (doseq [backend [:sqlglot :sqlglot-java]
+            clause  ["PARTITION" "SUBPARTITION"]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= (str "SELECT T2.id FROM T2 " clause " (p1) WHERE T2.status = 'x' [[AND T2.total > {{t}}]]")
+               (#'source-swap.native/replace-table-in-native-sql
+                :oracle
+                (str "SELECT orders.id FROM orders " clause " (p1) "
+                     "WHERE orders.status = 'x' [[AND orders.total > {{t}}]]")
+                "ORDERS"
+                "T2"))
+            [backend clause])))))
+
+(deftest ^:parallel replace-table-keeps-double-quoted-text-ending-in-braces-test
+  (testing "Double-quoted text ending in }} stays as written"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= "SELECT id FROM t2 WHERE name = \"a}}\" OR name = \"b\""
+               (#'source-swap.native/replace-table-in-native-sql
+                :mysql "SELECT id FROM orders WHERE name = \"a}}\" OR name = \"b\"" "orders" "t2"))
+            backend)))))
+
+(deftest ^:parallel replace-table-keeps-optional-clause-end-after-bracketed-name-test
+  (testing "A bracket-quoted new name at the end of an optional clause stays inside the clause"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (doseq [[sql last-text] [["SELECT id FROM x WHERE 1=1 [[AND {{v}} = 1 UNION ALL SELECT id FROM orders]]"
+                                  #(str/ends-with? (str/trimr %) "dbo.[Orders V2]")]
+                                 ["SELECT id FROM x WHERE 1=1 [[AND {{v}} = 1 AND id IN (SELECT id FROM orders) ]]"
+                                  #(str/ends-with? (str/trimr %) "dbo.[Orders V2])")]]]
+          (is (=? ["SELECT id FROM x WHERE 1=1 " {:args ["AND " {:k "v"} last-text]}]
+                  (lib.params.parse/parse
+                   (#'source-swap.native/replace-table-in-native-sql
+                    :sqlserver sql {:schema "dbo" :table "orders"} {:schema "dbo" :table "Orders V2"})))
+              [backend sql]))))))

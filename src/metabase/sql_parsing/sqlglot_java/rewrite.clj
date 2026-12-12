@@ -394,6 +394,17 @@
     (or (instance? Expressions$From parent) (instance? Expressions$Join parent)
         (instance? Expressions$Subquery parent))))
 
+(defn- partition-clause?
+  "Whether what the parser holds as the alias of `table` is Oracle's `PARTITION (...)` or `SUBPARTITION (...)` clause,
+  which SQLGlot reads as an alias with a column list. Port of `_partition_clause`."
+  [table dialect]
+  (let [alias (ast/arg table "alias")]
+    (boolean (and (= dialect "oracle")
+                  alias
+                  (seq (ast/arg alias "columns"))
+                  (not (ast/quoted? (ast/this alias)))
+                  (#{"partition" "subpartition"} (ast/lower (ast/node-name alias)))))))
+
 (defn- swapped-name
   "The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`, as
   SQL in `dialect`. `node` keeps the table's name under `table-arg`. Port of `_swapped_name`."
@@ -496,7 +507,7 @@
 (defn- statement-edits
   "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
   each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
-  [stmt table-map ^String sql token-spans inserts dialect suffix-end]
+  [stmt table-map ^String sql token-spans inserts dialect suffix-end aliasing?]
   (let [replaced    (vec (for [table (references/table-references stmt dialect)
                                :let  [replacement (usable (find-table-replacement
                                                            table-map
@@ -507,10 +518,15 @@
                                :when replacement]
                            [table replacement]))
         table-name  #(ast/lower (ast/node-name %))
-        unaliased   (filterv (fn [[table _]] (nil? (ast/arg table "alias"))) replaced)
+        partition?  #(partition-clause? % dialect)
+        unaliased   (filterv (fn [[table _]] (or (nil? (ast/arg table "alias")) (partition? table))) replaced)
         ;; The table names, lower-cased, of the references that are given no alias. An alias on another reference of
         ;; that name would take over the qualifiers that name this one.
-        renamed     (into #{} (comp (remove (comp query-source? first)) (map (comp table-name first))) unaliased)
+        renamed     (into #{}
+                          (comp (remove (fn [[table _]]
+                                          (and aliasing? (query-source? table) (not (partition? table)))))
+                                (map (comp table-name first)))
+                          unaliased)
         ;; What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
         other-names (delay
                       (into (into #{} (map table-name) (ast/find-all stmt Expressions$TableAlias))
@@ -519,14 +535,15 @@
                                   (remove #(instance? Expressions$Lock (ast/parent %)))
                                   (map table-name))
                             (ast/find-all stmt Expressions$Table)))
+        ;; The distinct replacements of the references that are given no alias, by table name lower-cased.
+        unaliased-replacements (delay (update-vals (group-by (comp table-name first) unaliased)
+                                                   #(distinct (map second %))))
         ;; For a renamed name that stands alone as a column qualifier or a lock target: `edit` of its replacement, or
         ;; a refusal.
         renamed-edit (fn [renamed-name edit]
                        (if (contains? @other-names renamed-name)
                          (refusal "unaliased-name-reused" renamed-name)
-                         (let [candidates (distinct (for [[table replacement] unaliased
-                                                          :when (= renamed-name (table-name table))]
-                                                      replacement))]
+                         (let [candidates (get @unaliased-replacements renamed-name)]
                            (if (next candidates)
                              (refusal "ambiguous-table-name" renamed-name)
                              (edit (first candidates))))))]
@@ -547,7 +564,8 @@
                                                                (ast/text column "db")
                                                                (ast/text column "table")
                                                                (quoted-parts column "table")))]
-                                 (qualifier-edit column replacement renamed? sql token-spans inserts dialect))
+                                 (qualifier-edit column replacement (or renamed? (not aliasing?))
+                                                 sql token-spans inserts dialect))
 
                                ;; A qualifier without a schema that names an aliased table names it as the alias
                                ;; does, and stays as written.
@@ -577,29 +595,35 @@
   `{:reason ... :reason_detail ...}` when a reference cannot be replaced in the text. Nothing in `sql` is
   reconstructed from the parsed tree: the tree only says where each name is.
 
+  `alias?` in `replacements`, true by default, says whether a replaced reference can be given an alias.
+
   What changes in the text:
   - The whole name of a replaced reference becomes the name [[replace-names]] would give it.
-  - A replaced reference in FROM or a JOIN that has no alias takes its own table name, as written, as its alias, so
-    that column qualifiers naming the table resolve as they did.
-  - A column qualifier that names a replaced table with its schema loses the schema.
+  - When `alias?` is true, a replaced reference in FROM or a JOIN that has no alias takes its own table name, as
+    written, as its alias, so that column qualifiers naming the table resolve as they did.
+  - When `alias?` is true, a column qualifier that names a replaced table with its schema loses the schema. When
+    `alias?` is false, the qualifier becomes the replacement's name instead.
   - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema, in the
     case the database folds it to.
   - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE or
     DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there. Its table
     name is then called renamed. In that statement, no other unaliased reference to a table of that name takes an
     alias, and each column qualifier that names it becomes the replacement's name, unquoted even for a reserved word.
+    When `alias?` is false, a replaced reference in FROM or a JOIN that has no alias is treated the same way.
+  - On Oracle, a replaced reference with a `PARTITION (...)` or `SUBPARTITION (...)` clause and no alias is also
+    given no alias, and its table name is renamed.
 
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
   A renamed name there becomes the replacement's name, as a column qualifier does.
 
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
-  or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (two references in
-  FROM or a JOIN without an alias have the same table name and different replacements, or a column qualifier without
-  a schema has a renamed name that two replaced tables with different replacements have); and
-  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema, or a lock target, has a
-  renamed name that the statement also gives to an alias, a CTE or a table that is not replaced). A `replacements`
-  holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
+  or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (a column
+  qualifier without a schema has a renamed name that two replaced tables with different replacements have, or, when
+  `alias?` is true, two references in FROM or a JOIN without an alias have the same table name and different
+  replacements); and `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema, or a lock
+  target, has a renamed name that the statement also gives to an alias, a CTE or a table that is not replaced). A
+  `replacements` holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
@@ -621,7 +645,8 @@
         parsed-sql  (blanked sql (mapcat identity only-parens))
         results     (vec
                      (for [stmt   (references/statements (statements/split-placeholder-casts parsed-sql dialect) dialect)
-                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end)]
+                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end
+                                                   (get replacements "alias?" true))]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]
