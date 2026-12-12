@@ -1,0 +1,36 @@
+.root .grid {
+  scrollbar-gutter: auto;
+  overflow-y: hidden;
+}
+
+.body {
+  /* row lines past the last column, where the grid has no cells */
+  background-image: linear-gradient(
+    to top,
+    var(--mb-color-border-neutral-subtle) 1px,
+    transparent 1px
+  );
+}
+
+.cell.cell {
+  cursor: default;
+
+  &:hover {
+    background-color: var(--cell-bg-color);
+  }
+}
+
+.beforeDivider.beforeDivider {
+  /* the grid measures column widths outside of the preview, so no ancestor class here */
+  padding-right: 1.5rem;
+}
+
+.afterDivider.afterDivider {
+  padding-left: 1.5rem;
+  border-left: 1px dotted var(--mb-color-border-neutral);
+}
+
+.pillColumnHeader.pillColumnHeader {
+  /* 12px cell padding + 9px, the inset of the text in a pill */
+  padding-left: 1.3125rem;
+}

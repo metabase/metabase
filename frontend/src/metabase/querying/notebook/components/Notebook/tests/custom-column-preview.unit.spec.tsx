@@ -226,7 +226,8 @@ function setup({
   const updateQuestion = jest.fn<Promise<void>, [Question]>();
   setupDatabasesEndpoints([database]);
   setupAdhocQueryEndpoint(() => getDataset());
-  mockGetBoundingClientRect();
+  // the grid renders only the rows that fit its viewport
+  mockGetBoundingClientRect({ height: 1000 });
 
   renderWithProviders(
     <Notebook
@@ -263,7 +264,7 @@ function getReturnedColumnNames(query: Lib.Query, stageIndex: number) {
 }
 
 async function getPreviewHeaders() {
-  const table = await screen.findByTestId("custom-column-preview-table");
+  const table = await screen.findByRole("grid", { name: "Preview" });
   return within(table)
     .getAllByTestId("header-cell")
     .map((cell) => cell.textContent);

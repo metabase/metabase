@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
@@ -79,6 +79,7 @@ export const NotebookStepPreview = ({
   onClose,
 }: NotebookStepPreviewProps) => {
   const buildQuestion = useQuestionFromOptsBuilder();
+  const labelId = useId();
   const customColumnPreview = useMemo(
     () => getCustomColumnPreviewForStep(step),
     [step],
@@ -101,7 +102,7 @@ export const NotebookStepPreview = ({
   return (
     <Box pt="lg" data-testid="preview-root">
       <Flex justify="space-between" align="center" mb="sm">
-        <span className={CS.textBold}>{t`Preview`}</span>
+        <span id={labelId} className={CS.textBold}>{t`Preview`}</span>
         <Flex align="flex-end">
           <Icon
             name="close"
@@ -134,6 +135,7 @@ export const NotebookStepPreview = ({
             customColumnPreview !== null ? (
               <ErrorBoundary errorComponent={CustomColumnPreviewError}>
                 <CustomColumnPreview
+                  labelId={labelId}
                   preview={customColumnPreview}
                   rawSeries={rawSeries}
                   result={result}

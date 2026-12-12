@@ -9,7 +9,7 @@ import type { QuestionResultLoaderChildrenProps } from "../QuestionResultLoader"
 import { PREVIEW_BOX_CLASS_NAME, getPreviewErrorMessage } from "../utils";
 
 import S from "./CustomColumnPreview.module.css";
-import { PreviewTable } from "./PreviewTable";
+import { PreviewGrid } from "./PreviewGrid";
 import {
   type CustomColumnPreviewSpec,
   getCustomColumnPreviewData,
@@ -20,6 +20,7 @@ type CustomColumnPreviewProps = Pick<
   "rawSeries" | "result" | "error"
 > & {
   preview: CustomColumnPreviewSpec;
+  labelId: string;
 };
 
 type PreviewContent =
@@ -29,6 +30,7 @@ type PreviewContent =
   | { type: "table"; series: RawSeries; calculatedStart: number };
 
 export function CustomColumnPreview({
+  labelId,
   preview,
   rawSeries,
   result,
@@ -74,7 +76,7 @@ export function CustomColumnPreview({
 
   return (
     <PreviewBox>
-      <PreviewContentView content={content} />
+      <PreviewContentView content={content} labelId={labelId} />
     </PreviewBox>
   );
 }
@@ -101,7 +103,13 @@ function PreviewBox({ children }: { children: ReactNode }) {
   );
 }
 
-function PreviewContentView({ content }: { content: PreviewContent }) {
+function PreviewContentView({
+  content,
+  labelId,
+}: {
+  content: PreviewContent;
+  labelId?: string;
+}) {
   switch (content.type) {
     case "loading":
       return (
@@ -123,9 +131,10 @@ function PreviewContentView({ content }: { content: PreviewContent }) {
       );
     case "table":
       return (
-        <PreviewTable
+        <PreviewGrid
           series={content.series}
           calculatedStart={content.calculatedStart}
+          labelId={labelId}
         />
       );
   }
