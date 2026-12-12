@@ -15,7 +15,9 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :as perf]))
+   [metabase.util.performance :as perf])
+  (:import
+   (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
@@ -222,14 +224,17 @@
         {:sql new-sql :template-tags new-tags}))))
 
 (defn- unquote-card-ref
-  "Remove the double quotes that the SQL tools put around `table-name` when it is a card reference.
+  "Remove the identifier quotes that the SQL tools put around `table-name` when it is a card reference.
 
-   A card reference like {{#123-slug}} is not a valid SQL identifier, so it comes back as \"{{#123-slug}}\", which the
-   native query processor does not recognize. Any other quoted brackets in `sql` are left alone."
+   A card reference like `{{#123-slug}}` is not a valid SQL identifier, so it comes back quoted in the dialect's
+   style, as `\"{{#123-slug}}\"`, ``` `{{#123-slug}}` ``` or `[{{#123-slug}}]`, which the native query processor
+   does not recognize. Any other quoted brackets in `sql` are left alone."
   [sql table-name]
   (cond-> sql
     (re-matches #"\{\{#\d+(-[^}]*)?\}\}" table-name)
-    (str/replace (str "\"" table-name "\"") table-name)))
+    (str/replace (let [q (Pattern/quote table-name)]
+                   (re-pattern (str "\"" q "\"|`" q "`|\\[" q "\\]")))
+                 (str/re-quote-replacement table-name))))
 
 (defn- rename-tables-in-place
   "Rename tables in placeholder `sql` by replacing only their names in the text, or return nil if that fails."

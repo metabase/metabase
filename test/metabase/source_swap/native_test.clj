@@ -615,3 +615,24 @@
                (#'source-swap.native/replace-table-in-native-sql
                 :mysql "SELECT id FROM orders WHERE name = \"a}}\" OR name = \"b\"" "orders" "t2"))
             backend)))))
+
+(deftest ^:parallel replace-table-with-card-leaves-card-reference-unquoted-test
+  (testing "A table-to-card swap writes the card reference without the dialect's identifier quotes"
+    (doseq [backend [:sqlglot :sqlglot-java]
+            driver  [:postgres :mysql :bigquery-cloud-sdk :sqlserver :sparksql]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (=? ["SELECT id FROM " {:k "#1-foo"} " WHERE id < 3"]
+                (lib.params.parse/parse
+                 (#'source-swap.native/replace-table-in-native-sql
+                  driver "SELECT id FROM orders WHERE id < 3" "orders" "{{#1-foo}}")))
+            [backend driver])))))
+
+(deftest replace-table-with-card-by-regenerating-leaves-card-reference-unquoted-test
+  (testing "A regenerated table-to-card swap writes the card reference without the dialect's identifier quotes"
+    (doseq [backend [:sqlglot :sqlglot-java]
+            driver  [:postgres :mysql :bigquery-cloud-sdk :sqlserver :sparksql]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (=? ["SELECT id FROM " {:k "#1-foo"} " WHERE id < 3"]
+                (lib.params.parse/parse
+                 (replace-table-by-regenerating driver "SELECT id FROM orders WHERE id < 3" "orders" "{{#1-foo}}")))
+            [backend driver])))))
