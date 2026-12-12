@@ -24,6 +24,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [methodical.core :as methodical]))
 
 (set! *warn-on-reflection* true)
@@ -402,12 +403,27 @@
 (events/derive! :event/transform-run-complete ::transform-run)
 
 (methodical/defmethod events/publish-event! ::transform-run
-  "Make the output Table of a transform run depend on the transform."
+  "Make the output Table of a transform run depend on the transform. When the run wrote a copy of the Table into a
+  workspace, also mark what reads the Table: such a run records the columns of the copy with no Field event."
   [_topic {{:keys [transform-id table-id]} :object}]
   (when (premium-features/has-feature? :dependencies)
     (when table-id
-      (models.dependency/replace-dependencies! :table table-id {:transform #{transform-id}}))
+      (models.dependency/replace-dependencies! :table table-id {:transform #{transform-id}})
+      (when (seq (table-workspace-copy/read-copy-ids [table-id]))
+        (flush-marks! {:dependents {:table #{table-id}}})))
     (trigger-jobs!)))
+
+(events/derive! ::table-workspace-copy-delete :metabase/event)
+(events/derive! :event/table-workspace-copy-delete ::table-workspace-copy-delete)
+
+(methodical/defmethod events/publish-event! ::table-workspace-copy-delete
+  "Mark what reads the Tables whose copy records the event deletes: it reads the columns of the Tables themselves
+  again."
+  [_topic {:keys [changes]}]
+  (when (premium-features/has-feature? :dependencies)
+    (when-let [table-ids (not-empty (into #{} (map (comp :table_id :previous-object)) changes))]
+      (flush-marks! {:dependents {:table table-ids}})
+      (trigger-jobs!))))
 
 (events/derive! ::premium-token :metabase/event)
 (events/derive! :event/premium-token-update ::premium-token)

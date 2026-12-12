@@ -60,13 +60,17 @@
  [mdb.env
   db-file]
  [mdb.worktree
+  add-copy-worktree!
   all-worktrees-scope
   check-default-worktree
+  default-worktree-copies?
   default-worktree-id
   default-worktree-scope
   do-with-worktree-scope
+  set-copy-worktrees-reader!
   with-all-worktrees-scope
   with-default-worktree-scope
+  with-stored-rows-scope
   with-worktree-scope
   worktree-id
   non-default-worktree?

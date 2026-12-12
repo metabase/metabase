@@ -9,6 +9,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
    [metabase.cache.core]
    [metabase.cache.models.cache-config :as cache-config]
    [metabase.driver :as driver]
@@ -41,6 +42,7 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
    [pretty.core :as pretty]
    [toucan2.core :as t2])
   (:import
@@ -1100,3 +1102,15 @@
           "Stale-only keys from @final-metadata are still deep-merged in")
       (is (= [[1] [2]] (get-in result [:data :rows]))
           "Replayed cached rows are preserved"))))
+
+(deftest cache-key-without-copy-records-is-the-query-hash-test
+  (testing "with no copy record in its Database, cached results keep the key they had before copy records existed"
+    (let [query {:database (mt/id), :type :native, :native {:query "SELECT 1"}}]
+      (testing "premise: the Database has no copy record"
+        (is (zero? (t2/count :model/TableWorkspaceCopy :database_id (mt/id)))))
+      (doseq [[what worktree-ids] {"in a process that knows of no copy record"                 []
+                                   "in a process that knows the default worktree has records" [mdb/default-worktree-id]}]
+        (testing what
+          (with-copy-worktrees worktree-ids
+            (is (= (vec (qp.util/query-hash query))
+                   (vec (#'cache/cache-key query))))))))))

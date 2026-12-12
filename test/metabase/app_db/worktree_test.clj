@@ -5,13 +5,19 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-worktrees-test :as schema-worktrees-test]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.models.resolution :as models.resolution]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copy-worktrees]]
+   [toucan2.core :as t2]
+   [toucan2.tools.compile :as t2.compile]))
 
 (set! *warn-on-reflection* true)
 
@@ -73,7 +79,10 @@
     :model/QueryExecution
     :model/RemoteSyncTask
     :model/TaskHistory
-    :model/TaskRun})
+    :model/TaskRun
+    ;; The copies of tables that the transforms of a worktree wrote into a workspace.
+    :model/FieldWorkspaceCopy
+    :model/TableWorkspaceCopy})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."
@@ -323,3 +332,132 @@
             (testing "entity id names default worktree row in default worktree"
               (is (= main-card-id (mdb/with-default-worktree-scope
                                     (t2/select-one-pk :model/Card :entity_id entity-id)))))))))))
+
+(defn- compiled-select
+  "The SQL of a select of `model` in `scope`, on H2."
+  [scope model]
+  (mdb/do-with-worktree-scope scope #(first (t2.compile/compile (t2/select model :id 5 :active true)))))
+
+(deftest views-without-copy-records-test
+  (testing "on an instance with no copy record, a worktree reads the views it always read, and the default worktree the
+            stored rows; a change of these strings can change which indexes a query uses"
+    (when (= :h2 (mdb/db-type))
+      (with-copy-worktrees []
+        (let [worktree {:type :worktree :worktree-id 7}]
+          (is (= (str "SELECT * FROM \"V_WORKTREE_TABLE\" AS \"METABASE_TABLE\" "
+                      "WHERE ((\"ACTIVE\" = true) AND (\"ID\" = 5)) AND (\"METABASE_TABLE\".\"WORKTREE_ID\" = 7)")
+                 (compiled-select worktree :model/Table)))
+          (is (= (str "SELECT * FROM \"V_WORKTREE_FIELD\" AS \"METABASE_FIELD\" "
+                      "WHERE ((\"ACTIVE\" = true) AND (\"ID\" = 5)) AND (\"METABASE_FIELD\".\"WORKTREE_ID\" = 7)")
+                 (compiled-select worktree :model/Field)))
+          (is (= "SELECT * FROM \"METABASE_TABLE\" WHERE (\"ACTIVE\" = true) AND (\"ID\" = 5)"
+                 (compiled-select mdb/default-worktree-scope :model/Table)))
+          (is (= "SELECT * FROM \"METABASE_FIELD\" WHERE (\"ACTIVE\" = true) AND (\"ID\" = 5)"
+                 (compiled-select mdb/default-worktree-scope :model/Field))))))))
+
+(defn- age-copy-worktrees!
+  "Make what this thread knows about copy records `seconds` older, as if it had been read that long ago."
+  [seconds]
+  (let [ns-ago (* (long seconds) 1000 1000 1000)]
+    (mc/swap! @#'mdb.worktree/copy-worktrees (fn [state]
+                                               (-> state
+                                                   (update :read-at - ns-ago)
+                                                   (update :seen-at update-vals #(- % ns-ago)))))))
+
+(deftest committed-copy-is-read-after-a-long-copy-transaction-test
+  (testing "a copy record written in a transaction that stays open for over 60 s is read as soon as it is committed"
+    ;; committed rows, outside a transaction, so that the threads below see them
+    (let [db-id    (t2/insert-returning-pk! :model/Database {:name "long copy transaction" :engine :h2 :details {}})
+          table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active false})
+          read-it  #(deref (future {:copies? (mdb/default-worktree-copies?)
+                                    :active  (t2/select-one-fn :active :model/Table :id table-id)}))]
+      (try
+        (with-copy-worktrees []
+          (let [written      (promise)
+                commit       (promise)
+                after-commit (promise)
+                writer       (future
+                               (t2/with-transaction [_]
+                                 ;; registered before the copy write, so it runs before the write's own callbacks
+                                 (mdb/do-after-commit #(deliver after-commit (read-it)))
+                                 (table-workspace-copy/replace-table-copies! [{:table_id table-id, :fields []}])
+                                 (deliver written true)
+                                 @commit))]
+            @written
+            (age-copy-worktrees! 61)
+            (testing "premise: while the write is not committed, another thread reads the Table as inactive"
+              (is (false? (:active (read-it)))))
+            (deliver commit true)
+            @writer
+            (testing "premise: the record is committed"
+              (is (= 1 (t2/count :model/TableWorkspaceCopy :table_id table-id))))
+            (testing "right after the commit"
+              (is (= {:copies? true, :active true} @after-commit)))
+            (testing "once the write is done"
+              (is (= {:copies? true, :active true} (read-it))))))
+        (finally
+          (t2/delete! :model/Table :id table-id)
+          (t2/delete! :model/Database :id db-id))))))
+
+(deftest rolled-back-copy-write-is-forgotten-test
+  (testing "a copy write that rolls back leaves no worktree that this process reads with copy records"
+    (with-copy-worktrees []
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (mdb/add-copy-worktree! mdb/default-worktree-id)
+        (testing "premise: inside the write's transaction, the default worktree reads its copy records"
+          (is (true? (mdb/default-worktree-copies?)))))
+      (is (false? (mdb/default-worktree-copies?))))))
+
+(deftest one-thread-refreshes-an-expired-answer-test
+  (testing "when the answer about copy records is too old, threads that need it at once read the app DB once"
+    (let [reads   (atom 0)
+          read-at (- (System/nanoTime) (* 61 1000 1000 1000))]
+      (mc/with-bindings {@#'mdb.worktree/copy-worktrees {:read-ids (fn []
+                                                                     (swap! reads inc)
+                                                                     (Thread/sleep 200)
+                                                                     #{})
+                                                         :read-at  read-at
+                                                         :seen-at  {}}}
+        (let [start   (promise)
+              threads (doall (repeatedly 10 #(future @start (mdb/default-worktree-copies?))))]
+          (deliver start true)
+          (testing "each thread answers from the state it has"
+            (is (= (repeat 10 false) (map deref threads))))
+          (is (= 1 @reads)))))))
+
+(deftest shared-rows-read-the-same-through-the-views-test
+  (testing "a Table and a Field with no copy record read through the workspace views as their stored rows, flags
+            included"
+    (doseq [flag (when config/ee-available? [true false])]
+      (testing (str "flags " flag)
+        (mt/with-temp [:model/Table {table-id :id} {:active                  flag
+                                                    :show_in_getting_started flag
+                                                    :is_upload               flag
+                                                    :is_writable             flag
+                                                    :database_require_filter flag}
+                       :model/Field {field-id :id} {:table_id                   table-id
+                                                    :active                     flag
+                                                    :json_unfolding             flag
+                                                    :preview_display            flag
+                                                    :database_indexed           flag
+                                                    :database_is_auto_increment flag
+                                                    :database_is_generated      flag
+                                                    :database_is_nullable       flag
+                                                    :database_is_pk             flag
+                                                    :database_partitioned       flag
+                                                    :database_required          flag}]
+          (worktree.tu/with-worktree [worktree-id]
+            (doseq [[model id] {:model/Table table-id, :model/Field field-id}
+                    :let [stored (into {} (mdb/with-stored-rows-scope (t2/select-one model :id id)))]]
+              (testing (str model)
+                (testing "premise: the row has the flag"
+                  (is (= flag (:active stored))))
+                (with-copy-worktrees [mdb/default-worktree-id]
+                  (when (= :h2 (mdb/db-type))
+                    (testing "premise: the default worktree reads the view"
+                      (is (str/includes? (compiled-select mdb/default-worktree-scope model) "V_WORKSPACE_"))))
+                  (testing "in the default worktree"
+                    (is (= stored (into {} (t2/select-one model :id id)))))
+                  (testing "in another worktree"
+                    (is (= stored (select-keys (mdb/with-worktree-scope worktree-id (t2/select-one model :id id))
+                                               (keys stored))))))))))))))

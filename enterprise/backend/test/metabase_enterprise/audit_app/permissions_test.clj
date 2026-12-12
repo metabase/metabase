@@ -28,7 +28,8 @@
 (use-fixtures :once (fixtures/initialize :db :plugins))
 
 (deftest audit-db-view-names-test
-  (testing "`audit-db-view-names` includes all views in the app DB prefixed with `v_`, but the remote sync worktree views"
+  (testing "`audit-db-view-names` includes all views in the app DB prefixed with `v_`, but the remote sync worktree views
+            and the views of copies of tables in a workspace"
     (let [view-query {:select [:table_name]
                       :from   [:information_schema.views]
                       :where  [:like :table_name "v\\_%"]}]
@@ -36,7 +37,9 @@
            audit-app.permissions/audit-db-view-names
            (into #{}
                  (comp (map :table_name)
-                       (remove #(str/starts-with? (u/lower-case-en %) "v_worktree_")))
+                       (remove #(let [view-name (u/lower-case-en %)]
+                                  (or (str/starts-with? view-name "v_worktree_")
+                                      (str/starts-with? view-name "v_workspace_")))))
                  (t2/query view-query)))))))
 
 (deftest audit-db-basic-query-test

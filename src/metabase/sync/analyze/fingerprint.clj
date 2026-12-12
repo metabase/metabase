@@ -90,7 +90,7 @@
   issues when syncing."
   1234)
 
-(mu/defn- sample-fingerprints
+(mu/defn sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows: `:rows`, the update rows that save them, and
   `:stats`."
   [table  :- ::warehouse-schema.schema/table
@@ -172,6 +172,14 @@
            :stats  (if throwable
                      (merge (empty-stats-map 0) sample)
                      (:stats sample))})))))
+
+(defn new-fingerprints
+  "The fingerprints, not saved, of the Fields of `table` that need one, from one sample of its rows: `:fields`, those
+  Fields, and `:rows`, the update rows that save the fingerprints, as [[fingerprint-table!]] would."
+  [table]
+  (let [limit (sync.settings/fingerprint-max-fields-per-table)]
+    (select-keys (table-fingerprints table (get (fields-to-fingerprint [table] (inc limit)) (:id table)) limit)
+                 [:fields :rows])))
 
 (defn- save-table-fingerprints!
   "Save the rows of `result`, the fingerprints of one Table, returning it with the stats of a failure when that fails,

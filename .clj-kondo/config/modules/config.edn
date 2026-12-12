@@ -1804,6 +1804,7 @@
               util
               util.config
               warehouses
+              workspaces
               xrays}
    :model-exports #{:model/AiUsageLog
                     :model/Metabot
@@ -3819,6 +3820,7 @@
           metabase.warehouse-schema.models.field-values
           metabase.warehouse-schema.models.table
           metabase.warehouse-schema.models.table-user-settings
+          metabase.warehouse-schema.models.table-workspace-copy
           metabase.warehouse-schema.schema
           metabase.warehouse-schema.table
           metabase.warehouse-schema.user-settings}
@@ -3898,6 +3900,7 @@
            util
            warehouses
            warehouses.schema
+           workspaces
            xrays}
    :model-imports #{:model/Collection
                     :model/Database
@@ -4491,6 +4494,7 @@
            util
            util.config
            util.graph
+           warehouses.schema
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -5300,9 +5304,11 @@
            sample-data
            settings
            sql-tools
+           sync
            transforms
            util
            warehouses
+           warehouses.schema
            warehouses.secrets
            workspaces}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}

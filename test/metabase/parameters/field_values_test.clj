@@ -2,7 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.config.core :as config]
    [metabase.parameters.field-values :as params.field-values]
+   [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -64,3 +66,40 @@
     (stale-field-values-call-count! 1)
     (is (= (stale-field-values-call-count! 2)
            (stale-field-values-call-count! 6)))))
+
+(def ^:private copied-orders
+  "A production table, and a copy of it with other values."
+  ["CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, STATUS VARCHAR(20))"
+   "INSERT INTO PUBLIC.ORDERS VALUES (1, 'prod-1'), (2, 'prod-2')"
+   "CREATE SCHEMA WS"
+   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, STATUS VARCHAR(20))"
+   "INSERT INTO WS.PUBLIC__ORDERS VALUES (1, 'copy-1'), (2, 'copy-2')"])
+
+(defn- copy-tu
+  "The var named `fn-name` of the enterprise helpers for tests of copied tables."
+  [fn-name]
+  (requiring-resolve (symbol "metabase-enterprise.workspaces.table-copy-test-util" (name fn-name))))
+
+(deftest field-values-of-a-copied-table-need-read-permission-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:workspaces}
+      ((copy-tu :do-with-warehouse!)
+       copied-orders
+       (fn [database]
+         (sync/sync-database! (:id database))
+         (let [table-id  (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")
+               status-id (t2/select-one-pk :model/Field :table_id table-id :name "STATUS")
+               values    (fn [user]
+                           (mt/with-no-data-perms-for-all-users!
+                             (mt/with-test-user user
+                               (update-vals (params.field-values/field-id->field-values-for-current-user [status-id])
+                                            :values))))]
+           (t2/update! :model/Field :id status-id {:has_field_values :list})
+           (testing "before the copy, a user with no data permissions gets no values"
+             (is (= {} (values :rasta))))
+           ((copy-tu :remap!) database "ORDERS")
+           ((copy-tu :record-copy!) database "ORDERS")
+           (testing "after the copy, an admin gets the values of the copy"
+             (is (= {status-id ["copy-1" "copy-2"]} (values :crowberto))))
+           (testing "after the copy, a user with no data permissions gets no values"
+             (is (= {} (values :rasta))))))))))

@@ -8,6 +8,7 @@
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.util :as protocol.util]
    [metabase.serialization.spec :as serialization.spec]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -34,9 +35,25 @@
         ref-of   (fn [{:keys [db_id schema name]}] [(db-names db_id) schema name])]
     (protocol.util/rows-by-ref :model/Table refs ref-of rows)))
 
-(defn- select-fields-by-refs
-  "The map from each of the set `refs`, `[db-name schema table-name & field-names]`, to the oldest Field with that ref,
-  with one query per nesting level and batch."
+(def ^:private field-ref-columns
+  "The columns of Fields and their ancestors that make up the ref of a Field."
+  [:id :table_id :parent_id :name])
+
+(defn- only-field-ref-columns?
+  "Whether `columns`, nil for every column, are all among the [[field-ref-columns]]."
+  [columns]
+  (and (some? columns) (every? (set field-ref-columns) columns)))
+
+(defn- call-with-stored-names
+  "Call `thunk`, which reads only the [[field-ref-columns]] of Fields, so that it reads the names of the stored rows.
+  The copy of a Table can have a column in another case, and a ref must name the same Field with and without the copy."
+  [thunk]
+  (if (mdb/default-worktree-copies?)
+    (mdb/with-stored-rows-scope (thunk))
+    (thunk)))
+
+(defn- select-fields-by-read-names
+  "[[select-fields-by-refs]] by the names that this thread reads."
   [refs columns]
   (let [cols       (protocol.util/select-columns columns [:id :table_id :parent_id :name])
         tables     (select-tables-by-refs (into #{} (map #(subvec % 0 3)) refs) [:id])
@@ -58,6 +75,19 @@
             (recur (inc depth)
                    (into {} (map (fn [[field-ref row]] [(:id row) field-ref])) level)
                    (merge found level))))))))
+
+(defn- select-fields-by-refs
+  "The map from each of the set `refs`, `[db-name schema table-name & field-names]`, to the oldest Field with that ref,
+  with one query per nesting level and batch, and one more per batch for `columns` beyond the [[field-ref-columns]]
+  while there are copies of Tables."
+  [refs columns]
+  (if (or (only-field-ref-columns? columns) (not (mdb/default-worktree-copies?)))
+    (call-with-stored-names #(select-fields-by-read-names refs columns))
+    (let [ref->id (update-vals (select-fields-by-refs refs [:id]) :id)
+          cols    (protocol.util/select-columns columns [:id])
+          id->row (u/index-by :id (protocol.util/in-batches (set (vals ref->id))
+                                                            #(serialization.db/rows-by-pks :model/Field % cols)))]
+      (into {} (keep (fn [[ref id]] (when-let [row (id->row id)] [ref row]))) ref->id))))
 
 (defn- rows-by-entity-ids
   "The map from each of the set `eids` to the oldest row of `model` in the app DB with that entity id, with only
@@ -193,21 +223,34 @@
                     :on-retry    (fn [_result e] (log/warnf "Transient DB error, retrying: %s" (ex-message e)))}
       (f))))
 
+(defn- call-reading-stored-rows
+  "Call `thunk`. In the default worktree it reads the stored Table and Field rows, which describe the warehouse, and not
+  the copy records on top of them, which stay on this instance."
+  [thunk]
+  (if (= mdb/default-worktree-id (mdb/worktree-id))
+    (mdb/with-stored-rows-scope (thunk))
+    (thunk)))
+
 (def store
-  "The store of the application database."
+  "The store of the application database. In the default worktree it reads the stored Table and Field rows, also in
+  its transactions, and not the copy records of the worktree."
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
-      (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])]
-        (protocol.util/in-batches pks #(serialization.db/rows-by-pks model % cols))))
+      (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])
+            rows (fn [] (protocol.util/in-batches pks #(serialization.db/rows-by-pks model % cols)))]
+        (if (and (= :model/Field model) (only-field-ref-columns? columns))
+          (call-with-stored-names rows)
+          (call-reading-stored-rows rows))))
     (select-by-refs [_ model refs columns]
-      (rows-by-refs model refs columns))
+      (call-reading-stored-rows #(rows-by-refs model refs columns)))
     (select-by-parent-pks [_ model parent-pks columns]
-      (rows-by-parent-pks model parent-pks columns))
+      (call-reading-stored-rows #(rows-by-parent-pks model parent-pks columns)))
     (transact [_ {:keys [isolation retries]} f]
       (let [run (fn []
-                  (if (= isolation :repeatable-read)
-                    (serialization.db/do-in-repeatable-read-transaction f)
-                    (serialization.db/do-in-transaction f)))]
+                  (call-reading-stored-rows
+                   #(if (= isolation :repeatable-read)
+                      (serialization.db/do-in-repeatable-read-transaction f)
+                      (serialization.db/do-in-transaction f))))]
         (if retries
           (with-retries retries run)
           (run))))))

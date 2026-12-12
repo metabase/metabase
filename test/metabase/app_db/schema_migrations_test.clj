@@ -6284,3 +6284,108 @@
                      (t2/query {:select [:key :value]
                                 :from   [:setting]
                                 :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))
+
+(defn- deployment-boundary
+  "The id of the newest deployment the app DB recorded, to roll back to."
+  []
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [liquibase conn]
+      (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase)))))))
+
+(defn- roll-back-to-deployment! [boundary]
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [liquibase conn]
+      (rollback/rollback-to-deployment! conn liquibase boundary))))
+
+(deftest workspace-copy-tables-test
+  (testing "upyp4m..8yw31k: the copy records of the default worktree turn a Table and its Fields on or off in the
+            workspace views, go with their worktree, Table or Field, and the rollback drops them"
+    (impl/test-migrations ["upyp4m" "8yw31k"] [migrate!]
+      (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            table-id (t2/insert-returning-pk! :metabase_table {:db_id      db-id
+                                                               :schema     "PUBLIC"
+                                                               :name       "ORDERS"
+                                                               :active     false
+                                                               :created_at [:now]
+                                                               :updated_at [:now]})
+            field    (fn [field-name]
+                       (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                                 :name          field-name
+                                                                 :base_type     "type/Integer"
+                                                                 :database_type "INTEGER"
+                                                                 :active        true
+                                                                 :created_at    [:now]
+                                                                 :updated_at    [:now]}))
+            id-id    (field "ID")
+            total-id (field "TOTAL")
+            boundary (deployment-boundary)]
+        (migrate!)
+        (let [other-id    (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch"})
+              ;; MySQL and MariaDB compute `active` as a number, which can be a decimal
+              active      #(if (number? %) (== 1 %) %)
+              table-view  (fn [view & where]
+                            (active (:active (apply t2/select-one view :id table-id where))))
+              field-view  (fn [view & where]
+                            (into {}
+                                  (map (juxt :id (juxt (comp active :active) :name :base_type)))
+                                  (apply t2/select view :table_id table-id where)))
+              record!     (fn [worktree-id]
+                            (t2/insert! :metabase_table_workspace_copy {:table_id    table-id
+                                                                        :database_id db-id
+                                                                        :worktree_id worktree-id})
+                            (t2/insert! :metabase_field_workspace_copy {:field_id      id-id
+                                                                        :worktree_id   worktree-id
+                                                                        :name          "id"
+                                                                        :base_type     "type/Text"
+                                                                        :database_type "VARCHAR"}))
+              stored      {id-id [true "ID" "type/Integer"], total-id [true "TOTAL" "type/Integer"]}
+              copied      {id-id [true "id" "type/Text"], total-id [false "TOTAL" "type/Integer"]}]
+          (testing "with no records the views read the stored rows"
+            (is (false? (table-view :v_workspace_table)))
+            (is (= stored (field-view :v_workspace_field))))
+          (testing "the views read no records of a worktree other than the default one"
+            (record! other-id)
+            (is (false? (table-view :v_workspace_table)))
+            (is (= stored (field-view :v_workspace_field))))
+          (record! 1)
+          (testing "with records of the default worktree the Table is active, a Field the copy has has the copy's name
+                    and type, and a Field the copy lacks is inactive"
+            (is (true? (table-view :v_workspace_table)))
+            (is (= copied (field-view :v_workspace_field))))
+          (testing "another worktree's views read the default worktree's records"
+            (is (true? (table-view :v_worktree_workspace_table :worktree_id other-id)))
+            (is (= copied (field-view :v_worktree_workspace_field :worktree_id other-id))))
+          (testing "a worktree has one record per Table and per Field"
+            (is (thrown? Exception (t2/insert! :metabase_table_workspace_copy
+                                               {:table_id table-id :database_id db-id :worktree_id 1})))
+            (is (thrown? Exception (t2/insert! :metabase_field_workspace_copy {:field_id id-id :worktree_id 1}))))
+          (testing "deleting a worktree deletes its records"
+            (t2/delete! :remote_sync_worktree :id other-id)
+            (is (= #{1} (t2/select-fn-set :worktree_id :metabase_table_workspace_copy)))
+            (is (= #{1} (t2/select-fn-set :worktree_id :metabase_field_workspace_copy))))
+          (testing "deleting a Field deletes its records"
+            (t2/delete! :metabase_field :id id-id)
+            (is (zero? (t2/count :metabase_field_workspace_copy))))
+          (testing "deleting a Table deletes its records"
+            (t2/delete! :metabase_field :table_id table-id)
+            (t2/delete! :metabase_table :id table-id)
+            (is (zero? (t2/count :metabase_table_workspace_copy))))
+          (roll-back-to-deployment! boundary)
+          (testing "the rollback drops the copy tables and the workspace views"
+            ;; a select from a view whose tables are gone also throws on MySQL, so read the catalog; it spans every
+            ;; database on a shared MySQL server, so keep to this app DB's schema
+            (is (= #{}
+                   (into #{}
+                         (map (comp u/lower-case-en first vals))
+                         (t2/query {:select [:table_name]
+                                    :from   [:information_schema.tables]
+                                    :where  (cond-> [:and [:in [:lower :table_name]
+                                                           ["metabase_table_workspace_copy" "metabase_field_workspace_copy"
+                                                            "v_workspace_table" "v_workspace_field"
+                                                            "v_worktree_workspace_table" "v_worktree_workspace_field"]]]
+                                              (= :mysql (mdb/db-type))    (conj [:= :table_schema [:database]])
+                                              (= :postgres (mdb/db-type)) (conj [:= :table_schema [:current_schema]]))}))))))))))
