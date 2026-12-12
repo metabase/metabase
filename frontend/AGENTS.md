@@ -46,6 +46,7 @@ apply. Skills hold the authoritative, detailed rules; when they disagree with th
 above or the notes below, follow the skill.
 
 - Editing any `.ts`, `.tsx`, `.js`, or `.jsx` file, including tests and configuration → **typescript-write**
+- Building or reworking a feature screen (a list page, settings page, detail page, drawer, form, or modal) → **ui-compose**, **typescript-write**
 - Reviewing a TypeScript/React diff → **typescript-review**
 - Writing Cypress E2E specs → **e2e-test-create**, **typescript-write**
 - Running / debugging Cypress E2E → **e2e-test**

@@ -16,6 +16,7 @@ import {
   getNotificationsRoutes,
   getTasksRoutes,
 } from "metabase/monitor/tools/routes";
+import { getRoutes as getWebhooksRoutes } from "metabase/monitor/tools/webhooks/routes";
 import {
   PLUGIN_AUDIT,
   PLUGIN_MONITOR,
@@ -203,6 +204,7 @@ export function getMonitorRoutes() {
 
         <Route element={<CanAccessAlertsManagement />}>
           <Route path="notifications">{getNotificationsRoutes()}</Route>
+          <Route path="webhooks">{getWebhooksRoutes()}</Route>
         </Route>
 
         <Route element={<CanAccessSessionManagement />}>
