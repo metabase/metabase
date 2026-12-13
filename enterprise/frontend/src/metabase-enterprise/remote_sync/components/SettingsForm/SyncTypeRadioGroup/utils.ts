@@ -1,18 +1,18 @@
 import type { EnterpriseSettings, RemoteSyncType } from "metabase-types/api";
 
-export type ShouldShowOverwriteWarningOpts = {
+export type GetHasOverwriteWarningOpts = {
   type: RemoteSyncType;
   savedType: EnterpriseSettings["git-sync-type"];
   isEnabled: EnterpriseSettings["git-sync-enabled"];
   hasSyncedContent: boolean;
 };
 
-export function shouldShowOverwriteWarning({
+export function getHasOverwriteWarning({
   type,
   savedType,
   isEnabled,
   hasSyncedContent,
-}: ShouldShowOverwriteWarningOpts): boolean {
+}: GetHasOverwriteWarningOpts): boolean {
   return (
     hasSyncedContent &&
     type === "read-only" &&

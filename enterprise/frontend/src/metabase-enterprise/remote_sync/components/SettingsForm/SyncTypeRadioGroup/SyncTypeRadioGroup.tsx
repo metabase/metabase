@@ -1,6 +1,8 @@
 import { useFormikContext } from "formik";
-import { t } from "ttag";
+import { jt, t } from "ttag";
 
+import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { useDocsUrl } from "metabase/common/hooks";
 import { FormRadioGroup } from "metabase/forms";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
@@ -9,7 +11,7 @@ import { Alert, Icon, Radio, Stack } from "metabase/ui";
 
 import type { SettingsFormValues } from "../../../types";
 
-import { shouldShowOverwriteWarning } from "./utils";
+import { getHasOverwriteWarning } from "./utils";
 
 type SyncTypeRadioGroupProps = {
   label?: string;
@@ -26,12 +28,15 @@ export function SyncTypeRadioGroup({
   const { values } = useFormikContext<SettingsFormValues>();
   const savedType = useSetting("git-sync-type");
   const isEnabled = useSetting("git-sync-enabled");
-  const showOverwriteWarning = shouldShowOverwriteWarning({
+  const hasOverwriteWarning = getHasOverwriteWarning({
     type: values.type,
     savedType,
     isEnabled,
     hasSyncedContent,
   });
+  const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
+    "data-modeling/semantic-layer/remote-sync",
+  );
 
   return (
     <FormRadioGroup name="type" label={label}>
@@ -50,13 +55,19 @@ export function SyncTypeRadioGroup({
           label={t`Use git-backed version control`}
           description={t`${applicationName} acts as a git client: it can push changes to the git repo and pull changes from the repo.`}
         />
-        {showOverwriteWarning && (
+        {hasOverwriteWarning && (
           <Alert
             color="warning"
             icon={<Icon name="warning" />}
             title={t`Existing content may be overwritten`}
           >
-            {t`Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted.`}
+            {jt`Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted. ${
+              showMetabaseLinks && (
+                <ExternalLink key="docs" href={docsUrl}>
+                  {t`Learn more`}
+                </ExternalLink>
+              )
+            }`}
           </Alert>
         )}
       </Stack>

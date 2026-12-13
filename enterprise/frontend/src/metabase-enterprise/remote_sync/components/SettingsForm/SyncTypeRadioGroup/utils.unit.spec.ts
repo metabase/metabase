@@ -1,11 +1,11 @@
-import type { ShouldShowOverwriteWarningOpts } from "./utils";
-import { shouldShowOverwriteWarning } from "./utils";
+import type { GetHasOverwriteWarningOpts } from "./utils";
+import { getHasOverwriteWarning } from "./utils";
 
-type OverwriteWarningTestCase = ShouldShowOverwriteWarningOpts & {
+type OverwriteWarningTestCase = GetHasOverwriteWarningOpts & {
   expected: boolean;
 };
 
-describe("shouldShowOverwriteWarning", () => {
+describe("getHasOverwriteWarning", () => {
   it.each<OverwriteWarningTestCase>([
     {
       type: "read-only",
@@ -73,7 +73,7 @@ describe("shouldShowOverwriteWarning", () => {
   ])(
     "returns $expected for selected=$type, saved=$savedType, enabled=$isEnabled, content=$hasSyncedContent",
     ({ expected, ...opts }) => {
-      expect(shouldShowOverwriteWarning(opts)).toBe(expected);
+      expect(getHasOverwriteWarning(opts)).toBe(expected);
     },
   );
 });

@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
   setupLibraryEndpoints,
@@ -19,6 +20,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
@@ -37,6 +39,7 @@ import {
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
+  createMockTokenFeatures,
   createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -112,6 +115,7 @@ type SetupOpts = {
   hasWorktreesError?: boolean;
   hasSyncedContent?: boolean;
   hasSyncedContentError?: boolean;
+  showMetabaseLinks?: boolean;
   autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
@@ -141,6 +145,7 @@ function setup({
   hasWorktreesError = false,
   hasSyncedContent = false,
   hasSyncedContentError = false,
+  showMetabaseLinks = true,
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -151,6 +156,10 @@ function setup({
   markOfficial = true,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
+    "show-metabase-links": showMetabaseLinks,
+    "token-features": createMockTokenFeatures({
+      whitelabel: !showMetabaseLinks,
+    }),
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
     "git-sync-mode": mode,
@@ -217,6 +226,11 @@ function setup({
     });
   }
 
+  const settingsState = mockSettings(settings);
+  if (!showMetabaseLinks) {
+    setupEnterpriseOnlyPlugin("whitelabel");
+  }
+
   renderWithProviders(
     <>
       <SessionPropertiesSubscription />
@@ -227,7 +241,7 @@ function setup({
       withUndos: true,
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: true }),
-        settings: mockSettings(settings),
+        settings: settingsState,
       }),
     },
   );
@@ -249,6 +263,27 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
+  it("keeps the warning but hides the docs link when Metabase links are disabled", async () => {
+    setup({
+      hasSyncedContent: true,
+      syncType: "read-only",
+      showMetabaseLinks: false,
+    });
+    await screen.findByRole("radio", { name: /Publish from Git/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+    expect(
+      within(screen.getByRole("alert")).queryByRole("link", {
+        name: "Learn more",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("warns about existing content below the sync type radios", async () => {
     setup({ hasSyncedContent: true, syncType: "read-only" });
     await screen.findByRole("radio", { name: /Publish from Git/ });
@@ -257,6 +292,14 @@ describe("SettingsForm", () => {
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted.",
+    );
+    expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "Learn more",
+      }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("/data-modeling/semantic-layer/remote-sync.html"),
     );
   });
 
