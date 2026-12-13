@@ -94,9 +94,19 @@
                                       (map t2/table-name))
                                 (descendants :hook/worktree-id))))
 
-(def ^:private table-overlay-columns
+(defn- overlay-flag
+  "The select item of the boolean `column` of an overlay: the value that the worktree's row, aliased `u`, sets, or else
+  that of the table's row, aliased `b`."
+  [column]
+  (let [value [:coalesce (keyword "u" (name column)) (keyword "b" (name column))]]
+    ;; on MySQL and MariaDB, COALESCE of two BIT columns returns bytes, which read as true whatever the value; adding 0
+    ;; makes it a number, which reads as a boolean
+    [(if (= :mysql (mdb.connection/db-type)) [:+ value [:inline 0]] value) column]))
+
+(defn- table-overlay-columns
   "The columns of the Table overlay: those of `metabase_table`, aliased `b`, with the values that the worktree's row of
   `metabase_table_user_settings`, aliased `u`, sets."
+  []
   [:b.active
    :b.archived_at
    [[:coalesce :u.caveats :b.caveats] :caveats]
@@ -122,16 +132,17 @@
    [[:coalesce :u.owner_user_id :b.owner_user_id] :owner_user_id]
    [[:coalesce :u.points_of_interest :b.points_of_interest] :points_of_interest]
    :b.schema
-   [[:coalesce :u.show_in_getting_started :b.show_in_getting_started] :show_in_getting_started]
+   (overlay-flag :show_in_getting_started)
    :b.transform_target
    :b.unique_table_helper
    :b.updated_at
    :b.view_count])
 
-(def ^:private field-overlay-columns
+(defn- field-overlay-columns
   "The columns of the Field overlay: those of `metabase_field`, aliased `b`, with the values that the worktree's row of
   `metabase_field_user_settings`, aliased `u`, sets, and the stored and the user-set FK target, which their indexes
   serve where the computed `fk_target_field_id` has none."
+  []
   [:b.active
    :b.base_type
    [[:coalesce :u.caveats :b.caveats] :caveats]
@@ -159,7 +170,7 @@
    [[:coalesce :u.has_field_values :b.has_field_values] :has_field_values]
    :b.id
    :b.is_defective_duplicate
-   [[:coalesce :u.json_unfolding :b.json_unfolding] :json_unfolding]
+   (overlay-flag :json_unfolding)
    :b.last_analyzed
    :b.name
    :b.nfc_path
@@ -195,8 +206,8 @@
   "The subqueries that a query in the worktree with `worktree-id`, other than the default one, reads in place of the
   Table and Field tables, which overlay their rows with the worktree's user settings."
   [worktree-id :- pos-int?]
-  {:metabase_table (overlay :metabase_table :metabase_table_user_settings :table_id table-overlay-columns worktree-id)
-   :metabase_field (overlay :metabase_field :metabase_field_user_settings :field_id field-overlay-columns worktree-id)})
+  {:metabase_table (overlay :metabase_table :metabase_table_user_settings :table_id (table-overlay-columns) worktree-id)
+   :metabase_field (overlay :metabase_field :metabase_field_user_settings :field_id (field-overlay-columns) worktree-id)})
 
 (mu/defn- row-filters :- [:map-of :keyword ::funnysql.schema/sandbox.row-filter]
   "A filter on `worktree_id` keeping the rows of the worktree with `worktree-id` for each of `tables`."
