@@ -486,27 +486,32 @@
     (worktree.tu/with-worktree [worktree-id]
       (mt/with-additional-premium-features #{:library}
         (mdb/with-worktree-scope worktree-id
-          (mt/with-temp [:model/Collection {library-id :id} {:type "library-dashboards" :is_remote_synced false}
+          (mt/with-temp [:model/Collection {library-id :id} {:type "library-dashboards", :is_remote_synced false}
+                         :model/Collection {child-id :id}  {:type             "library-dashboards"
+                                                            :location         (str "/" library-id "/")
+                                                            :is_remote_synced false}
                          :model/Collection {plain-id :id}   {:is_remote_synced false}
                          :model/Collection {imported-id :id} {:type "library-dashboards"
                                                               :location (str "/" plain-id "/")
                                                               :is_remote_synced false}
                          :model/Card       _                {:name "Quixotic library card" :collection_id library-id}
-                         :model/Dashboard  _                {:name "Quixotic library dashboard", :collection_id library-id}
+                         :model/Dashboard  _                {:name          "Quixotic library dashboard"
+                                                             :collection_id child-id}
                          :model/Card       _                {:name "Quixotic imported card", :collection_id imported-id}
                          :model/Card       _                {:name "Quixotic plain card" :collection_id plain-id}
                          :model/Document   {doc-id :id}     {:name "Quixotic document" :collection_id library-id}
                          :model/Card       _                {:name          "Quixotic card in a document"
                                                              :collection_id library-id
                                                              :document_id   doc-id}]
-            (doseq [mark-official? [false true]]
-              (testing (str "Mark synced content as official is " mark-official?)
-                (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"
-                                                   git-sync-type :read-write
-                                                   git-sync-mark-official mark-official?]
+            (mt/with-temp-env-var-value! [mb-git-sync-mode "git"
+                                          mb-git-sync-type "read-write"
+                                          mb-git-sync-url "https://example.com/repo.git"]
+              (doseq [mark-official? [false true]]
+                (mt/with-temporary-setting-values [git-sync-mark-official mark-official?]
                   (let [{:keys [data engine]}
                         (mt/user-http-request :crowberto :get 200 "search"
                                               (worktree.tu/worktree-request-options worktree-id)
                                               :q "quixotic" :curated true :search_engine "appdb")]
                     (is (= "search.engine/in-place" engine))
-                    (is (= #{"Quixotic library card" "Quixotic library dashboard"} (into #{} (map :name) data)))))))))))))
+                    (is (= #{"Quixotic library card" "Quixotic library dashboard"}
+                           (into #{} (map :name) data)))))))))))))

@@ -736,8 +736,13 @@
                 (is (str/includes? (read-collection) "authority_level=\":official\"")))))
           (testing "collection and dashboard resources omit traditional authority when synced content is official"
             (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
-              (is (not (str/includes? (read-dashboard official) "authority_level=")))
-              (is (not (str/includes? (read-collection) "authority_level="))))))))))
+              (let [{:keys [resources output]}
+                    (read-uris {:uris [(str "metabase://collection/" official-id)
+                                       (str "metabase://dashboard/" official)]})]
+                (is (=? [{:content {:structured-output map?}}
+                         {:content {:structured-output map?}}]
+                        resources))
+                (is (not (str/includes? output "authority_level=")))))))))))
 
 (deftest read-document-resource-test
   (mt/with-current-user (mt/user->id :crowberto)
