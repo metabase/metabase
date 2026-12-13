@@ -1,0 +1,29 @@
+## A query in a worktree other than the default one reads Tables and Fields through subqueries that carry the worktree
+## id as a literal (metabase.app-db.worktree), and no longer through v_worktree_table and v_worktree_field, so the views
+## are dropped. Their join to remote_sync_worktree added a relation to every statement that read them, and past
+## PostgreSQL's join_collapse_limit and from_collapse_limit a join of Fields to Tables then read every Field.
+
+databaseChangeLog:
+  - changeSet:
+      id: kfajl1
+      author: nvoxland
+      comment: Drop v_worktree_field, which no query reads
+      changes:
+        - dropView:
+            viewName: v_worktree_field
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: q7wv2d
+      author: nvoxland
+      comment: Drop v_worktree_table, which no query reads
+      changes:
+        - dropView:
+            viewName: v_worktree_table
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true

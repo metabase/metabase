@@ -45,9 +45,10 @@ function's check: it reads the referenced rows through its `db.clj`, in the work
 Every unique key but the primary key ends with `worktree_id`, since a worktree's copy repeats `entity_id`, names and
 paths. Every app DB constraint has a name, on H2 too. On H2, dropping a unique key hands its index to a foreign key on
 the same leading column, which keeps the old uniqueness: drop that foreign key first and add it again after the new key.
-`metabase.app-db.schema-worktrees-test` checks these rules, and that `v_worktree_table`/`v_worktree_field` have the
-columns of their tables plus `worktree_id`, `v_worktree_field` with two more: `field_fk_target_field_id` and
-`settings_fk_target_field_id`, the stored and the user-set FK target.
+`metabase.app-db.schema-worktrees-test` checks these rules, and that the Table and Field overlays (see Scope and
+sandbox) have the columns of their tables, the Field overlay with two more: `field_fk_target_field_id` and
+`settings_fk_target_field_id`, the stored and the user-set FK target. A new column of `metabase_table` or
+`metabase_field` goes into `table-overlay-columns` or `field-overlay-columns` of `metabase.app-db.worktree`.
 
 ## Models and upserts
 
@@ -75,16 +76,18 @@ refused there, or ignored, as model persistence is.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
 queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
-than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox
-filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into
-inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
+than the default one, a subquery in place of each of `metabase_table` and `metabase_field`: the overlay, the table
+left-joined to the worktree's row of `metabase_table_user_settings` or `metabase_field_user_settings`, with the user's
+values over the synced ones and the worktree id written into the SQL as a literal. The sandbox writes a substituted
+subquery as it is, with no row filter. The sandbox filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and
+DELETE, and MERGE ON/KEY, and writes the value into inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
 or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in
 `mdb/setup-db!`; until then queries are not filtered.
 
-In a worktree other than the default one, `v_worktree_field` computes `fk_target_field_id`, so no index serves a filter
+In a worktree other than the default one, the Field overlay computes `fk_target_field_id`, so no index serves a filter
 on it. A query that finds Fields by their FK target filters on `fk_target_field_id` and, for the index, on the column
-that `warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the view's
+that `warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the overlay's
 `field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, or in the default
 worktree both `fk_target_field_id`. It takes one UNION ALL branch or one EXISTS per distinct column, and keeps the
 branches of a UNION ALL that returns rows disjoint. `warehouse-schema/targeting-field-ids-query` is that query for the
-ids of the Fields that target given Fields. `:model/Field` drops the two view columns from the rows it reads.
+ids of the Fields that target given Fields. `:model/Field` drops the two lookup columns from the rows it reads.
