@@ -25,7 +25,6 @@ export const QuestionFilterBarHeader = ({
     () => Lib.ensureFilterStage(question.query()),
     [question],
   );
-  const stageIndexes = useMemo(() => Lib.stageIndexes(query), [query]);
 
   if (!expanded) {
     return null;
@@ -37,11 +36,7 @@ export const QuestionFilterBarHeader = ({
       bg="background_page-secondary"
       data-testid="qb-filters-panel"
     >
-      <QueryFilterBar
-        query={query}
-        stageIndexes={stageIndexes}
-        onChange={handleChange}
-      />
+      <QueryFilterBar query={query} onChange={handleChange} />
     </Box>
   );
 };

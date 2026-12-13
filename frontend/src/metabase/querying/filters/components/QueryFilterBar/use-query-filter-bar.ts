@@ -9,15 +9,19 @@ import { treesToQuery } from "./trees-to-query";
 
 type UseQueryFilterBarProps = {
   query: Lib.Query;
-  stageIndexes: number[];
+  stageIndex?: number;
   onChange: (query: Lib.Query) => void;
 };
 
 export const useQueryFilterBar = ({
   query,
-  stageIndexes,
+  stageIndex,
   onChange,
 }: UseQueryFilterBarProps) => {
+  const stageIndexes = useMemo(
+    () => (stageIndex === undefined ? Lib.stageIndexes(query) : [stageIndex]),
+    [query, stageIndex],
+  );
   const ref = useRef<FilterBarHandle<Lib.FilterClause>>(null);
   const syncedQueryRef = useRef(query);
   const [defaultValue] = useState(() => queryToTrees(query, stageIndexes));

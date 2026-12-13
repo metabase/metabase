@@ -54,13 +54,7 @@ const setup = async ({ query = createQuery() }: SetupOpts = {}) => {
       onChange(newQuery);
     };
     const filterQuery = Lib.ensureFilterStage(currentQuery);
-    return (
-      <QueryFilterBar
-        query={filterQuery}
-        stageIndexes={Lib.stageIndexes(filterQuery)}
-        onChange={handleChange}
-      />
-    );
+    return <QueryFilterBar query={filterQuery} onChange={handleChange} />;
   };
 
   renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState });
