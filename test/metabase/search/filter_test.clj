@@ -152,7 +152,8 @@
                      [:is [:inline false] true]
                      [:in :search_index.root_collection_type
                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
-                    [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                    [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]
+                   [:= :search_index.data_authority "authoritative"]]
                   false]
                  [:not
                   [:coalesce
@@ -165,7 +166,8 @@
                       [:is [:inline false] true]
                       [:in :search_index.root_collection_type
                        ["library-metrics" "library-dashboards" "library-data" "library"]]]
-                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]
+                    [:= :search_index.data_authority "authoritative"]]
                    false]]]
                 [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
                 [:or
@@ -212,7 +214,8 @@
                      [:is [:inline false] true]
                      [:in :search_index.root_collection_type
                       ["library-metrics" "library-dashboards" "library-data" "library"]]]
-                    [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                    [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]
+                   [:= :search_index.data_authority "authoritative"]]
                   false]
                  [:not
                   [:coalesce
@@ -225,7 +228,8 @@
                       [:is [:inline false] true]
                       [:in :search_index.root_collection_type
                        ["library-metrics" "library-dashboards" "library-data" "library"]]]
-                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]]
+                     [:or [:not= :search_index.model "table"] [:= :search_index.data_layer "final"]]]
+                    [:= :search_index.data_authority "authoritative"]]
                    false]]]]
                (:curated? (into {} (search.filter/filter-clauses {:models ["card"], :curated? true})))))))))
 

@@ -14,7 +14,6 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]

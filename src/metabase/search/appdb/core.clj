@@ -90,7 +90,7 @@
         percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.db/scored-search-rows table search-ctx search-string scorers
-                                         (collections.curation/official-signals))
+                                       (collections.curation/official-signals))
          (map (partial rehydrate weights (keys scorers))))))
 
 (defn- results
