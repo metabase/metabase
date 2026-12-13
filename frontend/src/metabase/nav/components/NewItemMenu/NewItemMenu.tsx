@@ -18,7 +18,14 @@ type NewItemMenuProps = {
 };
 
 export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
-  const data = useNewItemMenuData(collectionId);
+  const {
+    questionUrl,
+    nativeQuestionUrl,
+    canCreateQueries,
+    canWriteToCollections,
+    hasNlqAccess,
+    hasDatabaseWithJsonEngine,
+  } = useNewItemMenuData(collectionId);
 
   return (
     <Menu position="bottom-end">
@@ -26,19 +33,15 @@ export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
         <Box>{trigger}</Box>
       </Menu.Target>
       <Menu.Dropdown>
-        {data.canCreateQueries && data.hasNlqAccess && (
-          <NewMenuItemAIExploration />
-        )}
-        {data.questionUrl != null && (
-          <QuestionMenuItem questionUrl={data.questionUrl} />
-        )}
-        {data.nativeQuestionUrl != null && (
+        {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
+        {questionUrl != null && <QuestionMenuItem questionUrl={questionUrl} />}
+        {nativeQuestionUrl != null && (
           <NativeQuestionMenuItem
-            nativeQuestionUrl={data.nativeQuestionUrl}
-            hasDatabaseWithJsonEngine={data.hasDatabaseWithJsonEngine}
+            nativeQuestionUrl={nativeQuestionUrl}
+            hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
           />
         )}
-        {data.canWriteToCollections && <DashboardMenuItem />}
+        {canWriteToCollections && <DashboardMenuItem />}
         <DocumentMenuItem />
       </Menu.Dropdown>
     </Menu>

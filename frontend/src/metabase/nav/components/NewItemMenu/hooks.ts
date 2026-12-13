@@ -27,15 +27,15 @@ export function useNewItemMenuData(collectionId: CollectionId | undefined) {
   const buildQuestion = useQuestionFromOptsBuilder();
 
   return {
-    canCreateQueries,
-    canWriteToCollections,
-    hasNlqAccess,
-    hasDatabaseWithJsonEngine,
     questionUrl: canCreateQueries
       ? getQuestionUrl(buildQuestion, collectionId)
       : null,
     nativeQuestionUrl: canCreateNativeQueries
       ? getNativeQuestionUrl(buildQuestion, collectionId, lastUsedDatabaseId)
       : null,
+    canCreateQueries,
+    canWriteToCollections,
+    hasNlqAccess,
+    hasDatabaseWithJsonEngine,
   };
 }
