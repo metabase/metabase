@@ -1,9 +1,9 @@
+import { useDisclosure } from "@mantine/hooks";
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
-import { useDispatch } from "metabase/redux";
-import { setOpenModal } from "metabase/redux/ui";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { CollectionId } from "metabase-types/api";
@@ -18,6 +18,8 @@ type NewItemMenuProps = {
 };
 
 export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
+  const [isDashboardOpen, { open: openDashboard, close: closeDashboard }] =
+    useDisclosure();
   const {
     questionUrl,
     nativeQuestionUrl,
@@ -28,23 +30,35 @@ export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
   } = useNewItemMenuData(collectionId);
 
   return (
-    <Menu position="bottom-end">
-      <Menu.Target>
-        <Box>{trigger}</Box>
-      </Menu.Target>
-      <Menu.Dropdown>
-        {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
-        {questionUrl != null && <QuestionMenuItem questionUrl={questionUrl} />}
-        {nativeQuestionUrl != null && (
-          <NativeQuestionMenuItem
-            nativeQuestionUrl={nativeQuestionUrl}
-            hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
-          />
-        )}
-        {canWriteToCollections && <DashboardMenuItem />}
-        {canWriteToCollections && <DocumentMenuItem />}
-      </Menu.Dropdown>
-    </Menu>
+    <>
+      <Menu position="bottom-end">
+        <Menu.Target>
+          <Box>{trigger}</Box>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
+          {questionUrl != null && (
+            <QuestionMenuItem questionUrl={questionUrl} />
+          )}
+          {nativeQuestionUrl != null && (
+            <NativeQuestionMenuItem
+              nativeQuestionUrl={nativeQuestionUrl}
+              hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
+            />
+          )}
+          {canWriteToCollections && (
+            <DashboardMenuItem onClick={openDashboard} />
+          )}
+          {canWriteToCollections && <DocumentMenuItem />}
+        </Menu.Dropdown>
+      </Menu>
+      {isDashboardOpen && (
+        <NewDashboardModal
+          collectionId={collectionId}
+          onClose={closeDashboard}
+        />
+      )}
+    </>
   );
 }
 
@@ -76,12 +90,14 @@ function NativeQuestionMenuItem({
   );
 }
 
-function DashboardMenuItem() {
-  const dispatch = useDispatch();
+type DashboardMenuItemProps = {
+  onClick: () => void;
+};
 
+function DashboardMenuItem({ onClick }: DashboardMenuItemProps) {
   const handleClick = () => {
     trackNewMenuItemClicked("dashboard");
-    dispatch(setOpenModal("dashboard"));
+    onClick();
   };
 
   return (

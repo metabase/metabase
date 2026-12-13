@@ -1,7 +1,6 @@
 export type ModalName =
   | null
   | "collection"
-  | "dashboard"
   | "action"
   | "help"
   | "upgrade";

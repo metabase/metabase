@@ -17,10 +17,10 @@ describe("metabase/redux/ui", () => {
     it("should set the modal id and clear props", () => {
       const store = createMockStore();
 
-      store.dispatch(setOpenModal("dashboard"));
+      store.dispatch(setOpenModal("collection"));
 
       expect(store.getState().modal).toEqual({
-        id: "dashboard",
+        id: "collection",
         props: null,
       });
     });
@@ -30,7 +30,7 @@ describe("metabase/redux/ui", () => {
     it("should clear the modal state", () => {
       const store = createMockStore();
 
-      store.dispatch(setOpenModal("dashboard"));
+      store.dispatch(setOpenModal("collection"));
       store.dispatch(closeModal());
 
       expect(store.getState().modal).toEqual({
@@ -45,10 +45,10 @@ describe("metabase/redux/ui", () => {
       const store = createMockStore();
       const props = { dashboardId: 123, title: "My Dashboard" };
 
-      store.dispatch(setOpenModalWithProps({ id: "dashboard", props }));
+      store.dispatch(setOpenModalWithProps({ id: "collection", props }));
 
       expect(store.getState().modal).toEqual({
-        id: "dashboard",
+        id: "collection",
         props,
       });
     });
@@ -56,10 +56,10 @@ describe("metabase/redux/ui", () => {
     it("should handle null props", () => {
       const store = createMockStore();
 
-      store.dispatch(setOpenModalWithProps({ id: "dashboard", props: null }));
+      store.dispatch(setOpenModalWithProps({ id: "collection", props: null }));
 
       expect(store.getState().modal).toEqual({
-        id: "dashboard",
+        id: "collection",
         props: null,
       });
     });
@@ -67,10 +67,10 @@ describe("metabase/redux/ui", () => {
     it("should handle undefined props", () => {
       const store = createMockStore();
 
-      store.dispatch(setOpenModalWithProps({ id: "dashboard" }));
+      store.dispatch(setOpenModalWithProps({ id: "collection" }));
 
       expect(store.getState().modal).toEqual({
-        id: "dashboard",
+        id: "collection",
         props: null,
       });
     });
@@ -81,7 +81,7 @@ describe("metabase/redux/ui", () => {
         const props = { callback: () => {} };
 
         expect(() => {
-          store.dispatch(setOpenModalWithProps({ id: "dashboard", props }));
+          store.dispatch(setOpenModalWithProps({ id: "collection", props }));
         }).toThrow("Modal props must be serializable");
       });
 
@@ -107,7 +107,7 @@ describe("metabase/redux/ui", () => {
 
         expect(() => {
           store.dispatch(
-            productionSetOpenModalWithProps({ id: "dashboard", props }),
+            productionSetOpenModalWithProps({ id: "collection", props }),
           );
         }).not.toThrow();
       });

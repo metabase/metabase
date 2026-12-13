@@ -74,9 +74,11 @@ const getActionPriority = (id: string) => {
 
 export const useCommandPaletteBasicActions = ({
   isLoggedIn,
+  onCreateDashboard,
   ...props
 }: Pick<UseInitialCollectionIdProps, "location" | "params"> & {
   isLoggedIn: boolean;
+  onCreateDashboard: () => void;
 }) => {
   const dispatch = useDispatch();
   const buildQuestion = useQuestionFromOptsBuilder();
@@ -174,7 +176,8 @@ export const useCommandPaletteBasicActions = ({
       section: "basic",
       icon: "dashboard",
       perform: () => {
-        openNewModal("dashboard");
+        dispatch(closeModal());
+        onCreateDashboard();
       },
     });
 
@@ -344,6 +347,7 @@ export const useCommandPaletteBasicActions = ({
     hasNlqAccess,
     collectionId,
     openNewModal,
+    onCreateDashboard,
     isAdmin,
     personalCollectionId,
     navigate,

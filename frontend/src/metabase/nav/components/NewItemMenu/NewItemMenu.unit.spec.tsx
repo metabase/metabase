@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import type { ComponentProps } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
@@ -9,6 +10,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
+import type { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
 import { Route } from "metabase/router";
 import type { Database, UserMetabotPermissions } from "metabase-types/api";
 import {
@@ -19,6 +21,16 @@ import {
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { NewItemMenu } from "./NewItemMenu";
+
+jest.mock("metabase/common/CreateDashboard/NewDashboardModal", () => ({
+  NewDashboardModal: ({
+    onClose,
+  }: ComponentProps<typeof NewDashboardModal>) => (
+    <div role="dialog" aria-label="New dashboard">
+      <button onClick={onClose}>Cancel</button>
+    </div>
+  ),
+}));
 
 type SetupOpts = {
   databases?: Database[];
@@ -113,10 +125,10 @@ describe("NewItemMenu", () => {
       await setup({ canCreateQueries: false, canCreateNativeQueries: true });
 
       expect(
-        screen.getByRole("menuitem", { name: "SQL query" }),
+        screen.getByRole("menuitem", { name: /SQL query$/ }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("menuitem", { name: "Question" }),
+        screen.queryByRole("menuitem", { name: /Question$/ }),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByRole("menuitem", { name: "AI exploration" }),
@@ -127,10 +139,10 @@ describe("NewItemMenu", () => {
       await setup({ canCreateQueries: true, canCreateNativeQueries: false });
 
       expect(
-        screen.getByRole("menuitem", { name: "Question" }),
+        screen.getByRole("menuitem", { name: /Question$/ }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("menuitem", { name: "SQL query" }),
+        screen.queryByRole("menuitem", { name: /SQL query$/ }),
       ).not.toBeInTheDocument();
     });
 
@@ -162,10 +174,10 @@ describe("NewItemMenu", () => {
       await setup({ databases: [createSampleDatabase({ engine: "mongo" })] });
 
       expect(
-        await screen.findByRole("menuitem", { name: "Native query" }),
+        await screen.findByRole("menuitem", { name: /Native query$/ }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("menuitem", { name: "SQL query" }),
+        screen.queryByRole("menuitem", { name: /SQL query$/ }),
       ).not.toBeInTheDocument();
     });
   });
@@ -175,20 +187,20 @@ describe("NewItemMenu", () => {
       await setup();
 
       expect(
-        screen.getByRole("menuitem", { name: "Question" }),
+        screen.getByRole("menuitem", { name: /Question$/ }),
       ).toHaveAttribute("href", expect.stringContaining("/question/notebook"));
       expect(
-        screen.getByRole("menuitem", { name: "SQL query" }),
+        screen.getByRole("menuitem", { name: /SQL query$/ }),
       ).toHaveAttribute("href", expect.stringContaining("/question#"));
       expect(
-        screen.getByRole("menuitem", { name: "Document" }),
+        screen.getByRole("menuitem", { name: /Document$/ }),
       ).toHaveAttribute("href", "/document/new");
     });
   });
 
   describe("keyboard navigation", () => {
     it("supports navigating and activating items with the keyboard", async () => {
-      const { store } = await setup();
+      await setup();
 
       await userEvent.keyboard("{ArrowDown}");
 
@@ -211,7 +223,9 @@ describe("NewItemMenu", () => {
 
       await userEvent.keyboard("{Enter}");
 
-      expect(store.getState().modal.id).toBe("dashboard");
+      expect(
+        await screen.findByRole("dialog", { name: "New dashboard" }),
+      ).toBeInTheDocument();
     });
   });
 
@@ -251,10 +265,14 @@ describe("NewItemMenu", () => {
   });
 
   describe("dashboard creation", () => {
-    it("requests a new dashboard when selected", async () => {
-      const { store } = await setup();
+    it("opens and closes dashboard creation", async () => {
+      await setup();
       await userEvent.click(await screen.findByText("Dashboard"));
-      expect(store.getState().modal.id).toBe("dashboard");
+      expect(
+        await screen.findByRole("dialog", { name: "New dashboard" }),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
   });
 });
