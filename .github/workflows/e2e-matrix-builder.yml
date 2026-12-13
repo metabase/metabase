@@ -64,7 +64,6 @@ jobs:
           DEFAULT_RUNNER: ${{ inputs.shard-runner || vars.DEFAULT_RUNNER_KEY }}
           E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
-          # Overlapped shard setup and snapshot download recover ~4 min per shard, so a 12-minute
-          # target cuts ~6 regular shards without making E2E slower than before.
-          E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 12 }}
+          # Raise target shard duration from 12m to 18m to cut duplicate shard setup (~5 fewer E2E runners).
+          E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 18 }}
         run: bun .github/scripts/build-e2e-matrix.ts
