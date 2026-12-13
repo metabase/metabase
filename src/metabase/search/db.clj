@@ -5,6 +5,8 @@
    [honey.sql.helpers :as sql.helpers]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
+   [metabase.collections.schema :as collections.schema]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -118,14 +120,20 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "The scored, filtered rows of the search index for the query, best first.
+  "The scored, filtered rows of the search index for the query, best first, with `is_curated`: whether the
+  row is curated when, of the official signals, only those in `counted` count.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
-   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
+   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]
+   counted       :- ::collections.schema/official-signals]
   (t2/query (search.scoring/with-scores search-ctx scorers
-              (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))))
+              (appdb.query/base-filtered-query index-table search-ctx search-string
+                                                 [:legacy_input
+                                                  [(collections.curation/curated-index-honeysql
+                                                    #(keyword (str "search_index." (name %))) counted)
+                                                   :is_curated]]))))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
