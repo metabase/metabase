@@ -130,10 +130,10 @@
    counted       :- ::collections.schema/official-signals]
   (t2/query (search.scoring/with-scores search-ctx scorers
               (appdb.query/base-filtered-query index-table search-ctx search-string
-                                                 [:legacy_input
-                                                  [(collections.curation/curated-index-honeysql
-                                                    #(keyword (str "search_index." (name %))) counted)
-                                                   :is_curated]]))))
+                                               [:legacy_input
+                                                [(collections.curation/curated-index-honeysql
+                                                  #(keyword (str "search_index." (name %))) counted)
+                                                 :is_curated]]))))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
