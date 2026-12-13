@@ -199,18 +199,22 @@
 
 (deftest search-curated-flag-follows-mark-official-test
   (do-with-mark-official-content
-   (fn [_card-names]
+   (fn [_]
      (search.tu/with-appdb-search-if-available-without-fallback
-       (testing "while synced content is official, search results say that only synced content is curated"
-         (mt/with-temporary-setting-values [git-sync-mark-official true]
-           (is (= {"markofficial official card" false
-                   "markofficial synced card"   true
-                   "markofficial verified card" false
-                   "markofficial plain card"    false}
-                  (into {}
-                        (map (juxt :name :curated))
-                        (:data (mt/user-http-request :crowberto :get 200 "search"
-                                                     :q "markofficial" :models "card")))))))))))
+       (are [mark-official? expected]
+            (= expected
+               (mt/with-temporary-setting-values [git-sync-mark-official mark-official?]
+                 (u/index-by :name :curated
+                             (:data (mt/user-http-request :crowberto :get 200 "search"
+                                                          :q "markofficial" :models "card")))))
+         true  {"markofficial synced card"   true
+                "markofficial official card" false
+                "markofficial verified card" false
+                "markofficial plain card"    false}
+         false {"markofficial synced card"   false
+                "markofficial official card" true
+                "markofficial verified card" true
+                "markofficial plain card"    false})))))
 
 (deftest settings-failed-repository-check-leaves-nothing-configured-test
   (mt/with-temporary-setting-values [git-sync-url    nil
