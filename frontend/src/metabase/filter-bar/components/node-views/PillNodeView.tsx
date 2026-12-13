@@ -49,7 +49,7 @@ export const PillNodeView = (props: NodeViewProps) => {
       <PillFrame
         isSelected={selected}
         hasError={hasErrorDecoration(decorations)}
-        pl={isOpaque ? "sm" : "xxs"}
+        isOpaqueContent={isOpaque}
         onRemove={deleteNode}
       >
         <Flex

@@ -9,7 +9,7 @@ type PillFrameProps = {
   isSelected?: boolean;
   isEditing?: boolean;
   hasError?: boolean;
-  pl?: "xxs" | "sm";
+  isOpaqueContent?: boolean;
   children: ReactNode;
   onRemove: () => void;
 };
@@ -18,7 +18,7 @@ export const PillFrame = ({
   isSelected = false,
   isEditing = false,
   hasError = false,
-  pl = "xxs",
+  isOpaqueContent = false,
   children,
   onRemove,
 }: PillFrameProps) => (
@@ -26,7 +26,7 @@ export const PillFrame = ({
     className={S.frame}
     component="span"
     align="center"
-    data-pl={pl}
+    data-opaque-content={isOpaqueContent || undefined}
     data-testid={isEditing ? undefined : "filter-pill"}
     data-selected={isSelected || undefined}
     data-editing={isEditing || undefined}

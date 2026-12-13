@@ -18,7 +18,7 @@
     background-color 120ms,
     box-shadow 120ms;
 
-  &[data-pl="sm"] {
+  &[data-opaque-content] {
     padding-left: var(--mantine-spacing-sm);
   }
 
