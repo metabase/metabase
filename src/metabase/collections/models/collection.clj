@@ -1290,7 +1290,10 @@
   (->> (location-path->ids effective-location)
        (keep collection-id->collection)
        (filter mi/can-read?)
-       (map #(t2/instance :model/Collection (select-keys % [:name :id :personal_owner_id :type :can_write])))
+       (map maybe-mark-collection-as-library-root)
+       (map #(t2/instance :model/Collection
+                          (select-keys % [:name :id :personal_owner_id :type :can_write
+                                          :authority_level :is_remote_synced :is_library_root])))
        (concat (when (mi/can-read? root)
                  [root]))
        doall))

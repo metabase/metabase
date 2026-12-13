@@ -137,7 +137,10 @@
    [:name              :string]
    [:type              [:maybe :string]]
    [:personal_owner_id [:maybe ms/PositiveInt]]
-   [:can_write         {:optional true} :boolean]])
+   [:can_write         {:optional true} :boolean]
+   [:authority_level   {:optional true} [:maybe [:or :keyword :string]]]
+   [:is_remote_synced  {:optional true} [:maybe :boolean]]
+   [:is_library_root   {:optional true} :boolean]])
 
 (mr/def ::collection-or-root
   "A Collection row, or the Root Collection placeholder."

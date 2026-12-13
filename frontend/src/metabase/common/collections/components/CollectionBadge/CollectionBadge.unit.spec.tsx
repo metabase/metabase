@@ -1,5 +1,4 @@
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import { setupGetCollectionEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -8,6 +7,7 @@ import {
   renderWithProviders,
   screen,
 } from "__support__/ui";
+import type { CollectionEssentials } from "metabase-types/api";
 import {
   createMockCollection,
   createMockTokenFeatures,
@@ -22,24 +22,50 @@ const OFFICIAL_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
+  collection?: CollectionEssentials;
   isRemoteSyncMarkOfficial: boolean;
 };
 
-function setup({ isRemoteSyncMarkOfficial }: SetupOpts) {
+function setup({
+  collection = OFFICIAL_COLLECTION,
+  isRemoteSyncMarkOfficial,
+}: SetupOpts) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ official_collections: true }),
     "git-sync-enabled": true,
     "git-sync-mark-official": isRemoteSyncMarkOfficial,
   });
   setupEnterpriseOnlyPlugin("official_collections");
-  setupGetCollectionEndpoint(OFFICIAL_COLLECTION);
-  renderWithProviders(
-    <CollectionBadge collectionId={OFFICIAL_COLLECTION.id} />,
-    { storeInitialState: createMockState({ settings }) },
-  );
+  renderWithProviders(<CollectionBadge collection={collection} />, {
+    storeInitialState: createMockState({ settings }),
+  });
 }
 
 describe("CollectionBadge", () => {
+  it("renders supplied collection metadata and its official icon", () => {
+    setup({
+      collection: {
+        id: 2,
+        name: "Supplied Reports",
+        authority_level: "official",
+      },
+      isRemoteSyncMarkOfficial: false,
+    });
+
+    expect(screen.getByText("Supplied Reports")).toBeInTheDocument();
+    expect(getIcon("official_collection")).toBeInTheDocument();
+  });
+
+  it("recognizes a personal collection from its owner", () => {
+    setup({
+      collection: { id: 2, name: "Personal Reports", personal_owner_id: 1 },
+      isRemoteSyncMarkOfficial: false,
+    });
+
+    expect(screen.getByText("Personal Reports")).toBeInTheDocument();
+    expect(getIcon("person")).toBeInTheDocument();
+  });
+
   it("shows official icon while synced content is not official", async () => {
     setup({ isRemoteSyncMarkOfficial: false });
     expect(await screen.findByText("Reports")).toBeInTheDocument();

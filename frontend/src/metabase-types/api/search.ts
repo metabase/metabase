@@ -66,7 +66,16 @@ export type CollectionEssentials = Pick<
   Collection,
   "id" | "name" | "authority_level" | "type" | "archived"
 > &
-  Partial<Pick<Collection, "effective_ancestors">>;
+  Partial<
+    Pick<
+      Collection,
+      | "effective_ancestors"
+      | "personal_owner_id"
+      | "is_personal"
+      | "is_remote_synced"
+      | "is_library_root"
+    >
+  >;
 
 export type SearchResultId =
   | CollectionId

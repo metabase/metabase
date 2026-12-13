@@ -1,6 +1,5 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
 import { createMockCollection } from "metabase-types/api/mocks";
 
@@ -64,7 +63,7 @@ describe("CollectionBreadcrumbTrail", () => {
     });
 
     expect(screen.queryByText("Middle")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Dashboard/ })).toHaveAttribute(
       "href",
       "/dashboard/4",
     );
@@ -92,7 +91,6 @@ describe("CollectionBreadcrumbTrail", () => {
   it("runs collection crumb callbacks", async () => {
     const collection = createMockCollection({ id: 3, name: "Sales" });
     const onClick = jest.fn(() => {});
-    setupCollectionByIdEndpoint({ collections: [collection] });
     setup({ path: [{ kind: "collection", collection, onClick }] });
 
     await userEvent.click(await screen.findByText("Sales"));

@@ -1,9 +1,7 @@
-import userEvent from "@testing-library/user-event";
-
 import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { CollectionEssentials, Dashboard } from "metabase-types/api";
+import type { Collection, Dashboard } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDashboard,
@@ -23,22 +21,20 @@ const DASHBOARD = createMockDashboard({
 });
 
 type SetupOpts = {
+  collection?: Collection;
   dashboard?: Dashboard;
-  onClick?: (collection: CollectionEssentials) => void;
 };
 
-function setup({ dashboard, onClick }: SetupOpts = {}) {
-  setupCollectionByIdEndpoint({ collections: [COLLECTION] });
+function setup({ collection = COLLECTION, dashboard }: SetupOpts = {}) {
+  setupCollectionByIdEndpoint({ collections: [collection] });
 
   return renderWithProviders(
     <Route
       path="*"
       element={
         <CollectionBreadcrumbs
-          collectionId={COLLECTION.id}
-          baseCollectionId={null}
+          collectionId={collection.id}
           dashboard={dashboard}
-          onClick={onClick}
         />
       }
     />,
@@ -51,9 +47,9 @@ describe("CollectionBreadcrumbs", () => {
     setup({ dashboard: DASHBOARD });
 
     const collectionLink = await screen.findByRole("link", {
-      name: "Foo Collection",
+      name: /Foo Collection/,
     });
-    const dashboardLink = screen.getByRole("link", { name: "Bar Dashboard" });
+    const dashboardLink = screen.getByRole("link", { name: /Bar Dashboard/ });
 
     expect(screen.getAllByRole("link")).toEqual([
       collectionLink,
@@ -65,18 +61,24 @@ describe("CollectionBreadcrumbs", () => {
     setup();
 
     expect(
-      await screen.findByRole("link", { name: "Foo Collection" }),
+      await screen.findByRole("link", { name: /Foo Collection/ }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Bar Dashboard")).not.toBeInTheDocument();
   });
 
-  it("passes the selected collection to the click callback", async () => {
-    const onClick = jest.fn<void, [CollectionEssentials]>();
-    setup({ onClick });
+  it("renders ancestor names from the supplied collection response", async () => {
+    setup({
+      collection: createMockCollection({
+        ...COLLECTION,
+        effective_ancestors: [{ id: 2, name: "Parent collection" }],
+      }),
+    });
 
-    await userEvent.click(await screen.findByText("Foo Collection"));
-
-    expect(onClick).toHaveBeenCalledTimes(1);
-    expect(onClick).toHaveBeenCalledWith(COLLECTION);
+    expect(
+      await screen.findByRole("link", { name: /Parent collection/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Foo Collection/ }),
+    ).toBeInTheDocument();
   });
 });

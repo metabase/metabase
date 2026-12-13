@@ -684,6 +684,18 @@
             (is (= [["A" false] ["C" true]]
                    (map (juxt :name :can_write) (:effective_ancestors (t2/hydrate d :effective_ancestors)))))))))))
 
+(deftest effective-ancestors-badge-metadata-test
+  (mt/with-temp [:model/Collection parent {:name "Warblers" :authority_level :official :is_remote_synced true}
+                 :model/Collection child  {:name "Finches" :location (collection/location-path parent)
+                                           :is_remote_synced true}]
+    (mt/with-test-user :crowberto
+      (is (=? {:id               (:id parent)
+               :name             "Warblers"
+               :authority_level  :official
+               :is_remote_synced true}
+              (some #(when (= (:id parent) (:id %)) %)
+                    (:effective_ancestors (t2/hydrate child :effective_ancestors))))))))
+
 (deftest effective-ancestors-statement-count-test
   (testing "hydrating ancestors costs as many statements for 10 collections as for 40, each in its own parent"
     (mt/with-non-admin-groups-no-root-collection-perms

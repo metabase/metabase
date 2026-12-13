@@ -1,10 +1,11 @@
 import { isRootCollection } from "metabase/common/collections/utils";
-import type { BreadcrumbCrumb } from "metabase/nav/components/CollectionBreadcrumbTrail/types";
 import type {
   Collection,
   CollectionEssentials,
   CollectionId,
 } from "metabase-types/api";
+
+import type { BreadcrumbCrumb } from "../CollectionBreadcrumbTrail/types";
 
 type GetCollectionListOpts = {
   collection: Collection;

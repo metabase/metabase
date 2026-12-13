@@ -4,7 +4,7 @@ import {
   createMockCollectionEssential,
 } from "metabase-types/api/mocks";
 
-import { getCollectionList } from "./utils";
+import { collectionToCrumbs, getCollectionList } from "./utils";
 
 const COLLECTION_ID = 1;
 
@@ -73,5 +73,20 @@ describe("getCollectionList", () => {
       { id: 3, name: "Collection 3" },
       { id: 4, name: "Collection 4" },
     ]);
+  });
+});
+
+describe("collectionToCrumbs", () => {
+  it("passes the selected collection to the callback", () => {
+    const collection = createMockCollection();
+    const onClick = jest.fn<void, [CollectionEssentials]>();
+    const crumbs = collectionToCrumbs({ collection, onClick });
+
+    for (const crumb of crumbs) {
+      crumb.onClick?.();
+    }
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledWith(collection);
   });
 });

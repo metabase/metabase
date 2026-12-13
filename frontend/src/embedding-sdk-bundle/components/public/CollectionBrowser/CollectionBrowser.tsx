@@ -28,10 +28,7 @@ import { PaginationControls } from "metabase/common/components/PaginationControl
 import { useLocale } from "metabase/common/hooks/use-locale";
 import { usePagination } from "metabase/common/hooks/use-pagination";
 import { CollectionBreadcrumbTrail } from "metabase/nav/components/CollectionBreadcrumbTrail";
-import {
-  CollectionBreadcrumbs,
-  collectionToCrumbs,
-} from "metabase/nav/components/CollectionBreadcrumbs";
+import { collectionToCrumbs } from "metabase/nav/components/CollectionBreadcrumbs";
 import { Box, Group, Icon, Stack } from "metabase/ui";
 import { isNotNull } from "metabase/utils/types";
 import type {
@@ -156,7 +153,6 @@ export const CollectionBrowserInner = ({
 
   const {
     baseCollectionId,
-    internalCollectionId,
     effectiveCollectionId,
     collection,
     isFetchingCollection,
@@ -267,6 +263,16 @@ export const CollectionBrowserInner = ({
     .map((entityType) => ENTITY_NAME_MAP[entityType])
     .filter(isNotNull);
 
+  const collectionCrumbs = collection
+    ? collectionToCrumbs({
+        collection,
+        baseCollectionId: isAllMode
+          ? getAllModeBaseCollectionId(collection)
+          : baseCollectionId,
+        onClick: (item) => setInternalCollectionId(item.id),
+      })
+    : [];
+
   const allModeCrumbs = [
     {
       kind: "static" as const,
@@ -278,13 +284,7 @@ export const CollectionBrowserInner = ({
         setInternalCollectionId(undefined);
       },
     },
-    ...(collection
-      ? collectionToCrumbs({
-          collection,
-          baseCollectionId: getAllModeBaseCollectionId(collection),
-          onClick: (item) => setInternalCollectionId(item.id),
-        })
-      : []),
+    ...collectionCrumbs,
   ];
 
   // api keys don't have a personal collection, so the root could be empty
@@ -297,16 +297,11 @@ export const CollectionBrowserInner = ({
 
   return (
     <Stack w="100%" h="100%" gap="sm" className={className} style={style}>
-      {!isGlobalBreadcrumbEnabled &&
-        (isAllMode ? (
-          <CollectionBreadcrumbTrail path={allModeCrumbs} />
-        ) : (
-          <CollectionBreadcrumbs
-            collectionId={internalCollectionId ?? undefined}
-            baseCollectionId={baseCollectionId}
-            onClick={(item) => setInternalCollectionId(item.id)}
-          />
-        ))}
+      {!isGlobalBreadcrumbEnabled && (
+        <CollectionBreadcrumbTrail
+          path={isAllMode ? allModeCrumbs : collectionCrumbs}
+        />
+      )}
 
       {isAllModeRootEmpty &&
         (EmptyContentComponent ? (

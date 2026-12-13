@@ -78,7 +78,7 @@ function CrumbContent({ crumb, showTooltip }: CrumbContentProps) {
   if (crumb.kind === "collection") {
     return (
       <CollectionBadge
-        collectionId={crumb.collection.id}
+        collection={crumb.collection}
         showTooltip={showTooltip}
         onClick={crumb.onClick}
       />
