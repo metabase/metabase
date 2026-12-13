@@ -27,9 +27,11 @@ import { getVisibleColumnsMap } from "metabase/common/components/ItemsTable/util
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useLocale } from "metabase/common/hooks/use-locale";
 import { usePagination } from "metabase/common/hooks/use-pagination";
-import { CollectionBreadcrumbsView } from "metabase/nav/components/CollectionBreadcrumbs/CollectionBreadcrumbsView";
-import { collectionToCrumbs } from "metabase/nav/components/CollectionBreadcrumbs/utils";
-import { CollectionBreadcrumbs } from "metabase/nav/containers/CollectionBreadcrumbs";
+import { CollectionBreadcrumbTrail } from "metabase/nav/components/CollectionBreadcrumbTrail";
+import {
+  CollectionBreadcrumbs,
+  collectionToCrumbs,
+} from "metabase/nav/components/CollectionBreadcrumbs";
 import { Box, Group, Icon, Stack } from "metabase/ui";
 import { isNotNull } from "metabase/utils/types";
 import type {
@@ -297,12 +299,12 @@ export const CollectionBrowserInner = ({
     <Stack w="100%" h="100%" gap="sm" className={className} style={style}>
       {!isGlobalBreadcrumbEnabled &&
         (isAllMode ? (
-          <CollectionBreadcrumbsView path={allModeCrumbs} />
+          <CollectionBreadcrumbTrail path={allModeCrumbs} />
         ) : (
           <CollectionBreadcrumbs
             collectionId={internalCollectionId ?? undefined}
-            onClick={(item) => setInternalCollectionId(item.id)}
             baseCollectionId={baseCollectionId}
+            onClick={(item) => setInternalCollectionId(item.id)}
           />
         ))}
 

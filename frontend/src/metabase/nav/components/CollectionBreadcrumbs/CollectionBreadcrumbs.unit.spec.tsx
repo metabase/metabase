@@ -1,6 +1,9 @@
+import userEvent from "@testing-library/user-event";
+
 import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
+import type { CollectionEssentials, Dashboard } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDashboard,
@@ -19,7 +22,12 @@ const DASHBOARD = createMockDashboard({
   collection_id: 3,
 });
 
-function setup() {
+type SetupOpts = {
+  dashboard?: Dashboard;
+  onClick?: (collection: CollectionEssentials) => void;
+};
+
+function setup({ dashboard, onClick }: SetupOpts = {}) {
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
 
   return renderWithProviders(
@@ -27,9 +35,10 @@ function setup() {
       path="*"
       element={
         <CollectionBreadcrumbs
+          collectionId={COLLECTION.id}
           baseCollectionId={null}
-          collection={COLLECTION}
-          dashboard={DASHBOARD}
+          dashboard={dashboard}
+          onClick={onClick}
         />
       }
     />,
@@ -38,21 +47,36 @@ function setup() {
 }
 
 describe("CollectionBreadcrumbs", () => {
-  it("renders dashboard breadcrumbs inside the same wrapper as collection breadcrumbs (#76202)", async () => {
-    const { container } = setup();
+  it("renders dashboard breadcrumbs after collection breadcrumbs (#76202)", async () => {
+    setup({ dashboard: DASHBOARD });
 
-    const collectionLink = (await screen.findByText("Foo Collection")).closest(
-      "a",
-    );
-    const dashboardLink = screen.getByText("Bar Dashboard").closest("a");
+    const collectionLink = await screen.findByRole("link", {
+      name: "Foo Collection",
+    });
+    const dashboardLink = screen.getByRole("link", { name: "Bar Dashboard" });
 
-    expect(collectionLink).not.toBeNull();
-    expect(dashboardLink).not.toBeNull();
-    expect(collectionLink?.parentElement).toBe(dashboardLink?.parentElement);
+    expect(screen.getAllByRole("link")).toEqual([
+      collectionLink,
+      dashboardLink,
+    ]);
+  });
+
+  it("renders the collection without a dashboard", async () => {
+    setup();
+
     expect(
-      Array.from(container.children).filter(
-        (child) => child.tagName.toLowerCase() !== "style",
-      ),
-    ).toHaveLength(1);
+      await screen.findByRole("link", { name: "Foo Collection" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Bar Dashboard")).not.toBeInTheDocument();
+  });
+
+  it("passes the selected collection to the click callback", async () => {
+    const onClick = jest.fn<void, [CollectionEssentials]>();
+    setup({ onClick });
+
+    await userEvent.click(await screen.findByText("Foo Collection"));
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledWith(COLLECTION);
   });
 });

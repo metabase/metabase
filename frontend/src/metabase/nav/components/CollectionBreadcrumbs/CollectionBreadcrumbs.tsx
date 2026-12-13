@@ -1,32 +1,31 @@
-import type { JSX } from "react";
-
+import { useGetCollectionQuery } from "metabase/api";
 import { useTranslateContent } from "metabase/content-translation/hooks";
+import { CollectionBreadcrumbTrail } from "metabase/nav/components/CollectionBreadcrumbTrail";
 import * as Urls from "metabase/urls";
 import type {
-  Collection,
   CollectionEssentials,
   CollectionId,
   Dashboard,
 } from "metabase-types/api";
 
-import { CollectionBreadcrumbsView } from "./CollectionBreadcrumbsView";
 import { collectionToCrumbs } from "./utils";
 
-export interface CollectionBreadcrumbsProps {
-  collection?: Collection;
+type CollectionBreadcrumbsProps = {
+  collectionId?: CollectionId;
+  baseCollectionId?: CollectionId | null;
   dashboard?: Dashboard;
-  onClick?: (collection: CollectionEssentials) => void;
-  baseCollectionId: CollectionId | null;
   truncateLongestFirst?: boolean;
-}
+  onClick?: (collection: CollectionEssentials) => void;
+};
 
-export const CollectionBreadcrumbs = ({
-  collection,
-  dashboard,
-  onClick,
+export function CollectionBreadcrumbs({
+  collectionId = "root",
   baseCollectionId = null,
+  dashboard,
   truncateLongestFirst,
-}: CollectionBreadcrumbsProps): JSX.Element | null => {
+  onClick,
+}: CollectionBreadcrumbsProps) {
+  const { data: collection } = useGetCollectionQuery({ id: collectionId });
   const tc = useTranslateContent();
 
   if (!collection) {
@@ -34,7 +33,7 @@ export const CollectionBreadcrumbs = ({
   }
 
   return (
-    <CollectionBreadcrumbsView
+    <CollectionBreadcrumbTrail
       path={collectionToCrumbs({ collection, baseCollectionId, onClick })}
       terminal={
         dashboard
@@ -50,7 +49,4 @@ export const CollectionBreadcrumbs = ({
       truncateLongestFirst={truncateLongestFirst}
     />
   );
-};
-
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default CollectionBreadcrumbs;
+}

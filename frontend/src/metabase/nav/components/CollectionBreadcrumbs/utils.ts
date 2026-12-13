@@ -1,21 +1,20 @@
 import { isRootCollection } from "metabase/common/collections/utils";
+import type { BreadcrumbCrumb } from "metabase/nav/components/CollectionBreadcrumbTrail/types";
 import type {
   Collection,
   CollectionEssentials,
   CollectionId,
 } from "metabase-types/api";
 
-import type { BreadcrumbCrumb } from "./CollectionBreadcrumbsView";
-
-type GetCollectionListProps = {
+type GetCollectionListOpts = {
   collection: Collection;
   baseCollectionId?: CollectionId | null;
 };
 
 export const getCollectionList = ({
-  baseCollectionId = null,
   collection,
-}: GetCollectionListProps) => {
+  baseCollectionId = null,
+}: GetCollectionListOpts) => {
   // baseCollectionId can be either a numeric or entity id
   if (
     baseCollectionId &&
@@ -40,7 +39,7 @@ export const getCollectionList = ({
   }
 };
 
-type CollectionToCrumbsProps = GetCollectionListProps & {
+type CollectionToCrumbsOpts = GetCollectionListOpts & {
   onClick?: (collection: CollectionEssentials) => void;
 };
 
@@ -48,8 +47,8 @@ export const collectionToCrumbs = ({
   collection,
   baseCollectionId = null,
   onClick,
-}: CollectionToCrumbsProps): BreadcrumbCrumb[] =>
-  [...getCollectionList({ baseCollectionId, collection }), collection].map(
+}: CollectionToCrumbsOpts): BreadcrumbCrumb[] =>
+  [...getCollectionList({ collection, baseCollectionId }), collection].map(
     (part) => ({
       kind: "collection" as const,
       collection: part,

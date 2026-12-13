@@ -14,13 +14,12 @@ const createCollectionEssentialsList = (
   return idList.map((id) => createMockCollectionEssential({ id }));
 };
 
-const setup = ({
-  ancestors = [],
-  baseCollectionId = null,
-}: {
+type SetupOpts = {
   ancestors: CollectionId[];
   baseCollectionId?: CollectionId | null;
-}) => {
+};
+
+const setup = ({ ancestors = [], baseCollectionId = null }: SetupOpts) => {
   const collection = createMockCollection({
     id: COLLECTION_ID,
     effective_ancestors: createCollectionEssentialsList(ancestors),
@@ -33,7 +32,7 @@ const setup = ({
 };
 
 describe("getCollectionList", () => {
-  it("should return an empty array if baseCollectionId matches collection id", () => {
+  it("returns an empty array if baseCollectionId matches collection id", () => {
     const result = setup({
       ancestors: [],
       baseCollectionId: COLLECTION_ID,
@@ -41,7 +40,7 @@ describe("getCollectionList", () => {
     expect(result).toEqual([]);
   });
 
-  it("should return all ancestors if baseCollectionId is not provided", () => {
+  it("returns all ancestors if baseCollectionId is not provided", () => {
     const result = setup({
       ancestors: [2, 3],
     });
@@ -51,7 +50,7 @@ describe("getCollectionList", () => {
     ]);
   });
 
-  it("should return ancestors excluding root if baseCollectionId is not provided and the first ancestor is root", () => {
+  it("returns ancestors excluding root if baseCollectionId is not provided and the first ancestor is root", () => {
     const result = setup({ ancestors: ["root", 3, 4] });
     expect(result).toEqual([
       { id: 3, name: "Collection 3" },
@@ -59,7 +58,7 @@ describe("getCollectionList", () => {
     ]);
   });
 
-  it("should return ancestors from baseCollectionId onward", () => {
+  it("returns ancestors from baseCollectionId onward", () => {
     const result = setup({ ancestors: [2, 3, 4], baseCollectionId: 3 });
     expect(result).toEqual([
       { id: 3, name: "Collection 3" },
@@ -67,7 +66,7 @@ describe("getCollectionList", () => {
     ]);
   });
 
-  it("should return all ancestors if baseCollectionId is not found in ancestors", () => {
+  it("returns all ancestors if baseCollectionId is not found in ancestors", () => {
     const result = setup({ ancestors: [2, 3, 4], baseCollectionId: 5 });
     expect(result).toEqual([
       { id: 2, name: "Collection 2" },

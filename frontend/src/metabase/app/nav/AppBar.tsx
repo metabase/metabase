@@ -16,7 +16,7 @@ import { getUser } from "metabase/current-user";
 import { getIsSidebarOpen } from "metabase/documents/selectors";
 import { getMetabotVisible } from "metabase/metabot/state";
 import { AppBar as AppBarView } from "metabase/nav/components/AppBar";
-import { CollectionBreadcrumbs } from "metabase/nav/containers/CollectionBreadcrumbs";
+import { CollectionBreadcrumbs } from "metabase/nav/components/CollectionBreadcrumbs";
 import { isQuestionPath } from "metabase/nav/utils";
 import { getOriginalQuestion, getQuestion } from "metabase/query_builder";
 import { useDispatch, useSelector } from "metabase/redux";
@@ -137,8 +137,8 @@ export function AppBarContainer() {
       collectionId={collectionId}
       collectionBreadcrumbs={
         <CollectionBreadcrumbs
-          dashboard={dashboardId != null ? dashboard : undefined}
           collectionId={breadcrumbCollectionId ?? undefined}
+          dashboard={dashboardId != null ? dashboard : undefined}
           truncateLongestFirst
         />
       }
