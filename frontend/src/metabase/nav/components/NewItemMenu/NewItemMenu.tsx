@@ -1,43 +1,97 @@
-import { useCallback } from "react";
+import type { ReactNode } from "react";
+import { t } from "ttag";
 
-import { useListDatabasesQuery } from "metabase/api";
-import {
-  canUserCreateNativeQueries,
-  canUserCreateQueries,
-} from "metabase/current-user";
-import { getHasDatabaseWithJsonEngine } from "metabase/databases/utils/predicates";
-import { useDispatch, useSelector } from "metabase/redux";
-import { closeNavbar } from "metabase/redux/app";
+import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
+import { useDispatch } from "metabase/redux";
+import { setOpenModal } from "metabase/redux/ui";
+import { Box, Icon, Menu } from "metabase/ui";
+import * as Urls from "metabase/urls";
+import type { CollectionId } from "metabase-types/api";
 
-import { NewItemMenuView } from "./NewItemMenuView";
+import { MenuLinkItem } from "./MenuLinkItem";
+import { trackNewMenuItemClicked } from "./analytics";
+import { useNewItemMenuData } from "./hooks";
 
-type NewItemMenuProps = Omit<
-  React.ComponentProps<typeof NewItemMenuView>,
-  | "hasDataAccess"
-  | "hasNativeWrite"
-  | "hasDatabaseWithJsonEngine"
-  | "onCloseNavbar"
->;
+type NewItemMenuProps = {
+  collectionId?: CollectionId;
+  trigger?: ReactNode;
+};
 
-export const NewItemMenu = (props: NewItemMenuProps) => {
-  const { data: databasesResponse } = useListDatabasesQuery();
-  const databases = databasesResponse?.data ?? [];
-  const hasDataAccess = useSelector(canUserCreateQueries);
-  const hasNativeWrite = useSelector(canUserCreateNativeQueries);
-  const hasDatabaseWithJsonEngine = getHasDatabaseWithJsonEngine(databases);
-  const dispatch = useDispatch();
-  const handleCloseNavbar = useCallback(
-    () => dispatch(closeNavbar()),
-    [dispatch],
-  );
+export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
+  const data = useNewItemMenuData(collectionId);
 
   return (
-    <NewItemMenuView
-      {...props}
-      hasDataAccess={hasDataAccess}
-      hasNativeWrite={hasNativeWrite}
-      hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
-      onCloseNavbar={handleCloseNavbar}
-    />
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <Box>{trigger}</Box>
+      </Menu.Target>
+      <Menu.Dropdown>
+        {data.canCreateQueries && data.hasNlqAccess && (
+          <NewMenuItemAIExploration />
+        )}
+        {data.questionUrl != null && (
+          <QuestionMenuItem questionUrl={data.questionUrl} />
+        )}
+        {data.nativeQuestionUrl != null && (
+          <NativeQuestionMenuItem
+            nativeQuestionUrl={data.nativeQuestionUrl}
+            hasDatabaseWithJsonEngine={data.hasDatabaseWithJsonEngine}
+          />
+        )}
+        {data.canWriteToCollections && <DashboardMenuItem />}
+        <DocumentMenuItem />
+      </Menu.Dropdown>
+    </Menu>
   );
+}
+
+type QuestionMenuItemProps = {
+  questionUrl: string;
 };
+
+function QuestionMenuItem({ questionUrl }: QuestionMenuItemProps) {
+  return (
+    <MenuLinkItem to={questionUrl} icon="insight">
+      {t`Question`}
+    </MenuLinkItem>
+  );
+}
+
+type NativeQuestionMenuItemProps = {
+  nativeQuestionUrl: string;
+  hasDatabaseWithJsonEngine: boolean;
+};
+
+function NativeQuestionMenuItem({
+  nativeQuestionUrl,
+  hasDatabaseWithJsonEngine,
+}: NativeQuestionMenuItemProps) {
+  return (
+    <MenuLinkItem to={nativeQuestionUrl} icon="sql">
+      {hasDatabaseWithJsonEngine ? t`Native query` : t`SQL query`}
+    </MenuLinkItem>
+  );
+}
+
+function DashboardMenuItem() {
+  const dispatch = useDispatch();
+
+  const handleClick = () => {
+    trackNewMenuItemClicked("dashboard");
+    dispatch(setOpenModal("dashboard"));
+  };
+
+  return (
+    <Menu.Item leftSection={<Icon name="dashboard" />} onClick={handleClick}>
+      {t`Dashboard`}
+    </Menu.Item>
+  );
+}
+
+function DocumentMenuItem() {
+  return (
+    <MenuLinkItem to={Urls.newDocument()} icon="document">
+      {t`Document`}
+    </MenuLinkItem>
+  );
+}
