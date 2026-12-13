@@ -1,0 +1,96 @@
+name: Tune Linux runner I/O
+description: Relax dirty-page writeback sysctl limits (and optionally disable online discard) on ephemeral Linux VM runners
+
+inputs:
+  sysctl:
+    description: Raise vm.dirty_* writeback thresholds so buffered writes stay in RAM longer
+    required: false
+    default: "true"
+  dirty-background-ratio:
+    description: Percentage of dirtyable memory before background writeback starts (vm.dirty_background_ratio)
+    required: false
+    default: "50"
+  dirty-ratio:
+    description: Percentage of dirtyable memory before writers are throttled (vm.dirty_ratio)
+    required: false
+    default: "80"
+  dirty-expire-seconds:
+    description: Seconds before dirty pages become eligible for writeback (vm.dirty_expire_centisecs)
+    required: false
+    default: "600"
+  dirty-writeback-seconds:
+    description: Seconds between kernel writeback wake-ups (vm.dirty_writeback_centisecs)
+    required: false
+    default: "600"
+  nodiscard:
+    description: Remount filesystems without online TRIM/discard
+    required: false
+    default: "false"
+  nodiscard-mounts:
+    description: Space-separated mount points to remount with nodiscard
+    required: false
+    default: "/"
+
+runs:
+  using: composite
+  steps:
+    - name: Apply Linux runner I/O tuning
+      shell: bash
+      env:
+        INPUT_SYSCTL: ${{ inputs.sysctl }}
+        INPUT_DIRTY_BACKGROUND_RATIO: ${{ inputs.dirty-background-ratio }}
+        INPUT_DIRTY_RATIO: ${{ inputs.dirty-ratio }}
+        INPUT_DIRTY_EXPIRE_SECONDS: ${{ inputs.dirty-expire-seconds }}
+        INPUT_DIRTY_WRITEBACK_SECONDS: ${{ inputs.dirty-writeback-seconds }}
+        INPUT_NODISCARD: ${{ inputs.nodiscard }}
+        INPUT_NODISCARD_MOUNTS: ${{ inputs.nodiscard-mounts }}
+      run: |
+        set -euo pipefail
+
+        if [ "$(uname -s)" != "Linux" ]; then
+          echo "::notice::tune-runner only applies to Linux runners. Skipping."
+          exit 0
+        fi
+
+        if ! command -v sudo >/dev/null 2>&1 || ! sudo -n true 2>/dev/null; then
+          echo "::notice::tune-runner requires passwordless sudo. Skipping."
+          exit 0
+        fi
+
+        if [ "$INPUT_SYSCTL" = "true" ]; then
+          expire_cs=$((INPUT_DIRTY_EXPIRE_SECONDS * 100))
+          writeback_cs=$((INPUT_DIRTY_WRITEBACK_SECONDS * 100))
+
+          # Containerized runners (such as ubuntu-slim) mount /proc/sys read-only.
+          if sudo -n sysctl -w \
+            "vm.dirty_background_ratio=$INPUT_DIRTY_BACKGROUND_RATIO" \
+            "vm.dirty_ratio=$INPUT_DIRTY_RATIO" \
+            "vm.dirty_expire_centisecs=$expire_cs" \
+            "vm.dirty_writeback_centisecs=$writeback_cs" 2>/tmp/tune-runner-sysctl.err; then
+            echo "Applied sysctl dirty-page tuning."
+          else
+            err=$(tr '\n' ' ' < /tmp/tune-runner-sysctl.err)
+            echo "::notice::Skipping sysctl tuning on this runner ($err)"
+          fi
+          rm -f /tmp/tune-runner-sysctl.err
+        fi
+
+        if [ "$INPUT_NODISCARD" = "true" ]; then
+          for mount_point in $INPUT_NODISCARD_MOUNTS; do
+            if ! options=$(findmnt -no OPTIONS "$mount_point" 2>/dev/null); then
+              echo "::notice::$mount_point is not a mount point. Skipping nodiscard."
+              continue
+            fi
+            if tr ',' '\n' <<< "$options" | grep -qx "discard"; then
+              if sudo -n mount -o remount,nodiscard "$mount_point" 2>/tmp/tune-runner-mount.err; then
+                echo "Disabled online discard on $mount_point."
+              else
+                err=$(tr '\n' ' ' < /tmp/tune-runner-mount.err)
+                echo "::notice::Skipping nodiscard on $mount_point ($err)"
+              fi
+              rm -f /tmp/tune-runner-mount.err
+            else
+              echo "$mount_point is not mounted with discard."
+            fi
+          done
+        fi

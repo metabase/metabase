@@ -1,0 +1,371 @@
+name: "[DO NOT MERGE] Experiment: runner sysctl benchmark"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: experiment-sysctl-bench-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  slim-guard-check:
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/runner-sysctl-tuning' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions/tune-runner
+          sparse-checkout-cone-mode: false
+      - name: Verify tune-runner safely no-ops on ubuntu-slim
+        uses: ./.github/actions/tune-runner
+        with:
+          sysctl: "true"
+          nodiscard: "true"
+
+  sdk-build-bench:
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/runner-sysctl-tuning' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arm:
+          - name: control
+            sysctl: "false"
+            nodiscard: "false"
+          - name: sysctl
+            sysctl: "true"
+            nodiscard: "false"
+          - name: sysctl-nodiscard
+            sysctl: "true"
+            nodiscard: "true"
+        rep: [1, 2, 3]
+    name: "sdk-build (${{ matrix.arm.name }} #${{ matrix.rep }})"
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+
+      - name: Apply tuning
+        if: ${{ matrix.arm.name != 'control' }}
+        uses: ./.github/actions/tune-runner
+        with:
+          sysctl: ${{ matrix.arm.sysctl }}
+          nodiscard: ${{ matrix.arm.nodiscard }}
+
+      - name: Capture runner baseline
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo "unknown")
+          cpu=$(lscpu | awk -F: '/Model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')
+          root_opts=$(findmnt -no OPTIONS / 2>/dev/null || echo "unknown")
+          pgpgout=$(awk '/^pgpgout / {print $2}' /proc/vmstat)
+          disk_sectors=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          echo "vendor=$vendor"
+          echo "cpu=$cpu"
+          echo "root_opts=$root_opts"
+          sysctl vm.dirty_background_ratio vm.dirty_ratio vm.dirty_expire_centisecs vm.dirty_writeback_centisecs
+          free -h
+          {
+            echo "vendor=$vendor"
+            echo "cpu=$cpu"
+            echo "root_opts=$root_opts"
+            echo "pgpgout=$pgpgout"
+            echo "disk_sectors=$disk_sectors"
+            echo "t0=$(date +%s.%N)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+
+      - name: Mark after prepare-frontend
+        id: t_fe
+        shell: bash
+        run: echo "t=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+
+      - name: Mark after prepare-backend
+        id: t_be
+        shell: bash
+        run: echo "t=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Build Embedding SDK package
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          bun run build-embedding-sdk-package
+
+      - name: Mark after SDK build
+        id: t_build
+        shell: bash
+        run: echo "t=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Delete node_modules and build artifacts
+        run: rm -rf node_modules resources/embedding-sdk enterprise/frontend/src/embedding-sdk-package/dist
+
+      - name: Record benchmark summary
+        shell: bash
+        env:
+          ARM: ${{ matrix.arm.name }}
+          REP: ${{ matrix.rep }}
+          VENDOR: ${{ steps.base.outputs.vendor }}
+          CPU: ${{ steps.base.outputs.cpu }}
+          ROOT_OPTS: ${{ steps.base.outputs.root_opts }}
+          PGPGOUT0: ${{ steps.base.outputs.pgpgout }}
+          DISK0: ${{ steps.base.outputs.disk_sectors }}
+          T0: ${{ steps.base.outputs.t0 }}
+          T_FE: ${{ steps.t_fe.outputs.t }}
+          T_BE: ${{ steps.t_be.outputs.t }}
+          T_BUILD: ${{ steps.t_build.outputs.t }}
+        run: |
+          set -euo pipefail
+          T_END=$(date +%s.%N)
+          pgpgout1=$(awk '/^pgpgout / {print $2}' /proc/vmstat)
+          disk1=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          dirty_kb=$(awk '/^Dirty:/ {print $2}' /proc/meminfo)
+          avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+          jq -nc \
+            --arg workload "sdk-build" \
+            --arg arm "$ARM" \
+            --argjson rep "$REP" \
+            --arg vendor "$VENDOR" \
+            --arg cpu "$CPU" \
+            --arg root_opts "$ROOT_OPTS" \
+            --argjson fe_s "$(awk "BEGIN {printf \"%.2f\", $T_FE - $T0}")" \
+            --argjson be_s "$(awk "BEGIN {printf \"%.2f\", $T_BE - $T_FE}")" \
+            --argjson build_s "$(awk "BEGIN {printf \"%.2f\", $T_BUILD - $T_BE}")" \
+            --argjson rm_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T_BUILD}")" \
+            --argjson total_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T0}")" \
+            --argjson disk_write_mb "$(awk "BEGIN {printf \"%.1f\", ($disk1 - $DISK0) * 512 / 1048576}")" \
+            --argjson pgpgout_mb "$(awk "BEGIN {printf \"%.1f\", ($pgpgout1 - $PGPGOUT0) / 1024}")" \
+            --argjson end_dirty_mb "$(awk "BEGIN {printf \"%.1f\", $dirty_kb / 1024}")" \
+            --argjson end_avail_mb "$(awk "BEGIN {printf \"%.1f\", $avail_kb / 1024}")" \
+            '{workload:$workload, arm:$arm, rep:$rep, vendor:$vendor, cpu:$cpu, root_opts:$root_opts, fe_s:$fe_s, be_s:$be_s, build_s:$build_s, rm_s:$rm_s, total_s:$total_s, disk_write_mb:$disk_write_mb, pgpgout_mb:$pgpgout_mb, end_dirty_mb:$end_dirty_mb, end_avail_mb:$end_avail_mb}' \
+            | sed 's/^/BENCH_RESULT /'
+
+  uberjar-ee-bench:
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/runner-sysctl-tuning' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arm:
+          - name: control
+            sysctl: "false"
+            nodiscard: "false"
+          - name: sysctl
+            sysctl: "true"
+            nodiscard: "false"
+          - name: sysctl-nodiscard
+            sysctl: "true"
+            nodiscard: "true"
+        rep: [1, 2, 3]
+    name: "uberjar-ee (${{ matrix.arm.name }} #${{ matrix.rep }})"
+    env:
+      MB_EDITION: ee
+      INTERACTIVE: false
+      SKIP_LICENSES: true
+      EMIT_BUNDLE_STATS: true
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+
+      - name: Apply tuning
+        if: ${{ matrix.arm.name != 'control' }}
+        uses: ./.github/actions/tune-runner
+        with:
+          sysctl: ${{ matrix.arm.sysctl }}
+          nodiscard: ${{ matrix.arm.nodiscard }}
+
+      - name: Capture runner baseline
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo "unknown")
+          cpu=$(lscpu | awk -F: '/Model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')
+          root_opts=$(findmnt -no OPTIONS / 2>/dev/null || echo "unknown")
+          pgpgout=$(awk '/^pgpgout / {print $2}' /proc/vmstat)
+          disk_sectors=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          echo "vendor=$vendor"
+          echo "cpu=$cpu"
+          echo "root_opts=$root_opts"
+          sysctl vm.dirty_background_ratio vm.dirty_ratio vm.dirty_expire_centisecs vm.dirty_writeback_centisecs
+          free -h
+          {
+            echo "vendor=$vendor"
+            echo "cpu=$cpu"
+            echo "root_opts=$root_opts"
+            echo "pgpgout=$pgpgout"
+            echo "disk_sectors=$disk_sectors"
+            echo "t0=$(date +%s.%N)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+        with:
+          node-version: "22"
+
+      - name: Mark after prepare-frontend
+        id: t_fe
+        shell: bash
+        run: echo "t=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          java-version: "25"
+
+      - name: Mark after prepare-backend
+        id: t_be
+        shell: bash
+        run: echo "t=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Build uberjar
+        run: ./bin/build.sh
+
+      - name: Record benchmark summary
+        shell: bash
+        env:
+          ARM: ${{ matrix.arm.name }}
+          REP: ${{ matrix.rep }}
+          VENDOR: ${{ steps.base.outputs.vendor }}
+          CPU: ${{ steps.base.outputs.cpu }}
+          ROOT_OPTS: ${{ steps.base.outputs.root_opts }}
+          PGPGOUT0: ${{ steps.base.outputs.pgpgout }}
+          DISK0: ${{ steps.base.outputs.disk_sectors }}
+          T0: ${{ steps.base.outputs.t0 }}
+          T_FE: ${{ steps.t_fe.outputs.t }}
+          T_BE: ${{ steps.t_be.outputs.t }}
+        run: |
+          set -euo pipefail
+          T_END=$(date +%s.%N)
+          pgpgout1=$(awk '/^pgpgout / {print $2}' /proc/vmstat)
+          disk1=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          dirty_kb=$(awk '/^Dirty:/ {print $2}' /proc/meminfo)
+          avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+          jq -nc \
+            --arg workload "uberjar-ee" \
+            --arg arm "$ARM" \
+            --argjson rep "$REP" \
+            --arg vendor "$VENDOR" \
+            --arg cpu "$CPU" \
+            --arg root_opts "$ROOT_OPTS" \
+            --argjson fe_s "$(awk "BEGIN {printf \"%.2f\", $T_FE - $T0}")" \
+            --argjson be_s "$(awk "BEGIN {printf \"%.2f\", $T_BE - $T_FE}")" \
+            --argjson build_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T_BE}")" \
+            --argjson total_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T0}")" \
+            --argjson disk_write_mb "$(awk "BEGIN {printf \"%.1f\", ($disk1 - $DISK0) * 512 / 1048576}")" \
+            --argjson pgpgout_mb "$(awk "BEGIN {printf \"%.1f\", ($pgpgout1 - $PGPGOUT0) / 1024}")" \
+            --argjson end_dirty_mb "$(awk "BEGIN {printf \"%.1f\", $dirty_kb / 1024}")" \
+            --argjson end_avail_mb "$(awk "BEGIN {printf \"%.1f\", $avail_kb / 1024}")" \
+            '{workload:$workload, arm:$arm, rep:$rep, vendor:$vendor, cpu:$cpu, root_opts:$root_opts, fe_s:$fe_s, be_s:$be_s, build_s:$build_s, total_s:$total_s, disk_write_mb:$disk_write_mb, pgpgout_mb:$pgpgout_mb, end_dirty_mb:$end_dirty_mb, end_avail_mb:$end_avail_mb}' \
+            | sed 's/^/BENCH_RESULT /'
+
+  be-tests-mem-check:
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/runner-sysctl-tuning' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arm:
+          - name: control
+            sysctl: "false"
+          - name: sysctl
+            sysctl: "true"
+        rep: [1, 2]
+    name: "be-tests-ci-12g (${{ matrix.arm.name }} #${{ matrix.rep }})"
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+
+      - name: Apply tuning
+        if: ${{ matrix.arm.name != 'control' }}
+        uses: ./.github/actions/tune-runner
+        with:
+          sysctl: ${{ matrix.arm.sysctl }}
+          nodiscard: "false"
+
+      - name: Capture runner baseline
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo "unknown")
+          cpu=$(lscpu | awk -F: '/Model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')
+          pgpgout=$(awk '/^pgpgout / {print $2}' /proc/vmstat)
+          disk_sectors=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          sysctl vm.dirty_background_ratio vm.dirty_ratio vm.dirty_expire_centisecs vm.dirty_writeback_centisecs
+          free -h
+          {
+            echo "vendor=$vendor"
+            echo "cpu=$cpu"
+            echo "pgpgout=$pgpgout"
+            echo "disk_sectors=$disk_sectors"
+            echo "t0=$(date +%s.%N)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          java-version: "25"
+          restore-app-db-snapshots: "true"
+
+      - name: Mark after prepare-backend
+        id: t_be
+        shell: bash
+        run: echo "t=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Run sync backend tests with :ci (-Xmx12g)
+        run: |
+          clojure -X:dev:ci:test:ee:ee-dev \
+            :only '["test/metabase/sync"]' \
+            :exclude-tags '[:mb/driver-tests :mb/old-migrations-test]'
+
+      - name: Record benchmark summary
+        shell: bash
+        env:
+          ARM: ${{ matrix.arm.name }}
+          REP: ${{ matrix.rep }}
+          VENDOR: ${{ steps.base.outputs.vendor }}
+          CPU: ${{ steps.base.outputs.cpu }}
+          PGPGOUT0: ${{ steps.base.outputs.pgpgout }}
+          DISK0: ${{ steps.base.outputs.disk_sectors }}
+          T0: ${{ steps.base.outputs.t0 }}
+          T_BE: ${{ steps.t_be.outputs.t }}
+        run: |
+          set -euo pipefail
+          T_END=$(date +%s.%N)
+          pgpgout1=$(awk '/^pgpgout / {print $2}' /proc/vmstat)
+          disk1=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          dirty_kb=$(awk '/^Dirty:/ {print $2}' /proc/meminfo)
+          avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+          jq -nc \
+            --arg workload "be-tests-ci-12g" \
+            --arg arm "$ARM" \
+            --argjson rep "$REP" \
+            --arg vendor "$VENDOR" \
+            --arg cpu "$CPU" \
+            --argjson be_s "$(awk "BEGIN {printf \"%.2f\", $T_BE - $T0}")" \
+            --argjson test_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T_BE}")" \
+            --argjson total_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T0}")" \
+            --argjson disk_write_mb "$(awk "BEGIN {printf \"%.1f\", ($disk1 - $DISK0) * 512 / 1048576}")" \
+            --argjson pgpgout_mb "$(awk "BEGIN {printf \"%.1f\", ($pgpgout1 - $PGPGOUT0) / 1024}")" \
+            --argjson end_dirty_mb "$(awk "BEGIN {printf \"%.1f\", $dirty_kb / 1024}")" \
+            --argjson end_avail_mb "$(awk "BEGIN {printf \"%.1f\", $avail_kb / 1024}")" \
+            '{workload:$workload, arm:$arm, rep:$rep, vendor:$vendor, cpu:$cpu, be_s:$be_s, test_s:$test_s, total_s:$total_s, disk_write_mb:$disk_write_mb, pgpgout_mb:$pgpgout_mb, end_dirty_mb:$end_dirty_mb, end_avail_mb:$end_avail_mb}' \
+            | sed 's/^/BENCH_RESULT /'
