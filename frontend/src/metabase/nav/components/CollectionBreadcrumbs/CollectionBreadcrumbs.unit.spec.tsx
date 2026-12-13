@@ -1,7 +1,12 @@
-import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+
+import {
+  setupCollectionByIdEndpoint,
+  setupGetDashboardEndpoint,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
-import { Route } from "metabase/router";
-import type { Collection, Dashboard } from "metabase-types/api";
+import type { Collection, Dashboard, DashboardId } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDashboard,
@@ -27,18 +32,32 @@ type SetupOpts = {
 
 function setup({ collection = COLLECTION, dashboard }: SetupOpts = {}) {
   setupCollectionByIdEndpoint({ collections: [collection] });
+  if (dashboard) {
+    setupGetDashboardEndpoint(dashboard.id, dashboard);
+  }
 
   return renderWithProviders(
-    <Route
-      path="*"
-      element={
-        <CollectionBreadcrumbs
-          collectionId={collection.id}
-          dashboard={dashboard}
-        />
-      }
+    <CollectionBreadcrumbs
+      collectionId={collection.id}
+      dashboardId={dashboard?.id}
     />,
     { withRouter: true },
+  );
+}
+
+function BreadcrumbsWithDashboardToggle() {
+  const [dashboardId, setDashboardId] = useState<DashboardId | undefined>(
+    DASHBOARD.id,
+  );
+
+  return (
+    <>
+      <CollectionBreadcrumbs
+        collectionId={COLLECTION.id}
+        dashboardId={dashboardId}
+      />
+      <button onClick={() => setDashboardId(undefined)}>Clear dashboard</button>
+    </>
   );
 }
 
@@ -49,7 +68,9 @@ describe("CollectionBreadcrumbs", () => {
     const collectionLink = await screen.findByRole("link", {
       name: /Foo Collection/,
     });
-    const dashboardLink = screen.getByRole("link", { name: /Bar Dashboard/ });
+    const dashboardLink = await screen.findByRole("link", {
+      name: /Bar Dashboard/,
+    });
 
     expect(screen.getAllByRole("link")).toEqual([
       collectionLink,
@@ -64,6 +85,28 @@ describe("CollectionBreadcrumbs", () => {
       await screen.findByRole("link", { name: /Foo Collection/ }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Bar Dashboard")).not.toBeInTheDocument();
+  });
+
+  it("removes the dashboard breadcrumb when its ID is cleared", async () => {
+    setupCollectionByIdEndpoint({ collections: [COLLECTION] });
+    setupGetDashboardEndpoint(DASHBOARD.id, DASHBOARD);
+    renderWithProviders(<BreadcrumbsWithDashboardToggle />, {
+      withRouter: true,
+    });
+    expect(
+      await screen.findByRole("link", { name: /Bar Dashboard/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear dashboard" }),
+    );
+
+    expect(
+      screen.queryByRole("link", { name: /Bar Dashboard/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Foo Collection/ }),
+    ).toBeInTheDocument();
   });
 
   it("renders ancestor names from the supplied collection response", async () => {

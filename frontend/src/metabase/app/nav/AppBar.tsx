@@ -1,4 +1,3 @@
-import { skipToken, useGetDashboardQuery } from "metabase/api";
 import { QuestionLineage } from "metabase/app/nav/QuestionLineage";
 import {
   getCollectionId,
@@ -94,9 +93,6 @@ export function AppBarContainer() {
   const { pathname } = location;
   const isOnQuestionPage = pathname && isQuestionPath(pathname);
   const dashboardId = isOnQuestionPage ? question?.dashboard()?.id : undefined;
-  const { data: dashboard } = useGetDashboardQuery(
-    dashboardId != null ? { id: dashboardId } : skipToken,
-  );
 
   // Unjustified type cast. FIXME
   const locationState = location.state as { cardId?: number } | undefined;
@@ -138,7 +134,7 @@ export function AppBarContainer() {
       collectionBreadcrumbs={
         <CollectionBreadcrumbs
           collectionId={breadcrumbCollectionId ?? undefined}
-          dashboard={dashboardId != null ? dashboard : undefined}
+          dashboardId={dashboardId}
           truncateLongestFirst
         />
       }

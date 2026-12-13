@@ -1,7 +1,11 @@
-import { useGetCollectionQuery } from "metabase/api";
+import {
+  skipToken,
+  useGetCollectionQuery,
+  useGetDashboardQuery,
+} from "metabase/api";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import * as Urls from "metabase/urls";
-import type { CollectionId, Dashboard } from "metabase-types/api";
+import type { CollectionId, DashboardId } from "metabase-types/api";
 
 import { CollectionBreadcrumbTrail } from "../CollectionBreadcrumbTrail";
 
@@ -9,16 +13,19 @@ import { collectionToCrumbs } from "./utils";
 
 type CollectionBreadcrumbsProps = {
   collectionId?: CollectionId;
-  dashboard?: Dashboard;
+  dashboardId?: DashboardId;
   truncateLongestFirst?: boolean;
 };
 
 export function CollectionBreadcrumbs({
   collectionId = "root",
-  dashboard,
+  dashboardId,
   truncateLongestFirst,
 }: CollectionBreadcrumbsProps) {
   const { data: collection } = useGetCollectionQuery({ id: collectionId });
+  const { data: dashboard } = useGetDashboardQuery(
+    dashboardId != null ? { id: dashboardId } : skipToken,
+  );
   const tc = useTranslateContent();
 
   if (!collection) {
@@ -29,7 +36,7 @@ export function CollectionBreadcrumbs({
     <CollectionBreadcrumbTrail
       path={collectionToCrumbs({ collection })}
       terminal={
-        dashboard
+        dashboardId != null && dashboard
           ? {
               kind: "static",
               key: `dashboard-${dashboard.id}`,
