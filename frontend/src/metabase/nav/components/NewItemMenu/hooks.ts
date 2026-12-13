@@ -8,7 +8,7 @@ import { getHasDatabaseWithJsonEngine } from "metabase/databases/utils/predicate
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { useSelector } from "metabase/redux";
-import { getSetting } from "metabase/settings";
+import { useSetting } from "metabase/settings";
 import type { CollectionId } from "metabase-types/api";
 
 import { getNativeQuestionUrl, getQuestionUrl } from "./utils";
@@ -18,9 +18,7 @@ export function useNewItemMenuData(collectionId: CollectionId | undefined) {
   const canCreateQueries = useSelector(canUserCreateQueries);
   const canCreateNativeQueries = useSelector(canUserCreateNativeQueries);
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
-  const lastUsedDatabaseId = useSelector((state) =>
-    getSetting(state, "last-used-native-database-id"),
-  );
+  const lastUsedDatabaseId = useSetting("last-used-native-database-id");
   const { hasNlqAccess } = useUserMetabotPermissions();
   const buildQuestion = useQuestionFromOptsBuilder();
 
