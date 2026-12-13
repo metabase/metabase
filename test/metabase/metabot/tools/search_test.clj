@@ -926,18 +926,18 @@
                                                    :authority_level  nil}}
                            (flags-by-id)))))))))))))
 
-(deftest ^:synchronized synced-collection-hit-uses-own-id-test
-  (let [synced-id  11
-        hits       [{:id synced-id :model "collection" :collection {:id "root"}}
-                    {:id 21 :model "metric" :collection {:id synced-id}}
-                    {:id 22 :model "table" :collection {:id synced-id}}]]
-    (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
-      (with-redefs [metabot.db/collection-curation-info-by-id (fn [ids]
-                                                                (is (= #{synced-id} ids))
-                                                                {synced-id {:is_remote_synced true}})]
-        (is (= [true true false]
-               (mapv (comp :official #'search/postprocess-search-result)
-                     (#'search/mark-synced-collections hits))))))))
+(deftest ^:parallel synced-collection-hit-uses-own-id-test
+  (let [synced-id 11
+        hits      [{:id synced-id, :model "collection", :collection {:id "root"}}
+                   {:id 21, :model "metric", :collection {:id synced-id}}
+                   {:id 22, :model "table", :collection {:id synced-id}}]]
+    (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)
+                                metabot.db/collection-curation-info-by-id (fn [ids]
+                                                                            (is (= #{synced-id} ids))
+                                                                            {synced-id {:is_remote_synced true}})]
+      (is (= [true true false]
+             (mapv (comp :official #'search/postprocess-search-result)
+                   (#'search/mark-synced-collections hits)))))))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
