@@ -61,7 +61,7 @@
                           (m/update-existing :authority_level (constantly nil)))
         official? (or (= "official" (:authority_level collection-info))
                       (and (contains? counted :is_remote_synced)
-                           (true? (:is_remote_synced collection))))
+                           (true? (::synced-collection? result))))
         ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
         indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
@@ -131,20 +131,26 @@
                         :display (:display result)
                         :moderated_status (when (contains? counted :verified) moderated_status))))))
 
+(defn- official-collection-id
+  [{:keys [model id collection]}]
+  (case model
+    "collection" id
+    ("card" "dashboard" "dataset" "document" "metric") (:id collection)
+    nil))
+
 (defn- mark-synced-collections
-  "While synced content is official, set `:is_remote_synced` to true on the `:collection` of each of `results` that is
-  in a synced Collection."
+  "While synced content is official, mark results associated with a synced collection."
   [results]
   (let [coll-ids   (when (contains? (collections.curation/official-signals) :is_remote_synced)
-                     (into #{} (comp (keep #(get-in % [:collection :id])) (filter pos-int?)) results))
+                     (into #{} (comp (keep official-collection-id) (filter pos-int?)) results))
         synced-ids (when (seq coll-ids)
                      (into #{}
                            (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
                            (metabot.db/collection-curation-info-by-id coll-ids)))]
     (cond->> results
       (seq synced-ids) (map #(cond-> %
-                               (synced-ids (get-in % [:collection :id]))
-                               (assoc-in [:collection :is_remote_synced] true))))))
+                               (synced-ids (official-collection-id %))
+                               (assoc ::synced-collection? true))))))
 
 (defn- enrich-with-collection-descriptions
   "Fetch and merge collection descriptions for all search results that have collection IDs."

@@ -156,7 +156,7 @@
         {:id              collection-id
          :name            (:name (last chain))
          :path            (str/join " / " (map :name chain))
-         :authority_level (:authority_level collection)
+         :authority_level (collections.curation/effective-authority-level (:authority_level collection))
          :archived        (boolean (:archived collection))}))))
 
 (defn visible-dashcards
