@@ -318,9 +318,12 @@ jobs:
     services:
       postgres:
         image: ${{ matrix.version.image }}
+        # disposable CI database: RAM-backed PGDATA avoids migration fsyncs across PG 14 and PG 18+
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust

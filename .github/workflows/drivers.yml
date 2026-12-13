@@ -906,7 +906,9 @@ jobs:
       # partition of the driver tests needs more than the default of 100 connections.
       - name: Start Postgres
         run: |
+          # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
           docker run -d --name postgres -p 5432:5432 \
+            --tmpfs /tmp/pgdata:rw -e PGDATA=/tmp/pgdata \
             -e POSTGRES_USER=mb_test -e POSTGRES_DB=mb_test -e POSTGRES_HOST_AUTH_METHOD=trust \
             ${{ matrix.version.docker-image }} -c max_connections=200
           for _ in $(seq 120); do
@@ -960,9 +962,12 @@ jobs:
     services:
       postgres:
         image: postgres:latest
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust

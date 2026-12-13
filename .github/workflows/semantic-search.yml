@@ -61,9 +61,12 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -111,9 +114,12 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -184,9 +190,12 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -254,17 +263,23 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
       postgres:
         image: ${{ matrix.version.postgres-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5433:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -317,9 +332,12 @@ jobs:
     services:
       postgres:
         image: ${{ matrix.version.appdb-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
