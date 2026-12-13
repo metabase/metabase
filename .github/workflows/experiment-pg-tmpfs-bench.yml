@@ -1,0 +1,378 @@
+name: "[DO NOT MERGE] Experiment: Postgres tmpfs and WAL tuning benchmark"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: experiment-pg-tmpfs-bench-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  static-viz:
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/ci-postgres-tmpfs' }}
+    uses: ./.github/workflows/static-viz.yml
+    with:
+      editions: '["ee"]'
+
+  pg14-alpine-compat:
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/ci-postgres-tmpfs' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:14-alpine
+        options: --tmpfs /tmp/pgdata:rw
+        ports:
+          - "5432:5432"
+        env:
+          PGDATA: /tmp/pgdata
+          POSTGRES_USER: mb_test
+          POSTGRES_DB: mb_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+    env:
+      CI: "true"
+      DRIVERS: postgres
+      MB_DB_TYPE: postgres
+      MB_DB_PORT: 5432
+      MB_DB_HOST: localhost
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: mb_test
+      MB_POSTGRESQL_TEST_USER: mb_test
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Verify PG 14 tmpfs and live WAL tuning
+        shell: bash
+        run: |
+          set -euo pipefail
+          CID=$(docker ps --filter "ancestor=postgres:14-alpine" --format '{{.ID}}' | head -n 1)
+          test -n "$CID"
+          for _ in $(seq 1 30); do
+            docker exec "$CID" pg_isready -U mb_test -d mb_test && break
+            sleep 1
+          done
+          docker exec "$CID" df -T /tmp/pgdata
+          docker exec "$CID" psql -U mb_test -d mb_test -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off;" \
+            -c "ALTER SYSTEM SET synchronous_commit = off;" \
+            -c "ALTER SYSTEM SET full_page_writes = off;" \
+            -c "ALTER SYSTEM SET checkpoint_timeout = '1h';" \
+            -c "ALTER SYSTEM SET max_wal_size = '4GB';" \
+            -c "SELECT pg_reload_conf();"
+          docker exec "$CID" psql -U mb_test -d mb_test -c "SHOW data_directory; SHOW fsync; SHOW synchronous_commit; SHOW full_page_writes;"
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          restore-app-db-snapshots: "true"
+      - name: Run Liquibase migration smoke test on PG 14
+        run: clojure -X:dev:ci:test:ee:ee-dev :only '[metabase.app-db.liquibase-test]'
+
+  pg-stock:
+    needs: [static-viz]
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/ci-postgres-tmpfs' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: Enterprise Tests
+            build-static-viz: false
+            test-args: ":only '\"enterprise/backend/test\"' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+          - name: EE App DB Tests (Part 1)
+            build-static-viz: true
+            test-args: ":only '\"test\"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+        rep: [1, 2]
+    name: "pg-stock ${{ matrix.shard.name }} #${{ matrix.rep }}"
+    env:
+      CI: "true"
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: "false"
+      DRIVERS: postgres
+      MB_DB_TYPE: postgres
+      MB_DB_PORT: 5432
+      MB_DB_HOST: localhost
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: mb_test
+      MB_POSTGRESQL_TEST_USER: mb_test
+      MB_POSTGRES_SSL_TEST_SSL: "true"
+      MB_POSTGRES_SSL_TEST_SSL_MODE: verify-full
+      MB_POSTGRES_SSL_TEST_SSL_ROOT_CERT_PATH: "test-resources/certificates/us-east-2-bundle.pem"
+      MB_POSTGRES_AWS_IAM_TEST: "true"
+      MB_POSTGRES_AWS_IAM_TEST_HOST: ${{ secrets.POSTGRES_AURORA_IAM_INSTANCE_HOST }}
+      MB_POSTGRES_AWS_IAM_TEST_PORT: 5432
+      MB_POSTGRES_AWS_IAM_TEST_USER: my_iam_user
+      MB_POSTGRES_AWS_IAM_TEST_DBNAME: test_db
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    services:
+      postgres:
+        image: postgres:latest
+        ports:
+          - "5432:5432"
+        env:
+          POSTGRES_USER: mb_test
+          POSTGRES_DB: mb_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Capture baseline
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          CID=$(docker ps --filter "ancestor=postgres:latest" --format '{{.ID}}' | head -n 1)
+          docker exec "$CID" psql -U mb_test -d mb_test -c "SHOW data_directory; SHOW fsync; SHOW synchronous_commit; SHOW full_page_writes;" || true
+          vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo "unknown")
+          cpu=$(lscpu | awk -F: '/Model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')
+          disk_sectors=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          {
+            echo "vendor=$vendor"
+            echo "cpu=$cpu"
+            echo "disk_sectors=$disk_sectors"
+            echo "t0=$(date +%s.%N)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Run Postgres tests
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.shard.build-static-viz }}
+          junit-name: pg-bench-stock-${{ matrix.rep }}
+          artifact-suffix: stock-${{ matrix.shard.name }}-${{ matrix.rep }}
+          test-args: ${{ matrix.shard.test-args }}
+      - name: Record benchmark summary
+        shell: bash
+        env:
+          ARM: stock
+          SHARD: ${{ matrix.shard.name }}
+          REP: ${{ matrix.rep }}
+          VENDOR: ${{ steps.base.outputs.vendor }}
+          CPU: ${{ steps.base.outputs.cpu }}
+          DISK0: ${{ steps.base.outputs.disk_sectors }}
+          T0: ${{ steps.base.outputs.t0 }}
+        run: |
+          set -euo pipefail
+          T_END=$(date +%s.%N)
+          disk1=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          jq -nc \
+            --arg arm "$ARM" --arg shard "$SHARD" --argjson rep "$REP" \
+            --arg vendor "$VENDOR" --arg cpu "$CPU" \
+            --argjson total_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T0}")" \
+            --argjson disk_write_mb "$(awk "BEGIN {printf \"%.1f\", ($disk1 - $DISK0) * 512 / 1048576}")" \
+            '{arm:$arm, shard:$shard, rep:$rep, vendor:$vendor, cpu:$cpu, total_s:$total_s, disk_write_mb:$disk_write_mb}' \
+            | sed 's/^/PG_BENCH /'
+
+  pg-tmpfs:
+    needs: [static-viz]
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/ci-postgres-tmpfs' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: Enterprise Tests
+            build-static-viz: false
+            test-args: ":only '\"enterprise/backend/test\"' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+          - name: EE App DB Tests (Part 1)
+            build-static-viz: true
+            test-args: ":only '\"test\"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+        rep: [1, 2]
+    name: "pg-tmpfs ${{ matrix.shard.name }} #${{ matrix.rep }}"
+    env:
+      CI: "true"
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: "false"
+      DRIVERS: postgres
+      MB_DB_TYPE: postgres
+      MB_DB_PORT: 5432
+      MB_DB_HOST: localhost
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: mb_test
+      MB_POSTGRESQL_TEST_USER: mb_test
+      MB_POSTGRES_SSL_TEST_SSL: "true"
+      MB_POSTGRES_SSL_TEST_SSL_MODE: verify-full
+      MB_POSTGRES_SSL_TEST_SSL_ROOT_CERT_PATH: "test-resources/certificates/us-east-2-bundle.pem"
+      MB_POSTGRES_AWS_IAM_TEST: "true"
+      MB_POSTGRES_AWS_IAM_TEST_HOST: ${{ secrets.POSTGRES_AURORA_IAM_INSTANCE_HOST }}
+      MB_POSTGRES_AWS_IAM_TEST_PORT: 5432
+      MB_POSTGRES_AWS_IAM_TEST_USER: my_iam_user
+      MB_POSTGRES_AWS_IAM_TEST_DBNAME: test_db
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    services:
+      postgres:
+        image: postgres:latest
+        options: --tmpfs /tmp/pgdata:rw
+        ports:
+          - "5432:5432"
+        env:
+          PGDATA: /tmp/pgdata
+          POSTGRES_USER: mb_test
+          POSTGRES_DB: mb_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Capture baseline
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          CID=$(docker ps --filter "ancestor=postgres:latest" --format '{{.ID}}' | head -n 1)
+          docker exec "$CID" df -T /tmp/pgdata
+          docker exec "$CID" psql -U mb_test -d mb_test -c "SHOW data_directory; SHOW fsync; SHOW synchronous_commit; SHOW full_page_writes;" || true
+          vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo "unknown")
+          cpu=$(lscpu | awk -F: '/Model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')
+          disk_sectors=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          {
+            echo "vendor=$vendor"
+            echo "cpu=$cpu"
+            echo "disk_sectors=$disk_sectors"
+            echo "t0=$(date +%s.%N)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Run Postgres tests
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.shard.build-static-viz }}
+          junit-name: pg-bench-tmpfs-${{ matrix.rep }}
+          artifact-suffix: tmpfs-${{ matrix.shard.name }}-${{ matrix.rep }}
+          test-args: ${{ matrix.shard.test-args }}
+      - name: Record benchmark summary
+        shell: bash
+        env:
+          ARM: tmpfs
+          SHARD: ${{ matrix.shard.name }}
+          REP: ${{ matrix.rep }}
+          VENDOR: ${{ steps.base.outputs.vendor }}
+          CPU: ${{ steps.base.outputs.cpu }}
+          DISK0: ${{ steps.base.outputs.disk_sectors }}
+          T0: ${{ steps.base.outputs.t0 }}
+        run: |
+          set -euo pipefail
+          T_END=$(date +%s.%N)
+          disk1=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          jq -nc \
+            --arg arm "$ARM" --arg shard "$SHARD" --argjson rep "$REP" \
+            --arg vendor "$VENDOR" --arg cpu "$CPU" \
+            --argjson total_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T0}")" \
+            --argjson disk_write_mb "$(awk "BEGIN {printf \"%.1f\", ($disk1 - $DISK0) * 512 / 1048576}")" \
+            '{arm:$arm, shard:$shard, rep:$rep, vendor:$vendor, cpu:$cpu, total_s:$total_s, disk_write_mb:$disk_write_mb}' \
+            | sed 's/^/PG_BENCH /'
+
+  pg-tmpfs-tuned:
+    needs: [static-viz]
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/ci-postgres-tmpfs' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: Enterprise Tests
+            build-static-viz: false
+            test-args: ":only '\"enterprise/backend/test\"' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+          - name: EE App DB Tests (Part 1)
+            build-static-viz: true
+            test-args: ":only '\"test\"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+        rep: [1, 2]
+    name: "pg-tmpfs-tuned ${{ matrix.shard.name }} #${{ matrix.rep }}"
+    env:
+      CI: "true"
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: "false"
+      DRIVERS: postgres
+      MB_DB_TYPE: postgres
+      MB_DB_PORT: 5432
+      MB_DB_HOST: localhost
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: mb_test
+      MB_POSTGRESQL_TEST_USER: mb_test
+      MB_POSTGRES_SSL_TEST_SSL: "true"
+      MB_POSTGRES_SSL_TEST_SSL_MODE: verify-full
+      MB_POSTGRES_SSL_TEST_SSL_ROOT_CERT_PATH: "test-resources/certificates/us-east-2-bundle.pem"
+      MB_POSTGRES_AWS_IAM_TEST: "true"
+      MB_POSTGRES_AWS_IAM_TEST_HOST: ${{ secrets.POSTGRES_AURORA_IAM_INSTANCE_HOST }}
+      MB_POSTGRES_AWS_IAM_TEST_PORT: 5432
+      MB_POSTGRES_AWS_IAM_TEST_USER: my_iam_user
+      MB_POSTGRES_AWS_IAM_TEST_DBNAME: test_db
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    services:
+      postgres:
+        image: postgres:latest
+        options: --tmpfs /tmp/pgdata:rw
+        ports:
+          - "5432:5432"
+        env:
+          PGDATA: /tmp/pgdata
+          POSTGRES_USER: mb_test
+          POSTGRES_DB: mb_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Apply non-durable WAL settings and capture baseline
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          CID=$(docker ps --filter "ancestor=postgres:latest" --format '{{.ID}}' | head -n 1)
+          for _ in $(seq 1 30); do
+            docker exec "$CID" pg_isready -U mb_test -d mb_test && break
+            sleep 1
+          done
+          docker exec "$CID" df -T /tmp/pgdata
+          docker exec "$CID" psql -U mb_test -d mb_test -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off;" \
+            -c "ALTER SYSTEM SET synchronous_commit = off;" \
+            -c "ALTER SYSTEM SET full_page_writes = off;" \
+            -c "ALTER SYSTEM SET checkpoint_timeout = '1h';" \
+            -c "ALTER SYSTEM SET max_wal_size = '4GB';" \
+            -c "SELECT pg_reload_conf();"
+          docker exec "$CID" psql -U mb_test -d mb_test -c "SHOW data_directory; SHOW fsync; SHOW synchronous_commit; SHOW full_page_writes;"
+          vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo "unknown")
+          cpu=$(lscpu | awk -F: '/Model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')
+          disk_sectors=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          {
+            echo "vendor=$vendor"
+            echo "cpu=$cpu"
+            echo "disk_sectors=$disk_sectors"
+            echo "t0=$(date +%s.%N)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Run Postgres tests
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.shard.build-static-viz }}
+          junit-name: pg-bench-tmpfs-tuned-${{ matrix.rep }}
+          artifact-suffix: tmpfs-tuned-${{ matrix.shard.name }}-${{ matrix.rep }}
+          test-args: ${{ matrix.shard.test-args }}
+      - name: Record benchmark summary
+        shell: bash
+        env:
+          ARM: tmpfs-tuned
+          SHARD: ${{ matrix.shard.name }}
+          REP: ${{ matrix.rep }}
+          VENDOR: ${{ steps.base.outputs.vendor }}
+          CPU: ${{ steps.base.outputs.cpu }}
+          DISK0: ${{ steps.base.outputs.disk_sectors }}
+          T0: ${{ steps.base.outputs.t0 }}
+        run: |
+          set -euo pipefail
+          T_END=$(date +%s.%N)
+          disk1=$(awk '$3 ~ /^(sd[a-z]|vd[a-z]|xvd[a-z]|nvme[0-9]+n[0-9]+)$/ {s += $10} END {print s + 0}' /proc/diskstats)
+          jq -nc \
+            --arg arm "$ARM" --arg shard "$SHARD" --argjson rep "$REP" \
+            --arg vendor "$VENDOR" --arg cpu "$CPU" \
+            --argjson total_s "$(awk "BEGIN {printf \"%.2f\", $T_END - $T0}")" \
+            --argjson disk_write_mb "$(awk "BEGIN {printf \"%.1f\", ($disk1 - $DISK0) * 512 / 1048576}")" \
+            '{arm:$arm, shard:$shard, rep:$rep, vendor:$vendor, cpu:$cpu, total_s:$total_s, disk_write_mb:$disk_write_mb}' \
+            | sed 's/^/PG_BENCH /'
