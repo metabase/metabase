@@ -64,15 +64,24 @@ jobs:
 
   project-checks:
     name: 'Project tests: Suites'
-    needs: [gate, runners]
+    needs: [gate, runners, static-viz-files-changed]
     if: >-
-      ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
+      ${{ !cancelled() && needs.gate.result == 'success'
+      && needs.static-viz-files-changed.result != 'failure'
+      && (contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks')
-      || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
+      || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks')
+      || contains(fromJSON(needs.gate.outputs.matched), 'mage_tests')
+      || contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks')
+      || contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
+      || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
+      || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - project-checks'] }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       # Bootstrap the shared Mage runtime before concurrent commands try to install it themselves.
@@ -92,46 +101,36 @@ jobs:
             ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
             || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
           run: ./bin/mage kondo-ratchets
-
-  mage-tests:
-    name: Mage
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'mage_tests') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - mage-tests'] }}
-    timeout-minutes: 15
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-      - name: Check mage runs
-        run: ./bin/mage -h
-      - name: Run mage tests
-        run: ./bin/mage -test
-
-  # Only a checkout is needed: bin/mage fetches babashka, and the runner's Java resolves bb.edn's deps.
-  codeowners-check:
-    name: 'Project tests: CODEOWNERS'
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - codeowners-check'] }}
-    timeout-minutes: 10
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Cache spec
-        id: cache-spec
-        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
-      - name: Restore M2 cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ steps.cache-spec.outputs.m2-path }}
-          key: ${{ steps.cache-spec.outputs.m2-key }}
-          restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
-      - name: Check the generated CODEOWNERS block
-        run: ./bin/mage update-codeowners --check
+        - name: Run mage tests
+          if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'mage_tests') }}
+          run: |
+            ./bin/mage -h
+            ./bin/mage -test
+        - name: Check CODEOWNERS
+          if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks') }}
+          run: ./bin/mage update-codeowners --check
+        - name: Run cljfmt
+          if: >-
+            ${{ contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
+            || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
+            || needs.static-viz-files-changed.outputs.static_viz == 'true' }}
+          env:
+            DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
+            CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
+            CHECK_LAUNCHER: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
+          run: |
+            if [[ "$CHECK_CHANGED" == true ]]; then
+              ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
+            else
+              ./bin/mage cljfmt check
+            fi
+            if [[ "$CHECK_LAUNCHER" == true ]]; then
+              ./bin/bb -m mage.cljfmt-check-integration
+            fi
 
   project-tests:
     name: Project tests
-    needs: [project-checks, codeowners-check, mage-tests]
+    needs: [project-checks]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
@@ -449,39 +448,6 @@ jobs:
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
 
-  be-cljfmt:
-    needs: *backend-gate-needs
-    if: >-
-      ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.static-viz-files-changed.result != 'failure'
-      && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
-      || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
-      || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-cljfmt'] }}
-    timeout-minutes: 10
-    name: Cljfmt
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-      - name: Run cljfmt
-        env:
-          DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
-          CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
-        run: |
-          if [[ "$CHECK_CHANGED" == true ]]; then
-            exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
-          fi
-          exec ./bin/mage cljfmt check
-      # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
-      - name: Test cljfmt CI launcher
-        if: >-
-          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
-          && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
-        run: ./bin/bb -m mage.cljfmt-check-integration
-
   be-tests-result:
     needs:
       - gate
@@ -489,7 +455,6 @@ jobs:
       - project-tests
       - be-linter-clj-kondo
       - be-linter-eastwood
-      - be-cljfmt
       - be-check
       - be-tests
     if: ${{ !cancelled() }}

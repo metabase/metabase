@@ -26,8 +26,7 @@ jobs:
       map: ${{ inputs.runner-map }}
 
   get-sample-apps-data:
-    needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - get-sample-apps-data'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 10
     env:
       # we must support the last two stable releases
