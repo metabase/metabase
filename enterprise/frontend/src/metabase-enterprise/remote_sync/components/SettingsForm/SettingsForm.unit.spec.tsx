@@ -1,11 +1,13 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
-  setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncHasSyncedContentEndpointError,
   setupRemoteSyncSettingsEndpoint,
   setupRemoteSyncSettingsEndpointError,
   setupRemoteSyncTestConnectionEndpoint,
@@ -17,6 +19,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
@@ -35,6 +38,7 @@ import {
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
+  createMockTokenFeatures,
   createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -70,12 +74,6 @@ const UNSYNCED_DEPENDENCIES_ERROR =
     ],
   });
 
-const LIBRARY = createMockCollectionItem({
-  id: 10,
-  name: "Library",
-  model: "collection",
-  type: "library",
-});
 const MARKETING = createMockCollectionItem({
   id: 20,
   name: "Marketing",
@@ -105,9 +103,11 @@ type SetupOpts = {
   url?: string;
   branch?: string | null;
   syncType?: RemoteSyncType | null;
-  library?: CollectionItem;
   collections?: CollectionItem[];
   hasWorktreesError?: boolean;
+  hasSyncedContent?: boolean;
+  hasSyncedContentError?: boolean;
+  showMetabaseLinks?: boolean;
   autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
@@ -132,9 +132,11 @@ function setup({
   url = REPOSITORY_URL,
   branch = "main",
   syncType = "read-write",
-  library = LIBRARY,
   collections = [MARKETING],
   hasWorktreesError = false,
+  hasSyncedContent = false,
+  hasSyncedContentError = false,
+  showMetabaseLinks = true,
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -145,6 +147,10 @@ function setup({
   markOfficial = true,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
+    "show-metabase-links": showMetabaseLinks,
+    "token-features": createMockTokenFeatures({
+      whitelabel: !showMetabaseLinks,
+    }),
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
     "git-sync-mode": mode,
@@ -183,8 +189,14 @@ function setup({
       collectionItems: collections,
     });
   }
-  setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncCurrentTaskEndpoint();
+  if (hasSyncedContentError) {
+    setupRemoteSyncHasSyncedContentEndpointError();
+  } else {
+    setupRemoteSyncHasSyncedContentEndpoint({
+      has_synced_content: hasSyncedContent,
+    });
+  }
   if (hasWorktreesError) {
     setupRemoteSyncWorktreesEndpointError();
   } else {
@@ -204,6 +216,11 @@ function setup({
     });
   }
 
+  const settingsState = mockSettings(settings);
+  if (!showMetabaseLinks) {
+    setupEnterpriseOnlyPlugin("whitelabel");
+  }
+
   renderWithProviders(
     <>
       <SessionPropertiesSubscription />
@@ -214,7 +231,7 @@ function setup({
       withUndos: true,
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: true }),
-        settings: mockSettings(settings),
+        settings: settingsState,
       }),
     },
   );
@@ -236,7 +253,79 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
-  it("sets up git integration of Library and chosen collections", async () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
+  it("keeps the warning but hides the docs link when Metabase links are disabled", async () => {
+    setup({
+      hasSyncedContent: true,
+      syncType: "read-only",
+      showMetabaseLinks: false,
+    });
+    await screen.findByRole("radio", { name: /Publish from Git/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+    expect(
+      within(screen.getByRole("alert")).queryByRole("link", {
+        name: "Learn more",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns about existing content below the sync type radios", async () => {
+    setup({ hasSyncedContent: true, syncType: "read-only" });
+    await screen.findByRole("radio", { name: /Publish from Git/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted.",
+    );
+    expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "Learn more",
+      }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("/data-modeling/semantic-layer/remote-sync.html"),
+    );
+  });
+
+  it("shows the warning in the Data Studio form", async () => {
+    setup({
+      triggeredFrom: "data-studio",
+      hasSyncedContent: true,
+      syncType: "read-only",
+    });
+    await screen.findByRole("radio", { name: /Publish from Git/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+  });
+
+  it("loads the content check before selecting read-only", async () => {
+    setup({ isEnabled: true, syncType: "read-write" });
+    await screen.findByRole("radio", {
+      name: /Use git-backed version control/,
+    });
+    expect(
+      fetchMock.callHistory.called(
+        "path:/api/ee/remote-sync/has-synced-content",
+      ),
+    ).toBe(true);
+  });
+
+  it("shows an error when the content check cannot be loaded", async () => {
+    setup({ hasSyncedContentError: true });
+    expect(await screen.findByText("An error occurred")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: /Publish from Git/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sets up git integration for chosen collections without creating a Library", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
@@ -271,8 +360,11 @@ describe("SettingsForm", () => {
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
       "git-sync-mark-official": true,
-      collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
+      collections: { [MARKETING.id]: true },
     });
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/library", { method: "POST" }),
+    ).toBe(false);
   });
 
   it("protects main branch of new setups when asked", async () => {
@@ -691,7 +783,6 @@ describe("SettingsForm", () => {
   it("lists shared tenant collections and syncs the chosen ones", async () => {
     const { onSaved } = setup({
       isEnabled: true,
-      library: { ...LIBRARY, is_remote_synced: true },
       tenantCollections: [SECOND_TENANT_COLLECTION, SYNCABLE_TENANT_COLLECTION],
     });
 

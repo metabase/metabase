@@ -17,6 +17,7 @@ import {
   setupNotificationChannelsEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncHasSyncedContentEndpoint,
   setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSdkReactVersionNoticeEndpoints,
@@ -186,6 +187,7 @@ export const setup = async ({
   setupSlackAppInfoEndpoint();
   setupUploadManagementEndpoint([]);
   setupRemoteSyncDirtyEndpoint();
+  setupRemoteSyncHasSyncedContentEndpoint();
   setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
   setupUserKeyValueEndpoints({

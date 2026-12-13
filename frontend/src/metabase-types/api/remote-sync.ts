@@ -202,6 +202,10 @@ export type RemoteSyncChangesResponse = {
   dirty: RemoteSyncDirtyItem[];
 };
 
+export type RemoteSyncHasSyncedContentResponse = {
+  has_synced_content: boolean;
+};
+
 export type RemoteSyncIsDirtyResponse = {
   is_dirty: boolean;
 };

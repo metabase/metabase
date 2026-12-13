@@ -6,6 +6,7 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -43,7 +44,8 @@
                                                            (str "name: " new-name))}))))
 
 (deftest endpoints-require-superuser-test
-  (doseq [path ["ee/remote-sync/is-dirty" "ee/remote-sync/dirty" "ee/remote-sync/current-task"
+  (doseq [path ["ee/remote-sync/has-synced-content"
+                "ee/remote-sync/is-dirty" "ee/remote-sync/dirty" "ee/remote-sync/current-task"
                 "ee/remote-sync/branches" "ee/remote-sync/has-remote-changes"]]
     (testing path
       (mt/user-http-request :rasta :get 403 path)))
@@ -63,6 +65,14 @@
       (testing "a refused request changes nothing"
         (is (= task-count (t2/count :model/RemoteSyncTask)))
         (is (nil? (t2/select-one-fn :value :model/Setting :key "git-sync-url")))))))
+
+(deftest has-synced-content-test
+  (doseq [url [nil "https://example.com/repo.git"]
+          has-content? [false true]]
+    (mt/with-temporary-setting-values [git-sync-url url]
+      (mt/with-dynamic-fn-redefs [sync/has-synced-content? (constantly has-content?)]
+        (is (= {:has_synced_content has-content?}
+               (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-synced-content")))))))
 
 (deftest settings-test
   (remote-sync.tu/with-repository [url]
