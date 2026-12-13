@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.collections.curation :as collections.curation]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.db :as metabot.db]
@@ -43,12 +44,18 @@
   "Transform a single search result to match the appropriate entity-specific schema."
   [{:keys [verified moderated_status collection data_authority curated data_layer can_write] :as result}]
   (let [model (:model result)
-        verified? (or (boolean verified) (= moderated_status "verified"))
-        collection-info (select-keys collection [:id :name :authority_level])
+        counted (collections.curation/official-signals)
+        verified? (and (contains? counted :verified)
+                       (or (boolean verified) (= moderated_status "verified")))
+        collection-info (cond-> (select-keys collection [:id :name :authority_level])
+                          (not (contains? counted :official_collection))
+                          (m/update-existing :authority_level (constantly nil)))
         ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        official? (= "official" (:authority_level collection-info))
+        official? (or (= "official" (:authority_level collection-info))
+                      (and (contains? counted :is_remote_synced)
+                           (true? (:is_remote_synced collection))))
         common-fields {:id          (:id result)
                        :type        (metabot.search-models/search-model->entity-type model)
                        :name        (:name result)
@@ -112,7 +119,22 @@
                   :collection  collection-info})
           (m/assoc-some :curated curated
                         :display (:display result)
-                        :moderated_status moderated_status)))))
+                        :moderated_status (when (contains? counted :verified) moderated_status))))))
+
+(defn- mark-synced-collections
+  "While synced content is official, set `:is_remote_synced` to true on the `:collection` of each of `results` that is
+  in a synced Collection."
+  [results]
+  (let [coll-ids   (when (contains? (collections.curation/official-signals) :is_remote_synced)
+                     (into #{} (comp (keep #(get-in % [:collection :id])) (filter pos-int?)) results))
+        synced-ids (when (seq coll-ids)
+                     (into #{}
+                           (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
+                           (metabot.db/collection-curation-info-by-id coll-ids)))]
+    (cond->> results
+      (seq synced-ids) (map #(cond-> %
+                               (synced-ids (get-in % [:collection :id]))
+                               (assoc-in [:collection :is_remote_synced] true))))))
 
 (defn- enrich-with-collection-descriptions
   "Fetch and merge collection descriptions for all search results that have collection IDs."
@@ -470,6 +492,7 @@
     ;; permission. Transforms need no such post-filter: they are :visibility :superuser in search, so
     ;; a non-superuser never has one in results to begin with.
     (-> (->> data
+             mark-synced-collections
              (map postprocess-search-result)
              enrich-with-collection-descriptions
              enrich-with-database-engines
@@ -507,7 +530,7 @@
         id->coll  (when (seq coll-ids)
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
         ;; verified is already a set (t2/select-fn-set), possibly nil when there were no ids
-        verified  (when (seq ids)
+        verified  (when (and (seq ids) (contains? (collections.curation/official-signals) :verified))
                     (metabot.db/verified-item-ids ids "card"))]
     (for [id ids
           :let [c (id->card id)]
@@ -593,7 +616,7 @@
                ". If other types could match, add them to `entity_types`."))
 
     (:use_verified_content metabot)
-    (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
+    (conj "This Metabot searches only curated content.")
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))
