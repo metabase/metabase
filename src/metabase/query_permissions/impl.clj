@@ -152,36 +152,14 @@
                                 [:table-query-ids {:optional true} [:set ::lib.schema.id/table]]
                                 [:card-ids  {:optional true} [:set ::lib.schema.id/card]]
                                 [:native?   {:optional true} :boolean]]]
-  "Returns a map containing sources necessary for permissions checks. The map will have the full set of resources
-  necessary for ad hoc query execution.
+  "Resources `query` references anywhere inside — every query-like (see [[metabase.lib.util/query-like]]) it
+  reaches. The returned map has the keys a permission check needs:
 
-  * table-ids - tables that a user will need view-data permissions to access
-  * card-ids - cards that user will need collection-access permissions to use
-  * table-query-ids - tables that a user will create-queries permissions to run an ad hoc query
-  * native? - a flag that will be set if the query requires native permissions.
-
-  The process for assembling this resources matches each stage of the query, converted to MBQL 5 if needed, and of its
-  joins. The stages before a stage, and the stages of its joins, get its parent-source-card-id and sandbox:
-
-  1. Does the stage have a :qp/stage-is-from-source-card key?
-
-     If there's no parent-source-card-id, add the source-card id to the card-ids set and
-     continue the match setting parent-source-card-id.
-
-  2. Does the stage have a :query-permissions/sandboxed-table key?
-
-     This means the stage came from a Sandbox query, so we add the table to the table-ids set.
-     If there's no parent-source-card-id, also add it to the table-query-ids set.
-     The stage itself does not need native permissions.
-
-  3. Is it a native stage?
-
-     If there's no parent-source-card-id, or it is the only stage of the query, set the native flag.
-
-  4. Does the stage have a :source-table?
-
-     Add the table to the table-ids set. If there's no parent-source-card-id, also add it
-     to the table-query-ids set."
+  * `:table-ids` — tables the user needs view-data permissions on.
+  * `:card-ids` — cards the user needs collection-read on.
+  * `:table-query-ids` — tables the user needs create-queries on (ad-hoc-queried tables outside any source-card's
+     footprint).
+  * `:native?` — true if the query itself (not a nested card's) is a top-level native query."
   [query :- ::query]
   (let [query (->mbql5 query)]
     (cond-> (not-empty (query-like-source-ids query nil false))
