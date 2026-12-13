@@ -203,7 +203,19 @@
 ;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
 ;; a precomputed `curated` index column.
 ;; In-place search reads curation signals directly from the app DB.
-;; Library descendants carry the type of their Library section, so card-like models can check their own collection.
+
+(defn- library-root-filter
+  "Matches an item whose collection is a Library root or is under one."
+  [coll-table]
+  [:exists
+   ^:allow-subquery {:select [1]
+                     :from   [[coll-table :library_root]]
+                     :where  [:and
+                              [:= :library_root.location "/"]
+                              [:in :library_root.type (sort collection/library-collection-types)]
+                              [:or
+                               [:= :cur_coll.id :library_root.id]
+                               [:like :cur_coll.location [:concat "/" :library_root.id "/%"]]]]}])
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
@@ -213,6 +225,7 @@
         official?       (and (counted :official_collection) (premium-features/has-feature? :official-collections))
         remote-synced?  (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
         library?        (premium-features/has-feature? :library)
+        coll-table      (t2/table-name :model/Collection)
         or-clauses      (cond-> []
                           verified?
                           (conj [:= :cur_mr.status "verified"])
@@ -221,7 +234,7 @@
                           remote-synced?
                           (conj [:= :cur_coll.is_remote_synced true])
                           library?
-                          (conj [:in :cur_coll.type (sort collection/library-collection-types)]))]
+                          (conj (library-root-filter coll-table)))]
     (-> query
         (cond-> verified?
           (sql.helpers/left-join [(t2/table-name :model/ModerationReview) :cur_mr]
@@ -230,7 +243,7 @@
                                   [:= :cur_mr.moderated_item_type item-type]
                                   [:= :cur_mr.most_recent true]]))
         (cond-> (or official? remote-synced? library?)
-          (sql.helpers/left-join [(t2/table-name :model/Collection) :cur_coll]
+          (sql.helpers/left-join [coll-table :cur_coll]
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
         (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause))
         ;; Indexed search excludes cards saved inside a Document.
