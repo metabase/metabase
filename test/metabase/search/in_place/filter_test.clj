@@ -491,6 +491,7 @@
                                                             :location         (str "/" library-id "/")
                                                             :is_remote_synced false}
                          :model/Collection {plain-id :id}   {:is_remote_synced false}
+                         :model/Collection {synced-id :id}  {:is_remote_synced true}
                          :model/Collection {imported-id :id} {:type "library-dashboards"
                                                               :location (str "/" plain-id "/")
                                                               :is_remote_synced false}
@@ -498,6 +499,7 @@
                          :model/Dashboard  _                {:name          "Quixotic library dashboard"
                                                              :collection_id child-id}
                          :model/Card       _                {:name "Quixotic imported card", :collection_id imported-id}
+                         :model/Card       _                {:name "Quixotic synced card", :collection_id synced-id}
                          :model/Card       _                {:name "Quixotic plain card" :collection_id plain-id}
                          :model/Document   {doc-id :id}     {:name "Quixotic document" :collection_id library-id}
                          :model/Card       _                {:name          "Quixotic card in a document"
@@ -511,7 +513,8 @@
                   (let [{:keys [data engine]}
                         (mt/user-http-request :crowberto :get 200 "search"
                                               (worktree.tu/worktree-request-options worktree-id)
-                                              :q "quixotic" :curated true :search_engine "appdb")]
+                                              :q "quixotic" :curated true :search_engine "appdb")
+                        expected (cond-> #{"Quixotic library card" "Quixotic library dashboard"}
+                                   mark-official? (conj "Quixotic synced card"))]
                     (is (= "search.engine/in-place" engine))
-                    (is (= #{"Quixotic library card" "Quixotic library dashboard"}
-                           (into #{} (map :name) data)))))))))))))
+                    (is (= expected (into #{} (map :name) data)))))))))))))
