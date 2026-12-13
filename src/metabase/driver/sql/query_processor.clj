@@ -2553,13 +2553,15 @@
          (not-any? native-stage-has-cte? (all-stages query)))))
 
 (defn- all-user-ctes
-  "Every user CTE reachable from `query`, deepest-first (see [[lib.walk/reduce-walk-query-likes]]),
-  deduplicated by `:lib/uuid`."
+  "Every user CTE reachable from `query`, deduplicated by `:lib/uuid`, topologically sorted so a CTE's
+  `:source-cte` dependencies always precede it in the emitted `WITH` clause."
   [query]
-  (->> (lib.walk/reduce-walk-query-likes (fn [acc query-like _path]
-                                           (into acc (:ctes query-like)))
-                                         [] query)
-       (m/distinct-by :lib/uuid)))
+  (let [collected (->> (lib.walk/reduce-walk-query-likes (fn [acc query-like _path]
+                                                           (into acc (:ctes query-like)))
+                                                         [] query)
+                       (m/distinct-by :lib/uuid))]
+    (vals (u/topological-sort (comp lib/source-cte-uuids :query)
+                              (into {} (map (juxt :lib/uuid identity)) collected)))))
 
 (defn- build-cte-aliases
   "UUID -> SQL alias map for `all-ctes`, with aliases suffixed to avoid name collisions."

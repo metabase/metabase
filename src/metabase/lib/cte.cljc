@@ -29,14 +29,16 @@
   (lib.cte.view/find-cte-in-tree query-like cte-uuid))
 
 (def ^{:arglists '([outer-query cte])} query-for-cte-body
-  "A workable query whose shape is the body of `cte` executed in the scope of `outer-query` — re-exported from
-  [[metabase.lib.cte.view/query-for-cte-body]]."
+  "A workable query whose shape is the body of `cte` executed in the scope of `outer-query`."
   lib.cte.view/query-for-cte-body)
 
 (def ^{:arglists '([outer-query cte])} transitive-cte-deps
-  "The set of CTE `:lib/uuid`s that `cte`'s body transitively references via `:source-cte` — re-exported from
-  [[metabase.lib.cte.view/transitive-cte-deps]]."
+  "The set of CTE `:lib/uuid`s that `cte`'s body transitively references via `:source-cte`."
   lib.cte.view/transitive-cte-deps)
+
+(def ^{:arglists '([query-like])} source-cte-uuids
+  "The set of `:source-cte` UUIDs referenced anywhere inside `query-like`."
+  lib.cte.view/source-cte-uuids)
 
 (defn- cte-by-name-or-throw [query cte-name]
   (or (cte-by-name query cte-name)

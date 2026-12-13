@@ -55,22 +55,22 @@
               stages        (assoc :stages stages)
               set-operation (assoc :set-operation set-operation)))
         all-user-ctes @#'sql.qp/all-user-ctes]
-    (testing "flat list of top-level CTEs — order preserved"
+    (testing "flat list of top-level CTEs is discovered"
       (let [a (cte "a")
             b (cte "b")]
-        (is (= ["a" "b"]
-               (mapv :cte-name (all-user-ctes (q :ctes [a b])))))))
-    (testing "CTEs nested inside another CTE's body are discovered and come before their parent"
+        (is (= #{"a" "b"}
+               (set (map :cte-name (all-user-ctes (q :ctes [a b]))))))))
+    (testing "CTEs nested inside another CTE's body are discovered"
       (let [inner (cte "inner")
             outer (cte "outer" :ctes [inner])]
-        (is (= ["inner" "outer"]
-               (mapv :cte-name (all-user-ctes (q :ctes [outer])))))))
-    (testing "transitive nesting: deepest-first"
+        (is (= #{"inner" "outer"}
+               (set (map :cte-name (all-user-ctes (q :ctes [outer]))))))))
+    (testing "transitive nesting is discovered"
       (let [z (cte "z")
             y (cte "y" :ctes [z])
             x (cte "x" :ctes [y])]
-        (is (= ["z" "y" "x"]
-               (mapv :cte-name (all-user-ctes (q :ctes [x])))))))
+        (is (= #{"z" "y" "x"}
+               (set (map :cte-name (all-user-ctes (q :ctes [x]))))))))
     (testing "CTEs attached to joins in the top stages are discovered"
       (let [in-join (cte "in_join")
             stages  [{:joins [{:lib/type :mbql/join, :ctes [in-join]}]}]]
@@ -80,14 +80,14 @@
       (let [deep        (cte "deep")
             body-stages [{:joins [{:lib/type :mbql/join, :ctes [deep]}]}]
             parent      (cte "parent" :stages body-stages)]
-        (is (= ["deep" "parent"]
-               (mapv :cte-name (all-user-ctes (q :ctes [parent])))))))
+        (is (= #{"deep" "parent"}
+               (set (map :cte-name (all-user-ctes (q :ctes [parent]))))))))
     (testing "duplicate uuid reached via multiple paths appears once"
       (let [shared (cte "shared")
             branch (cte "branch" :ctes [shared]) ; shared via body of branch (deepest)
             stages [{:joins [{:lib/type :mbql/join, :ctes [shared]}]}]]
-        (is (= ["shared" "branch"]
-               (mapv :cte-name (all-user-ctes (q :ctes [branch] :stages stages)))))))
+        (is (= #{"shared" "branch"}
+               (set (map :cte-name (all-user-ctes (q :ctes [branch] :stages stages))))))))
     (testing "CTEs inside a set-operation branch's body are discovered"
       (let [in-branch (cte "in_branch")
             branch-1  (q :ctes [in-branch] :stages [{:source-cte "in_branch"}])
