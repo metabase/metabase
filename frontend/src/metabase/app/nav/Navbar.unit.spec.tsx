@@ -146,6 +146,7 @@ describe("nav > containers > Navbar > Core App", () => {
   it("should not render when signed out", async () => {
     await setup({ user: null });
     expect(screen.queryByTestId("main-navbar-root")).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/database")).toHaveLength(0);
   });
 
   it("should not render when in the admin app", async () => {

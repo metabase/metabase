@@ -9,6 +9,8 @@ import {
 import { PLUGIN_APPLICATION_PERMISSIONS_SELECTORS } from "./plugins";
 import {
   canAccessDataModel,
+  canUserCreateNativeQueries,
+  canUserCreateQueries,
   getUserAttributes,
   getUserIsAdmin,
   getUserIsEntitledAnalyst,
@@ -29,6 +31,50 @@ describe("metabase/current-user", () => {
     });
 
     expect(getUserIsAdmin(state)).toBe(false);
+  });
+
+  describe.each([
+    ["can_create_queries", canUserCreateQueries],
+    ["can_create_native_queries", canUserCreateNativeQueries],
+  ] as const)("%s", (permission, selector) => {
+    it.each([true, false])(
+      "returns the current user's flag (%s)",
+      (allowed) => {
+        const state = createMockState({
+          currentUser: createMockUser({
+            permissions: { [permission]: allowed },
+          }),
+        });
+
+        expect(selector(state)).toBe(allowed);
+      },
+    );
+
+    it("does not grant access based on the other query permission", () => {
+      const otherPermission =
+        permission === "can_create_queries"
+          ? "can_create_native_queries"
+          : "can_create_queries";
+      const state = createMockState({
+        currentUser: createMockUser({
+          permissions: { [permission]: false, [otherPermission]: true },
+        }),
+      });
+
+      expect(selector(state)).toBe(false);
+    });
+
+    it("defaults to false when the permission is absent, including for admins", () => {
+      const state = createMockState({
+        currentUser: createMockUser({ is_superuser: true, permissions: {} }),
+      });
+
+      expect(selector(state)).toBe(false);
+    });
+
+    it("defaults to false without a current user", () => {
+      expect(selector(createMockState({ currentUser: null }))).toBe(false);
+    });
   });
 
   describe("getUserIsEntitledAnalyst", () => {
