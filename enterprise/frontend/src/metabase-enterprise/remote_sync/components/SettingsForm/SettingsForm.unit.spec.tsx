@@ -4,7 +4,6 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
-  setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
   setupRemoteSyncHasSyncedContentEndpoint,
@@ -75,12 +74,6 @@ const UNSYNCED_DEPENDENCIES_ERROR =
     ],
   });
 
-const LIBRARY = createMockCollectionItem({
-  id: 10,
-  name: "Library",
-  model: "collection",
-  type: "library",
-});
 const MARKETING = createMockCollectionItem({
   id: 20,
   name: "Marketing",
@@ -110,7 +103,6 @@ type SetupOpts = {
   url?: string;
   branch?: string | null;
   syncType?: RemoteSyncType | null;
-  library?: CollectionItem;
   collections?: CollectionItem[];
   hasWorktreesError?: boolean;
   hasSyncedContent?: boolean;
@@ -140,7 +132,6 @@ function setup({
   url = REPOSITORY_URL,
   branch = "main",
   syncType = "read-write",
-  library = LIBRARY,
   collections = [MARKETING],
   hasWorktreesError = false,
   hasSyncedContent = false,
@@ -198,7 +189,6 @@ function setup({
       collectionItems: collections,
     });
   }
-  setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncCurrentTaskEndpoint();
   if (hasSyncedContentError) {
     setupRemoteSyncHasSyncedContentEndpointError();
@@ -335,7 +325,7 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("sets up git integration of Library and chosen collections", async () => {
+  it("sets up git integration for chosen collections without creating a Library", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
@@ -370,8 +360,11 @@ describe("SettingsForm", () => {
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
       "git-sync-mark-official": true,
-      collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
+      collections: { [MARKETING.id]: true },
     });
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/library", { method: "POST" }),
+    ).toBe(false);
   });
 
   it("protects main branch of new setups when asked", async () => {
@@ -790,7 +783,6 @@ describe("SettingsForm", () => {
   it("lists shared tenant collections and syncs the chosen ones", async () => {
     const { onSaved } = setup({
       isEnabled: true,
-      library: { ...LIBRARY, is_remote_synced: true },
       tenantCollections: [SECOND_TENANT_COLLECTION, SYNCABLE_TENANT_COLLECTION],
     });
 

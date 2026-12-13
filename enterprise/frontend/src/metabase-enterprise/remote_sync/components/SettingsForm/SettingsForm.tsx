@@ -28,15 +28,12 @@ import {
 } from "metabase/settings-components";
 import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
-  useCreateLibraryMutation,
-  useGetLibraryCollectionQuery,
   useGetRemoteSyncHasSyncedContentQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type {
   CollectionItem,
-  GetLibraryCollectionResponse,
   GitSyncMode,
   ListCollectionItemsRequest,
   RemoteSyncTaskId,
@@ -67,7 +64,6 @@ import {
   getAdvancedDescription,
   getInitialValues,
   getSettingsRequest,
-  isLibraryCreated,
   isSyncableRootCollection,
 } from "./utils";
 
@@ -98,11 +94,6 @@ export function SettingsForm(props: SettingsFormProps) {
     isLoading: isLoadingSettingsDetails,
   } = useGetAdminSettingsDetailsQuery();
   const {
-    data: library,
-    error: libraryError,
-    isLoading: isLoadingLibrary,
-  } = useGetLibraryCollectionQuery();
-  const {
     data: rootItems,
     error: rootItemsError,
     isLoading: isLoadingRootItems,
@@ -126,14 +117,12 @@ export function SettingsForm(props: SettingsFormProps) {
   } = useGetRemoteSyncHasSyncedContentQuery();
   const isLoading =
     isLoadingSettingsDetails ||
-    isLoadingLibrary ||
     isLoadingRootItems ||
     isLoadingTenantItems ||
     isLoadingWorktrees ||
     isLoadingSyncedContent;
   const error =
     (settingsDetails === undefined ? settingsDetailsError : undefined) ??
-    (library === undefined ? libraryError : undefined) ??
     (rootItems === undefined ? rootItemsError : undefined) ??
     (tenantItems === undefined ? tenantItemsError : undefined) ??
     (worktrees === undefined ? worktreesError : undefined) ??
@@ -147,7 +136,6 @@ export function SettingsForm(props: SettingsFormProps) {
     <LoadedSettingsForm
       {...props}
       mode={mode}
-      library={library}
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
       hasSyncedContent={syncedContent?.has_synced_content ?? false}
@@ -162,7 +150,6 @@ export function SettingsForm(props: SettingsFormProps) {
 type LoadedSettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
   mode: GitSyncMode;
-  library: GetLibraryCollectionResponse | undefined;
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasSyncedContent: boolean;
@@ -174,7 +161,6 @@ type LoadedSettingsFormProps = {
 function LoadedSettingsForm({
   triggeredFrom,
   mode,
-  library,
   rootCollections,
   tenantCollections,
   hasSyncedContent,
@@ -197,7 +183,6 @@ function LoadedSettingsForm({
   );
   const [updateSettings, { error: updateError, reset: resetUpdate }] =
     useUpdateRemoteSyncSettingsMutation();
-  const [createLibrary] = useCreateLibraryMutation();
   const [taskId, setTaskId] = useState<RemoteSyncTaskId | null>(null);
   const unsyncedDependencies = isRemoteSyncUnsyncedDependenciesError(
     updateError,
@@ -207,20 +192,8 @@ function LoadedSettingsForm({
 
   const [sendToast] = useToast();
 
-  const getLibrary = async (values: SettingsFormValues) => {
-    if (isLibraryCreated(library) || values.type === "read-only") {
-      return library;
-    }
-    return createLibrary().unwrap();
-  };
-
   const handleSubmit = async (values: SettingsFormValues) => {
-    const request = getSettingsRequest(
-      values,
-      collections,
-      await getLibrary(values),
-      mode,
-    );
+    const request = getSettingsRequest(values, collections, mode);
     const { task_id } = await updateSettings(request).unwrap();
     trackRemoteSyncSettingsChanged({ triggeredFrom });
     if (initialValues.url !== "" && values.branch !== initialValues.branch) {
