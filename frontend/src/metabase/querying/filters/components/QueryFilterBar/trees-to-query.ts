@@ -32,7 +32,8 @@ export const treesToQuery = (
   stageIndexes: number[],
   trees: FilterTrees<Lib.FilterClause>,
 ): Lib.Query => {
-  // The bar returns the trees in the order it got them from queryToTrees, so the tree at an index belongs to the stage at the same index.
+  // The bar returns the trees in the order it got them from queryToTrees, so a tree belongs to the stage at the same position in stageIndexes.
+  // The position is not the stage index: for stageIndexes [1] the tree at 0 holds the filters of stage 1.
   // It can return fewer trees than it got, e.g. none after Clear. A stage without a tree has no filters.
   const nextQuery = stageIndexes.reduce((query, stageIndex, index) => {
     const tree = trees.at(index) ?? emptyTree();
