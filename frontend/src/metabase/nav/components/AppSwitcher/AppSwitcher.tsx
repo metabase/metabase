@@ -20,7 +20,6 @@ type AppSwitcherProps = {
 export function AppSwitcher({ className }: AppSwitcherProps) {
   const [isAboutOpen, { open: handleAboutOpen, close: handleAboutClose }] =
     useDisclosure();
-
   const [isShortcutsOpen, { open: openShortcuts, close: closeShortcuts }] =
     useDisclosure();
   const [
