@@ -15,8 +15,14 @@ export const useHelpLink = (): { visible: boolean; href: string } => {
   const isPaidPlan = useSelector(getIsPaidPlan);
   const version = useSetting("version");
 
+  const shouldFetchDiagnostics =
+    isAdmin &&
+    isPaidPlan &&
+    helpLinkSetting !== "hidden" &&
+    helpLinkSetting !== "custom";
+
   const { data: bugReportDetails } = useGetBugReportDetailsQuery(undefined, {
-    skip: !isAdmin || !isPaidPlan,
+    skip: !shouldFetchDiagnostics,
   });
 
   const compactBugReportDetailsForUrl = bugReportDetails

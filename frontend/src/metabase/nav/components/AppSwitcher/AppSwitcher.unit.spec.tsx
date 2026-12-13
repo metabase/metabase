@@ -8,6 +8,7 @@ import {
   createMockAdminState,
 } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { trackMonitorOpened } from "metabase/common/monitor/analytics";
 import { dayjs } from "metabase/dayjs";
 import { Route } from "metabase/router";
 import type { HelpLinkSetting, TokenFeatures } from "metabase-types/api";
@@ -19,27 +20,17 @@ import {
 } from "metabase-types/api/mocks";
 
 import { AppSwitcher } from "./AppSwitcher";
-import type { CurrentApp } from "./useGetCurrentApp";
+import type { CurrentApp } from "./types";
 
 jest.mock("metabase/common/monitor/analytics", () => ({
-  trackMonitorOpened: jest.fn(),
+  trackMonitorOpened: jest.fn(() => {}),
 }));
 
-const { trackMonitorOpened } = jest.requireMock(
-  "metabase/common/monitor/analytics",
-);
+const FIRST_NAME = "Testy";
+const USER = createMockUser({ first_name: FIRST_NAME });
 
-const USER = createMockUser();
-
-const REGULAR_ITEMS = [
-  // Unjustified type cast. FIXME
-  USER.first_name as string,
-  USER.email,
-  "Help",
-  "Sign out",
-];
+const REGULAR_ITEMS = [FIRST_NAME, USER.email, "Help", "Sign out"];
 const ADMIN_ITEMS = [...REGULAR_ITEMS, "Main app", "Admin"];
-const HOSTED_ITEMS = [...ADMIN_ITEMS];
 
 const WITH_AREAS = [...ADMIN_ITEMS, "Data studio", "Monitor", "Embedding hub"];
 
@@ -48,6 +39,18 @@ const adminNavItem = {
   path: "/admin/people",
   key: "people",
 } as const;
+
+type SetupOpts = {
+  isAdmin?: boolean;
+  isAnalyst?: boolean;
+  isHosted?: boolean;
+  isPaidPlan?: boolean;
+  helpLinkSetting?: HelpLinkSetting;
+  helpLinkCustomDestinationSetting?: string;
+  instanceCreationDate?: string;
+  tokenFeatures?: Partial<TokenFeatures>;
+  applicationName?: string;
+};
 
 async function setup({
   isAdmin = false,
@@ -59,17 +62,7 @@ async function setup({
   instanceCreationDate = dayjs().toISOString(),
   tokenFeatures = {},
   applicationName,
-}: {
-  isAdmin?: boolean;
-  isAnalyst?: boolean;
-  isHosted?: boolean;
-  isPaidPlan?: boolean;
-  helpLinkSetting?: HelpLinkSetting;
-  helpLinkCustomDestinationSetting?: string;
-  instanceCreationDate?: string;
-  tokenFeatures?: Partial<TokenFeatures>;
-  applicationName?: string;
-} = {}) {
+}: SetupOpts = {}) {
   setupBugReportingDetailsEndpoint();
 
   const settings = mockSettings({
@@ -96,7 +89,7 @@ async function setup({
     }),
   });
 
-  const { router } = renderWithProviders(
+  const { router, store } = renderWithProviders(
     <>
       <Route path="/" element={<AppSwitcher />} />
       <Route path="/admin" element={<AppSwitcher />} />
@@ -120,37 +113,29 @@ async function setup({
 
   await openProfileLink();
 
-  return { router };
+  return { router, store };
 }
 
-async function setupHosted(opts = {}) {
-  return setup({ ...opts, isHosted: true });
-}
+describe("AppSwitcher", () => {
+  describe("profile", () => {
+    it("renders profile and account links", async () => {
+      await setup();
 
-describe("ProfileLink", () => {
-  it("should render standard links", async () => {
-    await setup();
+      expect(await screen.findByText(FIRST_NAME)).toBeInTheDocument();
+      expect(await screen.findByText(USER.email)).toBeInTheDocument();
 
-    // Should always render a profile link
-    expect(
-      // Unjustified type cast. FIXME
-      await screen.findByText(USER.first_name as string),
-    ).toBeInTheDocument();
-    expect(await screen.findByText(USER.email)).toBeInTheDocument();
+      expect(
+        await screen.findByRole("menuitem", { name: "Help" }),
+      ).toBeInTheDocument();
 
-    //Should render a help submenu
-    expect(
-      await screen.findByRole("menuitem", { name: "Help" }),
-    ).toBeInTheDocument();
-
-    // Should render logout
-    expect(
-      await screen.findByRole("menuitem", { name: "Sign out" }),
-    ).toBeInTheDocument();
+      expect(
+        await screen.findByRole("menuitem", { name: "Sign out" }),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("self-hosted", () => {
-    it("should show the proper set of items for normal users", async () => {
+    it("shows standard items to regular users", async () => {
       await setup({ isAdmin: false });
 
       REGULAR_ITEMS.forEach((title) => {
@@ -164,7 +149,7 @@ describe("ProfileLink", () => {
       expect(screen.getByTestId("app-switcher-target")).toHaveTextContent("TT");
     });
 
-    it("should show the proper set of items for admin users", async () => {
+    it("shows application links to admins", async () => {
       await setup({ isAdmin: true });
 
       ADMIN_ITEMS.forEach((title) => {
@@ -180,8 +165,8 @@ describe("ProfileLink", () => {
     });
   });
 
-  describe("current app", () => {
-    it("should update it's apps section as you navigate", async () => {
+  describe("active application", () => {
+    it("updates the active application as you navigate", async () => {
       const { router } = await setup({ isAdmin: true });
 
       await assertActiveApp("main");
@@ -211,8 +196,8 @@ describe("ProfileLink", () => {
   });
 
   describe("hosted", () => {
-    it("should show the proper set of items for normal users", async () => {
-      await setupHosted({ isAdmin: false });
+    it("shows standard items to regular users", async () => {
+      await setup({ isAdmin: false, isHosted: true });
 
       REGULAR_ITEMS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
@@ -220,17 +205,17 @@ describe("ProfileLink", () => {
       expect(screen.queryByText("Admin settings")).not.toBeInTheDocument();
     });
 
-    it("should show the proper set of items for admin users", async () => {
-      await setupHosted({ isAdmin: true });
+    it("shows application links to admins", async () => {
+      await setup({ isAdmin: true, isHosted: true });
 
-      HOSTED_ITEMS.forEach((title) => {
+      ADMIN_ITEMS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
       });
     });
   });
 
-  describe("with areas", () => {
-    it("should show data studio and monitor apps when appropriate", async () => {
+  describe("applications", () => {
+    it("shows available applications", async () => {
       await setup({ isAdmin: true });
 
       WITH_AREAS.forEach((title) => {
@@ -238,13 +223,13 @@ describe("ProfileLink", () => {
       });
     });
 
-    it("should not show the embedding hub to non-admins", async () => {
+    it("hides the embedding hub from non-admins", async () => {
       await setup({ isAdmin: false });
 
       expect(screen.queryByText("Embedding hub")).not.toBeInTheDocument();
     });
 
-    it("should render the app entries in the designed order", async () => {
+    it("renders applications in the designed order", async () => {
       await setup({ isAdmin: true });
 
       const appOrder = [
@@ -264,7 +249,7 @@ describe("ProfileLink", () => {
       );
     });
 
-    it("should show data studio and monitor for analysts when advanced-permissions is available", async () => {
+    it("shows data studio and monitor to entitled analysts", async () => {
       await setup({
         isAnalyst: true,
         tokenFeatures: { advanced_permissions: true },
@@ -276,7 +261,7 @@ describe("ProfileLink", () => {
 
     // Data Studio and Monitor diagnostics both come with the Data Analyst role rather than a
     // permissions graph, so both pause while the plan lacks the feature.
-    it("should hide data studio and monitor from analysts when advanced-permissions is absent", async () => {
+    it("hides data studio and monitor from analysts without the feature", async () => {
       await setup({
         isAnalyst: true,
         tokenFeatures: { advanced_permissions: false },
@@ -286,7 +271,7 @@ describe("ProfileLink", () => {
       expect(screen.queryByText("Monitor")).not.toBeInTheDocument();
     });
 
-    it("should show data studio for admins when advanced-permissions is absent", async () => {
+    it("shows data studio to admins without advanced permissions", async () => {
       await setup({
         isAdmin: true,
         tokenFeatures: { advanced_permissions: false },
@@ -296,7 +281,7 @@ describe("ProfileLink", () => {
     });
 
     it("tracks opening Monitor from the app switcher", async () => {
-      trackMonitorOpened.mockClear();
+      jest.mocked(trackMonitorOpened).mockClear();
       await setup({ isAdmin: true });
 
       await userEvent.click(await getMonitorMenuItem());
@@ -307,7 +292,7 @@ describe("ProfileLink", () => {
 
   describe("help submenu", () => {
     describe("'How to use Metabase' link", () => {
-      it("should render if the instance was created more than 30 days ago", async () => {
+      it("shows onboarding for instances older than 30 days", async () => {
         await setup({
           instanceCreationDate: dayjs().subtract(42, "days").toISOString(),
         });
@@ -316,7 +301,7 @@ describe("ProfileLink", () => {
         expect(screen.getByText("How to use Metabase")).toBeInTheDocument();
       });
 
-      it("should not render for new instances (younger than 30 days)", async () => {
+      it("hides onboarding for new instances", async () => {
         await setup({
           instanceCreationDate: dayjs().subtract(14, "days").toISOString(),
         });
@@ -330,7 +315,7 @@ describe("ProfileLink", () => {
 
     describe("help link", () => {
       describe("when the setting is set to hidden", () => {
-        it("should return not be visible", async () => {
+        it("hides the help link", async () => {
           await setup({
             helpLinkSetting: "hidden",
           });
@@ -343,7 +328,7 @@ describe("ProfileLink", () => {
       });
 
       describe("when the setting is `custom`", () => {
-        it("should return the custom destination", async () => {
+        it("uses the custom help destination", async () => {
           await setup({
             helpLinkSetting: "custom",
             helpLinkCustomDestinationSetting: "https://custom.example.org/help",
@@ -362,7 +347,7 @@ describe("ProfileLink", () => {
 
       describe("when the setting is `metabase`", () => {
         describe("when admin on paid plan", () => {
-          it("should return the default /help-premium link", async () => {
+          it("uses the premium help destination", async () => {
             await setup({
               isAdmin: true,
               isPaidPlan: true,
@@ -385,7 +370,7 @@ describe("ProfileLink", () => {
         });
 
         describe("when non admin", () => {
-          it("should return the default /help link", async () => {
+          it("uses the standard help destination", async () => {
             await setup({
               isAdmin: false,
               isPaidPlan: true,
@@ -406,22 +391,48 @@ describe("ProfileLink", () => {
       });
     });
 
-    it("should use the whitelabel application name in the About menu item and modal", async () => {
-      await setup({
-        applicationName: "New Test Co",
-        tokenFeatures: { whitelabel: true },
+    describe("about", () => {
+      it("uses the whitelabel application name for About", async () => {
+        await setup({
+          applicationName: "New Test Co",
+          tokenFeatures: { whitelabel: true },
+        });
+        await openHelpSubmenu();
+
+        await userEvent.click(
+          screen.getByRole("menuitem", { name: "About New Test Co" }),
+        );
+
+        expect(
+          await screen.findByRole("dialog", {
+            name: "Thanks for using New Test Co!",
+          }),
+        ).toBeInTheDocument();
       });
+    });
+  });
+
+  describe("help actions", () => {
+    it("requests the keyboard shortcuts modal", async () => {
+      const { store } = await setup();
       await openHelpSubmenu();
 
       await userEvent.click(
-        screen.getByRole("menuitem", { name: "About New Test Co" }),
+        screen.getByRole("menuitem", { name: "Keyboard shortcuts" }),
       );
 
-      expect(
-        await screen.findByRole("dialog", {
-          name: "Thanks for using New Test Co!",
-        }),
-      ).toBeInTheDocument();
+      expect(store.getState().modal.id).toBe("help");
+    });
+
+    it("requests diagnostics", async () => {
+      const { store } = await setup();
+      await openHelpSubmenu();
+
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Download diagnostics" }),
+      );
+
+      expect(store.getState().app.isErrorDiagnosticsOpen).toBe(true);
     });
   });
 });
