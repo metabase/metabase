@@ -3,7 +3,6 @@ import { match } from "ts-pattern";
 import type {
   ExternalEditorProps,
   FilterBarAdapter,
-  FilterBarTreeAdapter,
   FilterParts,
   PillContent,
   ValueKind,
@@ -145,9 +144,10 @@ const renderExternalEditor = (
 export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
-): FilterBarAdapter<Lib.FilterClause> => {
-  const treeAdapters = stageIndexes.map(
-    (stageIndex): FilterBarTreeAdapter<Lib.FilterClause> => ({
+): FilterBarAdapter<Lib.FilterClause> => ({
+  tree: (treeIndex) => {
+    const stageIndex = stageIndexes[treeIndex];
+    return {
       columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
       operators: ({ value: column }) =>
         Lib.isColumnMetadata(column) ? getOperators(column) : [],
@@ -156,7 +156,6 @@ export const createQueryAdapter = (
       formatValues: ({ values }) => values.map(String).join(", "),
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, props),
-    }),
-  );
-  return { tree: (treeIndex) => treeAdapters[treeIndex] };
-};
+    };
+  },
+});

@@ -19,6 +19,7 @@ import {
 } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import { columnFinder } from "metabase-lib/test-helpers";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import {
@@ -186,6 +187,24 @@ describe("QueryFilterBar", () => {
 
     expect(getPillTexts()).toEqual(["Total>5"]);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows the filters of a query that lost a stage outside the bar", async () => {
+    const filterQuery = Lib.ensureFilterStage(createSummarizedQuery());
+    const column = columnFinder(
+      filterQuery,
+      Lib.filterableColumns(filterQuery, 1),
+    )(null, "count");
+    const query = Lib.filter(
+      filterQuery,
+      1,
+      Lib.numberFilterClause({ operator: ">", column, values: [5] }),
+    );
+    const { sendQuery } = await setup({ query });
+
+    await sendQuery(createQuery());
+
+    expect(getPillTexts()).toEqual([]);
   });
 
   it("keeps the typed parentheses after its own change", async () => {
