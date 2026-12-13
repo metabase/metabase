@@ -48,6 +48,7 @@ jobs:
       mysql: ${{ steps.versions.outputs.mysql }}
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
+      mariadb-shards: ${{ steps.versions.outputs.mariadb-shards }}
       mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
     steps:
       - name: Select versions and shards to test
@@ -152,6 +153,10 @@ jobs:
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
             // drift comparison also runs the migrations shard there.
             const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
+            // Regular PRs already run all 5 shards on MySQL 9 and Postgres Latest, so run only the
+            // MariaDB migrations shard on PRs and the full MariaDB suite on master, releases, and ci:run-all.
+            const mariadbShards = runAll ? shards : [migrationsShard];
+            core.setOutput('mariadb-shards', JSON.stringify(mariadbShards));
             const legacyTimestampServer = versions.mariadb.find((version) => version.name === 'MariaDB 10.6');
             const mariadbExtra = snapshotDrift && !runAll
               ? [{ version: legacyTimestampServer, job: migrationsShard }]
@@ -167,7 +172,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb) }}
-        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        job: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-shards) }}
         # one extra version and shard pairing, outside the cross product above
         include: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-extra) }}
 
