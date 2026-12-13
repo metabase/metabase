@@ -497,6 +497,7 @@
             (doseq [mark-official? [false true]]
               (testing (str "Mark synced content as official is " mark-official?)
                 (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"
+                                                   git-sync-type :read-write
                                                    git-sync-mark-official mark-official?]
                   (let [{:keys [data engine]}
                         (mt/user-http-request :crowberto :get 200 "search"
