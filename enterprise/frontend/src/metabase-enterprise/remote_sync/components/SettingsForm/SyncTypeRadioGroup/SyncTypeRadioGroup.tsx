@@ -24,8 +24,8 @@ export function SyncTypeRadioGroup({
 }: SyncTypeRadioGroupProps) {
   const applicationName = useSelector(getApplicationName);
   const { values } = useFormikContext<SettingsFormValues>();
-  const isEnabled = useSetting("git-sync-enabled");
   const savedType = useSetting("git-sync-type");
+  const isEnabled = useSetting("git-sync-enabled");
   const showOverwriteWarning = shouldShowOverwriteWarning({
     type: values.type,
     savedType,
