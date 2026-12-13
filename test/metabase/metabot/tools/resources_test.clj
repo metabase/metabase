@@ -29,6 +29,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor :as qp]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -725,11 +726,18 @@
             (is (str/includes? output (str "<collection id=\"" sales-id "\" name=\"Sales\""
                                            " path=\"Our analytics / Sales\">")))
             (is (str/includes? output " archived=\"true\">"))))
-        (testing "a dashboard in an official collection shows the collection's authority level, and is not archived"
-          (let [output (read-dashboard official)]
-            (is (str/includes? output (str "<collection id=\"" official-id "\" name=\"Finance\""
-                                           " path=\"Our analytics / Finance\" authority_level=\"official\">")))
-            (is (not (str/includes? output "archived=")))))))))
+        (let [read-collection #(:output (read-uris {:uris [(str "metabase://collection/" official-id)]}))]
+          (testing "traditional Official collections expose their authority"
+            (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+              (let [output (read-dashboard official)]
+                (is (str/includes? output (str "<collection id=\"" official-id "\" name=\"Finance\""
+                                               " path=\"Our analytics / Finance\" authority_level=\"official\">")))
+                (is (not (str/includes? output "archived=")))
+                (is (str/includes? (read-collection) "authority_level=\":official\"")))))
+          (testing "collection and dashboard resources omit traditional authority when synced content is official"
+            (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+              (is (not (str/includes? (read-dashboard official) "authority_level=")))
+              (is (not (str/includes? (read-collection) "authority_level="))))))))))
 
 (deftest read-document-resource-test
   (mt/with-current-user (mt/user->id :crowberto)

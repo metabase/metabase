@@ -939,6 +939,12 @@
              (mapv (comp :official #'search/postprocess-search-result)
                    (#'search/mark-synced-collections hits)))))))
 
+(deftest ^:parallel collection-hit-uses-own-manual-authority-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+    (let [hit {:model "collection", :id 11, :collection {:id 10, :authority_level nil}}]
+      (is (true? (:official (#'search/postprocess-search-result (assoc hit :collection_authority_level "official")))))
+      (is (false? (:official (#'search/postprocess-search-result (assoc-in hit [:collection :authority_level] "official"))))))))
+
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
     (let [result {:model "dataset"
