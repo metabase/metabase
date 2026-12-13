@@ -664,14 +664,24 @@
 
 (defn- probe-abort-error
   [^Throwable e cleanup?]
-  (cond
-    ;; Presto JDBC's isValid only checks whether the connection has been closed locally.
-    (perf/some #(instance? IOException %) (u/full-exception-chain e))
-    (SQLTransientConnectionException. ^String (ex-message e) "08006" e)
+  (let [errors (u/full-exception-chain e)]
+    (cond
+      ;; JDBC's isValid is local. Its client also wraps HTTP failures in SQLExceptions without an IOException.
+      (perf/some (fn [error]
+                   (or (instance? IOException error)
+                       (and (instance? SQLException error)
+                            (instance? RuntimeException (ex-cause error))
+                            (contains? #{"Error executing query" "Error fetching results"} (ex-message error)))))
+                 errors)
+      (SQLTransientConnectionException. ^String (ex-message e) "08006" e)
 
-    ;; Failed DEALLOCATE does not provide evidence about whether the table can be read.
-    cleanup?
-    e))
+      ;; A cleanup error or a server INTERNAL_ERROR does not tell us whether the table can be read.
+      (or cleanup?
+          (perf/some (fn [error]
+                       (and (instance? SQLException error)
+                            (<= 0x10000 (.getErrorCode ^SQLException error) 0x1FFFF)))
+                     errors))
+      e)))
 
 (defmethod driver/describe-database* :presto-jdbc
   [driver database]

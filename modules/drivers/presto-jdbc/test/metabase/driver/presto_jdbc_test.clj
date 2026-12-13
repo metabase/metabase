@@ -306,8 +306,11 @@
       (finally
         (.stop server 0)))))
 
-(defn- do-with-presto-probe-cleanup-failure!
-  [probe-response f]
+(defn- do-with-presto-probe!
+  [{:keys [prepare-response execute-response cleanup-response]
+    :or   {prepare-response {:columns [], :updateType "PREPARE"}
+           cleanup-response {:columns [], :updateType "DEALLOCATE"}}}
+   f]
   (let [listings        (atom #{})
         executed-probes (atom #{})]
     (do-with-presto-http!
@@ -318,18 +321,15 @@
          (when (and (= command "PREPARE") (str/includes? sql "SHOW TABLES"))
            (swap! listings conj arg))
          (cond
+           (and (= command "PREPARE") (not (contains? @listings arg)))
+           prepare-response
+
            (and (= command "EXECUTE") (not listing?))
            (do (swap! executed-probes conj arg)
-               probe-response)
+               execute-response)
 
            (and (= command "DEALLOCATE") (contains? @executed-probes statement))
-           (if probe-response
-             {:stats {:state "FAILED"}
-              :error {:message   "Could not deallocate probe statement"
-                      :errorCode 65536
-                      :errorName "GENERIC_INTERNAL_ERROR"
-                      :errorType "INTERNAL_ERROR"}}
-             502)
+           cleanup-response
 
            listing?
            {:columns [{:name "Table", :type "varchar", :typeSignature {:rawType "varchar", :arguments []}}]
@@ -354,8 +354,8 @@
 
 (deftest sync-preserves-tables-on-probe-transport-error-test
   (mt/test-driver :presto-jdbc
-    (do-with-presto-probe-cleanup-failure!
-     nil
+    (do-with-presto-probe!
+     {:cleanup-response 502}
      (fn [db table]
        (doseq [[mode sync!] [["metadata sync" sync/sync-db-metadata!]
                              ["full sync" sync/sync-database!]]]
@@ -372,9 +372,14 @@
 
 (deftest sync-preserves-tables-when-probe-cleanup-fails-test
   (mt/test-driver :presto-jdbc
-    (do-with-presto-probe-cleanup-failure!
-     {:columns [{:name "_", :type "boolean", :typeSignature {:rawType "boolean", :arguments []}}]
-      :data    []}
+    (do-with-presto-probe!
+     {:execute-response {:columns [{:name "_", :type "boolean", :typeSignature {:rawType "boolean", :arguments []}}]
+                         :data    []}
+      :cleanup-response {:stats {:state "FAILED"}
+                         :error {:message   "Could not deallocate probe statement"
+                                 :errorCode 65536
+                                 :errorName "GENERIC_INTERNAL_ERROR"
+                                 :errorType "INTERNAL_ERROR"}}}
      (fn [db table]
        (let [result (sync/sync-db-metadata! (:id db))
              cause  (when (instance? Throwable result) (ex-cause result))]
@@ -382,6 +387,30 @@
          (is (str/includes? (if (instance? Throwable result) (ex-message result) "")
                             "Could not deallocate probe statement"))
          (is (true? (t2/select-one-fn :active :model/Table :id (:id table)))))))))
+
+(deftest sync-preserves-tables-on-presto-probe-error-test
+  (mt/test-driver :presto-jdbc
+    (doseq [[scenario responses expected]
+            [["gateway failure" {:prepare-response 502} "statusCode=502"]
+             ["internal server error"
+              {:execute-response {:stats {:state "FAILED"}
+                                  :error {:message   "Internal Presto probe error"
+                                          :errorCode 65536
+                                          :errorName "GENERIC_INTERNAL_ERROR"
+                                          :errorType "INTERNAL_ERROR"}}}
+              "Internal Presto probe error"]]]
+      (testing scenario
+        (do-with-presto-probe!
+         responses
+         (fn [db table]
+           (let [result (try
+                          (sync/sync-db-metadata! (:id db))
+                          (catch SQLTransientConnectionException e e))]
+             (is (instance? SQLException result))
+             (is (some #(str/includes? (ex-message %) expected)
+                       (when (instance? Throwable result)
+                         (take-while some? (iterate ex-cause result)))))
+             (is (true? (t2/select-one-fn :active :model/Table :id (:id table)))))))))))
 
 (deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
