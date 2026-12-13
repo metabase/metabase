@@ -14,7 +14,11 @@ import type { CollectionId } from "metabase-types/api";
 import { getNativeQuestionUrl, getQuestionUrl } from "./utils";
 
 export function useNewItemMenuData(collectionId: CollectionId | undefined) {
-  const { data: databasesResponse } = useListDatabasesQuery();
+  const { hasDatabaseWithJsonEngine } = useListDatabasesQuery(undefined, {
+    selectFromResult: ({ data }) => ({
+      hasDatabaseWithJsonEngine: getHasDatabaseWithJsonEngine(data?.data ?? []),
+    }),
+  });
   const canCreateQueries = useSelector(canUserCreateQueries);
   const canCreateNativeQueries = useSelector(canUserCreateNativeQueries);
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
@@ -26,9 +30,7 @@ export function useNewItemMenuData(collectionId: CollectionId | undefined) {
     canCreateQueries,
     canWriteToCollections,
     hasNlqAccess,
-    hasDatabaseWithJsonEngine: getHasDatabaseWithJsonEngine(
-      databasesResponse?.data ?? [],
-    ),
+    hasDatabaseWithJsonEngine,
     questionUrl: canCreateQueries
       ? getQuestionUrl(buildQuestion, collectionId)
       : null,
