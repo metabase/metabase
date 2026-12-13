@@ -4,8 +4,15 @@ import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
 import { createQueryAdapter } from "./adapter";
-import { queryToTrees, toComparableQuery } from "./query-to-trees";
+import { queryToTrees } from "./query-to-trees";
 import { treesToQuery } from "./trees-to-query";
+
+const isSameQuery = (left: Lib.Query, right: Lib.Query) =>
+  left === right ||
+  Lib.areQueriesEqual(
+    Lib.toJsQuery(Lib.dropEmptyStages(left)),
+    Lib.toJsQuery(Lib.dropEmptyStages(right)),
+  );
 
 type UseQueryFilterBarProps = {
   query: Lib.Query;
@@ -31,14 +38,7 @@ export const useQueryFilterBar = ({
   );
 
   useEffect(() => {
-    const syncedQuery = syncedQueryRef.current;
-    const isSameQuery =
-      query === syncedQuery ||
-      Lib.areQueriesEqual(
-        toComparableQuery(query),
-        toComparableQuery(syncedQuery),
-      );
-    if (!isSameQuery) {
+    if (!isSameQuery(query, syncedQueryRef.current)) {
       syncedQueryRef.current = query;
       ref.current?.setValue(queryToTrees(query, stageIndexes));
     }

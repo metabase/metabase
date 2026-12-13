@@ -58,6 +58,3 @@ export const queryToTrees = (
       filterToTree(query, stageIndex, filter),
     ),
   }));
-
-export const toComparableQuery = (query: Lib.Query) =>
-  Lib.toJsQuery(Lib.dropEmptyStages(query));
