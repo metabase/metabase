@@ -74,7 +74,7 @@ jobs:
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-type-check'] }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
@@ -93,9 +93,6 @@ jobs:
           bun run check:package-versions
           bun run type-check
           bun run check:dist
-      - name: Run frontend timezones tests
-        if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-        run: bun run test-timezones
 
   fe-tests-unit:
     needs: [gate, runners]
@@ -213,6 +210,18 @@ jobs:
           test-suite: fe-tests-unit
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
 
+  fe-tests-timezones:
+    needs: [gate, runners]
+    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-timezones'] }}
+    timeout-minutes: 20
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+      - name: Run frontend timezones tests
+        run: bun run test-timezones
+
   # No CLJS compile: the CI-script specs don't import app code.
   fe-tests-ci-scripts:
     needs: [gate, runners]
@@ -260,6 +269,7 @@ jobs:
       - fe-type-check
       - fe-tests-unit
       - fe-tests-unit-jest
+      - fe-tests-timezones
       - fe-tests-ci-scripts
       - fe-custom-viz
     if: ${{ !cancelled() }}
