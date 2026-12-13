@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer [deftest is use-fixtures]]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.search.appdb.index :as index]
    [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
@@ -65,6 +66,7 @@
                                         (fn [qry & options]
                                           (swap! observed conj qry)
                                           (apply original-query qry options))]
-              (is (= 37 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]})))))
+              (is (= 37 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]}
+                                                      (collections.curation/official-signals))))))
             (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 37)] (mapv :limit @observed))
                 (pr-str {:search-string text, :app-db-type (mdb/db-type)}))))))))
