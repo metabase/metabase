@@ -27,7 +27,7 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
   const { adapter } = props;
 
   return (
-    <Flex align="center" gap="sm" pr="xxl">
+    <Flex className={S.root} align="center" gap="sm">
       <FilterBarContext.Provider value={context}>
         <EditorContent className={S.editor} editor={editor} />
       </FilterBarContext.Provider>
