@@ -88,6 +88,7 @@ describe("NewItemMenu", () => {
       expect(await screen.findByText("Question")).toBeInTheDocument();
       expect(await screen.findByText("SQL query")).toBeInTheDocument();
       expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+      expect(screen.getByText("Document")).toBeInTheDocument();
       expect(screen.queryByText("Metric")).not.toBeInTheDocument();
       expect(screen.queryByText("Collection")).not.toBeInTheDocument();
       expect(screen.queryByText("Model")).not.toBeInTheDocument();
@@ -147,11 +148,12 @@ describe("NewItemMenu", () => {
       expect(screen.queryByText("AI exploration")).not.toBeInTheDocument();
     });
 
-    it("hides dashboard creation without collection write access", async () => {
+    it("hides dashboard and document creation without collection write access", async () => {
       await setup({ canWrite: false });
       expect(await screen.findByText("Question")).toBeInTheDocument();
       expect(await screen.findByText("SQL query")).toBeInTheDocument();
       expect(screen.queryByText("Dashboard")).not.toBeInTheDocument();
+      expect(screen.queryByText("Document")).not.toBeInTheDocument();
     });
   });
 

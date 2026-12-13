@@ -42,7 +42,7 @@ export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
           />
         )}
         {canWriteToCollections && <DashboardMenuItem />}
-        <DocumentMenuItem />
+        {canWriteToCollections && <DocumentMenuItem />}
       </Menu.Dropdown>
     </Menu>
   );
