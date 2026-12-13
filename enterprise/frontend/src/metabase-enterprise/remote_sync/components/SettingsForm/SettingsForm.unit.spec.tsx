@@ -6,6 +6,8 @@ import {
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncHasSyncedContentEndpointError,
   setupRemoteSyncSettingsEndpoint,
   setupRemoteSyncSettingsEndpointError,
   setupRemoteSyncTestConnectionEndpoint,
@@ -108,6 +110,8 @@ type SetupOpts = {
   library?: CollectionItem;
   collections?: CollectionItem[];
   hasWorktreesError?: boolean;
+  hasSyncedContent?: boolean;
+  hasSyncedContentError?: boolean;
   autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
@@ -135,6 +139,8 @@ function setup({
   library = LIBRARY,
   collections = [MARKETING],
   hasWorktreesError = false,
+  hasSyncedContent = false,
+  hasSyncedContentError = false,
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -185,6 +191,13 @@ function setup({
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncCurrentTaskEndpoint();
+  if (hasSyncedContentError) {
+    setupRemoteSyncHasSyncedContentEndpointError();
+  } else {
+    setupRemoteSyncHasSyncedContentEndpoint({
+      has_synced_content: hasSyncedContent,
+    });
+  }
   if (hasWorktreesError) {
     setupRemoteSyncWorktreesEndpointError();
   } else {
@@ -236,6 +249,49 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
+  it("warns about existing content below the sync type radios", async () => {
+    setup({ hasSyncedContent: true, syncType: "read-only" });
+    await screen.findByRole("radio", { name: /Publish from Git/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted.",
+    );
+  });
+
+  it("shows the warning in the Data Studio form", async () => {
+    setup({
+      triggeredFrom: "data-studio",
+      hasSyncedContent: true,
+      syncType: "read-only",
+    });
+    await screen.findByRole("radio", { name: /Publish from Git/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+  });
+
+  it("loads the content check before selecting read-only", async () => {
+    setup({ isEnabled: true, syncType: "read-write" });
+    await screen.findByRole("radio", {
+      name: /Use git-backed version control/,
+    });
+    expect(
+      fetchMock.callHistory.called(
+        "path:/api/ee/remote-sync/has-synced-content",
+      ),
+    ).toBe(true);
+  });
+
+  it("shows an error when the content check cannot be loaded", async () => {
+    setup({ hasSyncedContentError: true });
+    expect(await screen.findByText("An error occurred")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: /Publish from Git/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("sets up git integration of Library and chosen collections", async () => {
     const { onSaved } = setup();
 

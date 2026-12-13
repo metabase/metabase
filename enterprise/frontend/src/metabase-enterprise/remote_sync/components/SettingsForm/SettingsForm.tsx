@@ -30,6 +30,7 @@ import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
+  useGetRemoteSyncHasSyncedContentQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -118,18 +119,25 @@ export function SettingsForm(props: SettingsFormProps) {
     error: worktreesError,
     isLoading: isLoadingWorktrees,
   } = useListWorktreesQuery();
+  const {
+    data: syncedContent,
+    error: syncedContentError,
+    isLoading: isLoadingSyncedContent,
+  } = useGetRemoteSyncHasSyncedContentQuery();
   const isLoading =
     isLoadingSettingsDetails ||
     isLoadingLibrary ||
     isLoadingRootItems ||
     isLoadingTenantItems ||
-    isLoadingWorktrees;
+    isLoadingWorktrees ||
+    isLoadingSyncedContent;
   const error =
     (settingsDetails === undefined ? settingsDetailsError : undefined) ??
     (library === undefined ? libraryError : undefined) ??
     (rootItems === undefined ? rootItemsError : undefined) ??
     (tenantItems === undefined ? tenantItemsError : undefined) ??
-    (worktrees === undefined ? worktreesError : undefined);
+    (worktrees === undefined ? worktreesError : undefined) ??
+    (syncedContent === undefined ? syncedContentError : undefined);
 
   if (isLoading || error !== undefined) {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
@@ -142,6 +150,7 @@ export function SettingsForm(props: SettingsFormProps) {
       library={library}
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
+      hasSyncedContent={syncedContent?.has_synced_content ?? false}
       hasNonDefaultWorktrees={
         isEnabled === true &&
         (worktrees ?? []).some((worktree) => !worktree.is_default)
@@ -156,6 +165,7 @@ type LoadedSettingsFormProps = {
   library: GetLibraryCollectionResponse | undefined;
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
@@ -167,6 +177,7 @@ function LoadedSettingsForm({
   library,
   rootCollections,
   tenantCollections,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
   onSaved,
   onCancel,
@@ -242,6 +253,7 @@ function LoadedSettingsForm({
                 mode={mode}
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasSyncedContent={hasSyncedContent}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
               />
             ))
@@ -250,6 +262,7 @@ function LoadedSettingsForm({
                 mode={mode}
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasSyncedContent={hasSyncedContent}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
                 onCancel={onCancel}
               />
@@ -278,6 +291,7 @@ type PageFormBodyProps = {
   mode: GitSyncMode;
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
 };
 
@@ -285,6 +299,7 @@ function PageFormBody({
   mode,
   regularCollections,
   tenantCollections,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
@@ -300,6 +315,7 @@ function PageFormBody({
             stackProps={SETTINGS_CARD_STACK_PROPS}
           >
             <SyncTypeRadioGroup
+              hasSyncedContent={hasSyncedContent}
               hasNonDefaultWorktrees={hasNonDefaultWorktrees}
             />
           </SettingsSection>
@@ -338,6 +354,7 @@ type ModalFormBodyProps = {
   mode: GitSyncMode;
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
   onCancel?: () => void;
 };
@@ -346,6 +363,7 @@ function ModalFormBody({
   mode,
   regularCollections,
   tenantCollections,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
   onCancel,
 }: ModalFormBodyProps) {
@@ -355,6 +373,7 @@ function ModalFormBody({
         {mode === "git" && (
           <SyncTypeRadioGroup
             label={t`How do you want to sync with git?`}
+            hasSyncedContent={hasSyncedContent}
             hasNonDefaultWorktrees={hasNonDefaultWorktrees}
           />
         )}
