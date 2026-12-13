@@ -1,0 +1,13 @@
+## Git integration always syncs the Library
+
+databaseChangeLog:
+  - changeSet:
+      id: n1nhpj
+      author: ranquild
+      comment: Sync the Library collections
+      changes:
+        - sql:
+            sql: >-
+              UPDATE collection SET is_remote_synced = TRUE
+              WHERE type IN ('library', 'library-data', 'library-metrics', 'library-dashboards')
+      rollback:
