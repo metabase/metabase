@@ -1,13 +1,10 @@
 import { t } from "ttag";
 
-import { trackErrorDiagnosticModalOpened } from "metabase/common/components/ErrorPages/analytics";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { useHelpLink } from "metabase/common/hooks";
 import { useDispatch, useSelector } from "metabase/redux";
-import { openDiagnostics } from "metabase/redux/app";
 import { logout } from "metabase/redux/auth";
-import { setOpenModal } from "metabase/redux/ui";
 import {
   getCanAccessOnboardingPage,
   getIsNewInstance,
@@ -18,9 +15,15 @@ import * as Urls from "metabase/urls";
 
 type HelpMenuSectionProps = {
   onAboutClick: () => void;
+  onShortcutsClick: () => void;
+  onDiagnosticsClick: () => void;
 };
 
-export function HelpMenuSection({ onAboutClick }: HelpMenuSectionProps) {
+export function HelpMenuSection({
+  onAboutClick,
+  onShortcutsClick,
+  onDiagnosticsClick,
+}: HelpMenuSectionProps) {
   return (
     <>
       <Divider w="100%" my="sm" />
@@ -32,8 +35,8 @@ export function HelpMenuSection({ onAboutClick }: HelpMenuSectionProps) {
           <Menu.Sub.Dropdown data-testid="help-submenu">
             <HelpLinkMenuItem />
             <OnboardingMenuItem />
-            <KeyboardShortcutsMenuItem />
-            <DiagnosticsMenuItem />
+            <KeyboardShortcutsMenuItem onClick={onShortcutsClick} />
+            <DiagnosticsMenuItem onClick={onDiagnosticsClick} />
             <AboutMenuItem onClick={onAboutClick} />
           </Menu.Sub.Dropdown>
         </Menu.Sub>
@@ -74,21 +77,22 @@ function OnboardingMenuItem() {
   );
 }
 
-function KeyboardShortcutsMenuItem() {
-  const dispatch = useDispatch();
-  const handleClick = () => dispatch(setOpenModal("help"));
+type KeyboardShortcutsMenuItemProps = {
+  onClick: () => void;
+};
 
-  return <Menu.Item onClick={handleClick}>{t`Keyboard shortcuts`}</Menu.Item>;
+function KeyboardShortcutsMenuItem({
+  onClick,
+}: KeyboardShortcutsMenuItemProps) {
+  return <Menu.Item onClick={onClick}>{t`Keyboard shortcuts`}</Menu.Item>;
 }
 
-function DiagnosticsMenuItem() {
-  const dispatch = useDispatch();
-  const handleClick = () => {
-    trackErrorDiagnosticModalOpened("profile-menu");
-    dispatch(openDiagnostics());
-  };
+type DiagnosticsMenuItemProps = {
+  onClick: () => void;
+};
 
-  return <Menu.Item onClick={handleClick}>{t`Download diagnostics`}</Menu.Item>;
+function DiagnosticsMenuItem({ onClick }: DiagnosticsMenuItemProps) {
+  return <Menu.Item onClick={onClick}>{t`Download diagnostics`}</Menu.Item>;
 }
 
 type AboutMenuItemProps = {

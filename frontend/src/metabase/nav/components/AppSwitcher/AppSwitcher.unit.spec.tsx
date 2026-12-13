@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupBugReportingDetailsEndpoint } from "__support__/server-mocks";
@@ -8,6 +9,7 @@ import {
   createMockAdminState,
 } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import type { ErrorDiagnosticModalWrapper } from "metabase/common/components/ErrorPages";
 import { trackMonitorOpened } from "metabase/common/monitor/analytics";
 import { dayjs } from "metabase/dayjs";
 import { Route } from "metabase/router";
@@ -24,6 +26,16 @@ import type { CurrentApp } from "./types";
 
 jest.mock("metabase/common/monitor/analytics", () => ({
   trackMonitorOpened: jest.fn(() => {}),
+}));
+
+jest.mock("metabase/common/components/ErrorPages", () => ({
+  ErrorDiagnosticModalWrapper: ({
+    onClose,
+  }: ComponentProps<typeof ErrorDiagnosticModalWrapper>) => (
+    <div role="dialog" aria-label="Diagnostics">
+      <button onClick={onClose}>Cancel</button>
+    </div>
+  ),
 }));
 
 const FIRST_NAME = "Testy";
@@ -413,26 +425,36 @@ describe("AppSwitcher", () => {
   });
 
   describe("help actions", () => {
-    it("requests the keyboard shortcuts modal", async () => {
-      const { store } = await setup();
+    it("opens and closes keyboard shortcuts", async () => {
+      await setup();
       await openHelpSubmenu();
 
       await userEvent.click(
         screen.getByRole("menuitem", { name: "Keyboard shortcuts" }),
       );
 
-      expect(store.getState().modal.id).toBe("help");
+      expect(
+        await screen.findByRole("dialog", { name: "Shortcuts" }),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
     });
 
-    it("requests diagnostics", async () => {
-      const { store } = await setup();
+    it("opens and closes diagnostics", async () => {
+      await setup();
       await openHelpSubmenu();
 
       await userEvent.click(
         screen.getByRole("menuitem", { name: "Download diagnostics" }),
       );
 
-      expect(store.getState().app.isErrorDiagnosticsOpen).toBe(true);
+      expect(
+        await screen.findByRole("dialog", { name: "Diagnostics" }),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
   });
 });

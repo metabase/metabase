@@ -5,13 +5,11 @@ import CreateCollectionModal, {
 } from "metabase/common/collections/containers/CreateCollectionModal";
 import { useInitialCollectionId } from "metabase/common/collections/hooks";
 import { UpgradeModal } from "metabase/common/components/upsells/components/UpgradeModal";
-import { PaletteShortcutsModal } from "metabase/palette/components/PaletteShortcutsModal/PaletteShortcutsModal";
-import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { ActionCreator } from "metabase/querying/action-creator";
 import { useDispatch, useSelector } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import type { ModalState } from "metabase/redux/store/modal";
-import { closeModal, setOpenModal } from "metabase/redux/ui";
+import { closeModal } from "metabase/redux/ui";
 import { useLocation, useNavigate, useParams } from "metabase/router";
 import { Modal, PREVENT_AUTOCOMPLETE_CLIPPING_MODAL_PROPS } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -53,19 +51,6 @@ export const NewModals = () => {
     handleModalClose();
   }, [handleModalClose, pathname]);
 
-  useRegisterShortcut([
-    {
-      id: "shortcuts-modal",
-      perform: () => {
-        if (currentNewModalId) {
-          handleModalClose();
-        } else {
-          dispatch(setOpenModal("help"));
-        }
-      },
-    },
-  ]);
-
   switch (currentNewModalId) {
     case "collection": {
       const collectionProps = currentNewModalProps || null;
@@ -98,11 +83,6 @@ export const NewModals = () => {
     case "upgrade":
       return <UpgradeModal opened onClose={handleModalClose} />;
     default:
-      return (
-        <PaletteShortcutsModal
-          onClose={handleModalClose}
-          open={currentNewModalId === "help"}
-        />
-      );
+      return null;
   }
 };
