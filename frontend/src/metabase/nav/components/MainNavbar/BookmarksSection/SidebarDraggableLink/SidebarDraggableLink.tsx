@@ -6,8 +6,9 @@ import CS from "metabase/css/core/index.css";
 import { Icon } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
-import S from "../../sidebar-links.module.css";
-import { SidebarLink } from "../SidebarLink";
+import { SidebarLink } from "../../../SidebarLink";
+
+import S from "./SidebarDraggableLink.module.css";
 
 type SidebarDraggableLinkProps = {
   children: string;

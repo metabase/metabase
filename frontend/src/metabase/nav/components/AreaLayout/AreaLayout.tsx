@@ -16,9 +16,9 @@ import {
 } from "metabase/ui";
 import { isMac } from "metabase/utils/browser";
 
-import S from "../../area-layout.module.css";
 import { AREA_LAYOUT_TOOLTIP_OPEN_DELAY } from "../../constants";
 
+import S from "./AreaLayout.module.css";
 import { useAreaLayoutShortcuts } from "./hooks";
 
 type AreaLayoutProps = {

@@ -1,1 +1,1 @@
-export { SidebarLink } from "./SidebarLink";
+export * from "./SidebarLink";

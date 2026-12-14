@@ -39,12 +39,12 @@ import * as Urls from "metabase/urls";
 import { isFocusVisible } from "metabase/utils/dom";
 import type { Bookmark } from "metabase-types/api";
 
-import { SidebarDraggableLink } from "../../SidebarDraggableLink";
 import { SidebarHeading } from "../../SidebarHeading";
 import { SidebarSection } from "../../SidebarSection";
 import type { NavbarSelection, SelectedItem } from "../types";
 
 import S from "./BookmarksSection.module.css";
+import { SidebarDraggableLink } from "./SidebarDraggableLink";
 
 interface BookmarkItemProps {
   bookmark: Bookmark;

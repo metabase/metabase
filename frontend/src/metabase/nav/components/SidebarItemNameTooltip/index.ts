@@ -1,1 +1,1 @@
-export { SidebarItemNameTooltip } from "./SidebarItemNameTooltip";
+export * from "./SidebarItemNameTooltip";

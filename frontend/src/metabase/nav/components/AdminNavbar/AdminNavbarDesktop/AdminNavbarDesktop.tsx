@@ -8,7 +8,8 @@ import { Flex } from "metabase/ui";
 
 import { AdminNavLink } from "../../AdminNavLink";
 import { AdminNavListItem } from "../../AdminNavListItem";
-import { NavbarStoreLink } from "../../NavbarStoreLink";
+
+import { NavbarStoreLink } from "./NavbarStoreLink";
 
 type AdminNavbarDesktopProps = {
   adminPaths: AdminPath[];

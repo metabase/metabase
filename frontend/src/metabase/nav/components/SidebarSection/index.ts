@@ -1,1 +1,1 @@
-export { SidebarSection } from "./SidebarSection";
+export * from "./SidebarSection";

@@ -1,1 +1,1 @@
-export { AreaLayoutContent } from "./AreaLayoutContent";
+export * from "./AreaLayoutContent";

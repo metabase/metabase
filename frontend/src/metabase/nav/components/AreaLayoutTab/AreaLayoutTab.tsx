@@ -6,8 +6,9 @@ import { UpsellGem } from "metabase/common/components/upsells/components/UpsellG
 import { Box, FixedSizeIcon, Flex, Text, Tooltip } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
-import S from "../../area-layout.module.css";
 import { AREA_LAYOUT_TOOLTIP_OPEN_DELAY } from "../../constants";
+
+import S from "./AreaLayoutTab.module.css";
 
 type AreaLayoutTabProps = {
   label: string;

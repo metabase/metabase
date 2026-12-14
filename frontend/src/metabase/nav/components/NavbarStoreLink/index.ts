@@ -1,1 +1,0 @@
-export { NavbarStoreLink } from "./NavbarStoreLink";

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { Stack, Text } from "metabase/ui";
 
-import S from "../../area-layout.module.css";
+import S from "./AreaLayoutTabGroup.module.css";
 
 type AreaLayoutTabGroupProps = {
   label: string;

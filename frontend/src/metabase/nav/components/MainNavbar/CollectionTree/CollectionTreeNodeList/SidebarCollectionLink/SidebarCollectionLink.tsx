@@ -14,10 +14,10 @@ import { useSetting } from "metabase/settings";
 import { Flex, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import S from "../../sidebar-links.module.css";
-import type { NavbarCollection } from "../../types";
-import { SidebarItemName } from "../SidebarItemName";
-import { SidebarItemNameTooltip } from "../SidebarItemNameTooltip";
+import S from "../../../../../sidebar-links.module.css";
+import type { NavbarCollection } from "../../../../../types";
+import { SidebarItemName } from "../../../../SidebarItemName";
+import { SidebarItemNameTooltip } from "../../../../SidebarItemNameTooltip";
 
 import { useExpandOnHover } from "./hooks";
 

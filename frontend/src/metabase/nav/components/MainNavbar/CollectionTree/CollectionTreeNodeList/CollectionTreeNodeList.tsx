@@ -6,7 +6,6 @@ import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import type { NavbarCollection } from "metabase/nav/types";
 import { Box, Flex, Skeleton } from "metabase/ui";
 
-import { SidebarCollectionLink } from "../../../SidebarCollectionLink";
 import { getChildCollectionsRequest } from "../../utils";
 import { CollectionTreeError } from "../CollectionTreeError";
 import { useChildCollectionsPrefetch } from "../hooks";
@@ -15,6 +14,8 @@ import type {
   CollectionTreeSelection,
 } from "../types";
 import { hasChildCollections, isVisibleCollection } from "../utils";
+
+import { SidebarCollectionLink } from "./SidebarCollectionLink";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];

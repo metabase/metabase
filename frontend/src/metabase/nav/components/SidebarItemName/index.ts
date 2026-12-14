@@ -1,1 +1,1 @@
-export { SidebarItemName } from "./SidebarItemName";
+export * from "./SidebarItemName";

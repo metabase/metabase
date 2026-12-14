@@ -1,5 +1,4 @@
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import { NavbarPromoSlot } from "metabase/nav/components/NavbarPromoSlot";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
@@ -19,6 +18,7 @@ import { LibrarySection } from "./LibrarySection";
 import S from "./MainNavbar.module.css";
 import { NavbarErrorView } from "./NavbarErrorView";
 import { NavbarLoadingView } from "./NavbarLoadingView";
+import { NavbarPromoSlot } from "./NavbarPromoSlot";
 import { OfficialCollectionsSection } from "./OfficialCollectionsSection";
 import { TrashTree } from "./TrashTree";
 import { useNavbarData, useNavbarShortcut } from "./hooks";
