@@ -346,7 +346,7 @@
 
    Lets you use stuff like [[metabase.lib.aggregation/resolve-aggregation]] in combination with [[walk-stages]]."
   [query :- ::lib.schema/query
-   stage-path :- ::path]
+   stage-path :- ::any-path]
   ;; Two trackings: `original` is the raw subtree the path NAMES (position/UUID lookups resolve here), `scoped` is
   ;; the workable query with CTE scope merged along the way.
   (loop [original query

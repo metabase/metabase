@@ -208,9 +208,9 @@
 
 (defn- temp-query-at-stage-path
   [query stage-path]
-  (cond-> query
-    stage-path (lib.walk/query-for-path stage-path)
-    stage-path :query))
+  (if-let [stage-path (not-empty stage-path)]
+    (:query (lib.walk/query-for-path query stage-path))
+    query))
 
 (defn- aggregation-stage-index
   [stages]
@@ -354,20 +354,6 @@
       :else
       expanded-stages)))
 
-(defn- adjust-stages-everywhere
-  "Apply [[adjust-metric-stages]] to every `:stages` vector in `query`."
-  [query]
-  (let [scope (select-keys query [:database :lib/metadata])]
-    (lib.walk/walk-query-likes
-     query
-     (fn [q path]
-       (when (seq (:stages q))
-         ;; Each sub-query-like gets `query`'s `:database` and `:lib/metadata`,
-         ;; so that [[adjust-metric-stages]] has the metadata it needs for card lookups.
-         (let [scoped     (if (empty? path) q (merge scope q))
-               new-stages (adjust-metric-stages scoped nil (:stages scoped))]
-           (assoc q :stages new-stages)))))))
-
 (defn adjust
   "Looks for `[:metric {} id]` clause references and adjusts the query accordingly.
 
@@ -388,20 +374,20 @@
     (do
       (analytics/inc! :metabase-query-processor/metrics-adjust)
       (try
-        (let [query (lib.walk/walk
-                     query
-                     (fn [_query path-type path stage-or-join]
-                       (when (= path-type :lib.walk/join)
-                         (update stage-or-join :stages #(adjust-metric-stages query path %)))))]
-          (u/prog1
-            (adjust-stages-everywhere query)
-            (when-let [metric-id (first (lib.walk.util/all-metric-ids <>))]
-              (let [metric-data (-> (fetch-metrics query [metric-id])
-                                    (get metric-id)
-                                    u/ignore-exceptions)]
-                (throw (ex-info "Failed to replace metric"
-                                {:metric-id   metric-id
-                                 :metric-data metric-data}))))))
+        (u/prog1
+          (lib.walk/walk
+           query
+           (fn [query path-type path node]
+             (when (and (lib.walk/query-like-path-type? path-type)
+                        (seq (:stages node)))
+               (update node :stages #(adjust-metric-stages query (not-empty path) %)))))
+          (when-let [metric-id (first (lib.walk.util/all-metric-ids <>))]
+            (let [metric-data (-> (fetch-metrics query [metric-id])
+                                  (get metric-id)
+                                  u/ignore-exceptions)]
+              (throw (ex-info "Failed to replace metric"
+                              {:metric-id   metric-id
+                               :metric-data metric-data})))))
         (catch Throwable e
           (analytics/inc! :metabase-query-processor/metrics-adjust-errors)
           (throw e))))))
