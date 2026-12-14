@@ -358,14 +358,14 @@
                                          :active       true
                                          :subscriptions []
                                          :handlers     [(cond-> {:channel_type :channel/email :recipients []}
-                                                      details (assoc :details details))]}])]
+                                                          details (assoc :details details))]}])]
                            (-> (t2/select-one :model/NotificationHandler :notification_id (:id noti))
                                (assoc :recipients recipients)))))
         render!      (fn [details]
                        (mt/with-dynamic-fn-redefs [email.impl/render-part (fn [_timezone _part _options] {:content [:div "CARD-BODY"]})
-                                     email.impl/dashboard-pdf-attachment (fn [& _] {:type :attachment :content-type "application/pdf"
-                                                                                    :file-name "d.pdf" :content (java.net.URI. "file:///tmp/d.pdf")
-                                                                                    :description "PDF"})]
+                                                   email.impl/dashboard-pdf-attachment (fn [& _] {:type :attachment :content-type "application/pdf"
+                                                                                                  :file-name "d.pdf" :content (java.net.URI. "file:///tmp/d.pdf")
+                                                                                                  :description "PDF"})]
                          (mt/with-temporary-setting-values [site-url "http://example.com"]
                            (first (render-email! notification (handler-of details))))))
         pdf?         (fn [message] (boolean (some #(= "application/pdf" (:content-type %)) (:message message))))]
