@@ -95,18 +95,21 @@
                             :model/Card       {card-id :id} (venues-card coll-id)]
                (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
                (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
-                 ;; An input table holds what the input SQL read on the default connection, unfiltered, and an expectation
-                 ;; may read it. A sandboxed user must not be able to run a test that shows it.
+                 ;; An input table holds what the input SQL read on the default connection, unfiltered, and an
+                 ;; expectation may read it. A sandboxed user must not be able to run a test that shows it.
                  (let [input   [(venues-input (str "SELECT * FROM " (data-testing.test-util/qualified :venues)))]
                        test-id (create-card-test! card-id input
                                                   [{:type :empty
                                                     :name "every venue reaches the output"
-                                                    :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues)
+                                                    :sql  (str "SELECT * FROM "
+                                                               (data-testing.test-util/qualified :venues)
                                                                " WHERE id NOT IN (SELECT id FROM {{output}})")}])
                        probe   (create-card-test! card-id input
                                                   [{:type :empty
                                                     :name "no venue costs more than 1"
-                                                    :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues) " WHERE price <> 1")}])
+                                                    :sql  (str "SELECT * FROM "
+                                                               (data-testing.test-util/qualified :venues)
+                                                               " WHERE price <> 1")}])
                        hidden  (set/difference (admin-names :venues)
                                                (set (map second (card-rows :rasta card-id))))]
                    (testing "premise: the sandbox hides venues from rasta in the ordinary query"
@@ -115,8 +118,9 @@
                    (testing "premise: the probe finds hidden venue names in a run's response"
                      (is (seq (set/intersection hidden (run-response-strings :crowberto probe)))))
                    (testing "premise: the admin's test passes for the admin"
-                     (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run"))))))
-                   (testing "rasta's run of the admin's test is refused, and the response holds no venue the sandbox hides"
+                     (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
+                                                                    (str "ee/card-test/" test-id "/run"))))))
+                   (testing "rasta's run of the admin's test is refused, and the response holds no hidden venue"
                      (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))))))))))
 
 (deftest a-run-shows-no-row-of-a-table-the-user-may-not-view-test
@@ -498,16 +502,18 @@
                   (mt/with-temp-copy-of-db
                     (data-testing.test-util/do-with-writable-connection!
                      (fn []
-                       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                     :perms/create-queries :query-builder
-                                                                                     :perms/transforms     :no}
+                       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                         {:perms/view-data      :unrestricted
+                          :perms/create-queries :query-builder
+                          :perms/transforms     :no}
                          (mt/with-temp [:model/Card      {card-a-id :id}      card-a
                                         :model/Card      {card-b-id :id}      (venues-card coll-id)
                                         :model/Segment   {segment-a-id :id}   segment-a
                                         :model/Segment   {segment-b-id :id}   (data-testing.test-util/segment-on
                                                                                (mt/id :venues) "Venues on B")
                                         :model/Transform {transform-a-id :id} transform-a
-                                        :model/Transform {transform-b-id :id} (data-testing.test-util/id-transform :venues)]
+                                        :model/Transform {transform-b-id :id} (data-testing.test-util/id-transform
+                                                                               :venues)]
                            (mt/with-model-cleanup [:model/CardTest :model/SegmentTest :model/TransformTest]
                              (testing "premise: the user may run native queries on A and not on B"
                                (is (= 202 (native-query-status :lucky db-a)))

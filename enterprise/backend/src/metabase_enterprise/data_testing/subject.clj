@@ -6,7 +6,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
-   [metabase-enterprise.workspaces.core :as ee.workspaces]
+   [metabase-enterprise.workspaces.core :as ws]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.database-routing.core :as database-routing]
@@ -140,10 +140,9 @@
                                    {}))))
 
 (mu/defn workspace-database? :- :boolean
-  "Whether the Database with `db-id` has a workspace schema, which keeps its writes away from its real tables. The
-  checks of a test's database do not refuse such a database."
+  "Whether the Database with `db-id` has a workspace schema, which keeps its writes away from its real tables."
   [db-id :- ::lib.schema.id/database]
-  (some? (ee.workspaces/db-workspace-namespace db-id)))
+  (some? (ws/db-workspace-namespace db-id)))
 
 (mu/defn check-not-impersonated :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is

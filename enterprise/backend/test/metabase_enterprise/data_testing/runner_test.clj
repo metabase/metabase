@@ -89,7 +89,8 @@
                                :id 1 :name "a test" :transform_id transform-id :creator_id (mt/user->id :crowberto)))))))
           (testing "control: a definition holding a key a run does not read is refused"
             (is (thrown? clojure.lang.ExceptionInfo
-                         (data-testing.test-util/validate-test! :transform transform (assoc definition :name "a test"))))))))))
+                         (data-testing.test-util/validate-test! :transform transform
+                                                                (assoc definition :name "a test"))))))))))
 
 (deftest parameter-values-for-a-subject-without-parameters-are-refused-test
   (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (lib/native-query (mt/metadata-provider)

@@ -59,7 +59,8 @@
   [f]
   (mt/with-temp [:model/Database {db-id :id} {:engine             :postgres
                                               :details            unreachable-details
-                                              :write_data_details (data-testing.test-util/writable-copy unreachable-details)}
+                                              :write_data_details (data-testing.test-util/writable-copy
+                                                                   unreachable-details)}
                  :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active true}
                  :model/Field    _ {:table_id table-id :name "id" :base_type :type/Integer :database_type "int4"}]
     ;; `with-redefs`: a multimethod, and the API request happens on a server thread.
@@ -71,10 +72,11 @@
   (reify java.sql.Connection))
 
 (defn- with-recorder!
-  "Calls `thunk` with the warehouse replaced by a recorder, whose default login may change no table. Returns `{:result :sent :params :roles :databases}`: what
-  `thunk` returned or `{:thrown message}`, each statement handed to the warehouse in order, the parameters bound to
-  each, the impersonation role of the current user at each connection checkout, as `set-role-if-supported!` computes
-  it outside a query, and the id of the Database of each connection checkout."
+  "Calls `thunk` with the warehouse replaced by a recorder, whose default login may change no table. Returns
+  `{:result :sent :params :roles :databases}`: what `thunk` returned or `{:thrown message}`, each statement handed to
+  the warehouse in order, the parameters bound to each, the impersonation role of the current user at each connection
+  checkout, as `set-role-if-supported!` computes it outside a query, and the id of the Database of each connection
+  checkout."
   [thunk]
   (let [databases (atom [])
         sent   (atom [])

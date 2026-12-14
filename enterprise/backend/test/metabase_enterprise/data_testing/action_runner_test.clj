@@ -161,7 +161,8 @@
    #(mt/with-test-user :crowberto
       (data-testing.test-util/validate-test! subject-type subject
                                              (cond-> {:inputs       [input]
-                                                      :expectations [(update (data-testing.test-util/categories-named "Toy" "Food")
+                                                      :expectations [(update (data-testing.test-util/categories-named
+                                                                              "Toy" "Food")
                                                                              :type keyword)]}
                                                parameters (assoc :parameters parameters))))
    :columns))

@@ -103,7 +103,9 @@
     (let [segment (t2/select-one :model/Segment :id segment-id)]
       (if-let [{:keys [error-type]} (data-testing.test-util/refusal
                                      #(mt/with-test-user :crowberto
-                                        (data-testing.test-util/validate-test! :segment segment {:inputs inputs :expectations expectations})))]
+                                        (data-testing.test-util/validate-test! :segment segment
+                                                                               {:inputs       inputs
+                                                                                :expectations expectations})))]
         {:refused error-type}
         (let [result (atom nil)]
           (if-let [{:keys [error-type message]}

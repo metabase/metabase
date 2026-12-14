@@ -15,8 +15,10 @@
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output; refuse a database that
                                 uses database routing
       → user (app-db)           : refuse a user whose connection to the database is impersonated
-      → write login (app-db)    : refuse a database with no writable connection
-      → default login (warehouse): refuse a database whose default login may change a table
+      → write login (app-db)    : refuse a database with no writable connection of its own, unless it has a
+                                  workspace schema
+      → default login (warehouse): refuse a database whose default login may change a table, unless it has a
+                                  workspace schema
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
@@ -343,19 +345,19 @@
                                (expectations.protocol/build expectation) labels))
           expectations)))
 
-(defn runnable-database-ids
+(mu/defn runnable-database-ids :- [:set ::lib.schema.id/database]
   "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
   a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
   impersonation role. A database that uses database routing is not left out: a run refuses it for every user."
-  [db-ids]
+  [db-ids :- [:sequential ::lib.schema.id/database]]
   (let [native (query-perms/native-query-database-ids db-ids)]
     ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
     (cond->> native
       (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
 
 (mu/defn- check-runnable :- :nil
-  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
-  impersonated, and a 403 unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
+  "Throw as [[data-testing.subject/check-not-impersonated]] does, and a 403 unless [[runnable-database-ids]] holds
+  `db-id`."
   [db-id :- [:maybe ::lib.schema.id/database]]
   (data-testing.subject/check-not-impersonated db-id)
   (api/check-403 (and db-id (contains? (runnable-database-ids [db-id]) db-id)))
@@ -380,46 +382,41 @@
       plan)))
 
 (mu/defn- check-own-write-connection
-  "Refuse a test unless `database` has a writable connection that differs from its default connection in some detail.
-  A [[data-testing.subject/workspace-database?]] is never refused.
-
-  A test runs its SQL on the database's default connection. Actions and transforms write through the writable
-  connection, and through the default one when none is configured: the login a test runs on is then one that can
-  write to the real tables."
+  "Throw `::data-testing.errors/shared-write-login` unless `database` has a writable connection that sets some detail
+  to a value other than its default connection's."
   [database :- ::lib.schema.metadata/database]
-  (when-not (data-testing.subject/workspace-database? (:id database))
-    (let [write-details (driver.conn/details-for-exact-type database :write-data)
-          details       (driver.conn/details-for-exact-type database :default)]
-      (cond
-        (empty? write-details)
-        (throw (data-testing.errors/ex
-                ::data-testing.errors/shared-write-login
-                (tru "Data tests on this database require a writable connection.")
-                {}))
+  (let [write-details (driver.conn/details-for-exact-type database :write-data)
+        details       (driver.conn/details-for-exact-type database :default)]
+    (cond
+      (empty? write-details)
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/shared-write-login
+              (tru "Data tests on this database require a writable connection.")
+              {}))
 
-        ;; A writable connection's details are merged over the default connection's.
-        (= details (merge details write-details))
-        (throw (data-testing.errors/ex
-                ::data-testing.errors/shared-write-login
-                (tru "Data tests on this database require a writable connection that differs from its default connection.")
-                {}))))))
+      ;; A writable connection's details are merged over the default connection's. Every stored writable connection
+      ;; holds the marker `:write-data-connection`, which no default connection holds.
+      (= details (merge details (dissoc write-details :write-data-connection)))
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/shared-write-login
+              (tru "Data tests on this database require a writable connection that differs from its default connection.")
+              {})))))
 
 (def ^:private writable-tables-named
   "The most tables, of those the default login may change, that a refusal names."
   3)
 
 (mu/defn- check-read-only-default-login
-  "Refuse a test when `database`'s default login may insert, update or delete on a table, as far as `driver` can list
-  the login's table privileges. A driver without the `:table-privileges` feature cannot list them, and its tests are not
-  refused. A [[data-testing.subject/workspace-database?]] is never refused.
+  "Throw `::data-testing.errors/writable-default-login` when `database`'s default login may insert, update or delete
+  on a table or view, as far as `driver` can list the login's table privileges; pass when `driver` lacks the
+  `:table-privileges` feature. Throws `::data-testing.errors/privilege-check-failed` when the list cannot be read.
 
   The check sees some table privileges only: it does not see a superuser's other powers, a role the login may switch to,
   or a function that runs as its owner."
   [driver   :- :keyword
    database :- ::lib.schema.metadata/database]
-  (when (and (not (data-testing.subject/workspace-database? (:id database)))
-             (driver.u/supports? driver :table-privileges database))
-    (when-let [writable (seq (for [{:keys [schema table insert update delete]}
+  (when (driver.u/supports? driver :table-privileges database)
+    (when-let [writable (seq (for [{:keys [schema table insert delete] update-privilege :update}
                                    (try
                                      (driver/current-user-table-privileges driver database)
                                      (catch InterruptedException e
@@ -433,17 +430,21 @@
                                                e))))
                                    :let  [privileges (cond-> []
                                                        insert (conj "insert")
-                                                       update (conj "update")
+                                                       update-privilege (conj "update")
                                                        delete (conj "delete"))]
                                    :when (seq privileges)]
                                (str (if schema (str schema "." table) table)
                                     " (" (str/join ", " privileges) ")")))]
-      (throw (data-testing.errors/ex
-              ::data-testing.errors/writable-default-login
-              (tru "Tests on this database need its default connection to be read-only, apart from temporary tables. Its login may change {0} tables, such as {1}."
-                   (count writable)
-                   (str/join "; " (take writable-tables-named writable)))
-              {})))))
+      (let [named (str/join "; " (take writable-tables-named (sort writable)))]
+        (throw (data-testing.errors/ex
+                ::data-testing.errors/writable-default-login
+                (if (= 1 (count writable))
+                  (tru "Data tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0}."
+                       named)
+                  (tru "Data tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0} tables or views, such as {1}."
+                       (count writable)
+                       named))
+                {}))))))
 
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
@@ -452,14 +453,9 @@
   after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
   not go on.
 
-  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read or
-  this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current user
-  whose connection to the database is impersonated, an untestable subject or driver, a database that uses database
-  routing, a database with no writable connection or whose default login may change tables, SQL that holds a comment
-  form the database reads differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL
-  that names one table under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the
-  validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and
-  discarding it. Throws a 403 when no current user is bound.
+  Throws a typed refusal of [[metabase-enterprise.data-testing.errors]] for every reason a run would refuse the test,
+  so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it.
+  Throws a 403 when no current user is bound.
 
   An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
   it, and the subject's plan reads it as those rows."
@@ -473,9 +469,10 @@
         (subject-plan subject-type subject (assoc definition :inputs inputs))
         _              (check-user (:id database))
         writes?        (boolean writes?)
-        _              (check-own-write-connection database)
         driver         (keyword (:engine database))
-        _              (check-read-only-default-login driver database)
+        _              (when-not (data-testing.subject/workspace-database? (:id database))
+                         (check-own-write-connection database)
+                         (check-read-only-default-login driver database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
@@ -552,10 +549,13 @@
          (try
            (validated-plan subject-type subject (test-definition saved-test) check-runnable)
            (catch clojure.lang.ExceptionInfo e
-             ;; The warehouse failed, as it can in a run: record the attempt, as a run that fails later is recorded.
+             ;; A privilege query that failed is recorded as a run with the status `error`, like a run whose query
+             ;; fails.
              (when (= ::data-testing.errors/privilege-check-failed (:error-type (ex-data e)))
                (let [{run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*
                                                                         (:database-id (ex-data e)))]
+                 (when on-start
+                   (on-start run-id))
                  (data-testing.run-tracking/finish-run! run-id :error (run-refusal subject-type e))))
              (throw e)))
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))

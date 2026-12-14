@@ -661,7 +661,7 @@
 ;;; refused: see [[action-tests-run-on-a-workspace-instance-test]].
 
 (deftest an-action-test-runs-where-the-action-has-a-writable-connection-test
-  (testing "control: with a writable connection configured, even one with the default connection's own details, a test is saved and its run passes"
+  (testing "control: with a writable connection configured, a test is saved and its run passes"
     (mt/with-premium-features #{:transforms-testing}
       (do-with-action!
        nil
