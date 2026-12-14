@@ -48,7 +48,11 @@ import { Flex, type MantineTheme } from "metabase/ui";
 import { getScrollBarSize } from "metabase/utils/dom";
 import { normalizeNewLines } from "metabase/utils/formatting";
 import { memoize } from "metabase/utils/memoize";
-import { formatValue, getImageHeightPx } from "metabase/value-formatting";
+import {
+  formatValue,
+  getImageHeightPx,
+  hasImageUrlProtocol,
+} from "metabase/value-formatting";
 import { createPlainCellFormatter } from "metabase/visualizations/lib/plain-cell-formatter";
 import type {
   ClickActionsMode,
@@ -92,6 +96,14 @@ import { tableThemeToDataGridTheme } from "./utils/table-theme-to-data-grid-them
 
 // Matches the vertical padding of `.bodyCellWithImage` in TableInteractive.module.css
 const IMAGE_CELL_VERTICAL_PADDING_PX = 6;
+
+const getImageRowHeight = (
+  columnSettings: ColumnSettings | undefined,
+): number | undefined =>
+  columnSettings?.["view_as"] === "image"
+    ? getImageHeightPx(columnSettings["image_size"]) +
+      IMAGE_CELL_VERTICAL_PADDING_PX
+    : undefined;
 
 const getHighlightCellClassName = (
   isHighlightingActive: boolean,
@@ -302,6 +314,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
             rich: true,
             clicked,
             collapseNewlines: !wrap,
+            imageHeightPx: getImageHeightPx(columnSettings?.["image_size"]),
           });
 
           return wrap ? normalizeNewLines(formattedValue) : formattedValue;
@@ -510,6 +523,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       const isMinibar = columnSettings["show_mini_bar"];
       const cellVariant = getBodyCellVariant(col);
       const isImage = columnSettings["view_as"] === "image";
+      const imageRowHeight = getImageRowHeight(columnSettings);
       const headerVariant =
         hasColumnReordering || isDashboard ? "light" : "outline";
       const getBackgroundColor = memoize((value: RowValue, rowIndex: number) =>
@@ -585,10 +599,13 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
         headerClickTargetSelector: "[data-header-click-target]",
         align,
         wrap,
-        minRowHeight: isImage
-          ? getImageHeightPx(columnSettings["image_size"]) +
-            IMAGE_CELL_VERTICAL_PADDING_PX
-          : undefined,
+        getMinRowHeight:
+          imageRowHeight != null
+            ? (value) =>
+                typeof value === "string" && hasImageUrlProtocol(value)
+                  ? imageRowHeight
+                  : undefined
+            : undefined,
         sortDirection,
         sortingFn: isString(col) ? "alphanumeric" : undefined,
         enableResizing: true,
@@ -743,7 +760,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       );
       const tallestRowHeight = Math.max(
         ROW_HEIGHT,
-        ...columnsOptions.map((column) => column.minRowHeight ?? 0),
+        ...cols.map((col) => getImageRowHeight(settings.column?.(col)) ?? 0),
       );
 
       const heightBasedPageSize = Math.floor(
@@ -753,7 +770,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       return heightBasedPageSize > 0 ? heightBasedPageSize : undefined;
     }
     return undefined;
-  }, [height, settings, columnsOptions]);
+  }, [height, settings, cols]);
 
   const minGridWidth = useMemo(() => {
     return isDashcardViewTable || isEmbeddingSdk ? width : undefined;

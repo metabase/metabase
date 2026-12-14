@@ -95,19 +95,19 @@ describe("useDataGridInstance", () => {
     });
   });
 
-  describe("minRowHeight", () => {
+  describe("getMinRowHeight", () => {
     interface SetupOpts {
       data: NullableRow[];
-      minRowHeight: number;
+      getMinRowHeight: (value: string | null) => number | undefined;
     }
 
-    const setup = ({ data, minRowHeight }: SetupOpts) => {
+    const setup = ({ data, getMinRowHeight }: SetupOpts) => {
       const columnsOptions: ColumnOptions<NullableRow, string | null>[] = [
         {
           id: "value",
           name: "Value",
           accessorFn: (row) => row.value,
-          minRowHeight,
+          getMinRowHeight,
         },
       ];
       // Pagination turns off row virtualization, so every row reports the
@@ -125,34 +125,37 @@ describe("useDataGridInstance", () => {
       }));
     };
 
-    it("makes rows with a value in the column at least that tall", () => {
+    it("makes a row as tall as the height returned for its value", () => {
       const rows = setup({
         data: [{ value: "https://example.com/a.png" }, { value: "b" }],
-        minRowHeight: 156,
+        getMinRowHeight: (value) =>
+          value === "https://example.com/a.png" ? 156 : undefined,
       });
 
       expect(rows).toEqual([
         { value: "https://example.com/a.png", height: 156 },
-        { value: "b", height: 156 },
+        { value: "b", height: ROW_HEIGHT },
       ]);
     });
 
     it("keeps the default height for rows with an empty value in the column", () => {
+      const getMinRowHeight = jest.fn((_value: string | null) => 156);
       const rows = setup({
         data: [{ value: "https://example.com/a.png" }, { value: null }],
-        minRowHeight: 156,
+        getMinRowHeight,
       });
 
       expect(rows).toEqual([
         { value: "https://example.com/a.png", height: 156 },
         { value: null, height: ROW_HEIGHT },
       ]);
+      expect(getMinRowHeight).not.toHaveBeenCalledWith(null);
     });
 
     it("never makes rows shorter than the default height", () => {
       const rows = setup({
         data: [{ value: "a" }],
-        minRowHeight: ROW_HEIGHT - 10,
+        getMinRowHeight: () => ROW_HEIGHT - 10,
       });
 
       expect(rows).toEqual([{ value: "a", height: ROW_HEIGHT }]);

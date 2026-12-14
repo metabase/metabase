@@ -33,7 +33,7 @@ export const useRowSizing = <TData extends RowData, TValue>({
           return max;
         }
 
-        const minHeight = Math.max(column.minRowHeight ?? 0, max);
+        const minHeight = Math.max(column.getMinRowHeight?.(value) ?? 0, max);
         if (!column.wrap) {
           return minHeight;
         }

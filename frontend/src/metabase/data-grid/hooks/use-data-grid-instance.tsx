@@ -240,7 +240,7 @@ export const useDataGridInstance = <TData, TValue>({
   // Columns that can make a row taller than the default row height
   const sizedColumnsOptions = useMemo(() => {
     return columnsOptions.filter(
-      (column) => column.wrap || column.minRowHeight != null,
+      (column) => column.wrap || column.getMinRowHeight != null,
     );
   }, [columnsOptions]);
 

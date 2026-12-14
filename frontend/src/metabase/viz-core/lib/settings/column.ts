@@ -583,8 +583,13 @@ const LEADING_COLUMN_SETTING_KEYS = [
   "number_style",
   "currency",
 ];
-// "Display as" and the link fields that depend on it go last
-const TRAILING_COLUMN_SETTING_KEYS = ["view_as", "link_text", "link_url"];
+// "Display as" and the fields that depend on it go last
+const TRAILING_COLUMN_SETTING_KEYS = [
+  "view_as",
+  "image_size",
+  "link_text",
+  "link_url",
+];
 
 function orderColumnSettingDefinitions(
   settingDefs: VisualizationSettingsDefinitions,

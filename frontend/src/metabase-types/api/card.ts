@@ -319,6 +319,7 @@ export type ColumnSettings = TimeOnlyOptions & {
   duration_style?: DurationStyle;
   duration_unit?: DurationUnit;
   image_size?: ImageSize;
+  imageHeightPx?: number;
   isExclude?: boolean;
   jsx?: boolean;
   link_text?: string;

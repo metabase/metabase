@@ -111,8 +111,11 @@ export interface ColumnOptions<TRow extends RowData, TValue = unknown> {
   /** Whether text should wrap in this column */
   wrap?: boolean;
 
-  /** Minimum height in pixels of rows with a non-empty value in this column */
-  minRowHeight?: number;
+  /**
+   * Returns the minimum height in pixels of a row that has `value` in this
+   * column, or `undefined` for no minimum. Not called for empty values.
+   */
+  getMinRowHeight?: (value: TValue) => number | undefined;
 
   /** Initial sort direction for this column */
   sortDirection?: "asc" | "desc";

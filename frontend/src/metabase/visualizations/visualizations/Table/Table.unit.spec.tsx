@@ -19,6 +19,7 @@ import { registerVisualizations } from "metabase/visualizations/register";
 import { Table } from "metabase/visualizations/visualizations/Table/Table";
 import {
   getComputedSettingsForSeries,
+  getSettingDefinitionsForColumn,
   loadVisualizationComponents,
 } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
@@ -27,6 +28,7 @@ import Question from "metabase-lib/v1/Question";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   DatasetColumn,
+  ImageSize,
   RowValues,
   Series,
   VisualizationDisplay,
@@ -1442,6 +1444,22 @@ describe("image_size", () => {
         ).toBe(expectedHidden);
       },
     );
+
+    it("should come right after the view_as setting", () => {
+      const series = [
+        createMockSingleSeries(
+          { display: "table" },
+          { data: { cols: [imageColumn], rows: [] } },
+        ),
+      ];
+      const settingKeys = Object.keys(
+        getSettingDefinitionsForColumn(series, imageColumn),
+      );
+      const viewAsIndex = settingKeys.indexOf("view_as");
+
+      expect(viewAsIndex).toBeGreaterThanOrEqual(0);
+      expect(settingKeys[viewAsIndex + 1]).toBe("image_size");
+    });
   });
 
   describe("rendering", () => {
@@ -1449,44 +1467,102 @@ describe("image_size", () => {
       mockGetBoundingClientRect();
     });
 
+    interface SetupOpts {
+      rows: RowValues[];
+      imageSize?: ImageSize;
+      isPaginated?: boolean;
+    }
+
+    const setup = ({ rows, imageSize, isPaginated = false }: SetupOpts) => {
+      const series = [
+        createMockSingleSeries(
+          {
+            display: "table",
+            visualization_settings: {
+              "table.pagination": isPaginated,
+              column_settings: {
+                [getColumnKey(imageColumn)]: {
+                  view_as: "image",
+                  image_size: imageSize,
+                },
+              },
+            },
+          },
+          {
+            row_count: rows.length,
+            data: { cols: [imageColumn], rows },
+          },
+        ),
+      ];
+
+      renderWithProviders(
+        <Visualization
+          rawSeries={series}
+          isDashboard={isPaginated}
+          width={600}
+          height={400}
+        />,
+      );
+    };
+
+    const getImageCells = () =>
+      screen
+        .getAllByRole("gridcell")
+        .filter((cell) => cell.dataset.columnId === imageColumn.name);
+
     it.each([
       [undefined, 30],
       ["small" as const, 30],
       ["medium" as const, 75],
       ["large" as const, 150],
     ])(
-      "should render images with image_size %s at %ipx",
+      "should render images with image_size %s at %ipx, in rows that fit them",
       (imageSize, heightPx) => {
-        const series = [
-          createMockSingleSeries(
-            {
-              display: "table",
-              visualization_settings: {
-                column_settings: {
-                  [getColumnKey(imageColumn)]: {
-                    view_as: "image",
-                    image_size: imageSize,
-                  },
-                },
-              },
-            },
-            {
-              data: {
-                cols: [imageColumn],
-                rows: [["https://example.com/photo.png"]],
-              },
-            },
-          ),
-        ];
+        setup({ rows: [["https://example.com/photo.png"]], imageSize });
 
-        renderWithProviders(
-          <Visualization rawSeries={series} width={600} height={400} />,
-        );
-
-        const [_rowIdCell, imageCell] = screen.getAllByRole("gridcell");
+        const [imageCell] = getImageCells();
         expect(within(imageCell).getByRole("img")).toHaveStyle({
           height: `${heightPx}px`,
         });
+        // the image cell has 3px of padding above and below the image
+        expect(imageCell.closest('[role="row"]')).toHaveStyle({
+          minHeight: `${Math.max(heightPx + 6, 36)}px`,
+        });
+      },
+    );
+
+    it("should keep the default row height for values that are not image URLs", () => {
+      setup({
+        rows: [["https://example.com/photo.png"], ["not an image"]],
+        imageSize: "large",
+      });
+
+      const [imageCell, textCell] = getImageCells();
+      expect(imageCell.closest('[role="row"]')).toHaveStyle({
+        minHeight: "156px",
+      });
+      expect(within(textCell).queryByRole("img")).not.toBeInTheDocument();
+      expect(textCell).toHaveTextContent("not an image");
+      expect(textCell.closest('[role="row"]')).toHaveStyle({
+        minHeight: "36px",
+      });
+    });
+
+    it.each([
+      ["small" as const, "Rows 1-9 of 20"],
+      ["large" as const, "Rows 1-2 of 20"],
+    ])(
+      "should fit the page size to the height of images with image_size %s",
+      (imageSize, pageText) => {
+        setup({
+          rows: Array.from({ length: 20 }, () => [
+            "https://example.com/photo.png",
+          ]),
+          imageSize,
+          isPaginated: true,
+        });
+
+        expect(screen.getByText(pageText)).toBeInTheDocument();
       },
     );
   });

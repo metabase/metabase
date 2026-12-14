@@ -21,15 +21,32 @@ export function getImageHeightPx(imageSize: ImageSize | undefined): number {
     : IMAGE_HEIGHTS_PX[DEFAULT_IMAGE_SIZE];
 }
 
+/**
+ * Returns whether `url` can be shown as an image, which needs an http(s) URL.
+ */
+export function hasImageUrlProtocol(url: string): boolean {
+  const protocol = getUrlProtocol(url);
+  return protocol === "http:" || protocol === "https:";
+}
+
+/**
+ * Returns an image for an http(s) `value` with `view_as: "image"`, and the
+ * value as text otherwise. The image is `imageHeightPx` tall, or the default
+ * height when it is missing. The `image_size` setting is not read here, so
+ * only the views that pass its height show it.
+ */
 export function formatImage(
   value: string,
-  { jsx, rich, view_as = "auto", image_size }: ColumnSettings = {},
+  {
+    jsx,
+    rich,
+    view_as = "auto",
+    imageHeightPx = getImageHeightPx(DEFAULT_IMAGE_SIZE),
+  }: ColumnSettings = {},
 ) {
   const url = String(value);
-  const protocol = getUrlProtocol(url);
-  const acceptedProtocol = protocol === "http:" || protocol === "https:";
-  if (jsx && rich && view_as === "image" && acceptedProtocol) {
-    return <img src={url} style={{ height: getImageHeightPx(image_size) }} />;
+  if (jsx && rich && view_as === "image" && hasImageUrlProtocol(url)) {
+    return <img src={url} style={{ height: imageHeightPx }} />;
   } else {
     return url;
   }

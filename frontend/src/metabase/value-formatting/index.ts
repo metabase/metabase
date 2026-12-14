@@ -11,7 +11,11 @@ export {
   getDateStyleOptionsForUnit,
   getTimeStyleOptions,
 } from "./date";
-export { DEFAULT_IMAGE_SIZE, getImageHeightPx } from "./image";
+export {
+  DEFAULT_IMAGE_SIZE,
+  getImageHeightPx,
+  hasImageUrlProtocol,
+} from "./image";
 export {
   isSafeUrl,
   renderLinkURLForClick,
