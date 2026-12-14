@@ -1,6 +1,6 @@
 import cx from "classnames";
 import { type JSX, useMemo, useState } from "react";
-import { useAsync } from "react-use";
+import { useAsyncFn, useDeepCompareEffect } from "react-use";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
@@ -119,7 +119,7 @@ export const StaticEmbedSetupPane = ({
     embeddingParams,
   });
 
-  const { value: iframeUrlWithoutHash = null } = useAsync(
+  const [{ value: iframeUrlWithoutHash = null }, signPreviewUrl] = useAsyncFn(
     async () =>
       getSignedPreviewUrlWithoutHash(
         siteUrl,
@@ -138,6 +138,18 @@ export const StaticEmbedSetupPane = ({
       embeddingParams,
     ],
   );
+
+  // A new token reloads the preview, so we sign again only when a value changes (metabase#46378)
+  useDeepCompareEffect(() => {
+    signPreviewUrl();
+  }, [
+    siteUrl,
+    resourceType,
+    resource.id,
+    previewParametersBySlug,
+    secretKey,
+    embeddingParams,
+  ]);
 
   const iframeUrl = iframeUrlWithoutHash
     ? iframeUrlWithoutHash + getIframeQueryWithoutDefaults(displayOptions)

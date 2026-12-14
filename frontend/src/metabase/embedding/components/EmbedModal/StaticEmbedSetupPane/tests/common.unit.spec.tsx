@@ -6,7 +6,11 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import * as embedLib from "metabase/embedding/lib/embed";
+import type { EmbedResourceParameter } from "metabase/embedding/types";
 import { createMockDashboard } from "metabase-types/api/mocks";
+
+import { StaticEmbedSetupPane } from "../StaticEmbedSetupPane";
 
 import { getMockResource, selectServerCodeLanguage, setup } from "./setup";
 
@@ -182,6 +186,58 @@ describe("Static Embed Setup phase", () => {
         await userEvent.click(screen.getByText("Preview"));
 
         expect(screen.getByTestId("embed-preview-iframe")).toBeVisible();
+      });
+
+      it("should not sign the preview URL again when the parameters are passed again with the same values (metabase#46378)", async () => {
+        const signPreviewUrlSpy = jest.spyOn(
+          embedLib,
+          "getSignedPreviewUrlWithoutHash",
+        );
+        const resource = {
+          ...getMockResource(resourceType),
+          embedding_params: { [DATE_PARAMETER_MOCK.slug]: "locked" as const },
+        };
+        const { rerender, onUpdateEmbeddingParams, onUpdateEnableEmbedding } =
+          await setup({
+            props: {
+              resourceType,
+              resource,
+              resourceParameters: [DATE_PARAMETER_MOCK],
+            },
+            activeTab: "Parameters",
+          });
+        const renderWithParameters = (
+          resourceParameters: EmbedResourceParameter[],
+        ) =>
+          rerender(
+            <StaticEmbedSetupPane
+              resource={resource}
+              resourceType={resourceType}
+              resourceParameters={resourceParameters}
+              onUpdateEmbeddingParams={onUpdateEmbeddingParams}
+              onUpdateEnableEmbedding={onUpdateEnableEmbedding}
+            />,
+          );
+
+        const initialPreviewUrl = (
+          await screen.findByTestId("embed-preview-iframe")
+        ).getAttribute("src");
+        expect(signPreviewUrlSpy).toHaveBeenCalledTimes(1);
+
+        renderWithParameters([{ ...DATE_PARAMETER_MOCK }]);
+        expect(signPreviewUrlSpy).toHaveBeenCalledTimes(1);
+
+        renderWithParameters([
+          { ...DATE_PARAMETER_MOCK, required: true, default: "2024-01" },
+        ]);
+        expect(signPreviewUrlSpy).toHaveBeenCalledTimes(2);
+        await waitFor(() =>
+          expect(
+            screen.getByTestId("embed-preview-iframe"),
+          ).not.toHaveAttribute("src", initialPreviewUrl),
+        );
+
+        signPreviewUrlSpy.mockRestore();
       });
 
       it("should render message if there are no parameters", async () => {
