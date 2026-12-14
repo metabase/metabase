@@ -340,7 +340,7 @@
 
 (deftest can-run-follows-the-run-endpoint-permission-checks-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                        :model/SegmentTest {test-id :id}    (body segment-id)
@@ -445,7 +445,7 @@
 
 (deftest can-run-is-false-for-a-test-of-an-archived-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    (body segment-id)]
         (let [path    (str "ee/segment-test/" test-id)
@@ -462,7 +462,7 @@
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id}                        (data-testing.test-util/from-google-segment)
                      :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
                      :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")

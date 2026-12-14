@@ -65,7 +65,7 @@
 
 (deftest snowplow-events-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card      {card-id :id}            (card nil)
                      :model/CardTest  {pass-id :id
                                        pass-eid :entity_id}    {:card_id      card-id
@@ -155,7 +155,7 @@
 
 (deftest suite-timeout-event-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (do-with-one-member-suite!
        (fn [pass-id suite-id]
          (let [create! (mt/original-fn #'data-testing.executor/create-temp-table!)
@@ -195,7 +195,7 @@
 
 (deftest segment-run-event-detail-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}
                      {:segment_id   segment-id

@@ -381,7 +381,7 @@
 
 (deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    (body measure-id)
@@ -438,7 +438,7 @@
 
 (deftest can-run-is-false-for-a-test-of-an-archived-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    (body measure-id)]
         (let [path    (str "ee/measure-test/" test-id)
@@ -455,7 +455,7 @@
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
                      :model/TestFixture {kept-entity-id :entity_id}  (people-fixture "kept people")
                      :model/TestFixture {removed-id        :id

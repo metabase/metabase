@@ -127,7 +127,7 @@
 
 (deftest put-that-moves-a-test-onto-a-card-with-a-test-of-its-name-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id}  (card)
                      :model/Card     {other-id :id} (card)
                      :model/CardTest {a :id}        {:card_id other-id :name "A" :inputs inputs :expectations expectations}
@@ -442,7 +442,7 @@
 
 (defn- do-with-a-card-a-data-analyst-may-read!
   [card-of create-queries f]
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection {coll-id :id} {}
@@ -746,7 +746,7 @@
 
 (deftest can-run-is-false-for-a-test-of-an-archived-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} (card)
                      :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
         (let [path    (str "ee/card-test/" test-id)
@@ -763,7 +763,7 @@
 
 (deftest can-run-is-false-when-the-user-may-not-read-a-fixture-input-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card        {card-id :id}            (card)
                      :model/TestFixture {fixture-eid :entity_id} (people-fixture "people")
                      :model/CardTest    {rows-test-id :id}       {:card_id      card-id
@@ -848,7 +848,7 @@
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card        {card-id :id}                           (card)
                      :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
                      :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
