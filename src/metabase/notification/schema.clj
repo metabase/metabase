@@ -2,6 +2,7 @@
   "Malli schemas for the notification module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.parameters.schema :as parameters.schema]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -130,14 +131,36 @@
    [:send_condition {:optional true} [:maybe [:or :keyword :string]]]
    [:disable_links  {:optional true} [:maybe :boolean]]])
 
+(mr/def ::notification-dashboard-card.create
+  "What a caller gives to create a NotificationDashboardCard, one card of a dashboard notification, in the
+  `:dashboard_subscription_dashcards` of its payload: `:card_id` is required, and a row's position is its index."
+  [:map {:closed true}
+   [:card_id           ::lib.schema.id/card]
+   [:dashboard_card_id {:optional true} [:maybe ms/PositiveInt]]
+   [:include_csv       {:optional true} [:maybe :boolean]]
+   [:include_xls       {:optional true} [:maybe :boolean]]
+   [:format_rows       {:optional true} [:maybe :boolean]]
+   [:pivot_results     {:optional true} [:maybe :boolean]]])
+
+(mr/def ::notification-dashboard.create
+  "What a caller gives to create a NotificationDashboard, with the ordered `:dashboard_subscription_dashcards` it
+  sends."
+  [:map {:closed true}
+   [:dashboard_id                      ::lib.schema.id/dashboard]
+   [:parameters                        {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-optional-type]]]
+   [:skip_if_empty                     {:optional true} [:maybe :boolean]]
+   [:disable_links                     {:optional true} [:maybe :boolean]]
+   [:dashboard_subscription_dashcards  {:optional true} [:maybe [:sequential ::notification-dashboard-card.create]]]])
+
 (mr/def ::notification.create
-  "What a caller gives to create a Notification, with the NotificationCard `:payload` of a card notification."
+  "What a caller gives to create a Notification, with the NotificationCard `:payload` of a card notification or the
+  NotificationDashboard `:payload` of a dashboard notification."
   [:map {:closed true}
    [:payload_type [:or :keyword :string]]
    [:active       {:optional true} [:maybe :boolean]]
    [:internal_id  {:optional true} [:maybe :string]]
    [:creator_id   {:optional true} [:maybe ::lib.schema.id/user]]
-   [:payload      {:optional true} [:maybe [:or ::notification-card.create :metabase.notification.models/SystemEventPayload.request]]]])
+   [:payload      {:optional true} [:maybe [:or ::notification-card.create ::notification-dashboard.create :metabase.notification.models/SystemEventPayload.request]]]])
 
 (mr/def ::notification-subscription.create
   "What a caller gives to create a NotificationSubscription."
