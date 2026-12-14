@@ -29,6 +29,12 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
+- `metabase.driver/current-user-table-privileges` and `metabase.driver.sql-jdbc.sync/current-user-table-privileges`
+  take an option `:timeout-seconds`: the longest that each statement the method sends may run. Data tests pass 30 when
+  they read the privileges of a database's default login. A method must accept options, as its arglists declare; a
+  method that takes none gets an arity error, and every data test on its databases is refused. Postgres, SQL Server and
+  Oracle honor the option; a driver that supports `:table-privileges` and `:transforms/testing` should too.
+
 - `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
   inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
   supports `:workspace` and whose workspaces have input schemas must implement it; Postgres, Redshift, ClickHouse and

@@ -51,7 +51,6 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: TransformTest;
-  canWrite?: boolean;
   hash?: string;
 };
 
@@ -61,7 +60,6 @@ function setup({
     transform_id: 1,
     name: "Refunded orders are excluded",
   }),
-  canWrite = true,
   hash = "",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -79,7 +77,7 @@ function setup({
   setupDatabasesEndpoints([
     createMockDatabase({
       id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
+      transforms_permissions: "write",
     }),
   ]);
   setupCollectionByIdEndpoint({
@@ -224,8 +222,10 @@ describe("TransformTestOverviewPage", () => {
     });
   });
 
-  it("disables running for users who can't edit the transform", async () => {
-    setup({ canWrite: false });
+  it("disables running for users who can't run the test", async () => {
+    setup({
+      test: createMockTransformTest({ id: 2, transform_id: 1, can_run: false }),
+    });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
