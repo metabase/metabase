@@ -2,8 +2,9 @@
   (:require
    [malli.error :as me]))
 
-(defn- resolve-error
-  "This is the same behavior as what [[malli.error/humanize]] does to resolve errors."
+(defn resolve-error
+  "The `[value-path message]` of `error`, one of the errors of `explanation`, resolved as [[malli.error/humanize]]
+  resolves it."
   [explanation error]
   (me/-resolve-direct-error explanation error {:wrap :message, :resolve me/-resolve-direct-error}))
 

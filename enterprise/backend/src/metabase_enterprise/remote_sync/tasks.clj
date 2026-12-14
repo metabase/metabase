@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.models.remote-sync-task :as remote-sync.task]
+   [metabase-enterprise.remote-sync.problems :as problems]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.events.core :as events]
    [metabase.serialization.core :as serialization]
@@ -50,7 +51,7 @@
                                       (remote-sync.task/complete-sync-task! task-id (cond-> outcome
                                                                                       (:count outcome) (assoc :branch branch))))
                         :conflict (remote-sync.task/conflict-sync-task! task-id conflicts outcome)
-                        :error    (remote-sync.task/fail-sync-task! task-id message))
+                        :error    (remote-sync.task/fail-sync-task! task-id message outcome))
                       true))]
     (when (and recorded? (= :success status) event)
       (events/publish-event! event {:object  (remote-sync.db/task task-id)
@@ -69,7 +70,7 @@
           (do (log/info "Remote sync task was cancelled")
               (remote-sync.task/end-cancelled-task! task-id))
           (do (log/errorf "Remote sync task failed: %s" (str/join ": " (keep ex-message (take-while some? (iterate ex-cause e)))))
-              (finish! task-id opts {:status :error :message (error-message e)}))))
+              (finish! task-id opts {:status :error :message (error-message e) :outcome (problems/outcome e)}))))
       (finally
         (stop-heartbeat!)))))
 
