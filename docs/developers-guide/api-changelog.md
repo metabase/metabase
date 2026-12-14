@@ -86,6 +86,18 @@ summary: Breaking changes to the Metabase API, listed by release.
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
+- `GET /api/ee/dependencies/graph/breaking` without `types` now returns every type of entity that an error can name as
+  its cause, such as segments, measures and transforms, not only cards and tables. To keep the old result, pass
+  `types` with `card` and `table`. `GET /api/ee/dependencies/counts` without `breaking-types` counts the same way.
+
+- `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` now return saved data tests and
+  test fixtures, as nodes of the new types `transform-test`, `card-test`, `segment-test`, `measure-test`,
+  `action-test` and `test-fixture`. To leave them out of `/graph/dependents`, pass `dependent-types` without them.
+
+- `POST /api/ee/lint` now reports saved data tests that can no longer run as written, such as a test whose subject
+  reads a column that the test's inputs do not declare. Each such test adds a result with the rule `test-refusal`,
+  whose severity is `error`, so a report that passed before can now have `status` `failed`.
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where

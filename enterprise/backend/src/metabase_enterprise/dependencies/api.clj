@@ -1,6 +1,7 @@
 (ns metabase-enterprise.dependencies.api
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
@@ -30,19 +31,11 @@
    [metabase.segments.schema]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
-
-(def ^:private hidden-types
-  "The entity types that the frontend does not show yet. The responses leave them out of the dependent counts, and of
-  the lists whose request names no types."
-  #{:transform-test :card-test :segment-test :measure-test :action-test :test-fixture})
-
-(def ^:private shown-types
-  "The entity types that the responses list when the request names none."
-  (apply disj deps.dependency-types/dependency-types hidden-types))
 
 (def ^:private entity-keys
   {:table          [:name :description :display_name :db_id :db :schema :fields :transform
@@ -89,22 +82,14 @@
 (mr/def ::usages
   [:map-of
    [:enum :table :snippet :transform :dashboard :document :sandbox :segment :question :model :metric :measure :action
-    :data-app :transform-test :card-test :segment-test :measure-test :action-test :test-fixture]
+    :data-app :transform-test :question-test :model-test :metric-test :segment-test :measure-test :action-test
+    :test-fixture]
    ::deps.dependency-types/entity-id])
 
-(mr/def ::normalized-finding-error
-  "The slim `{:type :detail}` shape [[normalize-finding-error]] produces from an AnalysisFindingError."
-  [:map {:closed true}
-   [:type ::lib.schema.validate/validate-error-type]
-   [:detail {:optional true} [:maybe :string]]])
-
 (mr/def ::dependent-error
-  "One entry of `::base-entity`'s `:dependents_errors`: either the slim `{:type :detail}` shape
-  [[normalize-finding-error]] produces for an entity's own errors (`node-errors`), or the raw AnalysisFindingError row
-  `node-downstream-errors` keeps so callers can tell which downstream entity each error belongs to."
-  [:or
-   ::normalized-finding-error
-   ::analysis-finding-error/analysis-finding-error])
+  "One entry of `::base-entity`'s `:dependents_errors`: the raw AnalysisFindingError row `node-downstream-errors` keeps,
+  so that callers can tell which downstream entity each error belongs to."
+  ::analysis-finding-error/analysis-finding-error)
 
 (mr/def ::nodes-by-type
   "Entity ids grouped by entity type."
@@ -380,68 +365,66 @@
       broken (assoc :broken? true)
       types  (assoc :types types)))))
 
+(mu/defn- usage-groups :- [:map-of ::deps.schema/node :keyword]
+  "The group under which each of the entities `nodes` counts among the dependents of what it depends on: a card's
+  type, the group the `:usage-groups` of its spec gives, or else its entity type. An entity whose type has groups,
+  but which has no group itself, as when it was deleted, is left out. One query per entity type that needs one."
+  [nodes :- [:sequential ::deps.schema/node]]
+  (into {}
+        (mapcat (fn [[entity-type type-nodes]]
+                  (let [ids               (mapv second type-nodes)
+                        spec-usage-groups (:usage-groups (dependencies/entity-spec entity-type))
+                        groups            (cond
+                                            (= :card entity-type) (dependencies.db/card-types-by-id ids)
+                                            spec-usage-groups     (spec-usage-groups ids))]
+                    (for [[_ id :as node] type-nodes
+                          :let            [group (get groups id (when-not (or spec-usage-groups (= :card entity-type))
+                                                                  entity-type))]
+                          :when           group]
+                      [node group]))))
+        (group-by first nodes)))
+
 (mu/defn- node-usages :- ::node->usages
   "Calculates the count of direct dependents for all nodes in `nodes`, based on `graph`."
   [graph :- ::graph/graph
    nodes :- [:sequential ::deps.schema/node]]
   (let [children-map (into {}
                            (keep (fn [[node children]]
-                                   (when-let [shown (not-empty (remove (comp hidden-types first) children))]
-                                     [node shown])))
+                                   (when (seq children)
+                                     [node children])))
                            (graph/children-of graph nodes))
-        all-cards (->> (vals children-map)
-                       (apply concat)
-                       distinct
-                       (keep #(when (= (first %) :card)
-                                (second %))))
-        card->type (when (seq all-cards)
-                     (dependencies.db/card-types-by-id all-cards))]
+        node->group  (usage-groups (into [] (comp cat (distinct)) (vals children-map)))]
     (update-vals children-map
                  (fn [children]
-                   (->> children
-                        (map (fn [[entity-type entity-id]]
-                               (let [dependency-type (if (= entity-type :card)
-                                                       (card->type entity-id)
-                                                       entity-type)]
-                                 {dependency-type 1})))
-                        (apply merge-with +))))))
+                   (reduce (fn [counts node]
+                             (if-let [group (node->group node)]
+                               (update counts group (fnil inc 0))
+                               counts))
+                           {}
+                           children)))))
 
-(mu/defn- normalize-finding-error :- ::normalized-finding-error
-  "The error type and detail of an AnalysisFindingError."
-  [{:keys [error_type error_detail]} :- ::analysis-finding-error/analysis-finding-error]
-  (cond-> {:type error_type}
-    error_detail (assoc :detail error_detail)))
+(mu/defn- shown-finding-error :- ::analysis-finding-error/analysis-finding-error
+  "`finding-error` as the current user sees it: a test refusal's detail can name test fixtures and tables the user may
+  not read, so a user who is neither admin nor data analyst sees a fixed detail in its place."
+  [finding-error :- ::analysis-finding-error/analysis-finding-error]
+  (cond-> finding-error
+    (and (contains? dependencies.db/redacted-error-types (keyword (:error_type finding-error)))
+         (not (or api/*is-superuser?* (api/entitled-data-analyst?))))
+    (assoc :error_detail (tru "This test can no longer run as written. An admin or a data analyst can see why."))))
 
 (mu/defn- node-downstream-errors :- [:maybe ::node->errors]
-  "Fetches errors caused by the given source entities (what downstream entities they're breaking).
-   Filters out errors where the analyzed entity is not visible to the current user.
-   Unlike `node-errors` which fetches errors on an entity, this fetches errors that
-   the entity is causing in other entities that depend on it. Keeps the raw AnalysisFindingError shape (unlike
-   `node-errors`'s normalized one) so callers can tell which downstream entity each error belongs to."
+  "Fetches errors caused by the given source entities (what downstream entities they're breaking), in the raw
+   AnalysisFindingError shape so that callers can tell which downstream entity each error belongs to. Filters out
+   errors where the analyzed entity is not visible to the current user."
   [nodes-by-type :- ::nodes-by-type]
   (letfn [(errors-by-source-type-and-id [[source-type ids]]
             (when (seq ids)
               (let [finding-errors (dependencies.db/finding-errors-from-sources
                                     source-type ids (current-user-visibility nil))]
                 (u/group-by (juxt :source_entity_type :source_entity_id)
-                            identity conj #{} finding-errors))))]
+                            shown-finding-error conj #{} finding-errors))))]
     (->> nodes-by-type
          (into {} (mapcat errors-by-source-type-and-id))
-         not-empty)))
-
-(mu/defn- node-errors :- [:maybe ::node->errors]
-  "Fetches and normalizes AnalysisFindingErrors for the given entities.
-   Filters out errors where the source entity is not visible to the current user.
-   Returns {[entity-type entity-id] #{error-maps...}}, or nil if none."
-  [nodes-by-type :- ::nodes-by-type]
-  (letfn [(errors-by-entity-type-and-id [[type ids]]
-            (when (seq ids)
-              (let [finding-errors (dependencies.db/finding-errors-for-entities-with-visible-sources
-                                    type ids (current-user-visibility nil))]
-                (u/group-by (juxt :analyzed_entity_type :analyzed_entity_id)
-                            normalize-finding-error conj #{} finding-errors))))]
-    (->> nodes-by-type
-         (into {} (mapcat errors-by-entity-type-and-id))
          not-empty)))
 
 (defn- hydrate-root-collections
@@ -452,13 +435,19 @@
     (map #(collection.root/hydrate-root-collection % root) entities)))
 
 (defn- subject-summary
-  "What a saved-test node shows of its subject `subject`: its id, its name, and the id, name and personal flag of its
-  collection when hydrated. Nil for a missing subject."
-  [subject]
+  "What a saved-test node of `entity-type` shows of its subject `subject`: its id and name; a card's `type`; an
+  action's `model_id`; the id, name, personal flag, type and namespace of its collection, when hydrated; and the id,
+  database id and schema of its table, when hydrated. Nil for a missing subject."
+  [subject entity-type]
   ;; Nested hydration leaves a missing subject as `{:collection nil}`, not nil.
   (when (:id subject)
-    (cond-> (select-keys subject [:id :name])
-      (:collection subject) (assoc :collection (select-keys (:collection subject) [:id :name :is_personal])))))
+    (cond-> (select-keys subject (case entity-type
+                                   :card-test   [:id :name :type]
+                                   :action-test [:id :name :model_id]
+                                   [:id :name]))
+      (:collection subject) (assoc :collection (select-keys (:collection subject)
+                                                            [:id :name :is_personal :type :namespace]))
+      (:table subject)      (assoc :table (select-keys (:table subject) [:id :db_id :schema])))))
 
 (defn- subject-hydration-key
   "The key that hydrates the subject of an entity of `entity-type`, or nil for a type whose entities have no subject."
@@ -467,13 +456,20 @@
 
 (defn- hydrate-with-subjects
   "`entities` of `entity-type`, each with its subject under `subject-key`, as [[subject-summary]] gives it. A subject of
-  a type whose node shows its collection comes with that collection."
+  a type whose node shows its collection comes with that collection; the segment of a segment test, and the measure
+  of a measure test, comes with its table."
   [entity-type subject-key entities]
   (let [subject-type (dependencies/model-type (t2/model-for-automagic-hydration (dependencies/entity-model entity-type)
                                                                                 subject-key))]
-    (map #(update % subject-key subject-summary)
-         (t2/hydrate entities :creator :last_run (if (some #{:collection} (entity-keys subject-type))
+    (map #(update % subject-key subject-summary entity-type)
+         (t2/hydrate entities :creator :last_run (cond
+                                                   (some #{:collection} (entity-keys subject-type))
                                                    [subject-key [:collection :is_personal]]
+
+                                                   (#{:segment-test :measure-test} entity-type)
+                                                   [subject-key :table]
+
+                                                   :else
                                                    subject-key)))))
 
 (defn- hydrate-entities-without-subjects
@@ -534,22 +530,17 @@
         nodes-by-type))
 
 (mu/defn- expanded-nodes :- [:sequential ::entity]
-  "The `::entity` of each of `nodes` the current user can see, with its dependent counts from `downstream-graph`, and
-  its errors when `include-errors?`."
-  [downstream-graph          :- ::graph/graph
-   nodes                     :- [:sequential ::deps.schema/node]
-   {:keys [include-errors?]} :- [:map {:closed true}
-                                 [:include-errors? :boolean]]]
+  "The `::entity` of each of `nodes` the current user can see, with its dependent counts from `downstream-graph`."
+  [downstream-graph :- ::graph/graph
+   nodes            :- [:sequential ::deps.schema/node]]
   (let [usages (node-usages downstream-graph nodes)
         nodes-by-type (-> (group-by first nodes)
                           (update-vals #(map second %)))
-        errors (when include-errors?
-                 (node-errors nodes-by-type))
         hydrated-entities (fetch-and-hydrate-nodes nodes-by-type)
         nodes-by-type-and-id
         (into {}
               (map (fn [[node-key entity]]
-                     [node-key (entity-value (first node-key) entity usages errors)]))
+                     [node-key (entity-value (first node-key) entity usages nil)]))
               hydrated-entities)]
     (keep nodes-by-type-and-id nodes)))
 
@@ -580,7 +571,7 @@
         nodes (vec (into (set starting-nodes)
                          (graph/transitive upstream-graph starting-nodes)))
         edges (graph/edges-between edge-graph nodes)]
-    {:nodes (expanded-nodes downstream-graph nodes {:include-errors? false})
+    {:nodes (expanded-nodes downstream-graph nodes)
      :edges edges}))
 
 (def ^:private sort-directions
@@ -652,18 +643,23 @@
                   (= sort-direction :desc) (comp -))]
     (sort-by key-fn comp-fn entities)))
 
+(def ^:private types-arg
+  [:or
+   ::deps.dependency-types/dependency-types
+   [:sequential ::deps.dependency-types/dependency-types]])
+
+(def ^:private card-types-arg
+  [:or
+   (ms/enum-decode-keyword lib.schema.metadata/card-types)
+   [:sequential (ms/enum-decode-keyword lib.schema.metadata/card-types)]])
+
 (def ^:private dependents-args
   [:map {:closed true}
    [:id                            ms/PositiveInt]
    [:type                          ::deps.dependency-types/dependency-types]
-   [:dependent-types               {:optional true}
-    [:or
-     ::deps.dependency-types/dependency-types
-     [:sequential ::deps.dependency-types/dependency-types]]]
-   [:dependent-card-types          {:optional true}
-    [:or
-     (ms/enum-decode-keyword lib.schema.metadata/card-types)
-     [:sequential (ms/enum-decode-keyword lib.schema.metadata/card-types)]]]
+   [:dependent-types               {:optional true} types-arg]
+   [:dependent-card-types          {:optional true} card-types-arg]
+   [:dependent-card-test-types     {:optional true} card-types-arg]
    [:broken                        {:optional true} :boolean]
    [:query                         {:optional true} :string]
    [:include-personal-collections  {:optional true} :boolean]
@@ -679,10 +675,12 @@
 
    Optional parameters:
    - `dependent-types`: Dependency types to filter by. Can be single value or array.
-     If not provided, returns every type but saved tests and test fixtures.
+     If not provided, returns every type.
      Example: ?dependent-types=card&dependent-types=dashboard
    - `dependent-card-types`: Card types to filter by when dependent-types includes :card.
      Ignored if dependent-types doesn't include :card. Example: ?dependent-card-types=question&dependent-card-types=model
+   - `dependent-card-test-types`: The types of the cards of the card tests to filter by when dependent-types includes
+     :card-test.
    - `broken`: Return only broken entities (default: false)
    - `query`: Search string to filter results by name or location (case-insensitive)
    - `include-personal-collections`: Include items in personal collections (default: false)
@@ -691,7 +689,7 @@
 
    On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
-   {:keys [id type dependent-types dependent-card-types broken
+   {:keys [id type dependent-types dependent-card-types dependent-card-test-types broken
            query include-personal-collections sort-column sort-direction]
     :or {include-personal-collections false
          sort-column :name
@@ -699,25 +697,26 @@
   (api/read-check (dependencies.db/entity type id))
   (task.dependency/drain-unless-scheduled!)
   (let [dep-types-set (cond
-                        (nil? dependent-types) shown-types
+                        (nil? dependent-types) deps.dependency-types/dependency-types
                         (sequential? dependent-types) (set dependent-types)
                         :else #{dependent-types})
         downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
         nodes (vec (-> (graph/children-of (readable-graph-dependents {:broken broken :types dep-types-set}) [[type id]])
                        (get [type id])))
-        card-types-set (cond
-                         (nil? dependent-card-types) lib.schema.metadata/card-types
-                         (sequential? dependent-card-types) (set dependent-card-types)
-                         :else #{dependent-card-types})
+        type-set (fn [types]
+                   (if (some? types) (set (u/one-or-many types)) lib.schema.metadata/card-types))
+        card-types-set      (type-set dependent-card-types)
+        card-test-types-set (type-set dependent-card-test-types)
         dependents-filter
         (comp
          ;; Filter by dependent types and card types
          (filter (fn [node]
                    (and (or (nil? dep-types-set)
                             (contains? dep-types-set (:type node)))
-                        (or (not= (:type node) :card)
-                            (nil? card-types-set)
-                            (contains? card-types-set (-> node :data :type))))))
+                        (case (:type node)
+                          :card      (contains? card-types-set (-> node :data :type))
+                          :card-test (contains? card-test-types-set (-> node :data :card :type))
+                          true))))
          ;; Filter out personal collections unless explicitly included
          (if include-personal-collections
            identity
@@ -726,22 +725,12 @@
          (if query
            (filter #(entity-matches-query? % query))
            identity))]
-    (-> (into [] dependents-filter (expanded-nodes downstream-graph nodes {:include-errors? false}))
+    (-> (into [] dependents-filter (expanded-nodes downstream-graph nodes))
         (sort-dependents sort-column sort-direction))))
 
 (def ^:private breaking-items-sort-columns
   "Valid sort columns for /graph/broken and /graph/unreferenced endpoints."
   #{:name :location :dependents-with-errors :dependents-errors})
-
-(def ^:private types-arg
-  [:or
-   ::deps.dependency-types/dependency-types
-   [:sequential ::deps.dependency-types/dependency-types]])
-
-(def ^:private card-types-arg
-  [:or
-   (ms/enum-decode-keyword lib.schema.metadata/card-types)
-   [:sequential (ms/enum-decode-keyword lib.schema.metadata/card-types)]])
 
 (def ^:private dependency-items-args
   [:map {:closed true}
@@ -761,8 +750,8 @@
   (let [types (or types (case query-type
                           :unreferenced (into []
                                               (remove (comp :dependent-only? dependencies/entity-spec))
-                                              shown-types)
-                          :breaking [:card :table]))
+                                              deps.dependency-types/dependency-types)
+                          :breaking (vec (mc/children (mr/resolve-schema ::lib.schema.validate/source-entity-type)))))
         selected-types (if (sequential? types) types [types])]
     (merge (current-user-visibility nil)
            {:query-type query-type
@@ -843,7 +832,7 @@
 
    Accepts optional parameters for filtering:
    - `types`: List of entity types to include (e.g., [:card :transform :snippet :dashboard]). If not provided, every
-     type but saved tests and test fixtures.
+     type but saved tests.
    - `card-types`: List of card types to include when filtering cards (e.g., [:question :model :metric])
    - `query`: Search string to filter by name or location
    - `include-personal-collections`: Controls whether items in personal collections are included (default: false)
@@ -866,18 +855,18 @@
         all-ids (dependency-item-page-ids item-params params offset limit)
         downstream-graph (graph/cached-graph (readable-graph-dependents))
         total (dependencies.db/dependency-item-count item-params)]
-    {:data   (expanded-nodes downstream-graph all-ids {:include-errors? false})
+    {:data   (expanded-nodes downstream-graph all-ids)
      :limit  limit
      :offset offset
      :total  total}))
 
 (api.macros/defendpoint :get "/graph/breaking" :- dependency-items-response
   "Returns a list of entities that are breaking other entities (sources of errors).
-   These are tables or cards that other entities depend on, where those dependents
-   have validation errors traced back to this source entity.
+   These are entities that others depend on, where those dependents have validation errors traced back to this
+   source entity.
 
    Accepts optional parameters for filtering:
-   - `types`: List of source entity types - only `:card` or `:table` (default: both)
+   - `types`: List of source entity types (default: every type an error can name as its source)
    - `card-types`: List of card types to include when filtering cards (e.g., `[:question :model :metric]`)
    - `query`: Search string to filter by name or location
    - `include-personal-collections`: Controls whether items in personal collections are included (default: false)
@@ -918,14 +907,9 @@
   [:map {:closed true}
    [:id                            ms/PositiveInt]
    [:type                          ::deps.dependency-types/dependency-types]
-   [:dependent-types               {:optional true}
-    [:or
-     ::deps.dependency-types/dependency-types
-     [:sequential ::deps.dependency-types/dependency-types]]]
-   [:dependent-card-types          {:optional true}
-    [:or
-     (ms/enum-decode-keyword lib.schema.metadata/card-types)
-     [:sequential (ms/enum-decode-keyword lib.schema.metadata/card-types)]]]
+   [:dependent-types               {:optional true} types-arg]
+   [:dependent-card-types          {:optional true} card-types-arg]
+   [:dependent-card-test-types     {:optional true} card-types-arg]
    [:include-personal-collections  {:optional true} :boolean]
    [:sort-column                   {:optional true} (ms/enum-decode-keyword dependents-sort-columns)]
    [:sort-direction                {:optional true} (ms/enum-decode-keyword sort-directions)]])
@@ -948,11 +932,14 @@
    Optional parameters:
    - `dependent-types`: Dependency types to filter by. Can be single value or array.
    - `dependent-card-types`: Card types to filter by when dependent-types includes :card.
+   - `dependent-card-test-types`: The types of the cards of the card tests to filter by when dependent-types includes
+     :card-test.
    - `include-personal-collections`: Include items in personal collections (default: false)
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
    - `sort-direction`: Sort direction - asc or desc (default: asc)"
   [_route-params
-   {:keys [id dependent-types dependent-card-types include-personal-collections sort-column sort-direction]
+   {:keys [id dependent-types dependent-card-types dependent-card-test-types include-personal-collections sort-column
+           sort-direction]
     entity-type :type
     :or {include-personal-collections false
          sort-column :name
@@ -964,6 +951,7 @@
                             (not-empty (map name types))))
         dep-types (normalize-types dependent-types)
         card-types (normalize-types dependent-card-types)
+        card-test-types (some-> dependent-card-test-types u/one-or-many not-empty set)
         broken-pairs (dependencies.db/broken-entity-pairs
                       (merge (current-user-visibility nil)
                              {:source-entity-type entity-type
@@ -980,7 +968,11 @@
                                  :type entity-type
                                  :data (-> (select-keys entity (entity-keys entity-type))
                                            (update-vals format-subentity))}))
-                   (not include-personal-collections) (comp (remove in-personal-collection?)))
+                   (not include-personal-collections) (comp (remove in-personal-collection?))
+                   ;; a card test counts under the type of its card, which its hydrated summary holds
+                   card-test-types (comp (filter #(or (not= :card-test (:type %))
+                                                      (contains? card-test-types
+                                                                 (keyword (-> % :data :card :type)))))))
               (fetch-and-hydrate-nodes nodes-by-type))
         (sort-dependents sort-column sort-direction))))
 
