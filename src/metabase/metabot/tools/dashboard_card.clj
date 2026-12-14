@@ -5,7 +5,7 @@
    The dashboard's own runner, [[metabase.query-processor.dashboard/process-query-for-dashcard]], applies the values
    through the card's filter mappings, so the rows are those the card shows, up to data that changed since the user
    loaded it.
-   A card that combines several questions runs only its main question, and a pivot card runs without its totals.
+   A card that combines several questions runs only its main question. Pivot subtotals and totals are opt-in.
    The values come from the viewing context the frontend sent this turn, never from the model."
   (:require
    [clojure.string :as str]
@@ -79,6 +79,14 @@
   {:message  (str "Dashcard " dashcard-id " is a metric, and `stages` don't run on a metric.")
    :recovery [{:uses #{"run_dashboard_card"}
                :text "Run the dashcard without `stages` to read its values."}]})
+
+(tools/defrecoverable invalid-pivot-request!
+  "`include_pivot` requires a pivot card and a read without additional stages."
+  {:payload [:map {:closed true}]}
+  [_]
+  {:message  "`include_pivot` only works on a pivot card without `stages`."
+   :recovery [{:uses #{"run_dashboard_card"}
+               :text "Omit `stages` to read the dashboard pivot, or omit `include_pivot` to analyze the grouped rows."}]})
 
 (tools/defrecoverable stages-outside-card!
   "The `stages` read something other than the card's own columns: a join, another source, a column reached through a
@@ -246,13 +254,13 @@
             card-type (:id card))))
 
 (defn- pivot-note
-  "The line saying that `card`, when it is a pivot table, ran as its plain query, or nil."
-  [card]
-  ;; Its own runner would replace the row limit with the pivot cap. The dashboard fetches a pivot card's subtotal rows
-  ;; whatever chart a visualizer draws them as, so the card's own display decides.
-  (when (= "pivot" (some-> (:display card) name))
-    (str "This card is a pivot table, and these rows are those of its query: any subtotal or total rows on the"
-         " user's screen are not among them.")))
+  "Describe how a pivot card's rows were read."
+  [card include-pivot?]
+  (when (= :pivot (:display card))
+    (if include-pivot?
+      (str "This run uses the dashboard pivot. When present, `pivot-grouping` is 0 for grouped detail rows and"
+           " nonzero for subtotals and grand totals. Use the appropriate subtotal or total row directly.")
+      "This card's grouped rows exclude pivot-generated subtotals and grand totals.")))
 
 (defn- reads-outside-card?
   "Whether `query`, stages built on top of the card `card-id`, reads anything but the columns of the stage before each:
@@ -328,13 +336,16 @@
    most `row_limit` rows.
    With `stages`, those stages run on top of the card's query, and the rows are theirs.
    Returns `{:output :structured-output}`, and throws this namespace's refusals and those of `run_query`."
-  [{:keys [dashcard_id row_limit stages]}]
+  [{:keys [dashcard_id row_limit stages include_pivot]}]
   (run-query/check-rows-may-reach-model!)
   (let [item (viewed-dashboard)]
     (cond
       (nil? item)                 (no-viewed-dashboard! {})
       (not (pos-int? (:id item))) (automatic-dashboard! {}))
     (let [{:keys [dashboard dashcard card questions] :as runnable} (runnable-dashcard (:id item) dashcard_id)
+          _                                                        (when (and include_pivot
+                                                                              (or (seq stages) (not= :pivot (:display card))))
+                                                                     (invalid-pivot-request! {}))
           values                                                   (filter-values item dashboard)
           built-stages                                             (when (seq stages)
                                                                      (card-stages dashcard_id card stages))
@@ -342,8 +353,9 @@
                                                                     #(no-permission! {:dashcard-id dashcard_id})
                                                                     #(query-execution/execute-dashcard-page!
                                                                       (assoc runnable
-                                                                             :parameters values
-                                                                             :stages     built-stages)
+                                                                             :parameters     values
+                                                                             :stages         built-stages
+                                                                             :include-pivot? include_pivot)
                                                                       (or row_limit run-query/default-row-limit)
                                                                       :metabot
                                                                       (run-query/run-options)))
@@ -355,12 +367,12 @@
            {:notes [(filters-note dashboard dashcard card values)
                     (variable-defaults-note (cons card questions))
                     (combined-note dashcard card card-type)
-                    (pivot-note card)
+                    (pivot-note card include_pivot)
                     (when (seq built-stages)
                       "These rows are those of the `stages` run on top of the card's rows, not the card's own rows.")
                     (format "Link to the %s as `metabase://%s/%d`." card-type card-type (:id card))]})]
       {:output            (cond-> output
-                            (and truncated? (empty? built-stages) (not (metric-card? card))) (str "\n" stages-advice))
+                            (and truncated? (not include_pivot) (empty? built-stages) (not (metric-card? card))) (str "\n" stages-advice))
        :structured-output {:dashcard-id dashcard_id
                            :card-id     (:id card)
                            :returned    returned
@@ -393,6 +405,8 @@
    [:dashcard_id pos-int?]
    [:row_limit {:optional true}
     [:maybe [:int {:min 1 :max run-query/max-row-limit}]]]
+   [:include_pivot {:optional true}
+    [:boolean {:description "Use the card's saved dashboard pivot. Only for pivot cards, with no stages."}]]
    [:stages {:optional true}
     [:maybe (mu/with [:sequential {:min 1} [:map {:closed false}]]
                      {:json-schema stages-json-schema})]]])
@@ -402,6 +416,8 @@
        " read its first rows (default 20, max 200).\n"
        "To answer from more rows than that, such as a total, a peak or the latest period, pass `stages` that filter,"
        " aggregate or sort the card's rows. They run after the dashboard's filter values are applied.\n"
+       "For a pivot card's displayed subtotals or grand totals, set `include_pivot` to true and omit `stages`."
+       " Use `stages` to analyze the card's grouped rows, which exclude pivot subtotals and grand totals.\n"
        "Use it to read the values a dashboard card shows. `run_query` with the question's ID runs the saved question"
        " without the dashboard's filters.\n"
        "`dashcard_id` is the card's `dashcard_id` from `metabase://dashboard/{id}/items`, not the question's ID.\n"

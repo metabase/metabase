@@ -207,7 +207,7 @@
 (defn- with-stages-on-top
   "The card `query`, as the dashboard runs it, with `stages` appended to read its rows.
    A native last stage gets the card's saved result metadata, if it has any.
-   The last stage's pivot, which the schema allows only on a query's last stage, and the model metadata in `:info` go."
+   Removes model metadata from `:info` because the added stages can change the output columns."
   [query card stages]
   ;; The appended stages name a native stage's columns through the card's saved metadata. A SQL card saved and never
   ;; run has none, and then only stages that name none of its columns can run.
@@ -217,8 +217,6 @@
         absolute-parameter-stages
         (cond-> native-cols
           (lib/update-query-stage -1 assoc :lib/stage-metadata (lib/->normalized-stage-metadata native-cols)))
-        ;; The stages read the plain rows of the card's breakouts
-        (lib/update-query-stage -1 dissoc :pivot)
         (update :stages into stages)
         ;; It describes the card's own columns, which an aggregating stage replaces
         (update :info dissoc :metadata/model-metadata :metadata/own-model-query?))))
@@ -227,10 +225,10 @@
   "Run the query of `card` on `dashcard` of `dashboard` with the dashboard filter values `parameters`
    (`{:id :value}` maps), as the dashboard runs it for the current user, for one page of at most `row-limit` rows.
    With `stages`, MBQL 5 stages written over the card's columns, those stages run on top of the card's query and the
-   page holds their rows.
+   page holds their rows. With `include-pivot?`, use the card's pivot runner and saved visualization settings.
    The run is recorded under the QP `context`, and the values are not stored as the user's last-used ones.
    Returns and throws as [[execute-page!]], which also describes `options`."
-  [{:keys [dashboard dashcard card parameters stages]} row-limit context options]
+  [{:keys [dashboard dashcard card parameters stages include-pivot?]} row-limit context options]
   (let [run #(qp.dashboard/process-query-for-dashcard
               :dashboard                  dashboard
               :dashcard                   dashcard
@@ -243,15 +241,18 @@
               ;; A capped run's fingerprints would replace the ones a full run stored on the card
               :middleware                 {:js-int-to-string?                 true
                                            :skip-result-metadata-persistence? true}
-              ;; Runs with the card runner's default QP, even for a pivot card, whose runner would swap the row limit
-              ;; for the pivot cap.
               ;; The card's `:info` stays on the query, so the QP checks the run as a run of the card.
-              :make-run                   (fn [_qp _export-format]
+              :make-run                   (fn [run-card-query _export-format]
                                             (fn [query info]
-                                              (-> (update query :info merge info (run-link options))
-                                                  (cond-> (seq stages) (with-stages-on-top card stages))
-                                                  qp/userland-query
-                                                  (qp/process-query nil)))))]
+                                              (let [query (update query :info merge info (run-link options))]
+                                                (if include-pivot?
+                                                  (run-card-query query nil)
+                                                  ;; Plain and staged reads both use the card's grouped rows.
+                                                  (-> query
+                                                      (lib/update-query-stage -1 dissoc :pivot)
+                                                      (cond-> (seq stages) (with-stages-on-top card stages))
+                                                      qp/userland-query
+                                                      (qp/process-query nil)))))))]
     (page (run-bounded! run options) row-limit)))
 
 (defn response-cols

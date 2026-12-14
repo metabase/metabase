@@ -291,7 +291,7 @@
                    :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
       (mt/with-dynamic-fn-redefs [qp.pivot/run-pivot-query (fn [& _] (throw (ex-info "pivot runner" {})))]
         (is (=? {:structured-output {:returned 2, :truncated? true}
-                 :output            #"(?s).*any subtotal or total rows on the user's screen are not among them\..*"}
+                 :output            #"(?s).*grouped rows exclude pivot-generated subtotals and grand totals\..*"}
                 (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id, :row_limit 2}))))))
   (testing "a pivot card drawn as a bar chart by a visualizer keeps the note: the dashboard still fetches subtotals"
     (mt/with-temp [:model/Card          {card-id :id}      {:display :pivot, :dataset_query (venues-count)}
@@ -301,7 +301,7 @@
                                                             :visualization_settings {:visualization
                                                                                      {:display "bar", :settings {}}}}]
       (is (=? {:structured-output {:returned pos-int?}
-               :output            #"(?s).*any subtotal or total rows on the user's screen are not among them\..*"}
+               :output            #"(?s).*grouped rows exclude pivot-generated subtotals and grand totals\..*"}
               (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id})))))
   (testing "a card that isn't a pivot table gets no note about pivot totals"
     (do-with-venues-dashboard
@@ -626,6 +626,34 @@
                                                   {:dashcard_id dashcard-id
                                                    :stages      [{"aggregation" [["count" {}]]}]})))))))))
 
+(deftest include-dashboard-pivot-test
+  (let [mp      (mt/metadata-provider)
+        grouped (-> (venues-count)
+                    (lib/breakout (lib.metadata/field mp (mt/id :venues :price))))
+        column  (:name (first (lib/returned-columns grouped)))]
+    (mt/with-temp [:model/Card          {card-id :id}      {:display :pivot
+                                                            :dataset_query grouped
+                                                            :visualization_settings {:pivot_table.column_split {:rows [column]
+                                                                                                                :columns []}}}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+      (let [viewing [{:type "dashboard", :id dashboard-id}]
+            args    {:dashcard_id dashcard-id}]
+        (testing "use the saved visualization settings to return both detail and total rows"
+          (let [{:keys [output structured-output]} (run-card! viewing (assoc args :include_pivot true))]
+            (is (= 5 (:returned structured-output)))
+            (is (str/includes? output "`pivot-grouping` is 0"))
+            (is (str/includes? output "| pivot-grouping |"))))
+        (testing "respect the dashboard's override that turns off column totals"
+          (t2/update! :model/DashboardCard :id dashcard-id
+                      {:visualization_settings {:pivot.show_column_totals false}})
+          (is (= 4 (get-in (run-card! viewing (assoc args :include_pivot true)) [:structured-output :returned]))))
+        (testing "the pivot option cannot be combined with stages"
+          (is (=? {:error {:code ::dashboard-card/invalid-pivot-request}}
+                  (run-card! viewing (assoc args
+                                            :include_pivot true
+                                            :stages [{"aggregation" [["count" {}]]}])))))))))
+
 (deftest stages-on-a-card-with-a-saved-pivot-test
   (testing "stages run on a card whose query keeps a pivot, which is allowed only on a query's last stage"
     (let [mp       (mt/metadata-provider)
@@ -637,11 +665,9 @@
       (mt/with-temp [:model/Card          {card-id :id}      {:display :pivot, :dataset_query pivoted}
                      :model/Dashboard     {dashboard-id :id} {}
                      :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
-        (testing "the count is that of the card's plain grouped rows, without subtotals"
-          (is (= (count (mt/rows (qp/process-query grouped)))
-                 (count-shown (:output (run-card! [{:type "dashboard", :id dashboard-id}]
-                                                  {:dashcard_id dashcard-id
-                                                   :stages      [{"aggregation" [["count" {}]]}]}))))))))))
+        (testing "plain and staged reads use the same grouped rows"
+          (let [[plain stages] (stages-count-and-plain-rows! dashboard-id dashcard-id nil)]
+            (is (= (count (mt/rows (qp/process-query grouped))) plain stages))))))))
 
 (deftest leaves-user-state-alone-test
   (testing "Metabot's run stores no last-used filter values and adds no recent view of the card"
