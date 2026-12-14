@@ -78,7 +78,7 @@
     (io/make-parents (io/file dir path))
     (spit (io/file dir path) (str/join "\n" lines))))
 
-(defn- do-with-checkout
+(defn- do-with-checkout!
   "Calls `f` with a directory that has [[sources]] and the kondo config of this repository, whose hooks they need."
   [f]
   (let [dir (io/file (System/getProperty "java.io.tmpdir") (str "find-usages-" (random-uuid)))]
@@ -91,8 +91,8 @@
       (finally
         (sh/sh "rm" "-r" (str dir))))))
 
-(defn- do-with-index [f]
-  (do-with-checkout #(f (#'index/build %))))
+(defn- do-with-index! [f]
+  (do-with-checkout! #(f (#'index/build %))))
 
 (defn- summary
   "The hop, the kind and the place of each of `places`, with the var or the line of code that each is in."
@@ -100,7 +100,7 @@
   (into #{} (map (juxt :hop :kind :in)) places))
 
 (deftest var-usages-test
-  (do-with-index
+  (do-with-index!
    (fn [index]
      (are [v expected] (= expected (summary (find-usages/var-usages index v nil)))
        "metabase.birds.impl/weigh"
@@ -130,7 +130,7 @@
        (is (= #{1 2} (into #{} (map :hop) (find-usages/var-usages index "metabase.birds.impl/weigh" 2))))))))
 
 (deftest model-usages-test
-  (do-with-index
+  (do-with-index!
    (fn [index]
      (is (= #{[1 :read "metabase.birds.api/feed"]
               [1 :write "metabase.birds.api/feed"]
@@ -140,7 +140,7 @@
             (summary (find-usages/model-usages index "model/Bird")))))))
 
 (deftest event-usages-test
-  (do-with-index
+  (do-with-index!
    (fn [index]
      (is (= #{[1 :publish "metabase.birds.impl/feed!"]
               [1 :derive "(events/derive! :event/bird-feed ::feeding)"]
@@ -149,7 +149,7 @@
             (summary (find-usages/event-usages index "event/bird-feed")))))))
 
 (deftest schema-usages-test
-  (do-with-index
+  (do-with-index!
    (fn [index]
      (is (= #{[1 :define "(mr/def ::bird [:map [:wing-span :int]])"]
               [1 :use "(mr/def ::flock [:sequential ::bird])"]
@@ -173,7 +173,7 @@
     (assert (zero? exit) err)))
 
 (deftest changed-names-test
-  (do-with-checkout
+  (do-with-checkout!
    (fn [dir]
      (git! dir "init" "-q" "-b" "master")
      (git! dir "add" "src" "test")
