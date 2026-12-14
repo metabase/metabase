@@ -1,0 +1,70 @@
+---
+id: troubleshoot-sign-in
+title: People cannot sign in, or are signed out
+description: A person or everyone cannot sign in with a password, Google, LDAP, SAML, JWT or OIDC; an invite or a password reset does not arrive or does not work; two-factor authentication blocks someone; SSO or SCIM changes accounts or groups; people are signed out, also in an embed.
+tools: [user_status, sign_in_settings, read_logs, notification_channels]
+priority: 50
+---
+Never ask for passwords, private keys, shared secrets or client secrets. Ask one question at a time, and skip any the admin has already answered.
+
+Check first:
+- When the admin names a person, call `user_status` with their email address. It also finds accounts with the same part before `@`, so a mistyped or changed address shows up. When no account matches, call it again with a part of the name.
+- Call `sign_in_settings`. It shows which sign-in methods are on, so you do not ask which method they use when only one is on.
+- Call `read_logs` with level `warn` for the minutes of the failed sign-in, and the text `sso` for errors of LDAP, Google, OIDC, SAML and JWT, or `Authentication endpoint error` for refused sign-ins, wrong passwords too. The logs do not always say who tried to sign in, so match a line by its time and its text.
+- When an invite or a password reset email does not arrive, call `notification_channels`. With no SMTP host, Metabase sends no email at all.
+- When the facts of one account or one setting explain the problem, say so, and stop looking for other causes. When two facts each block the person, name both.
+
+Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
+1. Is it everyone, or specific people?
+2. The exact error message that the person sees.
+3. Did it work before, and what changed then (a new SSO setup, a new certificate or secret, a changed address)?
+
+Causes to check, most common first:
+
+One person: the account
+- The account is deactivated (`user_status`). No method signs in a deactivated account, and a password reset does not help. An admin reactivates it in Admin > People. A reactivated account loses its admin rights.
+- No account has the address that the person types. `user_status` shows an account under another or a mistyped address. An admin corrects the address of the account.
+- An admin forced a password reset (`user_status`): the old password no longer works, and the person needs a reset link.
+- The account signs in only with SSO (`user_status`): it has no password, so a password reset email only tells the person to sign in with SSO.
+- The account has two-factor authentication (`user_status`), and the person lost the app. They sign in with one of their recovery codes. Without one, an admin removes that person's two-factor authentication, so that they set it up again.
+- Nothing on the account or the settings blocks the person: the account is active, its method is on, and the logs show only a wrong password. Then the password is wrong. The person resets it, or an admin gives them a reset link.
+
+Invites and password resets
+- No SMTP host (`notification_channels`): Metabase sends no invite and no reset email. The admin sets up email, or gives the person a reset link from Admin > People.
+- A link opens the wrong address: the site URL in `sign_in_settings` starts each link that Metabase makes. The admin sets it to the address that people open Metabase at.
+
+Everyone with a password
+- Password sign-in is off (`sign_in_settings`), so only SSO signs people in. The admin turns it on again, or the people sign in with SSO. When an environment variable sets it, the admin changes that variable and restarts Metabase.
+
+SSO: everyone
+- New setup: a setting does not match the identity provider: the issuer or entity ID, the sign-in URL, the certificate, or the attribute or claim that holds the email. `sign_in_settings` shows the values in Metabase; ask the admin for the values in the identity provider.
+- Worked before: the identity provider certificate expired or was rotated (`sign_in_settings` shows its expiry), the JWT shared secret changed on one side (the logs show a refused signature), or the site URL changed.
+- LDAP: Metabase cannot reach the LDAP server. The logs have "LDAP user lookup failed" with the reason, and then a refused password. Check the host and port in `sign_in_settings`, DNS and the firewall.
+
+SSO: specific people
+- New people are refused: user provisioning of that method is off, or for Google their domain is not in the domains that get new accounts (`sign_in_settings`). An admin adds their accounts first, or turns on provisioning.
+- The person's address changed in the identity provider: Metabase matches an SSO sign-in by email address, so the new address made a second, empty account, or was refused. `user_status` with the part before `@` shows both accounts. An admin changes the address of the old account to the new one, and deactivates the new account.
+- Groups or admin rights change at each sign-in: group sync is on (`sign_in_settings`), and its notes say which groups each method changes.
+- An account that an admin reactivated is deactivated again, and `user_status` says SCIM manages it: the identity provider deactivates it through SCIM. The person must be assigned to Metabase in the identity provider.
+
+Signed out
+- People are signed out after some minutes: the session timeout in `sign_in_settings`.
+- An interactive embed shows the sign-in page again after sign-in: the session cookie SameSite in `sign_in_settings` is `lax`. It must be `none`, which needs Metabase on HTTPS.
+
+Adding many people, or asking how people get accounts: first suggest SSO with user provisioning, which makes an account at the first SSO sign-in, and SCIM, which also deactivates accounts from the identity provider. Inviting people one at a time and the config file come after these.
+
+On Metabase Cloud, the account for the Metabase Store (billing and plans) is separate from the accounts of this instance.
+
+Docs pages for this problem:
+- troubleshooting-guide/cant-log-in.md
+- troubleshooting-guide/saml.md
+- troubleshooting-guide/ldap.md
+- people-and-groups/managing.md
+- people-and-groups/two-factor-authentication.md
+- people-and-groups/changing-session-expiration.md
+- people-and-groups/user-provisioning.md
+- people-and-groups/authenticating-with-saml.md
+- people-and-groups/authenticating-with-jwt.md
+- people-and-groups/authenticating-with-oidc.md
+- people-and-groups/ldap.md
+- people-and-groups/google-sign-in.md

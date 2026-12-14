@@ -6,6 +6,7 @@
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
    [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
    [metabase-enterprise.metabot.doctor.tools.question :as doctor.question]
+   [metabase-enterprise.metabot.doctor.tools.sign-in :as doctor.sign-in]
    [metabase-enterprise.metabot.doctor.tools.task-history :as doctor.task-history]
    [metabase-enterprise.metabot.doctor.tools.warehouse :as doctor.warehouse]
    [metabase.metabot.agent.profiles :as profiles]
@@ -42,5 +43,7 @@
                           #'doctor.task-history/notification-task-history-tool
                           #'doctor.task-history/task-history-tool
                           #'doctor.notification/alerts-and-subscriptions-tool
+                          #'doctor.sign-in/user-status-tool
+                          #'doctor.sign-in/sign-in-settings-tool
                           #'metabot.tools/read-resource-tool
                           #'doctor-search-tool]})

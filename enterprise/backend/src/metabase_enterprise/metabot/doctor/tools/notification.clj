@@ -23,9 +23,7 @@
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
-   [metabase.util.malli :as mu]
-   [metabase.util.quoting :as quoting]
-   [metabase.util.string :as u.str])
+   [metabase.util.malli :as mu])
   (:import
    (java.net URL URLDecoder)
    (java.nio.charset StandardCharsets)))
@@ -95,18 +93,8 @@
       (str (.getProtocol url) "://" (.getHost url) (when (pos? (.getPort url)) (str ":" (.getPort url))))
       "not a valid URL")))
 
-(def ^:private max-name-length
-  "The longest name of a question, a dashboard or a channel that an output shows."
-  100)
-
-(defn- quoted-name
-  "`entity-name`, cut at [[max-name-length]] characters, as [[quoting/quoted]] quotes it. Users other than admins write
-  the names of questions and dashboards, so a name cannot close its quotes or add lines to the output."
-  [entity-name]
-  (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
-
 (defn- webhook-line [{channel-name :name :keys [id active details]}]
-  (str "- " (quoted-name channel-name) " (channel id " id "), " (if active "active" "inactive")
+  (str "- " (doctor.common/quoted-name channel-name) " (channel id " id "), " (if active "active" "inactive")
        ", sends to " (url-origin (:url details))
        ", auth method " (or (:auth-method details) "none")))
 
@@ -189,7 +177,7 @@
       "channel/email" "email"
       "channel/slack" "Slack"
       "channel/http"  (if channel-id
-                        (str "webhook " (quoted-name (get webhook-names channel-id "unknown"))
+                        (str "webhook " (doctor.common/quoted-name (get webhook-names channel-id "unknown"))
                              " (channel id " channel-id ")")
                         "webhook with no channel id recorded")
       (or channel-type "unknown channel"))))
@@ -237,10 +225,10 @@
          (when (> n max-recipients)
            (str " and " (- n max-recipients) " more"))
          (when (seq groups)
-           (str "; groups: " (str/join ", " (map quoted-name groups)))))))
+           (str "; groups: " (str/join ", " (map doctor.common/quoted-name groups)))))))
 
 (defn- slack-text [channel-names]
-  (str "Slack channel " (if (seq channel-names) (str/join ", " (map quoted-name channel-names)) "not set")))
+  (str "Slack channel " (if (seq channel-names) (str/join ", " (map doctor.common/quoted-name channel-names)) "not set")))
 
 (defn- channel-line
   "One channel of an alert or a subscription: its `label`, whether it is on, and the `parts` that are not nil."
@@ -265,7 +253,7 @@
 (defn- subscription-lines
   "A dashboard subscription and its channels. `webhook-names` maps the id of each webhook channel to its name."
   [webhook-names {subscription-name :name :keys [id dashboard_id archived skip_if_empty channels]}]
-  (cons (str "- " (quoted-name subscription-name) " (subscription id " id ")"
+  (cons (str "- " (doctor.common/quoted-name subscription-name) " (subscription id " id ")"
              (if dashboard_id (str " on dashboard id " dashboard_id) ", with no dashboard")
              (when archived ", archived")
              (when skip_if_empty
@@ -302,7 +290,7 @@
   (let [{:keys [card send_condition send_once]} payload
         crons (keep :cron_schedule subscriptions)]
     (cons (str "- alert id " id " on question "
-               (if card (str (quoted-name (:name card)) " (id " (:id card) ")") "that no longer exists")
+               (if card (str (doctor.common/quoted-name (:name card)) " (id " (:id card) ")") "that no longer exists")
                ", " (on-off active)
                ", sends " (get send-condition-text send_condition "on a condition")
                (when send_once ", only once")
@@ -322,7 +310,7 @@
   (concat
    [(str title " (" (count items) "):")]
    (if (empty? items)
-     [(str "- none" (when query (str " that matches " (quoted-name query))))]
+     [(str "- none" (when query (str " that matches " (doctor.common/quoted-name query))))]
      (mapcat ->lines (take max-listed items)))
    (when (> (count items) max-listed)
      [(str "(" (- (count items) max-listed) " more are not listed. Call again with a name or an id in `query`.)")])))
