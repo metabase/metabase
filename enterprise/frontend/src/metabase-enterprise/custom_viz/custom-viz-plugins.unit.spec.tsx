@@ -7,6 +7,7 @@ import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
 import { visualizations } from "metabase/viz-core";
 import type { CustomVizPluginRuntime } from "metabase-types/api";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
+import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
 import {
   unregisterCustomVizDisplay,
@@ -47,7 +48,16 @@ function setup({
 
 function LoadingState({ display }: { display: string }) {
   const { loading } = useAutoLoadCustomVizPlugin(display);
-  return <div>{loading ? "loading" : "ready"}</div>;
+  return (
+    <>
+      <div>{loading ? "loading" : "ready"}</div>
+      <div>
+        {isCustomVizDisplay(display) && visualizations.has(display)
+          ? "custom chart"
+          : "default chart"}
+      </div>
+    </>
+  );
 }
 
 describe("useAutoLoadCustomVizPlugin in embeds without a user", () => {
@@ -265,6 +275,103 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
     });
     expect(await findReadyEmbed("first")).toBeInTheDocument();
     expect(await findReadyEmbed("second")).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: "gets a new token without the plugin", secondToken: "empty-token" },
+    { name: "leaves the page", secondToken: null },
+  ])(
+    "stops drawing a disabled plugin in one guest embed once the other $name",
+    async ({ secondToken }) => {
+      fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+      fetchMock.get(
+        `path:${GUEST_BUNDLE_URL}`,
+        { source: "bundle source" },
+        { delay: 40 },
+      );
+      fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
+      fetchMock.get(
+        "path:/api/ee/custom-viz-plugin/guest/empty-token/list",
+        [],
+      );
+      const renderEmbeds = (first: string, second: string | null) => (
+        <>
+          <Embed name="first" token={first} display={DISPLAY} />
+          {second && <Embed name="second" token={second} display={DISPLAY} />}
+        </>
+      );
+      const { rerender } = renderWithProviders(
+        renderEmbeds("signed-token", "signed-token"),
+      );
+      expect(await findReadyEmbed("first")).toBeInTheDocument();
+      expect(await findReadyEmbed("second")).toBeInTheDocument();
+
+      rerender(renderEmbeds("other-token", "signed-token"));
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.calls(OTHER_GUEST_LIST_ROUTE),
+        ).toHaveLength(1);
+      });
+      expect(await findReadyEmbed("first")).toBeInTheDocument();
+      rerender(renderEmbeds("other-token", secondToken));
+
+      const firstEmbed = within(screen.getByRole("region", { name: "first" }));
+      expect(await firstEmbed.findByText("default chart")).toBeInTheDocument();
+      expect(await findReadyEmbed("first")).toBeInTheDocument();
+    },
+  );
+
+  it("stops drawing a disabled plugin again when a guest embed returns to earlier tokens", async () => {
+    fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+    fetchMock.get(
+      `path:${GUEST_BUNDLE_URL}`,
+      { source: "bundle source" },
+      { delay: 40 },
+    );
+    fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
+    const renderEmbed = (token: string) => (
+      <Embed name="first" token={token} display={DISPLAY} />
+    );
+    const { rerender } = renderWithProviders(renderEmbed("signed-token"));
+    expect(await screen.findByText("custom chart")).toBeInTheDocument();
+    rerender(renderEmbed("other-token"));
+    expect(await screen.findByText("default chart")).toBeInTheDocument();
+    rerender(renderEmbed("signed-token"));
+    expect(await screen.findByText("custom chart")).toBeInTheDocument();
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+
+    rerender(renderEmbed("other-token"));
+
+    expect(await screen.findByText("default chart")).toBeInTheDocument();
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+  });
+
+  it("shows a plugin in both guest embeds when they load two versions of it at once", async () => {
+    fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+    fetchMock.get(
+      `path:${GUEST_BUNDLE_URL}`,
+      { source: "first bundle" },
+      { delay: 40 },
+    );
+    fetchMock.get(OTHER_GUEST_LIST_ROUTE, [
+      createPlugin(OTHER_GUEST_BUNDLE_URL, "second-hash"),
+    ]);
+    fetchMock.get(
+      `path:${OTHER_GUEST_BUNDLE_URL}`,
+      { source: "new bundle" },
+      { delay: 200 },
+    );
+
+    renderWithProviders(
+      <>
+        <Embed name="first" token="signed-token" display={DISPLAY} />
+        <Embed name="second" token="other-token" display={DISPLAY} />
+      </>,
+    );
+
+    expect(await findReadyEmbed("second")).toBeInTheDocument();
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+    expect(screen.getAllByText("custom chart")).toHaveLength(2);
   });
 
   it("loads a guest's plugin with its own token when the shared request of another guest fails", async () => {

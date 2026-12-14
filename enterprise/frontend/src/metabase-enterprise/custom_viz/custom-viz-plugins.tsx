@@ -82,6 +82,9 @@ const inFlightPluginLoads = new Map<
 // the visualizations registry: these are the mounted charts that still need a
 // display.
 const guestChartsByDisplay = new Map<VisualizationDisplay, Set<symbol>>();
+// Charts whose list lacks the display while one of the above keeps it: each is
+// told once the last of those is gone.
+const waitingChartsByDisplay = new Map<VisualizationDisplay, Set<() => void>>();
 
 /**
  * Unregisters a display that the list of a guest token no longer has, unless
@@ -98,8 +101,9 @@ function useReleaseGuestDisplay(
   const isListed = Boolean(
     plugins?.some((plugin) => getCustomPluginIdentifier(plugin) === display),
   );
+  const [attempt, setAttempt] = useState(0);
   const missingKey =
-    guestDisplay && !isListed ? `${token}:${guestDisplay}` : null;
+    guestDisplay && !isListed ? `${token}:${guestDisplay}:${attempt}` : null;
   const [settledKey, setSettledKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -110,14 +114,25 @@ function useReleaseGuestDisplay(
     if (isListed) {
       const chart = Symbol(guestDisplay);
       guestChartsByDisplay.set(guestDisplay, charts.add(chart));
+      setSettledKey(null);
       return () => {
         charts.delete(chart);
+        if (charts.size === 0) {
+          waitingChartsByDisplay.get(guestDisplay)?.forEach((retry) => retry());
+        }
       };
     }
+    setSettledKey(missingKey);
     if (charts.size === 0) {
       unregisterCustomVizDisplay(guestDisplay);
+      return;
     }
-    setSettledKey(missingKey);
+    const waiting = waitingChartsByDisplay.get(guestDisplay) ?? new Set();
+    const retry = () => setAttempt((count) => count + 1);
+    waitingChartsByDisplay.set(guestDisplay, waiting.add(retry));
+    return () => {
+      waiting.delete(retry);
+    };
   }, [guestDisplay, isListed, missingKey]);
 
   return missingKey !== null && missingKey !== settledKey;
@@ -420,7 +435,12 @@ export async function loadCustomVizPlugin(
     promise,
   });
   try {
-    return await promise;
+    const display = await promise;
+    // a newer bundle requested meanwhile makes this one register nothing
+    const latest = inFlightPluginLoads.get(plugin.id);
+    return latest && latest.promise !== promise
+      ? await latest.promise
+      : display;
   } finally {
     if (inFlightPluginLoads.get(plugin.id)?.promise === promise) {
       inFlightPluginLoads.delete(plugin.id);
