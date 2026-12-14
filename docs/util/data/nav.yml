@@ -255,6 +255,8 @@ categories:
             url: "data-modeling/tools/graph"
           - name: "Replace data sources"
             url: "data-modeling/tools/replace-data-sources"
+          - name: "Data tests"
+            url: "data-modeling/tools/data-tests"
       - name: "Data studio"
         url: "data-modeling/data-studio"
       - name: "Data actions"
