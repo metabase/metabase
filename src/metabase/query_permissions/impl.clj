@@ -775,12 +775,21 @@
                                   (map #(select-keys % [:query :required-perms])))
                             checks)))
 
-(defn- primary-source-card-id
-  "The id of the source Card of `query`, or nil when it has none or reading it throws."
+(defn- as-mbql5
+  "`query` as an MBQL 5 map, or nil when it cannot be converted to one."
   [query]
   (when (map? query)
     (try
-      (lib/primary-source-card-id (->mbql5 query))
+      (->mbql5 query)
+      (catch Throwable _
+        nil))))
+
+(defn- primary-source-card-id
+  "The id of the source Card of `query`, or nil when it has none or reading it throws."
+  [query]
+  (when query
+    (try
+      (lib/primary-source-card-id query)
       (catch Throwable _
         nil))))
 
@@ -808,12 +817,17 @@
   [queries perms-opts]
   (let [queries     (vec queries)
         perms-opts  (vec (take (count queries) perms-opts))
-        card-ids    (mapv primary-source-card-id queries)
+        mbql5s      (mapv as-mbql5 queries)
+        card-ids    (mapv primary-source-card-id mbql5s)
         preprocess  (into []
                           (keep-indexed (fn [i query]
-                                          (let [opts (nth perms-opts i)]
+                                          (let [opts      (nth perms-opts i)
+                                                mbql5     (nth mbql5s i)
+                                                shortcut? (and mbql5
+                                                               (nth card-ids i)
+                                                               (bare-card-run? mbql5))]
                                             (when (and (seq query)
-                                                       (nil? (nth card-ids i))
+                                                       (not shortcut?)
                                                        (not (:resolved-source-ids opts))
                                                        (not (:already-preprocessed? opts)))
                                               i))))
