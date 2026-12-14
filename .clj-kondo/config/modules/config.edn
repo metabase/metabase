@@ -632,6 +632,7 @@
                     :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
+                    :model/NotificationHandler
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
@@ -647,7 +648,9 @@
            channel
            metabot.slackbot
            models
+           notification
            permissions
+           pulse
            settings
            system
            util
@@ -977,7 +980,6 @@
 
   data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase.data-studio.api}
    :uses #{api
            app-db
@@ -1618,6 +1620,7 @@
            queries
            query-processor
            request
+           search
            segments.schema
            server
            session
@@ -2627,7 +2630,10 @@
    :ns-prefix "metabase.query-processor.middleware.cache-backend"
    :api       #{metabase.query-processor.middleware.cache-backend.db
                 metabase.query-processor.middleware.cache-backend.interface}
-   :uses      #{cache premium-features util}
+   :uses      #{cache
+                lib.schema
+                premium-features
+                util}
    :model-imports #{:model/QueryCache}}
 
   query-processor.driver-api
@@ -2962,7 +2968,6 @@
   {:team "UX West"
    :api  #{metabase.server.core
            metabase.server.init
-           metabase.server.middleware.exceptions
            metabase.server.middleware.security
            metabase.server.settings
            metabase.server.streaming-response} ; TODO -- too many API namespaces
@@ -3716,7 +3721,6 @@
 
   util.graph
   {:team "Data Apps"
-   :codeowners true
    :ns-prefix "metabase.graph"
    :api #{metabase.graph.core}
    :uses #{util}}
@@ -3842,7 +3846,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync
@@ -4337,7 +4340,6 @@
 
   enterprise/data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
            app-db
@@ -4610,6 +4612,7 @@
 
   enterprise/metabot
   {:team           "Metabot"
+   :codeowners     true
    :module-exports #{enterprise/metabot.agent-api
                      enterprise/metabot.analytics
                      enterprise/metabot.data-complexity-score
@@ -4632,6 +4635,7 @@
 
   enterprise/metabot.agent-api
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.agent-api"
    :api #{metabase-enterprise.agent-api.init}
    :uses #{analytics
@@ -4644,6 +4648,7 @@
 
   enterprise/metabot.analytics
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.metabot-analytics"
    :api #{metabase-enterprise.metabot-analytics.api}
    :uses #{api
@@ -4668,6 +4673,7 @@
 
   enterprise/metabot.data-complexity-score
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.data-complexity-score"
    :api #{metabase-enterprise.data-complexity-score.api metabase-enterprise.data-complexity-score.init}
    :uses #{analytics
@@ -5293,9 +5299,9 @@
            query-processor
            request
            sample-data
-           server
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets
