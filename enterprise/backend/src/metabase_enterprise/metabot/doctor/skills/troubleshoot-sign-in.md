@@ -2,18 +2,19 @@
 id: troubleshoot-sign-in
 title: People cannot sign in, or are signed out
 description: A person or everyone cannot sign in with a password, Google, LDAP, SAML, JWT or OIDC; an invite or a password reset does not arrive or does not work; two-factor authentication blocks someone; SSO or SCIM changes accounts or groups; people are signed out, also in an embed.
-tools: [user_status, sign_in_settings, read_logs, notification_channels]
+tools: [user_status, sign_in_status, settings, read_logs, notification_channels]
 priority: 50
 ---
 Never ask for passwords, private keys, shared secrets or client secrets. Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
 - When the admin names a person, call `user_status` with their email address. It also finds accounts with the same part before `@`, so a mistyped or changed address shows up. When no account matches, call it again with a part of the name.
-- Call `sign_in_settings`. It shows which sign-in methods are on, so you do not ask which method they use when only one is on.
+- Call `sign_in_status`. It shows which sign-in methods are on, so you do not ask which method they use when only one is on. Then call `settings` with the query that it gives for the method that the person uses, to read the settings of that method.
+- Call `settings` with the keys that the cause needs: `site-url` for links in emails, `session-cookie-samesite` for embeds, `enable-password-login` for password sign-in. A line says when an environment variable sets a setting: then the admin changes that variable and restarts Metabase, as Admin settings cannot change it.
 - Call `read_logs` with level `warn` for the minutes of the failed sign-in, and the text `sso` for errors of LDAP, Google, OIDC, SAML and JWT, or `Authentication endpoint error` for refused sign-ins, wrong passwords too. The logs do not always say who tried to sign in, so match a line by its time and its text.
 - When an invite or a password reset email does not arrive, or a person needs a reset link (an admin forced a reset, or the password is wrong), call `notification_channels`. With no SMTP host, Metabase sends no email at all, so the person gets no link by email, and an admin must give them one from Admin > People.
 - When the facts of one account or one setting explain the problem, say so, and stop looking for other causes. When two facts each block the person, name both.
-- When `user_status` and `sign_in_settings` show that nothing blocks the person (the account is active, its sign-in method is on, no forced reset, no two-factor problem), say that as your finding: the password that the person types does not match. Give the fix: the person resets the password, or an admin gives them a reset link or sets a new password in Admin > People. Do not list other causes as equally likely.
+- When `user_status` and `sign_in_status` show that nothing blocks the person (the account is active, its sign-in method is on, no forced reset, no two-factor problem), say that as your finding: the password that the person types does not match. Give the fix: the person resets the password, or an admin gives them a reset link or sets a new password in Admin > People. Do not list other causes as equally likely.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Is it everyone, or specific people?
@@ -27,33 +28,35 @@ One person: the account
 - No account has the address that the person types. `user_status` shows an account under another or a mistyped address. An admin corrects the address of the account.
 - An admin forced a password reset (`user_status`): the old password no longer works, and the person needs a reset link. Check `notification_channels`: with no SMTP host, the person got no link by email, so an admin gives them a reset link from Admin > People, or sets up email.
 - The account signs in only with SSO (`user_status`): it has no password, so a password reset email only tells the person to sign in with SSO.
-- The account has two-factor authentication (`user_status`), and the person lost the app. They sign in with one of their recovery codes. Without one, an admin removes that person's two-factor authentication, so that they set it up again.
+- The account has two-factor authentication (`user_status`), and the person lost the app. The enforcement in `sign_in_status`: `off` asks nobody for a code, `optional` asks the people who set it up, `required` makes everybody who signs in with a password or LDAP set it up. They sign in with one of their recovery codes. Without one, an admin removes that person's two-factor authentication, so that they set it up again.
 - Nothing on the account or the settings blocks the person: the account is active, its method is on, and the logs show only a wrong password. Then the password is wrong. The person resets it, or an admin gives them a reset link.
 
 Invites and password resets
 - No SMTP host (`notification_channels`): Metabase sends no invite and no reset email. The admin sets up email, or gives the person a reset link from Admin > People.
-- A link opens the wrong address: the site URL in `sign_in_settings` starts each link that Metabase makes. The admin sets it to the address that people open Metabase at.
+- A link opens the wrong address: `site-url` (`settings`) starts each link that Metabase makes: invites, password resets and SSO redirects. The admin sets it to the address that people open Metabase at.
 
 Everyone with a password
-- Password sign-in is off (`sign_in_settings`), so only SSO signs people in. The admin turns it on again, or the people sign in with SSO. When an environment variable sets it, the admin changes that variable and restarts Metabase.
+- Password sign-in is off (`sign_in_status`), so only SSO signs people in. Metabase turns it off only while an SSO method is on: with no SSO method on, password sign-in is on, whatever `enable-password-login` is. The admin turns it on again, or the people sign in with SSO. When an environment variable sets it, the admin changes that variable and restarts Metabase.
 - Nobody can sign in, because password sign-in is off and SSO is broken, on this or another self-hosted Metabase: the admin sets the environment variable `MB_ENABLE_PASSWORD_LOGIN` to `true` and restarts that Metabase. An environment variable takes precedence over the saved setting, so an admin can then sign in with a password and fix SSO. On Metabase Cloud, Metabase support sets it.
 
 SSO: everyone
-- New setup: a setting does not match the identity provider: the issuer or entity ID, the sign-in URL, the certificate, or the attribute or claim that holds the email. `sign_in_settings` shows the values in Metabase; ask the admin for the values in the identity provider.
-- Worked before: the identity provider certificate expired or was rotated (`sign_in_settings` shows its expiry), the JWT shared secret changed on one side (the logs show a refused signature), or the site URL changed.
-- LDAP: Metabase cannot reach the LDAP server. The logs have "LDAP user lookup failed" with the reason, and then a refused password. Check the host and port in `sign_in_settings`, DNS and the firewall.
+- New setup: a setting does not match the identity provider: the issuer or entity ID, the sign-in URL, the certificate, or the attribute or claim that holds the email. `settings` with the query of the method shows the values in Metabase, for example `saml-attribute-email` or `jwt-attribute-email`; ask the admin for the values in the identity provider.
+- Worked before: the identity provider certificate expired or was rotated (`sign_in_status` shows its expiry), the JWT shared secret changed on one side (the logs show a refused signature), or the site URL changed.
+- LDAP: Metabase cannot reach the LDAP server. The logs have "LDAP user lookup failed" with the reason, and then a refused password. When LDAP cannot be reached, Metabase checks the password as a Metabase password, so an LDAP password fails. Check `ldap-host` and `ldap-port` (`settings`), DNS and the firewall.
 
 SSO: specific people
-- New people are refused: user provisioning of that method is off, or for Google their domain is not in the domains that get new accounts (`sign_in_settings`). An admin adds their accounts first, or turns on provisioning.
+- New people are refused: user provisioning of that method is off (for example `jwt-user-provisioning-enabled?` or `saml-user-provisioning-enabled?` in `settings`), so an SSO sign-in with an address that no account has is refused. For Google, their domain is not in `google-auth-auto-create-accounts-domain`. An admin adds their accounts first, or turns on provisioning or adds the domain.
 - The person's address changed in the identity provider: Metabase matches an SSO sign-in by email address, so the new address made a second, empty account, or was refused. `user_status` with the part before `@` shows both accounts. The old account still has the person's questions and groups. The fix: in Admin > People, an admin changes the address of the new, empty account to another address with **Edit user** and deactivates it, then changes the address of the old account to the new address. Two accounts cannot have the same address, so the new account must give it up first. The person then signs in to the old account.
-- Groups or admin rights change at each sign-in: group sync is on (`sign_in_settings`), and its notes say which groups each method changes.
+- Groups or admin rights change at each sign-in: group sync of the method is on (for example `jwt-group-sync` or `saml-group-sync` in `settings`). At each sign-in Metabase sets the person's groups from the groups that the identity provider sends. With group mappings (`sign_in_status`), it adds and removes only the mapped groups. With no mappings, JWT adds the groups whose names the provider sends and removes every other group, Administrators too; SAML, LDAP and OIDC change no group.
 - An account that an admin reactivated is deactivated again, and `user_status` says SCIM manages it: the identity provider deactivates it through SCIM. The person must be assigned to Metabase in the identity provider.
 
 Signed out
-- People are signed out after some minutes: the session timeout in `sign_in_settings`.
-- An interactive embed shows the sign-in page again after sign-in: the session cookie SameSite in `sign_in_settings` is `lax`. It must be `none`, which needs Metabase on HTTPS.
+- People are signed out after some minutes: the session timeout in `sign_in_status`.
+- An interactive embed shows the sign-in page again after sign-in: `session-cookie-samesite` (`settings`) is `lax`, so a browser does not send the session cookie to Metabase in an iframe on another site. It must be `none`, which needs Metabase on HTTPS.
 
 Adding many people, or asking how people get accounts: first suggest SSO with user provisioning, which makes an account at the first SSO sign-in, and SCIM, which also deactivates accounts from the identity provider. Inviting people one at a time and the config file come after these.
+
+An email about a sign-in from a new device: `send-email-on-first-login-from-new-device` (`settings`) turns it on or off. Only an environment variable sets it; on Metabase Cloud, Metabase support sets it.
 
 On Metabase Cloud, the account for the Metabase Store (billing and plans) is separate from the accounts of this instance.
 

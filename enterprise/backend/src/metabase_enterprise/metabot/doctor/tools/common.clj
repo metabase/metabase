@@ -12,9 +12,9 @@
   `premium-features`), never through app-DB queries of their own, so the rules of that state stay in its module.
 
   Everything a tool returns goes to the AI provider and into the saved conversation. So an output never holds a
-  secret that a tool reads, and it holds a setting value only when its area names that setting, for example
-  `disable-auto-sync` in the warehouse tools. A log line from `read_logs` can quote a setting value, for example the
-  host of a failed SMTP or LDAP test.
+  secret that a tool reads. The `settings` tool shows a setting value only when
+  [[metabase-enterprise.metabot.doctor.tools.setting-disclosure]] allows it. A log line from `read_logs` can quote a
+  setting value, for example the host of a failed SMTP or LDAP test.
 
   [[tool-output]] puts the whole text through [[redact/redact]], which does not change the text yet. [[error-text]]
   also redacts each error before it shortens it, so a redaction rule sees the whole error. A tool that knows

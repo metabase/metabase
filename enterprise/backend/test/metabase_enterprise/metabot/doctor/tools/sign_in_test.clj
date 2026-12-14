@@ -21,8 +21,8 @@
 (defn- user-status [query]
   (run-tool doctor.sign-in/user-status-tool {:query query}))
 
-(defn- settings-out []
-  (run-tool doctor.sign-in/sign-in-settings-tool))
+(defn- status-out []
+  (run-tool doctor.sign-in/sign-in-status-tool))
 
 (defn- account-block
   "The lines of the account with `email` in a `user_status` output."
@@ -102,85 +102,59 @@
               (is (re-find #"Sign-in methods: JWT \(added [^,]+, last used \S+\)" jwt))
               (is (str/includes? jwt "  - Signs in only with JWT SSO: a password reset email")))))))))
 
-;;; ------------------------------------------------- sign_in_settings -------------------------------------------------
+;;; -------------------------------------------------- sign_in_status --------------------------------------------------
 
-(deftest sign-in-settings-password-and-sessions-test
-  (testing "password sign-in, the site URL, the session timeout and the session cookie"
+(deftest sign-in-status-methods-test
+  (testing "the methods that are on, with the `settings` query of each, and the session timeout"
     (mt/with-premium-features #{:disable-password-login :sso-google :session-timeout-config}
-      (mt/with-temporary-setting-values [google-auth-client-id   "123-abc.apps.googleusercontent.com"
-                                         google-auth-enabled     true
-                                         enable-password-login   false
-                                         site-url                "http://localhost:3000"
-                                         session-timeout         {:amount 10 :unit "minutes"}
-                                         session-cookie-samesite :lax]
-        (let [out (settings-out)]
-          (is (str/includes? out "Site URL: http://localhost:3000. Metabase starts each link"))
-          (is (str/includes? out "Password sign-in: off"))
-          (is (str/includes? out "- Session timeout: signs a person out after 10 minutes without activity"))
-          (is (str/includes? out "- Session cookie SameSite: lax."))
-          (is (str/includes? out "Google sign-in: on"))))))
+      (mt/with-temporary-setting-values [google-auth-client-id "123-abc.apps.googleusercontent.com"
+                                         google-auth-enabled   true
+                                         enable-password-login false
+                                         session-timeout       {:amount 10 :unit "minutes"}]
+        (let [out (status-out)]
+          (is (str/includes? out "- Password: off\n"))
+          (is (str/includes? out "- Google sign-in: on, set up. `settings` with query \"google-auth\" reads its settings"))
+          (is (str/includes? out "- SAML: off, not set up\n"))
+          (is (str/includes? out "Session timeout: signs a person out after 10 minutes without activity"))
+          (testing "a method that is off and not set up shows no details"
+            (is (not (str/includes? out "certificate"))))))))
+  (testing "without the license feature, Metabase does not apply the session timeout"
+    (mt/with-premium-features #{:session-timeout-config}
+      (mt/with-temporary-setting-values [session-timeout {:amount 10 :unit "minutes"}]
+        (mt/with-premium-features #{}
+          (is (str/includes? (status-out) "but the license has no session timeout feature, so Metabase does not apply it"))))))
   (testing "with no SSO method on, password sign-in is on whatever its setting is"
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
-        (is (str/includes? (settings-out) "Password sign-in: on"))))))
+        (is (str/includes? (status-out) "- Password: on\n"))))))
 
-(deftest sign-in-settings-jwt-test
-  (testing "the JWT settings, with the shared secret only as set, and the group mappings by group name"
+(deftest sign-in-status-env-var-test
+  (testing "it says when an environment variable sets a method"
+    (mt/with-premium-features #{:scim}
+      (mt/with-temp-env-var-value! [mb-scim-enabled "true"]
+        (is (str/includes? (status-out) (str "- SCIM user provisioning: on (set by the environment variable "
+                                             "MB_SCIM_ENABLED on this node")))))))
+
+(deftest sign-in-status-group-mappings-test
+  (testing "the group mappings of a method that is on, by group name"
     (mt/with-premium-features #{:sso-jwt}
       (mt/with-temporary-setting-values [jwt-identity-provider-uri "https://idp.example.com/sso"
                                          jwt-shared-secret         "0123456789abcdef0123456789abcdef"
                                          jwt-enabled               true
-                                         jwt-attribute-email       "mail"
-                                         jwt-group-sync            true
-                                         jwt-group-mappings        {"idp-admins" [(:id (perms/admin-group))]}
-                                         jwt-user-provisioning-enabled? false]
-        (let [out (settings-out)]
-          (is (str/includes? out "JWT: on"))
-          (is (str/includes? out "- Identity provider URI: \"https://idp.example.com/sso\""))
-          (is (str/includes? out "- Shared secret set: yes"))
-          (is (str/includes? out "- Email claim: \"mail\""))
-          (is (str/includes? out "- User provisioning: off"))
-          (is (str/includes? out "- Group sync: on"))
-          (is (str/includes? out (str "- Group mappings: \"idp-admins\" -> \"" (:name (perms/admin-group)) "\"")))
+                                         jwt-group-mappings        {"idp-admins" [(:id (perms/admin-group))]}]
+        (let [out (status-out)]
+          (is (str/includes? out "- JWT: on, set up. `settings` with query \"jwt\" reads its settings"))
+          (is (str/includes? out (str "JWT group mappings: \"idp-admins\" -> \"" (:name (perms/admin-group)) "\"")))
           (is (not (str/includes? out "0123456789abcdef"))))))))
 
-(deftest sign-in-settings-saml-certificate-test
+(deftest sign-in-status-saml-certificate-test
   (let [certificate (slurp "test_resources/sso/auth0-public-idp.cert")]
     (mt/with-premium-features #{:sso-saml}
       (mt/with-temporary-setting-values [saml-identity-provider-uri         "https://idp.example.com/saml"
                                          saml-identity-provider-certificate certificate
                                          saml-enabled                       true]
         (testing "it gives the end of validity of the identity provider certificate"
-          (is (str/includes? (settings-out) "- Identity provider certificate: valid until 2032-02-05T21:00:23Z")))
+          (is (str/includes? (status-out) "SAML identity provider certificate: valid until 2032-02-05T21:00:23Z\n")))
         (testing "after that time, it says that the certificate expired"
           (mt/with-clock #t "2032-03-01T00:00:00Z"
-            (is (str/includes? (settings-out) "2032-02-05T21:00:23Z, so it expired."))))))))
-
-(deftest sign-in-settings-ldap-test
-  (testing "the LDAP host and attributes of a set-up LDAP that is off, with the bind password only as set"
-    (mt/with-temporary-setting-values [ldap-host            "ldap.corp.internal"
-                                       ldap-port            389
-                                       ldap-user-base       "ou=people,dc=example,dc=com"
-                                       ldap-bind-dn         "cn=metabase,dc=example,dc=com"
-                                       ldap-password        "s3cret-bind"
-                                       ldap-attribute-email "mail"]
-      (let [out (settings-out)]
-        (is (str/includes? out "LDAP: off\n"))
-        (is (str/includes? out "- Host: \"ldap.corp.internal\""))
-        (is (str/includes? out "- Bind password set: yes"))
-        (is (not (str/includes? out "s3cret-bind")))))))
-
-(deftest sign-in-settings-env-var-test
-  (testing "it says when an environment variable sets a setting"
-    (mt/with-temp-env-var-value! [mb-site-url "https://metabase.example.com"]
-      (is (str/includes? (settings-out)
-                         "Site URL: https://metabase.example.com (set by the environment variable MB_SITE_URL)")))))
-
-(deftest sign-in-settings-off-methods-test
-  (testing "a method that is off and not set up shows no details"
-    (mt/with-premium-features #{:sso-saml :scim}
-      (mt/with-temporary-setting-values [saml-enabled false saml-identity-provider-uri nil
-                                         saml-identity-provider-certificate nil]
-        (let [out (settings-out)]
-          (is (str/includes? out "SAML: off, not set up\n"))
-          (is (not (str/includes? out "Identity provider issuer"))))))))
+            (is (str/includes? (status-out) "2032-02-05T21:00:23Z, so it expired."))))))))
