@@ -53,6 +53,9 @@
                 get-form     (fn [status]
                                (testing "get form input"
                                  (mt/user-http-request user :get status "pulse/form_input")))
+                get-channel-form (fn [status]
+                                   (testing "get channel form input"
+                                     (mt/user-http-request user :get status "channel/form-input")))
                 test-pulse   (fn [status]
                                (testing "test send pulse"
                                  (mt/user-http-request user :post status "pulse/test"
@@ -64,12 +67,14 @@
                   (create-pulse 200)
                   (update-pulse 200)
                   (get-form 200)
+                  (get-channel-form 200)
                   (test-pulse 200)))
               (testing "should fail if `advanced-permissions` is enabled"
                 (mt/with-premium-features #{:advanced-permissions}
                   (create-pulse 403)
                   (update-pulse 403)
                   (get-form 403)
+                  (get-channel-form 403)
                   (test-pulse 403))))
             (testing "User's group with subscription permission"
               (perms/grant-application-permissions! group :subscription)
@@ -78,6 +83,7 @@
                   (create-pulse 200)
                   (update-pulse 200)
                   (get-form 200)
+                  (get-channel-form 200)
                   (test-pulse 200))))))))))
 
 (deftest pulse-raw-email-recipient-diff-test
