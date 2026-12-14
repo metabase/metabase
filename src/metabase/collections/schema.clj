@@ -110,6 +110,7 @@
     [:id                   ::lib.schema.id/collection]
     [:can_write            {:optional true} :boolean]
     [:is_personal          {:optional true} [:maybe :boolean]]
+    [:is_library_root      {:optional true} :boolean]
     [:effective_location   {:optional true} [:maybe :string]]
     [:effective_ancestors  {:optional true} [:sequential [:ref ::collection-or-root]]]]])
 
@@ -137,7 +138,10 @@
    [:name              :string]
    [:type              [:maybe :string]]
    [:personal_owner_id [:maybe ms/PositiveInt]]
-   [:can_write         {:optional true} :boolean]])
+   [:can_write         {:optional true} :boolean]
+   [:authority_level   {:optional true} [:maybe [:or :keyword :string]]]
+   [:is_remote_synced  {:optional true} [:maybe :boolean]]
+   [:is_library_root   {:optional true} :boolean]])
 
 (mr/def ::collection-or-root
   "A Collection row, or the Root Collection placeholder."

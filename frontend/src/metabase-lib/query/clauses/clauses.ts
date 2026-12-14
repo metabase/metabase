@@ -131,6 +131,7 @@ const AGGREGATION = defineClauses(
       displayName: "Median",
       type: "aggregation",
       requiresFeature: "percentile-aggregations",
+      hasOptions: true,
       description: () =>
         t`Returns the median of all the values of a column: the midpoint value, where half of the values are higher and half are lower.`,
       args: () => [
@@ -139,6 +140,14 @@ const AGGREGATION = defineClauses(
           type: "number",
           description: t`The numeric column to get the median of.`,
           example: dimension(t`Quantity`),
+        },
+        {
+          name: "percentileType",
+          type: "string",
+          description: t`Optional. Set to \`"discrete"\` to return an actual value from the column instead of interpolating between values.`,
+          example: "discrete",
+          template: '"discrete"',
+          optional: true,
         },
       ],
     },
@@ -257,6 +266,7 @@ const AGGREGATION = defineClauses(
       displayName: "Percentile",
       type: "aggregation",
       requiresFeature: "percentile-aggregations",
+      hasOptions: true,
       description: () =>
         t`Returns the value of the column at the percentile value.`,
       args: () => [
@@ -271,6 +281,14 @@ const AGGREGATION = defineClauses(
           type: "number",
           description: t`The percentile to return, as a decimal between \`0\` and \`1\`. For example, \`0.9\` returns the 90th percentile. At \`0.5\`, the percentile is the median.`,
           example: 0.9,
+        },
+        {
+          name: "percentileType",
+          type: "string",
+          description: t`Optional. Set to \`"discrete"\` to return an actual value from the column instead of interpolating between values.`,
+          example: "discrete",
+          template: '"discrete"',
+          optional: true,
         },
       ],
     },

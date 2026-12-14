@@ -782,49 +782,58 @@
           (returned-columns query))))
 
 (mu/defn implicitly-joinable-columns :- ::visible-columns
-  "Columns that are implicitly joinable from some other columns in `column-metadatas`. To be joinable, the column has to
+  "Columns that are implicitly joinable from some other columns in `cols`. To be joinable, the column has to
   have (1) appropriate FK metadata, i.e. have an `:fk-target-field-id` pointing to another Field, and (2) have a numeric
   `:id`, i.e. be a real database column that can be used in a JOIN condition. (I think we only include this information
   for Databases that support FKs and joins, so I don't think we need to do an additional DB feature check here.)
 
   Does not include columns from any Tables that are already explicitly joined.
 
-  Does not include columns that would be implicitly joinable via multiple hops."
-  [query        :- ::lib.schema/query
-   stage-number :- :int
-   cols         :- [:sequential ::lib.schema.metadata/column]]
-  (let [remap-target-ids (into #{} (keep (comp :field-id :lib/external-remap)) cols)
-        existing-table-ids (into #{} (comp (remove (comp remap-target-ids :id))
-                                           (map :table-id))
-                                 cols)
-        fk-fields (into [] (filter (every-pred :fk-target-field-id (comp number? :id))) cols)
-        id->target-fields (m/index-by :id (lib.metadata/bulk-metadata
-                                           query :metadata/column (into #{} (map :fk-target-field-id) fk-fields)))
-        target-fields (into []
-                            (comp (keep (fn [{source-field-id :id
-                                              :keys [fk-target-field-id]
-                                              :as   source}]
-                                          ;; the target field might not exist
-                                          (when-let [target (id->target-fields fk-target-field-id)]
-                                            (assoc target
-                                                   ::fk-field-id   source-field-id
-                                                   ::fk-field-name (lib.field.util/inherited-column-name source)
-                                                   ::fk-join-alias (:lib/join-alias source)))))
-                                  (remove #(contains? existing-table-ids (:table-id %))))
-                            fk-fields)
-        id->table (m/index-by :id (lib.metadata/bulk-metadata
-                                   query :metadata/table (into #{} (map :table-id) target-fields)))]
-    (into []
-          (mapcat (fn [{:keys [table-id], ::keys [fk-field-id fk-field-name fk-join-alias]}]
-                    (let [table (id->table table-id)]
-                      (for [field (returned-columns query stage-number table)]
-                        (m/assoc-some field
-                                      :fk-field-id              fk-field-id
-                                      :fk-field-name            fk-field-name
-                                      :fk-join-alias            fk-join-alias
-                                      :lib/source               :source/implicitly-joinable
-                                      :lib/source-column-alias  (:name field))))))
-          target-fields)))
+  Does not include columns that would be implicitly joinable via multiple hops.
+
+  With `fk-column?`, a predicate, includes only the columns joinable through the foreign key columns in `cols` that
+  it accepts, and reads no metadata for the other foreign keys."
+  ([query        :- ::lib.schema/query
+    stage-number :- :int
+    cols         :- [:sequential ::lib.schema.metadata/column]]
+   (implicitly-joinable-columns query stage-number cols nil))
+
+  ([query        :- ::lib.schema/query
+    stage-number :- :int
+    cols         :- [:sequential ::lib.schema.metadata/column]
+    fk-column?   :- [:maybe [:=> [:cat ::lib.schema.metadata/column] :any]]]
+   (let [remap-target-ids (into #{} (keep (comp :field-id :lib/external-remap)) cols)
+         existing-table-ids (into #{} (comp (remove (comp remap-target-ids :id))
+                                            (map :table-id))
+                                  cols)
+         fk-fields (into [] (filter (every-pred :fk-target-field-id (comp number? :id) (or fk-column? any?))) cols)
+         id->target-fields (m/index-by :id (lib.metadata/bulk-metadata
+                                            query :metadata/column (into #{} (map :fk-target-field-id) fk-fields)))
+         target-fields (into []
+                             (comp (keep (fn [{source-field-id :id
+                                               :keys [fk-target-field-id]
+                                               :as   source}]
+                                           ;; the target field might not exist
+                                           (when-let [target (id->target-fields fk-target-field-id)]
+                                             (assoc target
+                                                    ::fk-field-id   source-field-id
+                                                    ::fk-field-name (lib.field.util/inherited-column-name source)
+                                                    ::fk-join-alias (:lib/join-alias source)))))
+                                   (remove #(contains? existing-table-ids (:table-id %))))
+                             fk-fields)
+         id->table (m/index-by :id (lib.metadata/bulk-metadata
+                                    query :metadata/table (into #{} (map :table-id) target-fields)))]
+     (into []
+           (mapcat (fn [{:keys [table-id], ::keys [fk-field-id fk-field-name fk-join-alias]}]
+                     (let [table (id->table table-id)]
+                       (for [field (returned-columns query stage-number table)]
+                         (m/assoc-some field
+                                       :fk-field-id              fk-field-id
+                                       :fk-field-name            fk-field-name
+                                       :fk-join-alias            fk-join-alias
+                                       :lib/source               :source/implicitly-joinable
+                                       :lib/source-column-alias  (:name field))))))
+           target-fields))))
 
 (mu/defn default-columns-for-stage :- ::returned-columns
   "Given a query and stage, returns the columns which would be selected by default.
