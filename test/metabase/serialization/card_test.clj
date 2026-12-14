@@ -2,8 +2,13 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.column :as column]
+   [metabase.lib.schema :as lib.schema]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -133,3 +138,34 @@
               (is (=? {:dataset_query   {:stages [{:native "SELECT ID, NAME FROM VENUES ORDER BY ID"}]}
                        :result_metadata nil}
                       (t2/select-one :model/Card :id (:id card)))))))))))
+
+(deftest product-analysis-reimport-test
+  (let [mp (mt/metadata-provider)
+        base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        columns (m/index-by :name (lib/returned-columns base-query))
+        analysis {:kind :habit
+                  :base-query base-query
+                  :date-range "past1days"
+                  :columns.person (column/column-unique-key (columns "USER_ID"))
+                  :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+                  :habit.values :count
+                  :granularity :day}
+        card-data {:name "nemesis"
+                   :type :product-analysis
+                   :product_analysis analysis}
+        pre-export-mbql (lib.analysis/->mbql analysis)]
+    (mt/with-temp [:model/Card card card-data]
+      (let [{{base2 :base-query} :product_analysis :as exported} (extract-one :model/Card card)
+            [{:keys [product_analysis]}] (serialization/import :model/Card [exported])]
+        (testing "integer db/table/field references changed to portable strings"
+          (is (string? (:database_id exported)))
+          (is (string? (:database base2)))
+          (is (string? (-> base2 :stages first :source-table first))))
+        (let [analysis (lib/normalize ::lib.schema/product-analysis product_analysis)
+              analysis (update analysis :base-query (partial lib/query mp))
+              mbql (lib.analysis/->mbql analysis)]
+          (is (= (-> base-query :stages first :source-table)
+                 (-> mbql :stages first :source-table)))
+          (is (= (:database base-query) (:database mbql)))
+          (is (= (seq (lib-be/query-hash pre-export-mbql))
+                 (seq (lib-be/query-hash mbql)))))))))
