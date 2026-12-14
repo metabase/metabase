@@ -11,16 +11,12 @@ import { t } from "ttag";
 
 import { useListUsersQuery } from "metabase/api";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
-import {
-  DATA_LAYER_ICONS,
-  getDataLayerLabel,
-} from "metabase/metadata/utils/data-layer";
+import { getDataLayerLabel } from "metabase/metadata/utils/data-layer";
 import type { SelectionState, TreeTableColumnDef } from "metabase/ui";
 import {
   Box,
   Center,
   EntityNameCell,
-  Group,
   Icon,
   TreeTable,
   useTreeTableInstance,
@@ -41,6 +37,7 @@ import {
   toggleSchemaSelection,
 } from "../bulk-selection.utils";
 import { TYPE_ICONS } from "../constants";
+import { DataLayerBadge } from "../prototype/DataLayerBadge";
 import { RollupCell, RollupContext } from "../prototype/RollupCell";
 import { useRollups } from "../prototype/rollups";
 import {
@@ -271,10 +268,9 @@ export function TablePickerTreeTable({
             return null;
           }
           return (
-            <Group gap="sm" wrap="nowrap" data-testid="table-data-layer">
-              <Icon name={DATA_LAYER_ICONS[dataLayer]} c="text-secondary" />
-              <Box>{getDataLayerLabel(dataLayer)}</Box>
-            </Group>
+            <DataLayerBadge layer={dataLayer} data-testid="table-data-layer">
+              {getDataLayerLabel(dataLayer)}
+            </DataLayerBadge>
           );
         },
       },

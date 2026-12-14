@@ -8,6 +8,7 @@ import { getDataLayerLabel } from "metabase/metadata/utils/data-layer";
 import { Box, Flex, Group, Skeleton, Stack, Tooltip } from "metabase/ui";
 import type { TableDataLayer } from "metabase-types/api";
 
+import { DataLayerBadge } from "./DataLayerBadge";
 import S from "./RollupCell.module.css";
 import type { Rollup } from "./rollups";
 
@@ -92,7 +93,11 @@ function LayerCell({ rollup }: CellProps) {
   }
   const unanimousLayer = LAYERS.find((layer) => rollup.layers[layer] === total);
   if (unanimousLayer) {
-    return <Box>{getUnanimousLayerLabel(unanimousLayer)}</Box>;
+    return (
+      <DataLayerBadge layer={unanimousLayer}>
+        {getUnanimousLayerLabel(unanimousLayer)}
+      </DataLayerBadge>
+    );
   }
   return (
     <Tooltip
@@ -109,7 +114,9 @@ function LayerCell({ rollup }: CellProps) {
         </Stack>
       }
     >
-      <Box>{t`Mixed`}</Box>
+      <Box display="inline-flex">
+        <DataLayerBadge>{t`Mixed`}</DataLayerBadge>
+      </Box>
     </Tooltip>
   );
 }
