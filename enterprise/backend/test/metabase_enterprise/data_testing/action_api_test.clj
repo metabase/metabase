@@ -821,3 +821,18 @@
        (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
          (is (= {:can-run [false false] :refusals [nil nil] :run "action-test.unsupported-action"}
                 (read-answers action-id test-id))))))))
+
+(deftest can-run-is-false-for-a-test-of-an-archived-action-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (let [path (str "ee/action-test/" test-id)]
+           (testing "control: before the action is archived, the test can run"
+             (is (true? (:can_run (mt/user-http-request :crowberto :get 200 path)))))
+           (t2/update! :model/Action :id action-id {:archived true})
+           (is (=? {:can_run false :database_refusal nil}
+                   (mt/user-http-request :crowberto :get 200 path)))
+           (is (=? {:error-code "action-test.archived-subject"}
+                   (mt/user-http-request :crowberto :post 422 (str path "/run"))))))))))

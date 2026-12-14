@@ -132,13 +132,26 @@
                  (t2/hydrate subject :can_query))
                 (subject-writable-where-read-only? subject))))
 
+(defn- comparable
+  "`v` as [[changed-keys]] compares it: a moment as its instant, since the app DB can read back another offset."
+  [v]
+  (cond-> v
+    (instance? java.time.OffsetDateTime v) t/instant))
+
+(defn changed-keys
+  "The keys of `changes` whose values differ from those of the saved test `current`."
+  [current changes]
+  (into []
+        (remove #(= (comparable (get current %)) (comparable (get changes %))))
+        (keys changes)))
+
 (defn- can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds; a change to one of the [[data-testing.runner/definition-keys]] needs
-  native SQL on the Database, which `subject->db-id` gives, of the subject it has after the change, since the change
-  makes the test be checked against that Database; and a change of subject needs [[can-create-test?]] of the new one."
+  native SQL on the Database, which `subject->db-id` gives, of the subject it has after the change; and a change of
+  subject needs [[can-create-test?]] of the new one. A key changes as [[changed-keys]] says."
   [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
-  (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
+  (let [changes?    (set (changed-keys test changes))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
     (boolean
      (and writable?
@@ -515,19 +528,6 @@
   a new test would be: it sets the subject, or one of the [[data-testing.runner/definition-keys]]."
   [subject-key edited-keys]
   (boolean (some (set (cons subject-key data-testing.runner/definition-keys)) edited-keys)))
-
-(defn- comparable
-  "`v` as compared for a revert: a moment as its instant, since the app DB can read back another offset."
-  [v]
-  (cond-> v
-    (instance? java.time.OffsetDateTime v) t/instant))
-
-(defn changed-keys
-  "The keys of `changes` whose values differ from those of the saved test `current`."
-  [current changes]
-  (into []
-        (remove #(= (comparable (get current %)) (comparable (get changes %))))
-        (keys changes)))
 
 (mu/defn check-edit :- :nil
   "Throws the typed refusal of an edit that changes the keys `edited-keys` of a saved test of `model` and leaves it as

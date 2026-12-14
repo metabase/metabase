@@ -81,8 +81,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   `<type>-test.shared-write-login`. Before, only a test whose subject modifies tables was refused. Where the database's
   driver lists table privileges, they also refuse a test when the database's default login may insert, update or delete
   on a table, with `422` and `<type>-test.writable-default-login`. When that list cannot be read, they answer `422` and
-  `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status `error`; so they do when
-  the list takes more than 30 seconds. A database with a workspace schema is refused for none of these reasons. They
+  `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status `error`. They do the same
+  when reading the list takes more than 30 seconds. A database with a workspace schema is refused for none of these reasons. They
   also refuse every test on a router or a destination of database routing, with `422` and
   `<type>-test.routing-database`. `POST /api/ee/test-suite/:id/run` reports a member that one of these refuses with the
   status `refused` and an `error` that holds its `error_code`.
@@ -95,8 +95,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   `database_refusal`. Its value is `null`, or the `message` and `error-code` that every run of the test gets because
   of how its subject's database is configured: no writable connection of its own, database routing, a driver that
   does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
-  `database_refusal` is not `null`. Neither reads the default login's table privileges, so a run can still be refused
-  with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
+  `database_refusal` is not `null`. Neither key accounts for the default login's table privileges, so a run can still
+  be refused with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
   meaning it has on card, segment and measure tests; on an action test it is also `false` when the action is not a
   query action.
 

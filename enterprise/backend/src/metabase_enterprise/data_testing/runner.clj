@@ -17,8 +17,6 @@
       → user (app-db)           : refuse a user whose connection to the database is impersonated
       → write login (app-db)    : refuse a database with no writable connection of its own, unless it has a
                                   workspace schema
-      → default login (warehouse): refuse a database whose default login may change a table, unless it has a
-                                  workspace schema
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
@@ -26,6 +24,8 @@
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
                                   read a real table
+      → default login (warehouse): refuse a database whose default login may change a table, unless it has a
+                                  workspace schema
       → run (executor)          : one connection — create the temp tables, run the subject into its
                                   output table or, when it modifies tables, run its write statement; check; drop on exit
 
@@ -439,8 +439,11 @@
                      (catch Exception e
                        (throw (data-testing.errors/ex
                                ::data-testing.errors/privilege-check-failed
-                               (tru "Could not read the table privileges of this database''s default connection: {0}"
-                                    (ex-message e))
+                               (if (driver/query-canceled? driver e)
+                                 (tru "Could not read the table privileges of this database''s default connection: the query took longer than {0} seconds."
+                                      privilege-query-timeout-seconds)
+                                 (tru "Could not read the table privileges of this database''s default connection: {0}"
+                                      (ex-message e)))
                                {:database-id (:id database)}
                                e))))]
     (for [{:keys [schema table insert delete] update-privilege :update} privileges
@@ -474,8 +477,9 @@
                 {}))))))
 
 (mu/defn- check-read-only-default-login
-  "As [[check-read-only-default-login*]]. With `verdicts`, an atom of a map from a Database's id to that check's result
-  on it, nil or the refusal it threw, reads each Database's privileges once and keeps the result there."
+  "As [[check-read-only-default-login*]]. `verdicts` is nil, or an atom of a map from a Database's id to the check's
+  result there: nil, or the refusal that it threw. With an atom, the check reads a Database's privileges once, keeps
+  the result, and later returns or rethrows it."
   [driver   :- :keyword
    database :- ::lib.schema.metadata/database
    verdicts :- [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]
@@ -491,6 +495,14 @@
       (when verdict
         (throw verdict)))
     (check-read-only-default-login* driver database)))
+
+(mu/defn- check-database-connections :- :boolean
+  "Throw the refusal of `database`'s connections unless it has a workspace schema; return whether it has one."
+  [database :- ::lib.schema.metadata/database]
+  (let [workspace? (data-testing.subject/workspace-database? (:id database))]
+    (when-not workspace?
+      (check-own-write-connection database))
+    workspace?))
 
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
@@ -517,9 +529,7 @@
         _              (check-user (:id database))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
-        workspace?     (data-testing.subject/workspace-database? (:id database))
-        _              (when-not workspace?
-                         (check-own-write-connection database))
+        workspace?     (check-database-connections database)
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
@@ -578,19 +588,24 @@
     {:message    (ex-message e)
      :error-code (data-testing.errors/code (str (name subject-type) "-test") error-type)}))
 
+(mu/defn- check-database :- :nil
+  "Throw the refusal that every run of a test of `subject-type` on the Database with `db-id` gets from the app-DB
+  checks of the Database: a driver that runs tests, no database routing, [[data-testing.subject/check-database]] of
+  `subject-type`, and a writable connection of its own or a workspace schema. 404 when there is no such Database. The
+  default login's table privileges are not read."
+  [subject-type :- ::data-testing.subject/subject-type
+   db-id        :- ::lib.schema.id/database]
+  (let [database (data-testing.subject/testable-database db-id)]
+    (data-testing.subject/check-database subject-type db-id)
+    (check-database-connections database)
+    nil))
+
 (mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]
-  "The refusal that every run of a test of `subject-type` on the Database with `db-id` gets from the checks of the
-  Database that read only the app DB, or nil when it passes them: a driver that runs tests, no database routing,
-  [[data-testing.subject/check-database]] of `subject-type`, and a writable connection of its own or a workspace
-  schema. The default login's table privileges are not read."
+  "The refusal that [[check-database]] throws for `subject-type` and `db-id`, as a message and an `:error-code`, or nil."
   [subject-type :- ::data-testing.subject/subject-type
    db-id        :- ::lib.schema.id/database]
   (try
-    (let [database (data-testing.subject/testable-database db-id)]
-      (data-testing.subject/check-database subject-type db-id)
-      (when-not (data-testing.subject/workspace-database? db-id)
-        (check-own-write-connection database))
-      nil)
+    (check-database subject-type db-id)
     (catch clojure.lang.ExceptionInfo e
       (or (run-refusal subject-type e)
           (throw e)))))

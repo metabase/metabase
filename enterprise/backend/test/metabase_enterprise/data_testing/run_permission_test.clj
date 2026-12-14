@@ -456,6 +456,9 @@
                         (is (some? (get-in set-now [:object :now]))))
                       (testing "control: the user may rename the test"
                         (mt/user-http-request :rasta :put 200 path {:name "Renamed"}))
+                      (testing "the user may send the stored `now` written with another offset"
+                        (mt/user-http-request :rasta :put 200 path {:now "2024-01-01T02:00:00+02:00"})
+                        (is (= "2024-01-01T00:00:00Z" (now-of))))
                       (testing "the user's edit of `now` is refused, and `now` stays"
                         (mt/user-http-request :rasta :put 403 path {:now "2025-01-01T00:00:00Z"})
                         (is (= "2024-01-01T00:00:00Z" (now-of))))

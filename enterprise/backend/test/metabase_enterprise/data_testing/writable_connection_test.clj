@@ -1,7 +1,6 @@
 (ns metabase-enterprise.data-testing.writable-connection-test
-  "Which configurations of a database's connections refuse a test of any subject, at save and at run: no writable
-  connection of its own, a default login that may change a table, database routing; and the database with a workspace
-  schema that is exempt."
+  "How the configuration of a database's connections refuses data tests: no writable connection of its own, a default
+  login that may change a table, or database routing. A database with a workspace schema is exempt from the first two."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -309,6 +308,53 @@
                            :result {:error-code "card-test.privilege-check-failed"}}]
                          (t2/select [:model/DataTestRun :status :result] :test_type "card" :test_id test-id))))))))))))
 
+(deftest a-privilege-query-that-times-out-says-so-test
+  (testing "a privilege query that the statement timeout cancels is refused with a message that names the timeout"
+    (mt/test-driver :postgres
+      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
+        (let [{:keys [inputs expectations]} (get (subjects) "card")]
+          (do-with-table-privileges!
+           (org.postgresql.util.PSQLException. "ERROR: canceling statement due to user request"
+                                               org.postgresql.util.PSQLState/QUERY_CANCELED)
+           (fn []
+             (is (=? {:error-code "card-test.privilege-check-failed"
+                      :message    #"(?s).*the query took longer than 30 seconds\."}
+                     (mt/user-http-request :crowberto :post 422 "ee/card-test"
+                                           {:card_id card-id :name "My test"
+                                            :inputs inputs :expectations expectations}))))))))))
+
+(deftest the-privilege-query-is-not-sent-for-a-test-that-another-check-refuses-test
+  (testing "a test that a check reading no warehouse refuses gets that refusal, and the privilege query is not sent"
+    (mt/test-driver :postgres
+      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
+        (let [reads (atom 0)]
+          (data-testing.test-util/with-test-features features
+            ;; The default login is reported to change a table, so a privilege check made first would refuse the test.
+            (with-redefs [driver/current-user-table-privileges (fn [& _]
+                                                                 (swap! reads inc)
+                                                                 [{:schema "public" :table "people" :insert true}])]
+              (is (=? {:error-code "card-test.unparseable-source"}
+                      (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                            {:card_id      card-id
+                                             :name         "My test"
+                                             :inputs       (get-in (subjects) ["card" :inputs])
+                                             :expectations [{:type "empty" :name "broken"
+                                                             :sql  "SELECT * FROM {{output}} WHERE"}]})))
+              (is (= 0 @reads)))))))))
+
+(deftest a-privilege-list-that-fails-while-it-is-read-is-a-typed-refusal-test
+  (testing "a privilege list whose rows fail to read is refused as `privilege-check-failed`"
+    (mt/test-driver :postgres
+      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
+        (let [{:keys [inputs expectations]} (get (subjects) "card")]
+          (data-testing.test-util/with-test-features features
+            (with-redefs [driver/current-user-table-privileges
+                          (fn [& _] (lazy-seq (throw (java.sql.SQLException. "row read failed"))))]
+              (is (=? {:error-code "card-test.privilege-check-failed"}
+                      (mt/user-http-request :crowberto :post 422 "ee/card-test"
+                                            {:card_id card-id :name "My test"
+                                             :inputs inputs :expectations expectations}))))))))))
+
 (deftest ^:synchronized only-a-database-with-a-workspace-schema-is-exempt-test
   (testing "on a workspace instance, a database without a workspace schema is refused like any other"
     (mt/test-driver :postgres
@@ -404,21 +450,21 @@
                          :model/TestSuite {suite-id :id}     {}]
             (data-testing.test-util/add-members! suite-id [[:card a-eid] [:card b-eid]])
             (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
-              (let [run!          #(mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))
+              (let [run-suite!    #(mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))
                     reads         (atom [])
                     read-original driver/current-user-table-privileges]
                 (testing "control: both members pass, and the privileges are read once, with a timeout"
                   (with-redefs [driver/current-user-table-privileges (fn [& args]
                                                                        (swap! reads conj (drop 2 args))
                                                                        (apply read-original args))]
-                    (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"}]} (run!))))
+                    (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"}]} (run-suite!))))
                   (is (= [[:timeout-seconds 30]] @reads)))
                 (testing "a privilege query that fails refuses each member, with a run recorded as an error"
                   (with-redefs [driver/current-user-table-privileges (fn [& _]
                                                                        (swap! reads conj :failed)
                                                                        (throw (ex-info "catalog unreachable" {})))]
                     (reset! reads [])
-                    (let [response (run!)
+                    (let [response (run-suite!)
                           refused  {:status "refused" :error {:error_code "card-test.privilege-check-failed"}}]
                       (is (=? {:status "failed" :members [refused refused]} response))
                       (testing "the query is sent once"
@@ -434,7 +480,7 @@
                     (is (=? {:status  "failed"
                              :members [{:status "refused" :error {:error_code "card-test.shared-write-login"}}
                                        {:status "refused" :error {:error_code "card-test.shared-write-login"}}]}
-                            (run!)))))))))))))
+                            (run-suite!)))))))))))))
 
 (deftest ^:synchronized an-edit-or-a-revert-is-checked-only-when-it-changes-the-definition-test
   (testing "on a database whose connections now refuse tests"
