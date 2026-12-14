@@ -173,7 +173,7 @@
                            :model/Card           {card-id :id}   {:dataset_query
                                                                   (lib/native-query
                                                                    (lib-be/application-database-metadata-provider
-                                                                   dest-id)
+                                                                    dest-id)
                                                                    "SELECT id, name FROM public.people")}]
               (let [{:keys [inputs expectations]} (get (subjects) "card")]
                 (is (=? {:error-code "card-test.routing-database"}
@@ -206,7 +206,7 @@
   (mt/with-premium-features (conj features :writable-connection)
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
-                                                                         (:details (mt/db)))}
+                                                                             (:details (mt/db)))}
         (thunk)))))
 
 (deftest a-test-is-refused-where-the-default-login-may-change-a-table-test

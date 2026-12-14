@@ -174,6 +174,12 @@
     :columns [{:name "id" :cast_type "INTEGER"} {:name "source" :cast_type "VARCHAR"}]
     :rows    [{"id" 1 "source" "Google"} {"id" 2 "source" "Twitter"}]}])
 
+(defn changed-inputs
+  "`inputs` with the first input's first row repeated at the end of its rows: inputs that differ from `inputs`, with the
+  same tables and columns, so that an edit that sends them is checked again."
+  [inputs]
+  (update-in (vec inputs) [0 :rows] #(conj (vec %) (first %))))
+
 (def google-segment-expectations
   "Expectations for a segment test of [[from-google-segment]], which pass when the segment keeps no person whose source
   is not Google."

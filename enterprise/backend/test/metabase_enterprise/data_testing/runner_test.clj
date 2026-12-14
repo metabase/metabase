@@ -69,7 +69,7 @@
       (testing (str schema " refuses a key a run does not read")
         (is (not (mr/validate schema (assoc definition :name "a test"))))))))
 
-(deftest ^:parallel validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
+(deftest validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
   (mt/test-driver :postgres
     (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
       (mt/with-test-user :crowberto
@@ -94,7 +94,7 @@
                          (data-testing.test-util/validate-test! :transform transform
                                                                 (assoc definition :name "a test"))))))))))
 
-(deftest ^:parallel parameter-values-for-a-subject-without-parameters-are-refused-test
+(deftest parameter-values-for-a-subject-without-parameters-are-refused-test
   (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (lib/native-query (mt/metadata-provider)
                                                                                        "SELECT ID FROM PUBLIC.PEOPLE")}
                  :model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)
@@ -581,7 +581,7 @@
             (is (= ::data-testing.errors/duplicate-output-columns (:error-type (ex-data e))))
             (is (re-find #"(?i)named: id\." (ex-message e)))))))))
 
-(deftest ^:parallel validate-test-blank-target-name-gets-typed-refusal-test
+(deftest validate-test-blank-target-name-gets-typed-refusal-test
   (testing "a test missing an input is refused missing-inputs whatever the target is named"
     (mt/test-driver :postgres
       (let [mp                            (mt/metadata-provider)
@@ -779,7 +779,7 @@
             (let [result (outcome input-sql)]
               (is (refused-or-passed? result) (pr-str result)))))))))
 
-(deftest ^:parallel forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
+(deftest forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
   (testing "a Postgres number that SQLGlot would rebuild with another value is accepted: the SQL runs as written"
     (mt/test-driver :postgres
       (let [input   {:table {:schema "public" :name "people"} :format :sql :sql "SELECT 1 AS id"}
@@ -800,7 +800,7 @@
           (is (=? {:error-type ::data-testing.errors/unparseable-source}
                   (refusal "SELECT 0o17 AS id FROM public.people" "SELECT * FROM {{output}} WHERE 1 = 0"))))))))
 
-(deftest ^:parallel h2-databases-do-not-support-data-tests-test
+(deftest h2-databases-do-not-support-data-tests-test
   ;; A data test runs its SQL outside the H2 driver's own checks of native SQL, so the H2 driver must not offer
   ;; `:transforms/testing`.
   (testing "a data test whose subject is on an H2 database is refused as an unsupported driver"

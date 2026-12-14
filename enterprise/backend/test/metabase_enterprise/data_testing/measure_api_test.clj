@@ -182,7 +182,7 @@
                   (is (=? refusal (mt/user-http-request :crowberto :post 422 (str path "/run")))))
                 (testing "an edit of the inputs of a saved test of it is refused the same way, and changes nothing"
                   (let [before (t2/select-one :model/MeasureTest :id test-id)]
-                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs data-testing.test-util/google-measure-inputs})))
+                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-measure-inputs)})))
                     (is (= before (t2/select-one :model/MeasureTest :id test-id)))))))
             (testing "a measure whose definition names no table"
               ;; A raw write: the model refuses a definition with no source table.
@@ -574,7 +574,7 @@
                                                (lib/aggregate (lib/count-where (lib/= (lib.metadata/field mp (mt/id :people :name)) "abc")))))})
                 (testing "premise: an edit of the inputs is refused"
                   (is (=? {:error-code "measure-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs data-testing.test-util/google-measure-inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-measure-inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "measure-test" :id test-id :revision_id revision-id})
                 (is (= "No inputs" (t2/select-one-fn :name :model/MeasureTest :id test-id)))))))))))

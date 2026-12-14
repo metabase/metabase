@@ -185,7 +185,7 @@
                   (is (=? refusal (mt/user-http-request :crowberto :post 422 (str path "/run")))))
                 (testing "an edit of the data-testing.test-util/google-segment-inputs of a saved test of it is refused the same way, and changes nothing"
                   (let [before (t2/select-one :model/SegmentTest :id test-id)]
-                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs data-testing.test-util/google-segment-inputs})))
+                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-segment-inputs)})))
                     (is (= before (t2/select-one :model/SegmentTest :id test-id)))))))
             (testing "a segment whose definition names no table"
               ;; A raw write: the model refuses a definition with no source table.
@@ -588,7 +588,7 @@
                                                        (lib/= (lib.metadata/field mp (mt/id :people :name)) "abc")))})
                 (testing "premise: an edit of the data-testing.test-util/google-segment-inputs is refused"
                   (is (=? {:error-code "segment-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs data-testing.test-util/google-segment-inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-segment-inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "segment-test" :id test-id :revision_id revision-id})
                 (is (= "No data-testing.test-util/google-segment-inputs" (t2/select-one-fn :name :model/SegmentTest :id test-id)))))

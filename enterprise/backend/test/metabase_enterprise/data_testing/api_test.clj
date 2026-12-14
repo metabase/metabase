@@ -592,7 +592,7 @@
                                                                "SELECT id, name, email FROM public.people")}})
                 (testing "premise: an edit of the inputs is refused"
                   (is (=? {:error-code "transform-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "transform-test" :id test-id :revision_id revision-id})
                 (is (= "No inputs" (t2/select-one-fn :name :model/TransformTest :id test-id)))))
