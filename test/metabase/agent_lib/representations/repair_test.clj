@@ -798,6 +798,18 @@
       (get-in ["stages" 0 "filters"])
       first))
 
+(deftest ^:parallel omitted-absolute-datetime-unit-test
+  (testing "a datetime literal nested in a case condition means the same as an explicit default unit"
+    (let [timestamp "2024-12-01T00:00:00Z"
+          expression (fn [literal]
+                       {"expressions" {"Order period" ["case" {} [[["<" {} created-at literal] "Before"]]
+                                                       "On or after"]}})]
+      (is (= (repair-in-stage (expression (abs-dt timestamp "default")))
+             (repair-in-stage (expression ["absolute-datetime" {} timestamp]))))))
+  (testing "a malformed datetime remains available for validation"
+    (let [literal ["absolute-datetime" {} "unknown date"]]
+      (is (= literal (repair/repair trivial-mp literal))))))
+
 (deftest ^:parallel hoist-temporal-bucket-comparison-test
   (testing "a bucketed absolute-datetime literal moves its unit onto the field ref"
     (doseq [op ["=" "!=" "<" "<=" ">" ">="]]

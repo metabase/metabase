@@ -1065,6 +1065,15 @@
     (catch Exception _
       false)))
 
+(defn- default-absolute-datetime-units*
+  "Supply the unbucketed unit required by MBQL when a portable datetime literal omits it."
+  [form]
+  (match/replace-all form
+    [(op :guard (and (string? op) (= "absolute-datetime" (u/lower-case-en op))))
+     #'map?
+     (literal :guard (and (string? literal) (parseable-temporal-literal? literal)))]
+    (conj &match "default")))
+
 (defn- truncation-units-for
   "The bucketing units a widened literal of this shape can carry.
 
@@ -3564,6 +3573,7 @@
       (run-pass #'merge-trailing-options*)
       (run-pass #'merge-string-filter-trailing-options*)
       (run-pass #'wrap-now-literals*)
+      (run-pass #'default-absolute-datetime-units*)
       (run-pass #'rewrite-temporal-extract*)
       (run-pass #'swap-between-bounds*)
       (run-pass #'normalise-case-clauses*)
