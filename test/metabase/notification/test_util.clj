@@ -118,6 +118,7 @@
   [& body]
   `(mt/with-model-cleanup [:model/Notification
                            :model/NotificationCard
+                           :model/NotificationDashboard
                            :model/NotificationHandler
                            :model/NotificationSubscription
                            :model/NotificationRecipient]
@@ -181,6 +182,45 @@
                      :handlers          []}]"
   [[bindings props] & body]
   `(do-with-card-notification ~props (fn [~bindings] ~@body)))
+
+(def default-dashboard-name "Dashboard notification test dashboard")
+
+(defn do-with-dashboard-notification
+  [{:keys [dashboard card dashcard notification-dashboard notification subscriptions handlers]} thunk]
+  (mt/with-temp
+    [:model/Dashboard     {dashboard-id :id} (merge {:name default-dashboard-name} dashboard)
+     :model/Card          {card-id :id}      (merge {:name          default-card-name
+                                                     :dataset_query (mt/mbql-query products {:aggregation [[:count]]
+                                                                                             :breakout    [$category]})}
+                                                    card)
+     :model/DashboardCard {dashcard-id :id}  (merge {:dashboard_id dashboard-id
+                                                     :card_id      card-id}
+                                                    dashcard)]
+    (do-with-temp-notification
+     {:notification  (merge {:payload      (merge {:dashboard_id                     dashboard-id
+                                                   :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                                       :dashboard_card_id dashcard-id}]}
+                                                  notification-dashboard)
+                             :payload_type :notification/dashboard
+                             :creator_id   (mt/user->id :crowberto)}
+                            notification)
+      :subscriptions subscriptions
+      :handlers      handlers}
+     thunk)))
+
+(defmacro with-dashboard-notification
+  "Macro that sets up a dashboard notification for testing, with a Dashboard holding a Card, and a payload that sends
+  that Card.
+    (with-dashboard-notification
+      [notification {:dashboard              {:name \"My Dashboard\"}
+                     :card                   {:name \"My Card\"}
+                     :dashcard               {:size_x 4}
+                     :notification-dashboard {:skip_if_empty true}
+                     :notification           {:creator_id 1}
+                     :subscriptions          []
+                     :handlers               []}]"
+  [[bindings props] & body]
+  `(do-with-dashboard-notification ~props (fn [~bindings] ~@body)))
 
 (defn do-with-system-event-notification!
   [{:keys [event notification subscriptions handlers]} thunk]

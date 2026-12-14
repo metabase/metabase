@@ -19,6 +19,7 @@
    [metabase.notification.schema :as notification.schema]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
    [metabase.parameters.core :as parameters]
+   [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
@@ -114,7 +115,25 @@
      [:map
       [:payload_id {:optional true} int?]
       [:creator_id {:optional true} int?]]]
+    [:notification/dashboard
+     ;; both optional during creation
+     [:map
+      [:payload_id {:optional true} int?]
+      [:creator_id {:optional true} int?]]]
     [:notification/testing :any]]])
+
+(def ^:private dashboard-payload-columns
+  "The columns of a NotificationDashboard in the payload of a dashboard Notification: what the send schema of
+  `metabase.notification.payload.core` holds."
+  [:id :dashboard_id :parameters :skip_if_empty :disable_links])
+
+(def ^:private dashboard-update-columns
+  "The columns of the NotificationDashboard payload that an update writes."
+  [:dashboard_id :parameters :skip_if_empty :disable_links])
+
+(def ^:private dashcard-columns
+  "The columns of a NotificationDashboardCard in the `:dashboard_subscription_dashcards` of a payload."
+  [:card_id :dashboard_card_id :include_csv :include_xls :format_rows :pivot_results])
 
 (defn- validate-notification
   [notification]
@@ -267,6 +286,15 @@
                                            (let [notification-cards (t2/hydrate (notification.db/notification-cards payload-ids) :card)]
                                              (into {} (for [nc notification-cards]
                                                         [[:notification/card (:id nc)] nc])))
+                                           :notification/dashboard
+                                           (let [dashboards (notification.db/notification-dashboards (disj payload-ids nil))
+                                                 dashcards  (group-by :notification_dashboard_id
+                                                                      (notification.db/notification-dashboard-cards (into #{} (map :id) dashboards)))]
+                                             (into {} (for [nd dashboards]
+                                                        [[:notification/dashboard (:id nd)]
+                                                         (assoc (select-keys nd dashboard-payload-columns)
+                                                                :dashboard_subscription_dashcards
+                                                                (mapv #(select-keys % dashcard-columns) (get dashcards (:id nd) [])))])))
                                            {[payload-type nil] nil})))]
     (for [notification notifications]
       (assoc notification k
@@ -590,6 +618,50 @@
           :skip_if_empty false}
          instance))
 
+(defn- with-dashcard-defaults
+  "The NotificationDashboardCard `row` with `:format_rows` true when it has none, and the other options false when nil."
+  [row]
+  (-> (merge {:format_rows true} row)
+      (update :include_csv boolean)
+      (update :include_xls boolean)
+      (update :format_rows boolean)
+      (update :pivot_results boolean)))
+
+(t2/define-before-insert :model/NotificationDashboardCard
+  [instance]
+  (with-dashcard-defaults instance))
+
+(def ^:private notification-dashboard-card-entries
+  [[:card_id           ms/PositiveInt]
+   [:dashboard_card_id {:optional true} [:maybe ms/PositiveInt]]
+   [:include_csv       {:optional true} [:maybe ms/BooleanValue]]
+   [:include_xls       {:optional true} [:maybe ms/BooleanValue]]
+   [:format_rows       {:optional true} [:maybe ms/BooleanValue]]
+   [:pivot_results     {:optional true} [:maybe ms/BooleanValue]]])
+
+(def ^:private notification-dashboard-entries
+  [[:dashboard_id                     ms/PositiveInt]
+   [:parameters                       {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-optional-type]]]
+   [:skip_if_empty                    {:optional true} [:maybe :boolean]]
+   [:disable_links                    {:optional true} [:maybe :boolean]]
+   [:dashboard_subscription_dashcards {:optional true} [:sequential (into [:map {:closed true}]
+                                                                          notification-dashboard-card-entries)]]])
+
+(defn- notification-dashboard-schema
+  [{:keys [with-id?]}]
+  (into [:map {:closed true}]
+        (cond->> notification-dashboard-entries
+          ;; nil on an unsaved notification, as for a NotificationCard
+          with-id? (into [[:id {:optional true} [:maybe ms/PositiveInt]]]))))
+
+(mr/def ::NotificationDashboard
+  "Schema for the payload of a dashboard notification: a NotificationDashboard with its ordered cards."
+  (notification-dashboard-schema {:with-id? true}))
+
+(mr/def ::CreateNotificationDashboardParams
+  "Schema for the payload of a dashboard notification on a create request."
+  (notification-dashboard-schema {:with-id? false}))
+
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                          Update Spec                                            ;;
 ;; ------------------------------------------------------------------------------------------------;;
@@ -617,6 +689,10 @@
 (def ^:private template-columns
   "The columns of a ChannelTemplate that an update writes."
   [:channel_type :name :details])
+
+(mr/def ::NotificationDashboardUpdate
+  "::NotificationDashboard restricted to what the update writes - `:id` comes from the URL's notification."
+  (notification-dashboard-schema {:with-id? false}))
 
 (defn- update-input-entries
   "Entries from `entries` whose key an update of a Notification uses."
@@ -836,6 +912,11 @@
                                               update-input? ::NotificationCardUpdate
                                               with-id?      ::NotificationCard
                                               :else         ::CreateNotificationCardParams)]]]]
+       [:notification/dashboard [:map {:closed true}
+                                 [:payload [:ref (cond
+                                                   update-input? ::NotificationDashboardUpdate
+                                                   with-id?      ::NotificationDashboard
+                                                   :else         ::CreateNotificationDashboardParams)]]]]
        [::mc/default       [:map {:closed true}
                             [:payload {:optional true} [:maybe (if (or update-input? (not with-id?))
                                                                  ::SystemEventPayload.request
@@ -1014,7 +1095,7 @@
     (doseq [{:keys [subscriptions handlers] :as row} rows]
       (validate-notification (-> row
                                  (dissoc :subscriptions :handlers :payload)
-                                 (assoc :payload_id (when (= :notification/card (:payload_type row)) 1))))
+                                 (assoc :payload_id (when (#{:notification/card :notification/dashboard} (:payload_type row)) 1))))
       (run! #(validate-subscription (assoc % :notification_id 1)) subscriptions)
       (models.channel/check-channel-templates (into [] (keep :template) handlers))
       (doseq [{:keys [template template_id channel_type]} handlers
@@ -1041,21 +1122,51 @@
     [:subscriptions {:optional true} [:maybe [:sequential ::notification.schema/notification-subscription.create]]]
     [:handlers      {:optional true} [:maybe [:sequential ::notification.schema/notification-handler.create]]]]])
 
+(defn- dashboard-row
+  "The NotificationDashboard row of the `payload` of a dashboard Notification, with every column, so that the rows of a
+  batch insert together."
+  [payload]
+  {:dashboard_id  (:dashboard_id payload)
+   :parameters    (or (:parameters payload) [])
+   :skip_if_empty (boolean (:skip_if_empty payload))
+   :disable_links (boolean (:disable_links payload))})
+
+(defn- dashcard-rows
+  "The NotificationDashboardCard rows that put `dashcards` on the NotificationDashboard with `notification-dashboard-id`,
+  in order, with every column, so that the rows of a batch insert together."
+  [notification-dashboard-id dashcards]
+  (vec (map-indexed (fn [i dashcard]
+                      (-> (with-dashcard-defaults dashcard)
+                          (as-> row (into {} (map (fn [column] [column (get row column)])) dashcard-columns))
+                          (assoc :notification_dashboard_id notification-dashboard-id
+                                 :position                  i)))
+                    dashcards)))
+
 (defn- create-batch!
   "Insert the Notifications of `rows` with their parts, with one insert for each kind of row, and return them in order."
   [rows]
-  (let [card-rows     (into [] (keep #(when (= :notification/card (:payload_type %)) (:payload %))) rows)
-        cards         (when (seq card-rows) (notification.db/insert-notification-cards! card-rows))
-        card-ids      (volatile! (map :id cards))
-        payload-id!   (fn [row]
-                        (when (= :notification/card (:payload_type row))
-                          (u/prog1 (first @card-ids)
-                            (vswap! card-ids rest))))
-        instances     (notification.db/insert-notifications!
-                       (mapv #(-> %
-                                  (dissoc :subscriptions :handlers :payload)
-                                  (assoc :payload_id (payload-id! %)))
-                             rows))
+  (let [card-rows      (into [] (keep #(when (= :notification/card (:payload_type %)) (:payload %))) rows)
+        cards          (when (seq card-rows) (notification.db/insert-notification-cards! card-rows))
+        dashboard-rows (into [] (keep #(when (= :notification/dashboard (:payload_type %)) (:payload %))) rows)
+        dashboards     (when (seq dashboard-rows)
+                         (notification.db/insert-notification-dashboards! (mapv dashboard-row dashboard-rows)))
+        payload-ids    (volatile! {:notification/card      (map :id cards)
+                                   :notification/dashboard (map :id dashboards)})
+        payload-id!    (fn [row]
+                         (let [payload-type (:payload_type row)]
+                           (when (seq (get @payload-ids payload-type))
+                             (u/prog1 (first (get @payload-ids payload-type))
+                               (vswap! payload-ids update payload-type rest)))))
+        instances      (notification.db/insert-notifications!
+                        (mapv #(-> %
+                                   (dissoc :subscriptions :handlers :payload)
+                                   (assoc :payload_id (payload-id! %)))
+                              rows))
+        _              (when-let [dashcards (not-empty (vec (mapcat (fn [dashboard-payload dashboard]
+                                                                      (dashcard-rows (:id dashboard)
+                                                                                     (:dashboard_subscription_dashcards dashboard-payload)))
+                                                                    dashboard-rows dashboards)))]
+                         (notification.db/insert-notification-dashboard-cards! dashcards))
         handlers      (vec (mapcat (fn [row instance]
                                      (map #(assoc % :notification_id (:id instance)) (:handlers row)))
                                    rows instances))
@@ -1095,16 +1206,23 @@
 
 (def ^:private part-models
   "The models of the parts of a Notification, which its update writes by its spec."
-  [:model/NotificationCard :model/NotificationSubscription :model/NotificationHandler :model/NotificationRecipient])
+  [:model/NotificationCard :model/NotificationDashboard :model/NotificationDashboardCard
+   :model/NotificationSubscription :model/NotificationHandler :model/NotificationRecipient])
 
 (defn- parts
   "The rows of the parts of `notification`, as plain maps by id, by model."
   [notification]
   (let [notification-id (:id notification)
+        payload-id      (:payload_id notification)
+        payload-type    (:payload_type notification)
         handlers        (notification.db/handlers-for-notifications [notification-id])]
     (update-vals
-     {:model/NotificationCard         (when (:payload_id notification)
-                                        (notification.db/notification-cards #{(:payload_id notification)}))
+     {:model/NotificationCard          (when (and payload-id (= :notification/card payload-type))
+                                         (notification.db/notification-cards #{payload-id}))
+      :model/NotificationDashboard     (when (and payload-id (= :notification/dashboard payload-type))
+                                         (notification.db/notification-dashboards #{payload-id}))
+      :model/NotificationDashboardCard (when (and payload-id (= :notification/dashboard payload-type))
+                                         (notification.db/notification-dashboard-cards #{payload-id}))
       :model/NotificationSubscription (notification.db/subscriptions-for-notifications [notification-id])
       :model/NotificationHandler      handlers
       :model/NotificationRecipient    (when (seq handlers)
@@ -1148,6 +1266,31 @@
                                            (notification.db/insert-part-rows! :model/NotificationCard [columns]))
       (not= (select-keys new [:send_condition :send_once]) (select-keys existing [:send_condition :send_once]))
       (notification.db/update-part-rows! :model/NotificationCard [(assoc columns :id (:id existing))]))))
+
+(defn- dashcard-ref
+  "The values of the columns of `dashcard`, a NotificationDashboardCard row or what a caller gives to create one, that
+  tell two cards of a payload apart, with the defaults a row is stored with."
+  [dashcard]
+  (let [dashcard (with-dashcard-defaults dashcard)]
+    (mapv dashcard dashcard-columns)))
+
+(defn- update-dashboard-payload!
+  "Make the NotificationDashboard payload `existing` the payload `new`: its columns when they differ, and when `new` has
+  `:dashboard_subscription_dashcards`, its cards, all deleted and inserted again with their index as position only when
+  the ordered cards differ. Does nothing when either has no payload row, as `:payload_id` of a Notification cannot change."
+  [existing new]
+  (when (and existing new)
+    (let [columns  (select-keys new dashboard-update-columns)
+          dashcards (:dashboard_subscription_dashcards new)]
+      (when (not= columns (select-keys existing (keys columns)))
+        (notification.db/update-part-rows! :model/NotificationDashboard [(assoc columns :id (:id existing))]))
+      (when (and (some? dashcards)
+                 (not= (map dashcard-ref dashcards)
+                       (map dashcard-ref (:dashboard_subscription_dashcards existing))))
+        (notification.db/delete-notification-dashboard-cards! [(:id existing)])
+        (when (seq dashcards)
+          (notification.db/insert-part-rows! :model/NotificationDashboardCard
+                                             (dashcard-rows (:id existing) dashcards)))))))
 
 (defn- template-write
   "What the template `new` of a handler asks of its `existing` template: `:delete` the id of one to delete, `:create` the
@@ -1227,7 +1370,9 @@
         columns         [:active :creator_id :payload_type :internal_id :payload_id]]
     (when (not= (select-keys new [:active :creator_id]) (select-keys existing [:active :creator_id]))
       (notification.db/update-notification-columns! notification-id (select-keys new columns)))
-    (update-payload! (:payload existing) (:payload new))
+    (if (= :notification/dashboard (:payload_type existing))
+      (update-dashboard-payload! (:payload existing) (:payload new))
+      (update-payload! (:payload existing) (:payload new)))
     (replace-part-rows! :model/NotificationSubscription subscription-columns (:subscriptions existing)
                         (map #(assoc % :notification_id notification-id) (:subscriptions new)))
     (update-handlers! (:handlers existing)
@@ -1317,19 +1462,20 @@
                         :after-update  publish-notification-updates!}))
 
 (defn- delete-cascades-and-publish!
-  "Delete the Quartz triggers of the cron subscriptions of `notifications` and their NotificationCards, then publish
-  their delete event."
+  "Delete the Quartz triggers of the cron subscriptions of `notifications` and their NotificationCards and
+  NotificationDashboards, then publish their delete event."
   [notifications]
   (let [ids (mapv :id notifications)]
     (doseq [subscription (notification.db/subscriptions-for-notifications ids)
             :when        (= :notification-subscription/cron (:type subscription))]
       (notification.task.send-trigger/delete-trigger-for-subscription! (:id subscription)))
-    (notification.db/delete-notification-cards-for-notifications! ids))
+    (notification.db/delete-notification-cards-for-notifications! ids)
+    (notification.db/delete-notification-dashboards-for-notifications! ids))
   (events/publish-event! :event/notification-row-delete (events/delete-event notifications)))
 
 (mu/defn delete-notifications! :- :nil
-  "Delete the Notifications with `notification-ids` along with the NotificationCards they hold and the Quartz triggers
-  of their cron subscriptions, in one transaction, publishing their delete event right before the first Notification
+  "Delete the Notifications with `notification-ids` along with the NotificationCards and NotificationDashboards they hold
+  and the Quartz triggers of their cron subscriptions, in one transaction, publishing their delete event right before the first Notification
   statement."
   [notification-ids :- [:sequential ms/PositiveInt]]
   (mdb/delete-batched! :model/Notification notification-ids {:before-delete delete-cascades-and-publish!}))

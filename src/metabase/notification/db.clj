@@ -34,6 +34,26 @@
    [:send_condition  {:optional true} [:maybe [:or :keyword :string]]]
    [:disable_links   {:optional true} [:maybe :boolean]]])
 
+(def ^:private NotificationDashboardRow
+  "A whole NotificationDashboard row for insert."
+  [:map {:closed true}
+   [:dashboard_id   {:optional true} [:maybe ::lib.schema.id/dashboard]]
+   [:parameters     {:optional true} [:maybe [:sequential :map]]]
+   [:skip_if_empty  {:optional true} [:maybe :boolean]]
+   [:disable_links  {:optional true} [:maybe :boolean]]])
+
+(def ^:private NotificationDashboardCardRow
+  "A whole NotificationDashboardCard row for insert."
+  [:map {:closed true}
+   [:notification_dashboard_id {:optional true} [:maybe ms/PositiveInt]]
+   [:card_id                   {:optional true} [:maybe ::lib.schema.id/card]]
+   [:dashboard_card_id         {:optional true} [:maybe ms/PositiveInt]]
+   [:position                  {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:include_csv               {:optional true} [:maybe :boolean]]
+   [:include_xls               {:optional true} [:maybe :boolean]]
+   [:format_rows               {:optional true} [:maybe :boolean]]
+   [:pivot_results             {:optional true} [:maybe :boolean]]])
+
 (def ^:private NotificationHandlerRow
   "A whole NotificationHandler row for insert."
   [:map {:closed true}
@@ -63,13 +83,13 @@
 
 (def ^:private PartModel
   "The models of the parts of a Notification that an update of it writes."
-  [:enum :model/NotificationCard :model/NotificationSubscription :model/NotificationHandler
-   :model/NotificationRecipient :model/ChannelTemplate])
+  [:enum :model/NotificationCard :model/NotificationDashboard :model/NotificationDashboardCard
+   :model/NotificationSubscription :model/NotificationHandler :model/NotificationRecipient :model/ChannelTemplate])
 
 (def ^:private PartRow
   "A row of a model of [[PartModel]], with the columns an update of a Notification writes."
-  [:or NotificationCardRow NotificationSubscriptionRow NotificationHandlerRow NotificationRecipientRow
-   ::channel.schema/channel-template.update])
+  [:or NotificationCardRow NotificationDashboardRow NotificationDashboardCardRow NotificationSubscriptionRow
+   NotificationHandlerRow NotificationRecipientRow ::channel.schema/channel-template.update])
 
 (def ^:private AdminFilters
   "The filters accepted by [[admin-notifications-page]] and [[admin-notifications-count]]."
@@ -262,6 +282,61 @@
                                                                                                  [:= :payload_type "notification/card"]]}]]
                                                  (change-log/log-rows! :model/NotificationCard :delete :id payload-ids)
                                                  (t2/delete! :model/NotificationCard :id payload-ids))) notification-ids))
+
+;;; ----------------------------------------- NotificationDashboard -----------------------------------------
+
+(mu/defn notification-dashboards
+  "The NotificationDashboards with `notification-dashboard-ids`."
+  [notification-dashboard-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/NotificationDashboard :id [:in %]) notification-dashboard-ids))
+
+(mu/defn notification-dashboard-cards
+  "The NotificationDashboardCards of the NotificationDashboards with `notification-dashboard-ids`, ordered by their
+  position."
+  [notification-dashboard-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/NotificationDashboardCard
+                                  :notification_dashboard_id [:in %]
+                                  {:order-by [[:notification_dashboard_id :asc] [:position :asc] [:id :asc]]})
+                      notification-dashboard-ids))
+
+(mu/defn insert-notification-dashboards!
+  "Insert the NotificationDashboard `rows` with one statement per distinct set of columns and return the inserted
+  instances in their order."
+  [rows :- [:sequential {:min 1} NotificationDashboardRow]]
+  (u/prog1 (mdb/insert-returning-instances! :model/NotificationDashboard rows)
+    (change-log/log-changes! :model/NotificationDashboard :insert <>)))
+
+(mu/defn insert-notification-dashboard-cards!
+  "Insert the NotificationDashboardCard `rows` with one statement per distinct set of columns and return the inserted
+  instances in their order."
+  [rows :- [:sequential {:min 1} NotificationDashboardCardRow]]
+  (u/prog1 (mdb/insert-returning-instances! :model/NotificationDashboardCard rows)
+    (change-log/log-changes! :model/NotificationDashboardCard :insert <>)))
+
+(mu/defn delete-notification-dashboard-cards!
+  "Delete the NotificationDashboardCards of the NotificationDashboards with `notification-dashboard-ids`, writing no
+  change log."
+  [notification-dashboard-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (doseq [chunk (partition-all mdb/delete-partition-size notification-dashboard-ids)]
+    (t2/delete! :model/NotificationDashboardCard :notification_dashboard_id [:in (vec chunk)]))
+  nil)
+
+(mu/defn delete-notification-dashboards-for-notifications!
+  "Delete the NotificationDashboards that are the payloads of the dashboard Notifications with `notification-ids`, in
+  one statement per partition of ids, returning the number deleted. The database deletes their NotificationDashboardCards
+  with them, so both are logged to the change log first."
+  [notification-ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [chunk]
+                     (let [payload-ids [:in ^:allow-subquery {:select [:payload_id]
+                                                              :from   [(t2/table-name :model/Notification)]
+                                                              :where  [:and
+                                                                       [:in :id (vec chunk)]
+                                                                       [:= :payload_type "notification/dashboard"]]}]]
+                       (change-log/log-rows! :model/NotificationDashboardCard :delete :notification_dashboard_id payload-ids)
+                       (change-log/log-rows! :model/NotificationDashboard :delete :id payload-ids)
+                       (t2/delete! :model/NotificationDashboard :id payload-ids)))
+                   notification-ids))
 
 ;;; --------------------------------------- NotificationSubscription ---------------------------------------
 

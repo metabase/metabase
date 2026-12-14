@@ -554,6 +554,7 @@
   metabase.notification.api.recipients-test/with-notification                           clojure.core/fn
   metabase.notification.api.recipients-test/with-notification-on-unreadable-card        clojure.core/fn
   metabase.notification.test-util/with-card-notification                                clojure.core/let
+  metabase.notification.test-util/with-dashboard-notification                           clojure.core/let
   metabase.notification.test-util/with-system-event-notification!                       clojure.core/let
   metabase.notification.test-util/with-temp-notification                                clojure.core/let
   metabase.oauth-server.test-util/with-oauth-client                                     clojure.core/fn
