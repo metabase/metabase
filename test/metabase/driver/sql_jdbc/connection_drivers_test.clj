@@ -25,6 +25,10 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
    [metabase.global-system.system :as system]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
@@ -67,6 +71,68 @@
                clojure.lang.ExceptionInfo #"dangerous"
                (sql-jdbc.conn/with-connection-spec-for-testing-connection [_spec [driver/*driver* details]]
                  ::reached))))))))
+
+(defn- native-select-1
+  "A native `SELECT 1` on the Database with `db-id`."
+  [db-id]
+  (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1"))
+
+(defn- open-pool?
+  "Whether a default connection pool for the Database with `db-id` is cached."
+  [db-id]
+  (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) [db-id :default]))
+
+(deftest stub-database-has-no-connection-test
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
+    (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details {}, :is_stub true}]
+      (testing "a query on a stub database is refused before a connection pool is made"
+        (let [pools-made   (atom 0)
+              create-pool! (mt/original-fn #'sql-jdbc.conn/create-pool!)]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database]
+                                                                   (swap! pools-made inc)
+                                                                   (create-pool! database))]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"placeholder with no connection details"
+                                  (qp/process-query (native-select-1 db-id)))))
+          (is (zero? @pools-made))))
+      (testing "a connection pool is never made for a stub database"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"placeholder with no connection details"
+                              (#'sql-jdbc.conn/create-pool! (driver.u/lib-database db-id))))))))
+
+(deftest stub-database-read-before-it-became-a-stub-has-no-connection-test
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
+    (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details (:details (mt/db))}]
+      (lib-be/with-metadata-provider-cache
+        (let [before (lib.metadata/database (lib-be/application-database-metadata-provider db-id))]
+          (sql-jdbc.conn/db->pooled-connection-spec before)
+          ;; what `stub-databases!` does: empty the details, then close the pools once it commits
+          (t2/update! :model/Database :id db-id {:is_stub true, :details {}})
+          (sql-jdbc.conn/invalidate-pool-for-db! db-id)
+          (testing "a connection asked for with the Database as it was before it became a stub is refused"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"placeholder with no connection details"
+                                  (sql-jdbc.conn/db->pooled-connection-spec before)))
+            (is (not (open-pool? db-id))))
+          (testing "a query whose cached metadata was read before the Database became a stub is refused"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"placeholder with no connection details"
+                                  (qp/process-query (native-select-1 db-id))))
+            (is (not (open-pool? db-id)))))))))
+
+(deftest stub-database-made-while-its-pool-is-made-has-no-connection-test
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
+    (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details (:details (mt/db))}]
+      (testing "a pool made while the Database became a stub is closed, not kept"
+        (let [create-pool! (mt/original-fn #'sql-jdbc.conn/create-pool!)]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database]
+                                                                   (u/prog1 (create-pool! database)
+                                                                     (t2/update! :model/Database :id db-id
+                                                                                 {:is_stub true, :details {}})))]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"placeholder with no connection details"
+                                  (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))))))
+        (is (not (open-pool? db-id)))))))
 
 (deftest disallowed-connection-parameters-from-auth-provider-test
   ;; an auth provider's response is merged into the details (see [[driver/incorporate-auth-provider-details]]), so it

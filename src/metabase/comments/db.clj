@@ -1,4 +1,4 @@
-(ns metabase.comments.db
+(ns ^{:instrument/args true} metabase.comments.db
   "Application database queries for the comments module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -26,20 +26,20 @@
                          [:= :target_id target-id]]
               :order-by [[:created_at :asc]]}))
 
-(defn document-comments
+(mu/defn document-comments
   "The Comments on the document with `document-id`, oldest first, ties broken on `:id`.
 
   Distinct from [[comments-for-target]], which leaves ties undetermined."
-  [document-id]
+  [document-id :- ::lib.schema.id/document]
   (t2/select :model/Comment
              :target_type "document"
              :target_id document-id
              {:order-by [[:created_at :asc] [:id :asc]]}))
 
-(defn document-child-target-counts
+(mu/defn document-child-target-counts
   "Rows of `:child_target_id` and `:comment_count` for the document with `document-id`, counting only
   live comments and skipping threads with no child target."
-  [document-id]
+  [document-id :- ::lib.schema.id/document]
   (t2/select [:model/Comment :child_target_id [[:count :id] :comment_count]]
              :target_type "document"
              :target_id document-id

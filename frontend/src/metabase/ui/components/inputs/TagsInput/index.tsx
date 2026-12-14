@@ -10,7 +10,7 @@ export type TagsInputProps = Omit<MantineTagsInputProps, "size"> & {
 
 export const TagsInput = forwardRef<HTMLInputElement, TagsInputProps>(
   function TagsInput(props, ref) {
-    return <MantineTagsInput {...props} ref={ref} />;
+    return <MantineTagsInput role="combobox" {...props} ref={ref} />;
   },
 );
 

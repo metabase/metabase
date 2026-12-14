@@ -19,6 +19,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.queries.core :as queries]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.util :as u]
    [next.jdbc :as jdbc]
@@ -34,9 +35,10 @@
 (defn- vector-search-sql
   "Format the private vector subquery for `strategy` against a stub index, returning the SQL string."
   [strategy]
-  (let [index   {:table-name "idx_tbl"}
-        ctx     (cond-> {:search-string "pasta" :archived? false}
-                  strategy (assoc :vector-search-strategy strategy))
+  (let [index     {:table-name "idx_tbl"}
+        ctx       (cond-> {:search-string "pasta"
+                           :archived?     false}
+                    strategy (assoc-in [:vector-search :strategy] strategy))
         embedding [0.1 0.2 0.3]]
     (first (sql/format (#'semantic.index/semantic-search-query index embedding ctx) :quoted true))))
 
@@ -77,7 +79,9 @@
                   (first (sql/format (#'semantic.index/semantic-search-query
                                       {:table-name "idx_tbl"}
                                       [0.1 0.2 0.3]
-                                      (cond-> {:search-string "pasta" :archived? false :vector-search-strategy strategy}
+                                      (cond-> {:search-string "pasta"
+                                               :archived?     false
+                                               :vector-search {:strategy strategy}}
                                         selection (assoc :vector-selection selection)))
                                      :quoted true)))]
         (testing "the default and :cutoff drop hits past the cutoff in SQL"
@@ -134,8 +138,9 @@
       (testing strategy
         (let [[sql] (semantic.index/sql-format-quoted
                      (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
-                                                           {:search-string "pasta" :archived? false
-                                                            :vector-search-strategy strategy}))
+                                                           {:search-string "pasta"
+                                                            :archived?     false
+                                                            :vector-search {:strategy strategy}}))
               windows (re-seq #"row_number\(\) OVER \(ORDER BY (?:[^()]|\([^()]*\))*\)" sql)]
           (is (= 2 (count windows)) "one keyword window and one vector window")
           (is (every? #(str/ends-with? % ", model, model_id)") windows)))))))
@@ -166,9 +171,9 @@
                                   :embeddable_text title
                                   :legacy_input {:id id, :model "card"}))
               embedding  [1.0 0.0 0.0 0.0]
-              ctx        {:search-string          "quixotic"
-                          :archived?              false
-                          :vector-search-strategy :brute-force}
+              ctx        {:search-string "quixotic"
+                          :archived?     false
+                          :vector-search {:strategy :brute-force}}
               scored     (fn [rule]
                            (let [query (#'semantic.index/scored-search-query
                                         @index embedding (assoc ctx :vector-selection rule) {})]
@@ -199,7 +204,9 @@
   hoisted `:vector_candidates` CTE binding (e.g. `[:vector_candidates <query> :materialized]`)."
   [strategy]
   (let [index  {:table-name "idx_tbl"}
-        ctx    {:search-string "pasta" :archived? false :vector-search-strategy strategy}
+        ctx    {:search-string "pasta"
+                :archived?     false
+                :vector-search {:strategy strategy}}
         hybrid (#'semantic.index/hybrid-search-query index [0.1 0.2 0.3] ctx)
         {:keys [ctes]} (#'semantic.index/flatten-ctes hybrid)]
     (first (filter #(= :vector_candidates (first %)) ctes))))
@@ -243,23 +250,24 @@
 
 (deftest vector-session-settings-test
   (testing ":hnsw and :brute-force need no session GUCs"
-    (is (empty? (#'semantic.index/vector-session-settings {:vector-search-strategy :hnsw})))
-    (is (empty? (#'semantic.index/vector-session-settings {:vector-search-strategy :brute-force}))))
+    (is (empty? (#'semantic.index/vector-session-settings {:vector-search {:strategy :hnsw}})))
+    (is (empty? (#'semantic.index/vector-session-settings {:vector-search {:strategy :brute-force}}))))
   (testing ":hnsw-iterative-* emits iterative_scan/ef_search/max_scan_tuples SET LOCALs; the strategy sets the order"
     (is (= ["SET LOCAL hnsw.iterative_scan = strict_order"
             "SET LOCAL hnsw.ef_search = 100"
             "SET LOCAL hnsw.max_scan_tuples = 50000"]
            (map first (#'semantic.index/vector-session-settings
-                       {:vector-search-strategy        :hnsw-iterative-strict
-                        :vector-search-ef-search       100
-                        :vector-search-max-scan-tuples 50000}))))
+                       {:vector-search {:strategy        :hnsw-iterative-strict
+                                        :ef-search       100
+                                        :max-scan-tuples 50000}}))))
     (is (= "SET LOCAL hnsw.iterative_scan = relaxed_order"
            (first (first (#'semantic.index/vector-session-settings
-                          {:vector-search-strategy :hnsw-iterative-relaxed}))))))
+                          {:vector-search {:strategy :hnsw-iterative-relaxed}}))))))
   (testing "force-index? appends enable_seqscan = off for any strategy"
     (is (= ["SET LOCAL enable_seqscan = off"]
            (map first (#'semantic.index/vector-session-settings
-                       {:vector-search-strategy :hnsw :vector-search-force-index? true}))))))
+                       {:vector-search {:strategy     :hnsw
+                                        :force-index? true}}))))))
 
 (deftest ^:synchronized semantic-search-instrumentation-test
   (mt/with-premium-features #{:semantic-search}
@@ -271,7 +279,8 @@
                                                        (swap! analytics-calls conj [metric args]))]
             (mt/with-test-user :crowberto
               (semantic.index/query-index (semantic.env/get-pgvector-datasource!) semantic.tu/mock-index
-                                          {:search-string "dog training" :vector-search-explain? true}))
+                                          {:search-string "dog training"
+                                           :vector-search {:explain? true}}))
             (let [by-metric (into {} (map (juxt first (comp vec second))) @analytics-calls)]
               (testing "all four instrumentation metrics fire with numeric values"
                 (doseq [metric [:metabase-search/semantic-vector-inner-ms
@@ -435,7 +444,8 @@
                  clojure.lang.ExceptionInfo #"no usable HNSW index exists"
                  (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                                              @index-ref
-                                             {:search-string "puppy" :vector-search-strategy strategy}))))))
+                                             {:search-string "puppy"
+                                              :vector-search {:strategy strategy}}))))))
       (testing "an active concurrent build temporarily uses the exact-scan path"
         (let [query (atom nil)]
           (mt/with-dynamic-fn-redefs
@@ -445,7 +455,8 @@
                                                      [])]
             (is (map? (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                                                   @index-ref
-                                                  {:search-string "puppy" :vector-search-strategy :hnsw}))))
+                                                  {:search-string "puppy"
+                                                   :vector-search {:strategy :hnsw}}))))
           (let [query-sql (first (sql/format @query :quoted true))]
             (is (str/includes? query-sql "AS MATERIALIZED")
                 "a building HNSW index must use the materialized exact-scan query")
@@ -803,7 +814,7 @@
               (reset! analytics-calls [])
               (mt/with-test-user :crowberto
                 (semantic.index/query-index (semantic.env/get-pgvector-datasource!) semantic.tu/mock-index
-                                            {:search-string "elephant migration"
+                                            {:search-string                       "elephant migration"
                                              :filter-items-in-personal-collection "only"}))
               (let [metric-names (set (map first @analytics-calls))]
                 (is (contains? metric-names :metabase-search/semantic-search-ms))
@@ -944,9 +955,9 @@
                 found (fn [context]
                         (->> (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                                                          semantic.tu/mock-index
-                                                         {:search-string          "puppy"
-                                                          :context                context
-                                                          :vector-search-strategy :brute-force})
+                                                         {:search-string "puppy"
+                                                          :context       context
+                                                          :vector-search {:strategy :brute-force}})
                              :results
                              (map :id)))]
             (semantic.tu/upsert-index!
@@ -1141,8 +1152,64 @@
       (testing "a non-empty set filters to those models"
         (is (some #{[:in :model #{"card"}]} (conds {:models #{"card"}}))))
       (testing "an empty (but present) set matches nothing, rather than omitting the predicate (all models)"
-        (is (some #{[:= [:inline 1] [:inline 0]]} (conds {:models #{} :curated? true}))))
+        (is (some #{[:= [:inline 1] [:inline 0]]} (conds {:models  #{}
+                                                          :filters {:curated true}}))))
       (testing "an absent :models adds no model predicate"
         (let [flat (conds {:archived? false})]
           (is (not-any? #(and (vector? %) (= [:in :model] (subvec % 0 (min 2 (count %))))) flat))
           (is (not-any? #{[:= [:inline 1] [:inline 0]]} flat)))))))
+
+(deftest ^:parallel filter-conditions-verified-follows-official-signals-test
+  (let [ctx {:filters {:verified true}, :models #{"card"}}
+        verified-clause #(:verified (into {} (#'semantic.index/filter-conditions ctx)))]
+    (testing "while synced content is official, the verified filter matches nothing, as verification doesn't count"
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+        (is (= [:= [:inline 0] [:inline 1]] (verified-clause)))))
+    (testing "while it isn't, the verified filter keeps verified rows"
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+        (is (= [:= :verified true] (verified-clause)))))))
+
+(deftest curated-follows-mark-official-test
+  (mt/with-premium-features #{:semantic-search :remote-sync}
+    (with-open [_ (semantic.tu/open-temp-index!)]
+      (let [card  (first (semantic.tu/mock-documents))
+            doc   (fn [id doc-name signals]
+                    (merge (assoc card
+                                  :id              id
+                                  :name            doc-name
+                                  :searchable_text doc-name
+                                  :embeddable_text doc-name
+                                  :legacy_input    (assoc (:legacy_input card)
+                                                          :id id :name doc-name :curated (:curated signals)))
+                           signals))
+            label {1 "official" 2 "synced" 3 "verified" 4 "plain" 5 "unexplained"}]
+        (is (= {"card" 5}
+               (semantic.tu/upsert-index!
+                [(doc 1 "markofficial official card" {:official_collection true :curated true})
+                 (doc 2 "markofficial synced card" {:is_remote_synced true :curated true})
+                 (doc 3 "markofficial verified card" {:verified true :curated true})
+                 (doc 4 "markofficial plain card" {:curated false})
+                 (doc 5 "markofficial unexplained card" {:curated true})])))
+        (mt/with-dynamic-fn-redefs [semantic.index/filter-read-permitted identity]
+          (let [search         #(semantic.tu/query-index (merge {:search-string          "markofficial"
+                                                                 :vector-search {:strategy :brute-force}}
+                                                                %))
+                curated-filter #(into #{} (map (comp label :id)) (search {:filters {:curated true}}))
+                curated-flags  #(into {} (map (juxt (comp label :id) :curated)) (search {}))]
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"]
+              (testing "while synced content is official"
+                (mt/with-temporary-setting-values [git-sync-mark-official true]
+                  (testing "the curated filter keeps synced content, and a row that no signal makes curated"
+                    (is (= #{"synced" "unexplained"} (curated-filter))))
+                  (testing "results call synced content curated, and a row that no signal makes curated"
+                    (is (= {"official" false "synced" true "verified" false "plain" false "unexplained" true}
+                           (curated-flags))))))
+              (testing "while it isn't"
+                (mt/with-temporary-setting-values [git-sync-mark-official false]
+                  (testing "the curated filter keeps Official collections, verified items, and a row that no signal
+                           makes curated"
+                    (is (= #{"official" "verified" "unexplained"} (curated-filter))))
+                  (testing "results call Official collections, verified items, and a row that no signal makes curated
+                           curated"
+                    (is (= {"official" true "synced" false "verified" true "plain" false "unexplained" true}
+                           (curated-flags)))))))))))))
