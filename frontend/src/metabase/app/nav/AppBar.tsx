@@ -11,7 +11,7 @@ import {
   getIsSearchVisible,
 } from "metabase/app/nav/selectors";
 import { useInitialCollectionId } from "metabase/common/collections/hooks";
-import { getUser } from "metabase/current-user";
+import { getIsSyncUiVisible } from "metabase/common/remote-sync/selectors";
 import { getIsSidebarOpen } from "metabase/documents/selectors";
 import { getMetabotVisible } from "metabase/metabot/state";
 import { AppBar as AppBarView } from "metabase/nav/components/AppBar";
@@ -26,9 +26,19 @@ import { modelToUrl } from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { SearchResult } from "metabase-types/api";
 
+type ZoomSearchResultSelection = {
+  type: "zoom";
+  objectId: SearchResult["id"];
+};
+
+type NavigateSearchResultSelection = {
+  type: "navigate";
+  url: string;
+};
+
 type SearchResultSelection =
-  | { type: "zoom"; objectId: SearchResult["id"] }
-  | { type: "navigate"; url: string };
+  | ZoomSearchResultSelection
+  | NavigateSearchResultSelection;
 
 /**
  * Decides what should happen when a search result is selected from the app bar.
@@ -57,7 +67,7 @@ export function AppBarContainer() {
   const collectionId =
     useInitialCollectionId({ location, params }) ?? undefined;
 
-  const currentUser = useSelector(getUser);
+  const isGitSyncVisible = useSelector(getIsSyncUiVisible);
   const isNavBarOpen = useSelector(getIsNavbarOpen);
   const isNavBarEnabled = useSelector((state) =>
     getIsNavBarEnabled(state, routerProps),
@@ -113,23 +123,7 @@ export function AppBarContainer() {
 
   return (
     <AppBarView
-      currentUser={currentUser}
-      isNavBarOpen={isNavBarOpen}
-      isNavBarEnabled={isNavBarEnabled}
-      isMetabotVisible={isMetabotVisible}
-      isDocumentSidebarOpen={isDocumentSidebarOpen}
-      isLogoVisible={isLogoVisible}
-      isSearchVisible={isSearchVisible}
-      isEmbeddingIframe={isEmbeddingIframe}
-      isNewButtonVisible={isNewButtonVisible}
-      isAppSwitcherVisible={isAppSwitcherVisible}
-      isCollectionPathVisible={isCollectionPathVisible}
-      isQuestionLineageVisible={isQuestionLineageVisible}
       detailView={detailView}
-      isMetricsViewer={isMetricsViewer}
-      onToggleNavbar={() => dispatch(toggleNavbar())}
-      onOpenNavbar={() => dispatch(openNavbar())}
-      onCloseNavbar={() => dispatch(closeNavbar())}
       collectionId={collectionId}
       collectionBreadcrumbs={
         <CollectionBreadcrumbs
@@ -144,7 +138,23 @@ export function AppBarContainer() {
           originalQuestion={originalQuestion}
         />
       }
+      isNavBarOpen={isNavBarOpen}
+      isNavBarEnabled={isNavBarEnabled}
+      isMetabotVisible={isMetabotVisible}
+      isDocumentSidebarOpen={isDocumentSidebarOpen}
+      isLogoVisible={isLogoVisible}
+      isSearchVisible={isSearchVisible}
+      isEmbeddingIframe={isEmbeddingIframe}
+      isNewButtonVisible={isNewButtonVisible}
+      isAppSwitcherVisible={isAppSwitcherVisible}
+      isCollectionPathVisible={isCollectionPathVisible}
+      isQuestionLineageVisible={isQuestionLineageVisible}
+      isMetricsViewer={isMetricsViewer}
+      isGitSyncVisible={isGitSyncVisible}
       onSearchItemSelect={onSearchItemSelect}
+      onToggleNavbar={() => dispatch(toggleNavbar())}
+      onOpenNavbar={() => dispatch(openNavbar())}
+      onCloseNavbar={() => dispatch(closeNavbar())}
     />
   );
 }

@@ -1,27 +1,28 @@
 import cx from "classnames";
-import type { JSX, MouseEvent } from "react";
+import type { MouseEvent } from "react";
 
 import { Link } from "metabase/common/components/Link";
 import { LogoIcon } from "metabase/common/components/LogoIcon";
 import { useIsAtHomepageDashboard } from "metabase/common/hooks/use-is-at-homepage-dashboard";
+import * as Urls from "metabase/urls";
 
-import S from "./AppBar.module.css";
+import S from "../AppBar.module.css";
 
-export interface AppBarLogoProps {
+type AppBarLogoProps = {
   isSmallAppBar?: boolean;
   isLogoVisible?: boolean;
   isNavBarEnabled?: boolean;
   isGitSyncVisible?: boolean;
   onLogoClick?: () => void;
-}
+};
 
 export function AppBarLogo({
-  isLogoVisible,
   isSmallAppBar,
+  isLogoVisible,
   isNavBarEnabled,
   isGitSyncVisible,
   onLogoClick,
-}: AppBarLogoProps): JSX.Element | null {
+}: AppBarLogoProps) {
   const isAtHomepageDashboard = useIsAtHomepageDashboard();
 
   if (!isLogoVisible) {
@@ -39,7 +40,7 @@ export function AppBarLogo({
 
   return (
     <Link
-      to="/"
+      to={Urls.home()}
       className={cx(S.logoLink, {
         [S.logoLinkSpaced]: !isSmallAppBar && !isGitSyncVisible,
         [S.logoLinkSpacedGitSync]: !isSmallAppBar && isGitSyncVisible,

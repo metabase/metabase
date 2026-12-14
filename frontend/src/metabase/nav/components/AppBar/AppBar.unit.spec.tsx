@@ -1,29 +1,70 @@
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 
 import {
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   createMockMediaQueryList,
   renderWithProviders,
   screen,
 } from "__support__/ui";
-import {
-  createMockUser,
-  createMockUserPermissions,
-} from "metabase-types/api/mocks";
+import type { Settings, User } from "metabase-types/api";
+import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
 
-import { AppBar, type AppBarProps } from "./AppBar";
+import { AppBar } from "./AppBar";
+
+type AppBarProps = ComponentProps<typeof AppBar>;
+
+type SetupOpts = {
+  props?: Partial<AppBarProps>;
+  user?: User;
+  settings?: Settings;
+};
+
+function setup({
+  props: overrides,
+  user = createMockUser(),
+  settings = createMockSettings(),
+}: SetupOpts = {}) {
+  setupUserMetabotPermissionsEndpoint();
+  setupDatabasesEndpoints([]);
+  setupRecentViewsAndSelectionsEndpoints([]);
+  const props: AppBarProps = {
+    detailView: null,
+    collectionBreadcrumbs: (
+      <span data-testid="collection-path">Collection breadcrumb</span>
+    ),
+    questionLineage: (
+      <span data-testid="question-lineage">Question lineage</span>
+    ),
+    onToggleNavbar: jest.fn<void, []>(),
+    onOpenNavbar: jest.fn<void, []>(),
+    onCloseNavbar: jest.fn<void, []>(),
+    ...overrides,
+  };
+  renderWithProviders(<AppBar {...props} />, {
+    withRouter: true,
+    withKBar: true,
+    storeInitialState: createMockState({
+      currentUser: user,
+      settings: mockSettings(settings),
+    }),
+  });
+  return { props };
+}
 
 describe("AppBar", () => {
-  let matchMediaSpy: jest.SpyInstance;
+  let matchMediaSpy: jest.SpyInstance<
+    ReturnType<typeof window.matchMedia>,
+    Parameters<typeof window.matchMedia>
+  >;
 
   beforeEach(() => {
-    setupUserMetabotPermissionsEndpoint();
-    setupDatabasesEndpoints([]);
-    setupRecentViewsAndSelectionsEndpoints([]);
     matchMediaSpy = jest.spyOn(window, "matchMedia");
   });
 
@@ -38,18 +79,15 @@ describe("AppBar", () => {
       );
     });
 
-    it("should render the desktop app bar", () => {
-      const props = getProps({
-        isNavBarEnabled: true,
-        isCollectionPathVisible: true,
-        isSearchVisible: true,
-        isNewButtonVisible: true,
-        isLogoVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the desktop app bar", () => {
+      setup({
+        props: {
+          isNavBarEnabled: true,
+          isCollectionPathVisible: true,
+          isSearchVisible: true,
+          isNewButtonVisible: true,
+          isLogoVisible: true,
+        },
       });
 
       expect(screen.getByTestId("main-logo")).toBeInTheDocument();
@@ -60,64 +98,52 @@ describe("AppBar", () => {
       expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
     });
 
-    it("should open the navbar when the logo is clicked", async () => {
-      const props = getProps({
-        isNavBarEnabled: true,
-        isNavBarOpen: false,
-        isLogoVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("opens the navbar when the logo is clicked", async () => {
+      const { props } = setup({
+        props: {
+          isNavBarEnabled: true,
+          isNavBarOpen: false,
+          isLogoVisible: true,
+        },
       });
       await userEvent.click(screen.getByTestId("main-logo-link"));
 
       expect(props.onOpenNavbar).toHaveBeenCalledTimes(1);
     });
 
-    it("should render the desktop app bar for saved questions and dashboards", () => {
-      const props = getProps({
-        isCollectionPathVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the desktop app bar for saved questions and dashboards", () => {
+      setup({
+        props: {
+          isCollectionPathVisible: true,
+        },
       });
 
       expect(screen.getByTestId("collection-path")).toBeInTheDocument();
       expect(screen.queryByTestId("question-lineage")).not.toBeInTheDocument();
     });
 
-    it("should render the desktop app bar for unsaved questions", () => {
-      const props = getProps({
-        isCollectionPathVisible: true,
-        isQuestionLineageVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the desktop app bar for unsaved questions", () => {
+      setup({
+        props: {
+          isCollectionPathVisible: true,
+          isQuestionLineageVisible: true,
+        },
       });
 
       expect(screen.getByTestId("question-lineage")).toBeInTheDocument();
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
     });
 
-    it("should render the search bar when embedded", () => {
-      const props = getProps({
-        isNavBarEnabled: true,
-        isCollectionPathVisible: true,
-        isSearchVisible: true,
-        isEmbeddingIframe: true,
-        isNewButtonVisible: true,
-        isLogoVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the search bar when embedded", () => {
+      setup({
+        props: {
+          isNavBarEnabled: true,
+          isCollectionPathVisible: true,
+          isSearchVisible: true,
+          isEmbeddingIframe: true,
+          isNewButtonVisible: true,
+          isLogoVisible: true,
+        },
       });
 
       expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
@@ -134,18 +160,29 @@ describe("AppBar", () => {
       );
     });
 
-    it("should render the mobile app bar", () => {
-      const props = getProps({
-        isNavBarEnabled: true,
-        isCollectionPathVisible: true,
-        isSearchVisible: true,
-        isNewButtonVisible: true,
-        isLogoVisible: true,
+    it("closes the sidebar when embedded search becomes active", async () => {
+      const { props } = setup({
+        props: {
+          isNavBarEnabled: true,
+          isNavBarOpen: true,
+          isSearchVisible: true,
+          isEmbeddingIframe: true,
+          isLogoVisible: true,
+        },
       });
+      await userEvent.click(screen.getByPlaceholderText("Search…"));
+      expect(props.onCloseNavbar).toHaveBeenCalledTimes(1);
+    });
 
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the mobile app bar", () => {
+      setup({
+        props: {
+          isNavBarEnabled: true,
+          isCollectionPathVisible: true,
+          isSearchVisible: true,
+          isNewButtonVisible: true,
+          isLogoVisible: true,
+        },
       });
 
       expect(screen.getByTestId("main-logo")).toBeInTheDocument();
@@ -158,48 +195,39 @@ describe("AppBar", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("should render the mobile app bar for saved questions and dashboards", () => {
-      const props = getProps({
-        isCollectionPathVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the mobile app bar for saved questions and dashboards", () => {
+      setup({
+        props: {
+          isCollectionPathVisible: true,
+        },
       });
 
       expect(screen.getByTestId("collection-path")).toBeInTheDocument();
       expect(screen.queryByTestId("question-lineage")).not.toBeInTheDocument();
     });
 
-    it("should render the mobile app bar for unsaved questions", () => {
-      const props = getProps({
-        isCollectionPathVisible: true,
-        isQuestionLineageVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the mobile app bar for unsaved questions", () => {
+      setup({
+        props: {
+          isCollectionPathVisible: true,
+          isQuestionLineageVisible: true,
+        },
       });
 
       expect(screen.getByTestId("question-lineage")).toBeInTheDocument();
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
     });
 
-    it("should render the search bar when embedded", () => {
-      const props = getProps({
-        isNavBarEnabled: true,
-        isCollectionPathVisible: true,
-        isSearchVisible: true,
-        isEmbeddingIframe: true,
-        isNewButtonVisible: true,
-        isLogoVisible: true,
-      });
-
-      renderWithProviders(<AppBar {...props} />, {
-        withRouter: true,
-        withKBar: true,
+    it("renders the search bar when embedded", () => {
+      setup({
+        props: {
+          isNavBarEnabled: true,
+          isCollectionPathVisible: true,
+          isSearchVisible: true,
+          isEmbeddingIframe: true,
+          isNewButtonVisible: true,
+          isLogoVisible: true,
+        },
       });
 
       expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
@@ -208,19 +236,4 @@ describe("AppBar", () => {
       ).not.toBeInTheDocument();
     });
   });
-});
-
-const getProps = (opts?: Partial<AppBarProps>): AppBarProps => ({
-  detailView: null,
-  currentUser: createMockUser({
-    permissions: createMockUserPermissions({ can_create_queries: true }),
-  }),
-  collectionBreadcrumbs: (
-    <span data-testid="collection-path">Collection breadcrumb</span>
-  ),
-  questionLineage: <span data-testid="question-lineage">Question lineage</span>,
-  onToggleNavbar: jest.fn<void, []>(),
-  onOpenNavbar: jest.fn<void, []>(),
-  onCloseNavbar: jest.fn<void, []>(),
-  ...opts,
 });

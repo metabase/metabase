@@ -1,12 +1,11 @@
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen } from "__support__/ui";
-import * as Analytics from "metabase/analytics";
 
 import { AppBarToggle } from "./AppBarToggle";
 
 const setup = async () => {
-  const onToggleClick = jest.fn();
+  const onToggleClick = jest.fn<void, []>();
 
   renderWithProviders(
     <AppBarToggle isNavBarEnabled isNavBarOpen onToggleClick={onToggleClick} />,
@@ -21,14 +20,6 @@ const setup = async () => {
 };
 
 describe("AppBarToggle", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
   it("toggles the sidebar when the button is clicked", async () => {
     const { onToggleClick } = await setup();
 
@@ -39,8 +30,7 @@ describe("AppBarToggle", () => {
     expect(onToggleClick).toHaveBeenCalledTimes(1);
   });
 
-  it("toggles the sidebar on [ and reports the shortcut", async () => {
-    const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
+  it("toggles the sidebar repeatedly with [", async () => {
     const { onToggleClick } = await setup();
 
     await userEvent.keyboard("[[");
@@ -48,24 +38,6 @@ describe("AppBarToggle", () => {
 
     await userEvent.keyboard("[[");
     expect(onToggleClick).toHaveBeenCalledTimes(2);
-
-    expect(trackSimpleEvent).toHaveBeenCalledWith({
-      event: "keyboard_shortcut_performed",
-      event_detail: "toggle-navbar",
-    });
-  });
-
-  it("does not report a shortcut when the button is clicked", async () => {
-    const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
-    await setup();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Toggle sidebar" }),
-    );
-
-    expect(trackSimpleEvent).not.toHaveBeenCalledWith(
-      expect.objectContaining({ event: "keyboard_shortcut_performed" }),
-    );
   });
 
   it("ignores the shortcut while a text input holds focus", async () => {

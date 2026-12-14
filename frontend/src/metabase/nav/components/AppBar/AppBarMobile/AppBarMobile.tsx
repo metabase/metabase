@@ -1,23 +1,26 @@
 import cx from "classnames";
-import { type JSX, type ReactNode, useCallback, useState } from "react";
+import type { ReactNode } from "react";
 
-import { Nav as DetailViewNav } from "metabase/detail-view/components";
 import { MetabotAppBarButton } from "metabase/metabot/components/MetabotAppBarButton";
-import { SearchBar } from "metabase/nav/components/search/SearchBar";
-import { APP_BAR_HEIGHT, APP_SUBHEADER_HEIGHT } from "metabase/nav/constants";
 import type { DetailViewState } from "metabase/redux/store";
 import { Box, Flex } from "metabase/ui";
 import type { SearchResult } from "metabase-types/api";
 
-import { AppSwitcher } from "../AppSwitcher";
-import { SearchButton } from "../search/SearchButton/SearchButton";
+import { APP_BAR_HEIGHT, APP_SUBHEADER_HEIGHT } from "../../../constants";
+import { AppSwitcher } from "../../AppSwitcher";
+import { SearchBar } from "../../search/SearchBar";
+import { SearchButton } from "../../search/SearchButton/SearchButton";
+import S from "../AppBar.module.css";
+import { AppBarInfo } from "../AppBarInfo";
+import { AppBarLogo } from "../AppBarLogo";
+import { AppBarToggle } from "../AppBarToggle";
 
-import S from "./AppBar.module.css";
-import { AppBarLogo } from "./AppBarLogo";
-import { AppBarToggle } from "./AppBarToggle";
+import { useAppBarMobileSearch } from "./hooks";
 
-export interface AppBarSmallProps {
+type AppBarMobileProps = {
   detailView: DetailViewState | null;
+  collectionBreadcrumbs?: ReactNode;
+  questionLineage?: ReactNode;
   isNavBarOpen?: boolean;
   isNavBarEnabled?: boolean;
   isLogoVisible?: boolean;
@@ -26,15 +29,15 @@ export interface AppBarSmallProps {
   isAppSwitcherVisible?: boolean;
   isCollectionPathVisible?: boolean;
   isQuestionLineageVisible?: boolean;
-  collectionBreadcrumbs?: ReactNode;
-  questionLineage?: ReactNode;
   onSearchItemSelect?: (result: SearchResult) => void;
   onToggleNavbar: () => void;
   onCloseNavbar: () => void;
-}
+};
 
-export const AppBarSmall = ({
+export function AppBarMobile({
   detailView,
+  collectionBreadcrumbs,
+  questionLineage,
   isNavBarOpen,
   isNavBarEnabled,
   isLogoVisible,
@@ -43,29 +46,19 @@ export const AppBarSmall = ({
   isAppSwitcherVisible,
   isCollectionPathVisible,
   isQuestionLineageVisible,
-  collectionBreadcrumbs,
-  questionLineage,
   onSearchItemSelect,
   onToggleNavbar,
   onCloseNavbar,
-}: AppBarSmallProps): JSX.Element => {
+}: AppBarMobileProps) {
   const isNavBarVisible = isNavBarOpen && isNavBarEnabled;
 
-  const [isSearchActive, setSearchActive] = useState(false);
+  const { isSearchActive, handleSearchActive, handleSearchInactive } =
+    useAppBarMobileSearch({ onCloseNavbar });
   const isInfoVisible = isQuestionLineageVisible || isCollectionPathVisible;
   const isHeaderVisible =
     isLogoVisible || isNavBarEnabled || isSearchVisible || isAppSwitcherVisible;
   const isSubheaderVisible = !isNavBarVisible && isInfoVisible;
   const isLogoShown = isLogoVisible && !isSearchActive;
-
-  const handleSearchActive = useCallback(() => {
-    setSearchActive(true);
-    onCloseNavbar();
-  }, [onCloseNavbar]);
-
-  const handleSearchInactive = useCallback(() => {
-    setSearchActive(false);
-  }, []);
 
   return (
     <Box bg="background_page-primary">
@@ -132,15 +125,15 @@ export const AppBarSmall = ({
           pr="lg"
           pl="1.25rem"
         >
-          {detailView ? (
-            <DetailViewNav detailView={detailView} />
-          ) : isQuestionLineageVisible ? (
-            questionLineage
-          ) : isCollectionPathVisible ? (
-            collectionBreadcrumbs
-          ) : null}
+          <AppBarInfo
+            detailView={detailView}
+            collectionBreadcrumbs={collectionBreadcrumbs}
+            questionLineage={questionLineage}
+            isQuestionLineageVisible={isQuestionLineageVisible}
+            isCollectionPathVisible={isCollectionPathVisible}
+          />
         </Box>
       )}
     </Box>
   );
-};
+}
