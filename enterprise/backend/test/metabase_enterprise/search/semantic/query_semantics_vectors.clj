@@ -1,5 +1,10 @@
 (ns metabase-enterprise.search.semantic.query-semantics-vectors
-  "Frozen embedding vectors for the shared search semantics corpus."
+  "Frozen embedding vectors for the shared search semantics corpus.
+
+  The semantic tests read these instead of calling a model. After changing a document or query in
+  `search/query_semantics.edn`, regenerate the file from a REPL with a local Ollama serving the model:
+
+    (freeze!)"
   (:require
    [clj-http.client :as http]
    [clojure.edn :as edn]
@@ -124,10 +129,8 @@
     (count entries)))
 
 (comment
-  ;; Regenerate after adding or editing a query, semantic rewrite, or document in
-  ;; test_resources/search/query_semantics.edn, or after changing how those inputs
-  ;; are formatted for the model. The vectors are keyed by the full embedding input.
-  ;; From a REPL started at the repo root, run this with local Ollama serving the
-  ;; model build in metadata. Review the EDN diff and rerun the semantic tests
-  ;; before committing the regenerated resource.
+  ;; The vectors are keyed by the full embedding input. Changes to semantic rewrites
+  ;; or to how queries and documents are formatted can also require regeneration.
+  ;; Run from the repo root with the model build in metadata, then review the EDN
+  ;; diff and rerun the semantic tests before committing the regenerated resource.
   (freeze!))

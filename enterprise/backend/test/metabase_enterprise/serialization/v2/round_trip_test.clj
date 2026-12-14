@@ -7,7 +7,13 @@
 ;;
 ;; There is also a coverage test, which checks if our fixture is missing any models, or have old cruft.
 ;;
-;; If [[baseline-completeness-test]] reports a missing model, see [[add-to-baseline!]] below.
+;; If [[baseline-completeness-test]] reports missing models, start with their tests in v2.extract-test,
+;; adding an extraction test if needed. Use [[add-to-baseline!]] to dump those fixtures into
+;; test_resources/serialization_baseline while the test database is bound.
+;;
+;; Rerun the completeness test and review the dump against the existing fixtures. Clean up discrepancies
+;; such as changed database sync status by hand, or use [[update-baseline!]] to normalize the baseline.
+;; To remove fixtures for models that are no longer exported, use [[update-baseline!]].
 (ns metabase-enterprise.serialization.v2.round-trip-test
   (:require
    [clojure.data :as data]
@@ -139,11 +145,6 @@
   #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
     :model/TestFixture :model/TestSuite :model/TransformTest})
 
-;; To add a missing model, temporarily call (round-trip-test/add-to-baseline!) in
-;; the corresponding v2.extract-test after it creates the rows, inside the test DB
-;; binding and before the fixtures are torn down. Run that test once, then remove
-;; the call. Review the files written to test_resources/serialization_baseline and
-;; run baseline-completeness-test and baseline-comparison-test before committing them.
 (defn add-to-baseline!
   "Export fixtures from the bound test database into the checked-in baseline."
   []
@@ -247,6 +248,12 @@
                 (into-array [StandardCopyOption/REPLACE_EXISTING]))))
 
 (comment
+  ;; Temporarily copy this call into the extraction test as (round-trip-test/add-to-baseline!).
+  ;; Place it after the fixture rows are created, inside the test DB binding.
+  ;; Run the extraction test once, remove the call, then run baseline-completeness-test
+  ;; and baseline-comparison-test before committing the fixture changes.
+  (add-to-baseline!)
+
   ;; After an intentional serialization change, inspect the output of
   ;; baseline-comparison-test, then run this to accept the new output for existing fixtures.
   (update-baseline!))
