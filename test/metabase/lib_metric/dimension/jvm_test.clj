@@ -474,13 +474,14 @@
           (let [dimension-list (dimension.jvm/metric-dimensions mp metric)]
             (is (= ["EMAIL" "TOTAL"] (names dimension-list)))
             (is (= curated (:curated-dimensions dimension-list)))))))
-    (testing "a metric that stores a list in the earlier format has the curated list it converts to"
-      (let [stored         (metrics.tu/every-reachable-dimension-list "entity" query)
-            dimension-list (dimension.jvm/metric-dimensions mp (merge metric stored))]
-        (is (= (names stored) (names dimension-list)))
-        (is (= (mapv :id (:dimensions stored)) (mapv :id (:curated-dimensions dimension-list))))
-        (is (= (dimension.jvm/stored-curated-dimensions mp (merge metric stored))
-               (:curated-dimensions dimension-list)))))
+    (testing "a list in the earlier format, as an export made before curated dimensions holds it, converts to the
+              curated list with the same dimensions, which resolves to them"
+      (let [{:keys [dimensions dimension-mappings], :as stored} (metrics.tu/every-reachable-dimension-list "entity"
+                                                                                                          query)
+            curated (dimension.jvm/earlier-format-curated-dimensions mp metric dimensions dimension-mappings)]
+        (is (= (mapv :id (:dimensions stored)) (mapv :id curated)))
+        (is (= (names stored)
+               (names (dimension.jvm/metric-dimensions mp (assoc metric :curated-dimensions curated)))))))
     (testing "a metric with no query has no default list"
       (is (nil? (dimension.jvm/metric-dimensions mp (dissoc metric :dataset-query))))
       (testing "and its curated dimensions are all orphaned"

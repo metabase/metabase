@@ -244,9 +244,10 @@
           {:id email-id :name "EMAIL" :column "EMAIL" :fk "USER_ID" :description "customer contact address"}])
         (check-orphaned-dimensions-left-out! metric-id {:total-id total-id :tax-id tax-id :email-id email-id})))))
 
-(deftest orphaned-dimension-of-list-in-earlier-format-on-column-user-cannot-see-is-left-out-test
+(deftest orphaned-dimension-of-converted-list-on-column-user-cannot-see-is-left-out-test
   (testing "GET /api/metric/:id and GET /api/metric/:id/dimension with include-orphaned leave out a dimension of a
-            list in the earlier format on a sensitive column, or on a column of a table the user cannot view"
+            list converted from the earlier format on a sensitive column, or on a column of a table the user cannot
+            view"
     (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders Count"
                                                 :type          :metric
                                                 :dataset_query (metrics.tu/count-metric-query :orders)}]

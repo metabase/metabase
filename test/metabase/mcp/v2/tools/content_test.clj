@@ -1169,15 +1169,15 @@
     (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
                                                 :dataset_query (venues-count-query)}]
       (mt/with-test-user :crowberto
-        (let [dims-before (t2/select-one-fn :dimensions :model/Card :id metric-id)
-              row         (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
+        (let [stored-before (metrics.tu/stored-dimension-list metric-id)
+              row           (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
           (is (nil? (:error row)))
           (is (contains? row :dimensions)
               "the dimensions section is present")
           (is (seq (:dimensions row))
               "a count metric over venues yields at least one groupable dimension")
-          (is (= dims-before (t2/select-one-fn :dimensions :model/Card :id metric-id))
-              "the read persisted nothing to the metric's dimensions column"))))))
+          (is (= stored-before (metrics.tu/stored-dimension-list metric-id))
+              "the read persisted nothing to the metric's dimension columns"))))))
 
 (deftest get-content-document-read-does-not-log-a-view-test
   (testing "GHY-4140: `get_content` declares readOnlyHint, so a document read must not record a

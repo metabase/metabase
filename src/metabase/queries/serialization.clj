@@ -152,25 +152,9 @@
           (some->> curated-dimensions (mapv metrics/normalize-curated-dimension)))
         xs))
 
-(mu/defn- export-curated-dimensions :- [:sequential [:maybe ::lib-metric.schema/curated-dimensions]]
-  "Exports the `curated_dimensions` values `xs` of `cards` as they are: an entry names its column by name and holds no
-  id of this instance. A card that still stores its dimension list in the earlier format, in `dimensions` and
-  `dimension_mappings`, exports the curated list that list converts to."
-  [_store :- ::serialization/store
-   cards  :- [:sequential :map]
-   xs     :- [:sequential [:maybe ::lib-metric.schema/curated-dimensions]]
-   _opts  :- ::transform-options]
-  ;; A card's own curated list wins, so its list in the earlier format is not converted.
-  (let [converted (metrics/stored-lists->curated-dimensions
-                   (mapv (fn [card curated-dimensions]
-                           (cond-> card
-                             (some? curated-dimensions) (assoc :dimensions nil, :dimension_mappings nil)))
-                         cards xs))]
-    (mapv #(if (some? %1) %1 %2) xs converted)))
-
 (def curated-dimensions-transform
-  "The transform of the `curated_dimensions` of Cards."
-  {:export export-curated-dimensions
+  "The transform of the `curated_dimensions` of Cards, which are exported as they are."
+  {:export serialization/export-unchanged
    :import import-curated-dimensions})
 
 (defn- import-dimensions
@@ -178,20 +162,10 @@
   [store _entities xs opts]
   (serialization/import-in-bulk store xs opts metrics/walk-import-dimensions))
 
-(mu/defn- export-nothing :- [:sequential :nil]
-  "Exports nothing for the values `xs` of a column of the earlier format. The column is still read with the Card,
-  since [[export-curated-dimensions]] converts a list that a Card stores in it."
-  [_store :- ::serialization/store
-   _cards :- [:sequential :map]
-   xs     :- [:sequential [:maybe [:sequential :map]]]
-   _opts  :- ::transform-options]
-  (mapv (constantly nil) xs))
-
 (def dimensions-transform
   "The transform of the `dimensions` of Cards: the dimension list of a metric in an export made before
   `curated_dimensions`, which [[before-load]] converts. Nothing is exported for it."
-  {:export export-nothing
-   :import import-dimensions})
+  {:import import-dimensions})
 
 (defn- import-dimension-mappings
   "Imports the exported `dimension_mappings` values `xs` of metrics with ids in place of references."
@@ -201,8 +175,7 @@
 (def dimension-mappings-transform
   "The transform of the `dimension_mappings` of Cards, the other half of the dimension list that
   [[dimensions-transform]] imports. Nothing is exported for it."
-  {:export export-nothing
-   :import import-dimension-mappings})
+  {:import import-dimension-mappings})
 
 (defn- dimension-mappings-dependencies
   "The dependencies of the `:dimension_mappings` a Card entity of an older export holds: what their targets refer to,
@@ -318,8 +291,8 @@
   "The load `items` of Cards (see [[metabase.serialization.core/before-load]]) with the dimension list of each metric
   as curated dimensions. An export made before `curated_dimensions` holds the list in `dimensions` and
   `dimension_mappings`, which is converted here to a curated list with the same dimensions, in the same order and
-  with the same ids. An item that holds a curated list keeps it, as a read of a Card prefers it. Every item sets
-  those two columns to NULL, which clears a list that its Card stored in them."
+  with the same ids. An item that holds a curated list keeps it. The two columns of the earlier format are never
+  written."
   [items :- [:sequential ::load-item]]
   ;; An item's own curated list wins, so its list in the earlier format is not converted.
   (let [converted (metrics/stored-lists->curated-dimensions
@@ -328,6 +301,6 @@
                              (some? (:curated_dimensions row)) (assoc :dimensions nil, :dimension_mappings nil)))
                          items))]
     (mapv (fn [item curated-dimensions]
-            (update item :row #(cond-> (assoc % :dimensions nil, :dimension_mappings nil)
+            (update item :row #(cond-> (dissoc % :dimensions :dimension_mappings)
                                  (some? curated-dimensions) (assoc :curated_dimensions curated-dimensions))))
           items converted)))

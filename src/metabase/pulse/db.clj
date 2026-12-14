@@ -37,7 +37,7 @@
   ;; `metabase.queries.card-schema/schema-upgrade-triggers`.
   (app-db/select-batched-map #(t2/select-pk->fn :dataset_query
                                                 [:model/Card :id :dataset_query :card_schema :type
-                                                 :result_metadata :dimensions :dimension_mappings]
+                                                 :result_metadata]
                                                 :id [:in %])
                              card-ids))
 

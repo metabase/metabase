@@ -224,7 +224,7 @@
   (mdb/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
 
 (mu/defn cards-dimensions
-  "The query-relevant columns (`:dimensions` and `:dimension_mappings` among them) of the Cards with `card-ids`."
+  "The query-relevant columns of the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (if (seq card-ids)
     (mdb/select-batched #(t2/select (queries.card-schema/selection) :id [:in %]) card-ids)

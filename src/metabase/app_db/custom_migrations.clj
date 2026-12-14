@@ -23,6 +23,7 @@
    [environ.core :as env]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions]
    [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
    [metabase.app-db.custom-migrations.metrics-v2 :as metrics-v2]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
@@ -2429,3 +2430,6 @@
                                                 (encryption/default-encryption-enabled?)
                                                 (encryption/encrypt {:aad (mdb.setting/setting-aad
                                                                            "git-sync-mark-official")}))}]})))
+
+(define-migration ConvertMetricDimensionsToCuratedDimensions
+  (curated-dimensions/migrate-up!))
