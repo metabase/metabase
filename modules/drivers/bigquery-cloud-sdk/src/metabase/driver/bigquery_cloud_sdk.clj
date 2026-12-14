@@ -6,6 +6,7 @@
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
+   [metabase.driver.bigquery-cloud-sdk.aws-web-identity :as bigquery.aws]
    [metabase.driver.bigquery-cloud-sdk.common :as bigquery.common]
    [metabase.driver.bigquery-cloud-sdk.db :as bigquery.db]
    [metabase.driver.bigquery-cloud-sdk.params :as bigquery.params]
@@ -41,7 +42,7 @@
    (clojure.core.async.impl.channels ManyToManyChannel)
    (clojure.lang PersistentList)
    (com.google.api.gax.rpc FixedHeaderProvider)
-   (com.google.auth.oauth2 ImpersonatedCredentials GoogleCredentials)
+   (com.google.auth.oauth2 ImpersonatedCredentials)
    (com.google.cloud.bigquery
     BigQuery
     BigQuery$DatasetListOption
@@ -117,7 +118,13 @@
     ;; A credential configuration file is URLs all the way down: the token exchange endpoint, the service account
     ;; impersonation endpoint, and often the place the subject token is fetched from (e.g. a cloud metadata server).
     ;; Every one of them was chosen by whoever supplied the file, so report them all rather than a known subset.
-    "credential-config" (json-urls (json/decode credential-config-json))
+    "credential-config" (let [config (json/decode credential-config-json)]
+                          (json-urls (cond-> config
+                                       (bigquery.aws/aws-credential-config? config)
+                                       (update "credential_source" dissoc "regional_cred_verification_url")
+
+                                       (bigquery.aws/applies? config)
+                                       (dissoc "credential_source"))))
     ;; Application Default Credentials come from the Metabase server's own environment, not from `details`.
     "application-default" []))
 
@@ -127,26 +134,10 @@
         (keep u.http/->hostname)
         (credential-urls details)))
 
-(defn- maybe-scope-creds [{:keys [auth-mode credential-config-json] :as details}]
-  ;; A service account key needs scopes. Credentials the environment hands out, like the GCE/GKE metadata
-  ;; server's, can come with scopes of their own, and then the library asks us not to add any.
-  ;; If the WIF config sets scopes of its own, trust the admin's choice; skip .createScoped.
-  (let [^GoogleCredentials base-creds (bigquery.common/database-details->credentials details)
-        config-scopes (if (= "credential-config" auth-mode)
-                        (:scope (json/decode credential-config-json))
-                        [])]
-    (when-not (and (seq config-scopes)
-                   (= bigquery-scopes (filter (set bigquery-scopes) config-scopes)))
-      (log/warn "BigQuery credential config does not contain needed scopes"
-                {:scopes config-scopes}))
-    (if (or (perf/empty? config-scopes) (.createScopedRequired base-creds))
-      (.createScoped base-creds bigquery-scopes)
-      base-creds)))
-
 (mu/defn- database-details->client
   ^BigQuery [details :- :metabase.lib.schema.common/database-details]
   (driver.u/validate-connection-hosts! :bigquery-cloud-sdk details)
-  (let [base-creds   (bigquery.common/database-details->credentials details)
+  (let [base-creds   (.createScoped (bigquery.common/database-details->credentials details) bigquery-scopes)
         ;; Check if we should impersonate a different service account
         ;; ImpersonatedCredentials automatically refreshes tokens before expiration,
         ;; so the 1-hour lifetime is just the initial token validity period.
@@ -156,12 +147,12 @@
                        (let [target-sa (:impersonate-service-account details)]
                          (log/debugf "Creating impersonated credentials for service account: %s" target-sa)
                          (ImpersonatedCredentials/create
-                          (.createScoped base-creds bigquery-scopes)
+                          base-creds
                           target-sa
                           nil  ;; delegates (not needed)
                           (java.util.ArrayList. bigquery-scopes)
                           3600))  ;; 1 hour token lifetime
-                       (maybe-scope-creds details))
+                       base-creds)
         mb-version   (:tag driver-api/mb-version-info)
         run-mode     (name driver-api/run-mode)
         user-agent   (format "Metabase/%s (GPN:Metabase; %s)" mb-version run-mode)
@@ -191,9 +182,11 @@
         (.setProjectId bq-bldr ^String pid)))
     (when-let [host (perf/not-empty (:host details))]
       (.setHost bq-bldr host))
-    (when-let [^String billing-project-id (perf/not-empty (:billing-project-id details))]
+    (when-let [^String job-project-id (if impersonating?
+                                        (perf/not-empty (:billing-project-id details))
+                                        (bigquery.common/get-billing-project-id details))]
       ;; Jobs are created and billed in this project; queried tables can live elsewhere.
-      (.setProjectId bq-bldr billing-project-id))
+      (.setProjectId bq-bldr job-project-id))
     (-> bq-bldr .build .getService)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
