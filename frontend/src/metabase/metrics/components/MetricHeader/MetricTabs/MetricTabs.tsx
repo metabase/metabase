@@ -7,6 +7,7 @@ import {
   PillTabNavigation,
 } from "metabase/common/components/PillTabNavigation";
 import {
+  isTabReworkVariant,
   useDefinitionVariant,
   useDimensionVariant,
   useMainAppVariant,
@@ -39,10 +40,10 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   // The Columns stitching prototype matches dimensions inside the Definition.
   const dimensionVariant = useDimensionVariant();
   const definitionVariant = useDefinitionVariant();
-  // Prototype: V7 tab rework drops About and Overview, Definition first.
+  // Prototype: V7 and V7 tab rework drop About and Overview, Definition first.
   const isTabRework =
     urls.hasDefinitionPrototypes === true &&
-    definitionVariant === "v7-tab-rework";
+    isTabReworkVariant(definitionVariant);
   const showDimensions =
     definitionVariant !== "extended-mapping" ||
     dimensionVariant !== "none" ||

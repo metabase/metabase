@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 
-import { useDefinitionVariant } from "metabase/common/metrics/definition-prototype";
+import {
+  isTabReworkVariant,
+  useDefinitionVariant,
+} from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricAboutPage } from "metabase/metrics/pages/MetricAboutPage";
 import { useNavigate, useParams } from "metabase/router";
@@ -12,7 +15,7 @@ export function DataStudioMetricAboutPage() {
   const { cardId } = useParams<MetricPageParams>();
   const navigate = useNavigate();
   // Prototype: V7 tab rework has no About tab, so a metric opens on Definition.
-  const isTabRework = useDefinitionVariant() === "v7-tab-rework";
+  const isTabRework = isTabReworkVariant(useDefinitionVariant());
 
   useEffect(() => {
     if (isTabRework && cardId) {

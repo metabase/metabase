@@ -41,7 +41,12 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   `EE/components/PrototypeMetricDefinition` and `EE/pages/NewMetricPage`.
 - Popover steps (`popover-c`, iteration 7) is V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
   `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure.
-- V7 tab rework (`v7-tab-rework`) is V7 with other tabs: Definition, Dimensions, Dependencies,
+- V7 (`v7`) is V7 tab rework, but New measure's definition, after its table, is typed in the draft pill
+  as pills (style `pill-expression`, `DraftMeasure` `isPillExpression` → `popover_create/PillExpressionStep.tsx`):
+  aggregation pills, `+ − × ÷`, parentheses, numbers, and `Sum of …` pills holding a row calculation. No
+  Custom expression, no bar below. Enter saves it, named after its pills (fake LLM).
+  The original V7 (tabs as before, `inline` New measure) is gone.
+- V7 tab rework (`v7-tab-rework`) is the old V7 with other tabs: Definition, Dimensions, Dependencies,
   Metric tree, History (`getTabReworkTabs` in `MetricTabs.tsx`). No About or Overview: About redirects
   to Definition (`EE/pages/DataStudioMetricAboutPage`), and About's side panel (`DescriptionSection`)
   sits right of the Definition (`sidebar` prop of `FiltersInPillDefinition`; `isCompact`: no About title,

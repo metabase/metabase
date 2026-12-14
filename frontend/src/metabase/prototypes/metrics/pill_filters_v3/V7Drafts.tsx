@@ -9,16 +9,7 @@ import {
   useListTablesQuery,
 } from "metabase/api";
 import { useMetadataProvider } from "metabase/metadata-store";
-import {
-  Button,
-  Group,
-  Icon,
-  Popover,
-  Stack,
-  Text,
-  TextInput,
-  UnstyledButton,
-} from "metabase/ui";
+import { Icon, Popover, Stack } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import S from "../explorer_v3/Explorer.module.css";
@@ -31,6 +22,7 @@ import {
 import { COLUMNS } from "../explorer_v3/catalog";
 import { search } from "../explorer_v3/formula";
 
+import { BackButton, SaveForm } from "./SaveForm";
 import {
   BACK_ITEM,
   type InlineSegments,
@@ -41,6 +33,7 @@ import {
   isExpressionItem,
   useInlineMeasures,
 } from "./inlineCreate";
+import { PillExpressionStep } from "./popover_create/PillExpressionStep";
 import { MatchCount, useNumberColumnStats } from "./stats";
 import { HistogramSlider } from "./stats/HistogramSlider";
 
@@ -65,7 +58,10 @@ export function DraftMeasure({
   onCancel,
   onExpression,
   initialTable,
+  isPillExpression = false,
 }: {
+  /** V7: the definition is typed as pills, with no Custom expression. */
+  isPillExpression?: boolean;
   /** V7 custom expression 2: back from the popover, at the function step. */
   initialTable?: string;
   onCreated: (measureId: string) => void;
@@ -107,6 +103,21 @@ export function DraftMeasure({
       {table}
     </span>
   );
+  if (isPillExpression) {
+    return (
+      <>
+        <PillExpressionStep
+          table={table}
+          onCreated={(measureId) => {
+            isDone.current = true;
+            onCreated(measureId);
+          }}
+          onBack={() => setStep({})}
+          onCancel={() => onCancel(true)}
+        />
+      </>
+    );
+  }
   if (step.expressionId == null) {
     const openExpression = () => {
       // The input goes away; its blur isn't a cancel.
@@ -290,19 +301,6 @@ export function DraftSegment({
 }
 
 /** Grey "‹ Back" at the top of a step's popover. */
-function BackButton({ onClick }: { onClick: () => void }) {
-  return (
-    <UnstyledButton onClick={onClick}>
-      <Group gap="xs" c="text-secondary" wrap="nowrap">
-        <Icon name="chevronleft" size={12} />
-        <Text size="sm" c="inherit">
-          Back
-        </Text>
-      </Group>
-    </UnstyledButton>
-  );
-}
-
 /** The last step of a draft: Back, its name, and Save to library. */
 function SaveStep({
   initialName,
@@ -317,19 +315,6 @@ function SaveStep({
   onSave: (name: string) => void | Promise<void>;
   children: ReactNode;
 }) {
-  const [name, setName] = useState(initialName);
-  const [isSaving, setIsSaving] = useState(false);
-  const canSave = name.trim() !== "" && !isSaving;
-
-  const save = async () => {
-    if (!canSave) {
-      return;
-    }
-    setIsSaving(true);
-    await onSave(name.trim());
-    setIsSaving(false);
-  };
-
   return (
     <Popover
       opened
@@ -344,35 +329,12 @@ function SaveStep({
     >
       <Popover.Target>{children}</Popover.Target>
       <Popover.Dropdown p="sm">
-        <Stack gap="sm">
-          <BackButton onClick={onBack} />
-          <TextInput
-            aria-label="Name"
-            value={name}
-            data-autofocus
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => setName(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                save();
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                onCancel(true);
-              }
-            }}
-          />
-          <Group justify="flex-end">
-            <Button
-              variant="filled"
-              disabled={!canSave}
-              loading={isSaving}
-              onClick={save}
-            >
-              Save to library
-            </Button>
-          </Group>
-        </Stack>
+        <SaveForm
+          initialName={initialName}
+          onBack={onBack}
+          onCancel={onCancel}
+          onSave={onSave}
+        />
       </Popover.Dropdown>
     </Popover>
   );

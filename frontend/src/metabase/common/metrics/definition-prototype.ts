@@ -49,6 +49,7 @@ export const V7Context = createContext(false);
 export const useIsV7 = () => useContext(V7Context);
 
 const POPOVER_STYLES = {
+  v7: "pill-expression",
   "popover-c": "drill",
   "bar-below": "formula",
   "v7-custom-expression": "inline-expression",
@@ -79,9 +80,13 @@ export const MeasureCreateStyleContext =
 export const useMeasureCreateStyle = () =>
   useContext(MeasureCreateStyleContext);
 
+/** V7 and V7 tab rework: Definition first, no About or Overview tab. */
+export const isTabReworkVariant = (variant: string) =>
+  variant === "v7" || variant === "v7-tab-rework";
+
 /** The variants that build on V5, V6 and V7. */
 export const isV7OrLater = (variant: string) =>
-  variant === "v7" || variant === "v7-tab-rework" || isPopoverVariant(variant);
+  isTabReworkVariant(variant) || isPopoverVariant(variant);
 export const isV6OrLater = (variant: string) =>
   variant === "v6" || isV7OrLater(variant);
 export const isV5OrLater = (variant: string) =>

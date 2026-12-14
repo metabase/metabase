@@ -614,3 +614,12 @@
   font-size: 0.75rem;
   line-height: 1.15;
 }
+
+/* V7: New measure's definition typed in its pill; every pill gets its height. */
+.megaPill {
+  min-height: 1.875rem;
+}
+
+.explorerBox:has(.megaPill) .pill {
+  min-height: 1.875rem;
+}

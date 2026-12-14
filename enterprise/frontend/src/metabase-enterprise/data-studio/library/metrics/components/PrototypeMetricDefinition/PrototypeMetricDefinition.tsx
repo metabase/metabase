@@ -6,6 +6,7 @@ import {
   V5Context,
   V6Context,
   V7Context,
+  isTabReworkVariant,
   isV5OrLater,
   isV6OrLater,
   isV7OrLater,
@@ -76,7 +77,7 @@ export function PrototypeMetricDefinition({
                     tab={tab}
                     renderHeader={renderHeader}
                     sidebar={
-                      variant === "v7-tab-rework" ? (
+                      isTabReworkVariant(variant) ? (
                         <DescriptionSection
                           card={card}
                           urls={dataStudioMetricUrls}

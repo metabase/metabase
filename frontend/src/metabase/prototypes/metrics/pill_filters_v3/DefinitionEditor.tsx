@@ -562,7 +562,11 @@ export function DefinitionEditor({
     }
     if (token.measureId === DRAFT_MEASURE_ID) {
       return (
-        <span className={cx(S.pill, S.draftPill)}>
+        <span
+          className={cx(S.pill, S.draftPill, {
+            [S.megaPill]: measureCreateStyle === "pill-expression",
+          })}
+        >
           <DraftMeasure
             initialTable={
               resumedDraft?.key === token.key ? resumedDraft.table : undefined
@@ -571,6 +575,7 @@ export function DefinitionEditor({
               replaceToken(token.key, { ...token, measureId });
               finish();
             }}
+            isPillExpression={measureCreateStyle === "pill-expression"}
             onExpression={
               isInlineExpression || isExpressionPopover
                 ? (table) => {
