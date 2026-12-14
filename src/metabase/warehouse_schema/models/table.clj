@@ -132,7 +132,8 @@
                              (partial mi/assert-optional-enum data-sources)
                              (some-fn keyword identity))
    ;; Warning: by using a transform to handle unexpected enum values, serialization becomes lossy
-   :data_authority          transform-data-authority})
+   :data_authority          transform-data-authority
+   :required_filter_default mi/transform-json})
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
@@ -656,7 +657,7 @@
   {:track [:name :description :entity_type :active :db_id :display_name :schema :points_of_interest
            :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-           :transform_target]
+           :transform_target :required_filter_field_id :required_filter_default :required_filter_set_at]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
 
 (defn- loaded-entities
@@ -675,7 +676,8 @@
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
                          :database_require_filter :is_writable :data_source :data_layer :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
-                         :is_defective_duplicate :unique_table_helper]
+                         :is_defective_duplicate :unique_table_helper :required_filter_field_id
+                         :required_filter_default :required_filter_set_at]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
@@ -697,7 +699,8 @@
                     :database_require_filter :deactivated_at :description :display_name :entity_type
                     :estimated_row_count :field_order :initial_sync_status :is_defective_duplicate
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
-                    :show_in_getting_started :transform_target :unique_table_helper]
+                    :show_in_getting_started :transform_target :unique_table_helper :required_filter_field_id
+                    :required_filter_default :required_filter_set_at]
    :skip           [:view_count]
    :topics         {}})
 

@@ -1,7 +1,11 @@
 (ns metabase.warehouse-schema.models.table-user-settings-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
@@ -190,3 +194,41 @@
         (is (= {:settings nil, :table :ingested}
                {:settings (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)
                 :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))
+
+(deftest required-filter-and-default-segment-test
+  (let [rule {:type "relative-date" :value -30 :unit "day"}]
+    (mt/with-temp [:model/Table   {table-id :id :as table} {}
+                   :model/Field   {field-id :id}           {:table_id table-id :base_type :type/DateTime}
+                   :model/Segment {segment-id :id}         {:table_id table-id}]
+      (table-user-settings/upsert-table-user-settings!
+       table {:required_filter_field_id field-id
+              :required_filter_default  rule
+              :required_filter_set_at   (t/offset-date-time)
+              :default_segment_id       segment-id})
+      (testing "the Table row holds the required filter"
+        (is (=? {:required_filter_field_id field-id :required_filter_default rule :required_filter_set_at some?}
+                (user-table table-id))))
+      (testing "the settings hold the required filter and the default segment, which the Table row does not"
+        (is (=? {:required_filter_field_id field-id :required_filter_default rule :required_filter_set_at some?
+                 :default_segment_id segment-id}
+                (t2/select-one :model/TableUserSettings :table_id table-id)))
+        (is (not (contains? (user-table table-id) :default_segment_id)))))))
+
+(deftest required-filter-in-worktree-test
+  (when config/ee-available?
+    (let [rule {:type "relative-date" :value -7 :unit "day"}]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Table {table-id :id} {}
+                       :model/Field {field-id :id} {:table_id table-id :base_type :type/DateTime}]
+          (mdb/with-worktree-scope worktree-id
+            (table-user-settings/upsert-table-user-settings!
+             (t2/select-one :model/Table :id table-id)
+             {:required_filter_field_id field-id
+              :required_filter_default  rule
+              :required_filter_set_at   (t/offset-date-time)})
+            (testing "a worktree reads the required filter it set through v_worktree_table"
+              (is (=? {:required_filter_field_id field-id :required_filter_default rule :required_filter_set_at some?}
+                      (user-table table-id)))))
+          (testing "the main app's Table is as it was"
+            (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                    (user-table table-id)))))))))

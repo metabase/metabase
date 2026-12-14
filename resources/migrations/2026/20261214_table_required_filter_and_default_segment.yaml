@@ -1,0 +1,196 @@
+## A Table's required filter, a field that every new query on the Table filters, with an optional default value, and
+## its default segment, which new questions on the Table start with. metabase_table holds the required filter, and
+## metabase_table_user_settings records what a user set. The default segment is held only in
+## metabase_table_user_settings, since metabase_table, which is not scoped to a remote sync worktree, holds no foreign
+## key to synced content. v_worktree_table reads the required filter from the settings of each worktree.
+
+databaseChangeLog:
+  - changeSet:
+      id: md2bxw
+      author: metatyb
+      comment: Add metabase_table.required_filter_field_id
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: required_filter_field_id
+                  type: int
+                  remarks: The Field that every new query on the Table filters, or NULL when the Table has no required filter
+
+  - changeSet:
+      id: 3yk98j
+      author: metatyb
+      comment: Add metabase_table.required_filter_default
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: required_filter_default
+                  type: ${text.type}
+                  remarks: JSON of the default value of the required filter, or NULL
+
+  - changeSet:
+      id: fsgpzq
+      author: metatyb
+      comment: Add metabase_table.required_filter_set_at
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: required_filter_set_at
+                  type: ${timestamp_type}
+                  remarks: When the required filter Field was last set or changed, or NULL when the Table has none
+
+  - changeSet:
+      id: q3kw3e
+      author: metatyb
+      comment: Index metabase_table.required_filter_field_id
+      changes:
+        - createIndex:
+            tableName: metabase_table
+            indexName: idx_metabase_table_required_filter_field_id
+            columns:
+              - column:
+                  name: required_filter_field_id
+
+  - changeSet:
+      id: fs4dr2
+      author: metatyb
+      comment: Add the foreign key on metabase_table.required_filter_field_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table
+            baseColumnNames: required_filter_field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_metabase_table_required_filter_field_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: qa7kwy
+      author: metatyb
+      comment: Add metabase_table_user_settings.required_filter_field_id
+      changes:
+        - addColumn:
+            tableName: metabase_table_user_settings
+            columns:
+              - column:
+                  name: required_filter_field_id
+                  type: int
+                  remarks: User-set required filter Field for the Table
+
+  - changeSet:
+      id: nrvanf
+      author: metatyb
+      comment: Add metabase_table_user_settings.required_filter_default
+      changes:
+        - addColumn:
+            tableName: metabase_table_user_settings
+            columns:
+              - column:
+                  name: required_filter_default
+                  type: ${text.type}
+                  remarks: User-set JSON of the default value of the required filter
+
+  - changeSet:
+      id: skweyl
+      author: metatyb
+      comment: Add metabase_table_user_settings.required_filter_set_at
+      changes:
+        - addColumn:
+            tableName: metabase_table_user_settings
+            columns:
+              - column:
+                  name: required_filter_set_at
+                  type: ${timestamp_type}
+                  remarks: When the user-set required filter Field was last set or changed
+
+  - changeSet:
+      id: 9vrd3d
+      author: metatyb
+      comment: Add metabase_table_user_settings.default_segment_id
+      changes:
+        - addColumn:
+            tableName: metabase_table_user_settings
+            columns:
+              - column:
+                  name: default_segment_id
+                  type: int
+                  remarks: The Segment that new questions on the Table start with, or NULL
+
+  - changeSet:
+      id: 2qo4ls
+      author: metatyb
+      comment: Index metabase_table_user_settings.required_filter_field_id
+      changes:
+        - createIndex:
+            tableName: metabase_table_user_settings
+            indexName: idx_table_user_settings_required_filter_field_id
+            columns:
+              - column:
+                  name: required_filter_field_id
+
+  - changeSet:
+      id: o3c66w
+      author: metatyb
+      comment: Add the foreign key on metabase_table_user_settings.required_filter_field_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_user_settings
+            baseColumnNames: required_filter_field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_table_user_settings_required_filter_field_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: 617i97
+      author: metatyb
+      comment: Index metabase_table_user_settings.default_segment_id
+      changes:
+        - createIndex:
+            tableName: metabase_table_user_settings
+            indexName: idx_table_user_settings_default_segment_id
+            columns:
+              - column:
+                  name: default_segment_id
+
+  - changeSet:
+      id: oge1gx
+      author: metatyb
+      comment: Add the foreign key on metabase_table_user_settings.default_segment_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_user_settings
+            baseColumnNames: default_segment_id
+            referencedTableName: segment
+            referencedColumnNames: id
+            constraintName: fk_table_user_settings_default_segment_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: 3alrxa
+      author: metatyb
+      comment: Drop v_worktree_table, to create it again with the required filter columns
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: rz1wjg
+      author: metatyb
+      comment: Add v_worktree_table with the required filter columns, which a worktree takes from its metabase_table_user_settings when it sets a required filter Field
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table

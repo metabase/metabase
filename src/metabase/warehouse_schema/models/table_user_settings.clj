@@ -44,7 +44,8 @@
                      mi/transform-keyword
                      (partial mi/assert-optional-enum table/data-sources)
                      (some-fn keyword identity))
-   :data_authority  table/transform-data-authority})
+   :data_authority  table/transform-data-authority
+   :required_filter_default mi/transform-json})
 
 (doto :model/TableUserSettings
   (derive :metabase/model)
@@ -359,7 +360,8 @@
    :track-redacted [:caveats :caveats_set :collection_id :data_authority :data_layer :data_layer_set :data_source
                     :data_source_set :description :description_set :display_name :entity_type :field_order
                     :is_published :owner_email :owner_user_id :points_of_interest :points_of_interest_set
-                    :show_in_getting_started]
+                    :show_in_getting_started :required_filter_field_id :required_filter_default
+                    :required_filter_set_at :default_segment_id]
    :skip           []
    :topics         {}
    :subject        (fn [{:keys [object previous-object]}]
@@ -384,7 +386,8 @@
                          :points_of_interest :show_in_getting_started :data_source :data_layer
                          :owner_email :is_published :description_set :data_layer_set
                          :data_source_set]
-   :skip                [:caveats_set :points_of_interest_set]
+   :skip                [:caveats_set :points_of_interest_set :required_filter_field_id :required_filter_default
+                         :required_filter_set_at :default_segment_id]
    :defaults            {:description_set     false
                          :data_layer_set      false
                          :data_source_set     false}

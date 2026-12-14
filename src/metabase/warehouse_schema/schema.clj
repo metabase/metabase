@@ -259,6 +259,10 @@
    [:data_authority          {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:is_published            {:optional true} [:maybe :boolean]]
    [:collection_id           {:optional true} [:maybe ::lib.schema.id/collection]]
+   [:required_filter_field_id {:optional true} [:maybe ::lib.schema.id/field]]
+   [:required_filter_default {:optional true} [:maybe :map]]
+   [:required_filter_set_at  {:optional true} [:maybe ms/TemporalInstant]]
+   [:default_segment_id      {:optional true} [:maybe ::lib.schema.id/segment]]
    [:description_set         {:optional true} :boolean]
    [:caveats_set             {:optional true} :boolean]
    [:points_of_interest_set  {:optional true} :boolean]
@@ -323,7 +327,10 @@
    [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
-   [:transform_target        {:optional true} [:maybe :boolean]]])
+   [:transform_target        {:optional true} [:maybe :boolean]]
+   [:required_filter_field_id {:optional true} [:maybe ::lib.schema.id/field]]
+   [:required_filter_default {:optional true} [:maybe :map]]
+   [:required_filter_set_at  {:optional true} [:maybe ms/TemporalInstant]]])
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
