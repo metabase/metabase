@@ -4,7 +4,6 @@
 }
 
 .body {
-  /* row lines past the last column, where the grid has no cells */
   background-image: linear-gradient(
     to top,
     var(--mb-color-border-neutral-subtle) 1px,
@@ -21,7 +20,6 @@
 }
 
 .beforeDivider.beforeDivider {
-  /* the grid measures column widths outside of the preview, so no ancestor class here */
   padding-right: 1.5rem;
 }
 

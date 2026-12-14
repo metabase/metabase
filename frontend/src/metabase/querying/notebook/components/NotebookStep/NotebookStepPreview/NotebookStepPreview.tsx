@@ -35,7 +35,7 @@ const getPreviewQuestion = (
   customColumnPreview: CustomColumnPreviewSpec | null,
   buildQuestion: DraftQuestionBuilder,
 ) => {
-  if (customColumnPreview !== null) {
+  if (customColumnPreview) {
     return buildTableQuestion(customColumnPreview.query, buildQuestion);
   }
   const { stageIndex } = step;
@@ -57,7 +57,6 @@ const buildTableQuestion = (
     .setDisplay("table")
     .setSettings({ "table.pivot": false });
 
-/** Null shows the step's standard preview, also when the focused query can't be built. */
 const getCustomColumnPreviewForStep = (step: NotebookStep) => {
   if (step.type !== "expression" || !isNotNull(step.previewQuery)) {
     return null;
@@ -65,6 +64,8 @@ const getCustomColumnPreviewForStep = (step: NotebookStep) => {
   try {
     return getCustomColumnPreview(step.previewQuery, step.stageIndex);
   } catch {
+    // Lib can throw for a query that the focused preview doesn't support. The step's
+    // standard preview, shown on null, still shows correct rows for it.
     return null;
   }
 };
@@ -132,7 +133,7 @@ export const NotebookStepPreview = ({
       ) : (
         <QuestionResultLoader question={activeQuestion}>
           {({ rawSeries, result, error }) =>
-            customColumnPreview !== null ? (
+            customColumnPreview ? (
               <ErrorBoundary errorComponent={CustomColumnPreviewError}>
                 <CustomColumnPreview
                   labelId={labelId}

@@ -69,7 +69,7 @@ describe("getCustomColumnPreview", () => {
     expect(getCustomColumnPreview(query, 0)).toBeNull();
   });
 
-  it("should project the row key, the inputs of custom columns that read other custom columns, and the custom columns", () => {
+  it("should project the primary key, the inputs of custom columns that read other custom columns, and the custom columns", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
         {
@@ -98,7 +98,7 @@ describe("getCustomColumnPreview", () => {
     );
   });
 
-  it("should keep the earlier stages with their filters, and have no row key after a summary", () => {
+  it("should keep the earlier stages with their filters, and have no primary key after a summary", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
         {

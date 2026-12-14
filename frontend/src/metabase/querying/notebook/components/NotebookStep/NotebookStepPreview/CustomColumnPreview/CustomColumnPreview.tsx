@@ -29,6 +29,11 @@ type PreviewContent =
   | { type: "empty" }
   | { type: "table"; series: RawSeries; calculatedStart: number };
 
+/**
+ * Unlike VisualizationPreview, which shows the step's rows as a table question, this shows
+ * only the primary key and the inputs of the custom columns, then the custom columns after a
+ * divider, with its own loading, empty and error states.
+ */
 export function CustomColumnPreview({
   labelId,
   preview,

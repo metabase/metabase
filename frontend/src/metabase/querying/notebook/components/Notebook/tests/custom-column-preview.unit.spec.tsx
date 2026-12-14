@@ -276,7 +276,7 @@ function getPreviewBodyRows() {
 }
 
 describe("Notebook > custom column preview", () => {
-  it("should preview a Run with the row key, the inputs and the calculated columns, and show the first 10 rows", async () => {
+  it("should preview a Run with the primary key, the inputs and the calculated columns, and show the first 10 rows", async () => {
     const candidateRows = Array.from({ length: 25 }, (_, index) => [
       index + 1,
       index,
@@ -364,7 +364,7 @@ describe("Notebook > custom column preview", () => {
     expect(Lib.currentLimit(previewQuery, 1)).toBe(200);
   });
 
-  it("should project and show every column of a composite row key before the inputs", async () => {
+  it("should project and show every column of a composite primary key before the inputs", async () => {
     const database = createOrderLinesDatabase();
     const metadata = createMockMetadata({ databases: [database] });
     const provider = createMetadataProvider({ metadata });

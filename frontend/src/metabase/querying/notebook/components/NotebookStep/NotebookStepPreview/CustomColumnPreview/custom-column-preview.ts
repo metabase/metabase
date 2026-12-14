@@ -9,7 +9,7 @@ export const PREVIEW_CANDIDATE_ROW_LIMIT = 200;
 export type CustomColumnPreviewSpec = {
   query: Lib.Query;
   stageIndex: number;
-  /** The row key columns come first, in metadata order, when the source has a key. */
+  /** The primary key columns come first, in metadata order, when the source has a primary key. */
   inputColumns: Lib.ColumnMetadata[];
   calculatedColumns: Lib.ColumnMetadata[];
 };
@@ -21,7 +21,7 @@ export type CustomColumnPreviewData = {
 };
 
 /**
- * The query that previews the custom columns of a stage: it returns only the row key, the
+ * The query that previews the custom columns of a stage: it returns only the primary key, the
  * input columns and the custom columns, for up to 200 rows. Null without custom columns.
  *
  * `query` must end at the stage's custom columns, as the step preview query does, so that
@@ -41,12 +41,12 @@ export function getCustomColumnPreview(
     stageIndex,
     expressions,
   );
-  const rowKeyColumns = getRowKeyColumns(query, stageIndex);
+  const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
   const inputColumns = [
-    ...rowKeyColumns,
+    ...primaryKeyColumns,
     ...readColumns.filter(
       (column) =>
-        Lib.findMatchingColumn(query, stageIndex, column, rowKeyColumns) ===
+        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
         null,
     ),
   ];
@@ -162,7 +162,7 @@ function getColumnsReadByExpressions(
 }
 
 /** All the primary key columns, because a key can span several columns. */
-function getRowKeyColumns(query: Lib.Query, stageIndex: number) {
+function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
   return Lib.fieldableColumns(query, stageIndex).filter((column) =>
     Lib.isPrimaryKey(column),
   );
