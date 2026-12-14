@@ -1,4 +1,4 @@
-(ns metabase.queries.db
+(ns ^{:instrument/args true} metabase.queries.db
   "Application database queries for the queries module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration
   methods."
@@ -255,10 +255,10 @@
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
   ["dynamic-goal"])
 
-(defn not-referenced-run
+(mu/defn not-referenced-run
   "Where-clause that leaves out runs of a Card made to feed another entity. `context-column` is the
   `query_execution.context` column, qualified as the query needs."
-  [context-column]
+  [context-column :- :keyword]
   [:or [:= context-column nil] [:not-in context-column referenced-run-contexts]])
 
 (mu/defn card-newest-runs
