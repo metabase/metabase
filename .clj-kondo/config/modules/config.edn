@@ -588,6 +588,7 @@
            metabase.channel.email
            metabase.channel.email.messages
            metabase.channel.email.result-attachment
+           metabase.channel.form-input
            metabase.channel.init
            metabase.channel.models.channel
            metabase.channel.render.core

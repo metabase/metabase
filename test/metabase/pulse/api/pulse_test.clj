@@ -4,7 +4,6 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [java-time.api :as t]
    [medley.core :as m]
    [metabase.api.response :as api.response]
    [metabase.auth-identity.core :as auth-identity]
@@ -1643,118 +1642,11 @@
                           :card-id     1}))
                        [:data :viz-settings])))))
 
-(deftest form-input-test
-  (testing "GET /api/pulse/form_input"
-    (mt/with-temporary-setting-values
-      [channel.settings/slack-app-token "test-token"]
-      (mt/with-temp [:model/Channel _ {:type :channel/http :details {:url "https://metabasetest.com" :auth-method "none"}}]
-        (is (= {:channels {:email {:allows_recipients true
-                                   :configured        false
-                                   :name              "Email"
-                                   :recipients        ["user" "email"]
-                                   :schedules         ["hourly" "daily" "weekly" "monthly"]
-                                   :type              "email"}
-                           :http  {:allows_recipients false
-                                   :configured        true
-                                   :name              "Webhook"
-                                   :schedules         ["hourly" "daily" "weekly" "monthly"]
-                                   :type              "http"}
-                           :slack {:allows_recipients false
-                                   :configured        true
-                                   :fields            [{:displayName "Post to"
-                                                        :name        "channel"
-                                                        :options     []
-                                                        :required    true
-                                                        :type        "select"}]
-                                   :name             "Slack"
-                                   :schedules        ["hourly" "daily" "weekly" "monthly"]
-                                   :type             "slack"}}}
-               (mt/user-http-request :rasta :get 200 "pulse/form_input")))))))
-
-(deftest form-input-slack-test
-  (testing "GET /api/pulse/form_input"
-    (testing "Check that Slack channels come back when configured"
-      (mt/with-temporary-setting-values [channel.settings/slack-channels-and-usernames-last-updated
-                                         (t/zoned-date-time)
-                                         channel.settings/slack-app-token "test-token"
-                                         channel.settings/slack-cached-channels-and-usernames
-                                         {:channels [{:type "channel"
-                                                      :name "foo"
-                                                      :display-name "#foo"
-                                                      :id "CAAS3DD9XND"}
-                                                     {:type "channel"
-                                                      :name "general"
-                                                      :display-name "#general"
-                                                      :id "C3MJRZ9EUVA"}
-                                                     {:type "user"
-                                                      :name "user1"
-                                                      :id "U1DYU9W3WZ2"
-                                                      :display-name "@user1"}]}]
-        (is (= [{:name "channel", :type "select", :displayName "Post to",
-                 :options [{:displayName "#foo"     :id "CAAS3DD9XND"}
-                           {:displayName "#general" :id "C3MJRZ9EUVA"}
-                           {:displayName "@user1"   :id "U1DYU9W3WZ2"}], :required true}]
-               (-> (mt/user-http-request :rasta :get 200 "pulse/form_input")
-                   (get-in [:channels :slack :fields]))))))
-    (testing "Duplicate Slack channel display names are deduplicated"
-      (mt/with-temporary-setting-values [channel.settings/slack-channels-and-usernames-last-updated
-                                         (t/zoned-date-time)
-                                         channel.settings/slack-app-token "test-token"
-                                         channel.settings/slack-cached-channels-and-usernames
-                                         {:channels [{:type "channel"
-                                                      :name "channel"
-                                                      :display-name "#channel"
-                                                      :id "C001"}
-                                                     {:type "channel"
-                                                      :name "channel"
-                                                      :display-name "#channel"
-                                                      :id "C002"}
-                                                     {:type "channel"
-                                                      :name "general"
-                                                      :display-name "#general"
-                                                      :id "C003"}]}]
-        (is (= [{:displayName "#channel" :id "C001"}
-                {:displayName "#general" :id "C003"}]
-               (-> (mt/user-http-request :rasta :get 200 "pulse/form_input")
-                   (get-in [:channels :slack :fields])
-                   first
-                   :options)))
-        (is (apply distinct?
-                   (map :displayName
-                        (-> (mt/user-http-request :rasta :get 200 "pulse/form_input")
-                            (get-in [:channels :slack :fields])
-                            first
-                            :options))))))
-    (testing "Duplicate Slack channel IDs are deduplicated, keeping the first entry"
-      (mt/with-temporary-setting-values [channel.settings/slack-channels-and-usernames-last-updated
-                                         (t/zoned-date-time)
-                                         channel.settings/slack-app-token "test-token"
-                                         channel.settings/slack-cached-channels-and-usernames
-                                         {:channels [{:type "channel"
-                                                      :name "old-name"
-                                                      :display-name "#old-name"
-                                                      :id "C001"}
-                                                     {:type "channel"
-                                                      :name "new-name"
-                                                      :display-name "#new-name"
-                                                      :id "C001"}
-                                                     {:type "channel"
-                                                      :name "general"
-                                                      :display-name "#general"
-                                                      :id "C003"}]}]
-        (is (= [{:displayName "#old-name" :id "C001"}
-                {:displayName "#general"  :id "C003"}]
-               (-> (mt/user-http-request :rasta :get 200 "pulse/form_input")
-                   (get-in [:channels :slack :fields])
-                   first
-                   :options)))))
-    (testing "When slack is not configured, `form_input` returns no channels"
-      (mt/with-temporary-setting-values [channel.settings/slack-app-token nil]
-        (is (empty?
-             (-> (mt/user-http-request :rasta :get 200 "pulse/form_input")
-                 (get-in [:channels :slack :fields])
-                 (first)
-                 (:options))))))))
+(deftest form-input-alias-test
+  (testing "GET /api/pulse/form_input returns the same body as GET /api/channel/form-input"
+    (mt/with-temporary-setting-values [channel.settings/slack-app-token "test-token"]
+      (is (= (mt/user-http-request :rasta :get 200 "channel/form-input")
+             (mt/user-http-request :rasta :get 200 "pulse/form_input"))))))
 
 (deftest delete-subscription-test
   (testing "DELETE /api/pulse/:id/subscription"
