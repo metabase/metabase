@@ -13,12 +13,14 @@ type SetupOpts = {
   name?: string;
   authorityLevel?: CollectionAuthorityLevel;
   isRemoteSyncMarkOfficial?: boolean;
+  isSelected?: boolean;
 };
 
 function setup({
   name = "Reports",
   authorityLevel = null,
   isRemoteSyncMarkOfficial = false,
+  isSelected = false,
 }: SetupOpts = {}) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ official_collections: true }),
@@ -26,21 +28,35 @@ function setup({
     "git-sync-mark-official": isRemoteSyncMarkOfficial,
   });
   setupEnterpriseOnlyPlugin("official_collections");
+  const onToggleExpand = jest.fn<void, []>();
   renderWithProviders(
     <SidebarCollectionLink
       collection={{ id: 1, name, authority_level: authorityLevel }}
       depth={0}
       hasChildren
       isExpanded={false}
-      isSelected={false}
+      isSelected={isSelected}
       onSelect={jest.fn<void, []>()}
-      onToggleExpand={jest.fn<void, []>()}
+      onToggleExpand={onToggleExpand}
     />,
     { withDND: true, storeInitialState: createMockState({ settings }) },
   );
+
+  return { onToggleExpand };
 }
 
 describe("SidebarCollectionLink", () => {
+  it.each([{ isSelected: false }, { isSelected: true }])(
+    "toggles collection once with chevron when isSelected is $isSelected",
+    async ({ isSelected }) => {
+      const { onToggleExpand } = setup({ isSelected });
+
+      await userEvent.click(screen.getByRole("button", { name: "Expand" }));
+
+      expect(onToggleExpand).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("shows the full name of a long collection on hover", async () => {
     const name = "Fifth collection with a very long name";
     setup({ name });
