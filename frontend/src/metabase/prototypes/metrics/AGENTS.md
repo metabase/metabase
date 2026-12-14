@@ -1,0 +1,117 @@
+# Metrics 3.0 prototype: code map
+
+Metrics 3.0 is a design prototype on branch `dsn-785-metrics` (PR #88057). It never merges, so it
+has no tests, stories or docs.
+
+1. [Abbreviations](#abbreviations)
+2. [The variant switch](#the-variant-switch)
+3. [Pages and what they render](#pages-and-what-they-render)
+4. [Definition editor](#definition-editor)
+5. [Dimensions tab](#dimensions-tab)
+6. [Metric tree](#metric-tree)
+7. [Real or faked](#real-or-faked)
+8. [Gotchas](#gotchas)
+
+Where the code for each piece of the prototype lives, as of `88733d0d530` (V7, 2026-12-11). Behaviour
+and decisions are in the
+[handover](https://linear.app/metabase/document/metrics-30-handover-db253fc9b21a). Two people commit to
+this branch: when you move or add a piece, update this map in the same commit.
+
+## Abbreviations
+
+- `P` = `frontend/src/metabase/prototypes/metrics`
+- `EE` = `enterprise/frontend/src/metabase-enterprise/data-studio/library/metrics`
+
+## The variant switch
+
+`frontend/src/metabase/common/metrics/definition-prototype.ts` holds every choice of the floating bar.
+Each choice is a localStorage key read with `useSyncExternalStore`.
+
+| Choice | Hook | Default | Values |
+|---|---|---|---|
+| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
+| New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching |
+| Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
+| Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` |
+| Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
+
+- V5, V6 and V7 are not separate editors. They are the V4 editor (`P/pill_filters_v3/`) with nested
+  boolean contexts: `V5Context`, `V6Context`, `V7Context` (`isV5OrLater`, `isV6OrLater`). Each later
+  one turns on the earlier ones. The providers are in `EE/components/PrototypeMetricDefinition` and
+  `EE/pages/NewMetricPage`.
+- `ReadOnlyContext` (`useIsReadOnly`) hides editing for the non-admin view.
+- The storage keys end in `-v7`: bumping the suffix resets everyone's stored choice to the new default.
+- The bar UI: `P/definition_variants/DefinitionVariantBar.tsx`. Its "Examples" menu stores the chosen
+  example per variant and card in `P/definition_variants/exampleChoice.ts` (in-memory `SessionStore`).
+
+## Pages and what they render
+
+| Route | Page | Renders |
+|---|---|---|
+| `/data-studio/library/metrics/:id/query` (Definition) | `EE/pages/DataStudioMetricQueryPage` | `current`: the real `MetricQueryPage`. Otherwise `EE/components/PrototypeMetricDefinition`: `FiltersInPillDefinition` (V4–V7) or `ExtendedMappingDefinition` (Columns stitching) |
+| `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
+| `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
+| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts |
+| `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 editor, V5SideBySide and the tree in `ReadOnlyContext` |
+| Library page | `EE/../pages/LibraryPage/SeedPrototypeMetrics.tsx` | Seeds a Library, the example measures and one metric card per example on a fresh instance |
+| `/prototypes/…` (canvas) | `P/index.ts` | Older standalone iterations (`explorer`, `explorer_v2`, `investigation`, …). V5+ is only in Data Studio |
+
+The tab strip (order, which tabs show, About folded into Definition) is
+`frontend/src/metabase/metrics/components/MetricHeader/MetricTabs/MetricTabs.tsx`. The Metric tree tab
+appears because `EE/urls.ts` sets `metricTree` and `hasDefinitionPrototypes: true`.
+
+## Definition editor
+
+All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
+
+| What | Where |
+|---|---|
+| Editor, drafts, save/cancel, session stores (`DRAFTS`, `SEGMENT_CATALOG`, …) | `pill_filters_v3/MetricEditorPrototype.tsx` |
+| Bar layout, pill menus, filters, `useIsV7()` branch | `pill_filters_v3/DefinitionEditor.tsx` |
+| Expression bar, suggestions, keyboard | `explorer_v3/TokenBar.tsx` |
+| Formula model, flattening to measures | `explorer_v3/formula.ts`, `explorer_v3/dimensions.ts` (`flattenDraft`) |
+| Segment filter picker (V5+: segments only) | `pill_filters_v3/AddFilterPopover.tsx` |
+| New measure / New segment as modals (V5, V6) | `pill_filters_v3/NewMeasureModal.tsx`, `explorer_v3/NewSegmentModal.tsx` |
+| New measure / New segment typed in the bar (V7) | `pill_filters_v3/V7Drafts.tsx` (`DraftMeasure`, `DraftSegment`), `pill_filters_v3/inlineCreate.ts` |
+| Column stats in V7 drafts (histogram, value counts) | `pill_filters_v3/stats/` |
+| Starting from the metric's own query | `definition_variants/metricFilters.ts` |
+| Missing example measures | `explorer_v3/MissingMeasures.tsx` |
+| Examples | `explorer_v3/examples.ts` |
+| Fake AI | `explorer_v3/fakeAi.ts` |
+| Measure → table map, columns, segment catalog | `explorer_v3/catalog.ts`, `explorer_v3/segments.ts` |
+
+The editor also has its own tab strip (Metric tree via `metricTree.ts`, YAML via `MetricYamlTab.tsx`,
+Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab with `fixedTab`.
+
+## Dimensions tab
+
+- V5+ (the default): `P/dimension_side_by_side/V5SideBySide.tsx`, examples in
+  `P/dimension_side_by_side/data.ts` (`V5_SIDE_BY_SIDE_EXAMPLES`). Matching: `autoMatches`, `namesakesOf`.
+- Variants picked only on this tab: `V3SideBySide`, `V4SideBySide`, `V4AlienSpaceship` in the same folder.
+- Router between them: `EE/components/SideBySideDimensions`.
+
+## Metric tree
+
+- `P/investigation_v3/InvestigationModePrototype.tsx` (canvas, side panel), `data.ts` (the scripted
+  Revenue story and fake latencies), `ExplorerModal.tsx` (mock Metric Explorer), `TrendChart.tsx`.
+
+## Real or faked
+
+| Real | Faked |
+|---|---|
+| Measure and metric lists (`useListMeasuresQuery`) | Measure → table map, columns, segment catalog (`catalog.ts`) |
+| Chart: the real Metrics Viewer with real queries | Metric drafts and created segments: `SessionStore`, lost on reload; Save never calls the backend |
+| New measure, both the modal and the V7 inline draft (`useCreateMeasureMutation`) | AI: keyword matching after `FAKE_AI_DELAY_MS` |
+| V7 column stats: queries through `/api/dataset` (`stats/api.ts`) | Dimensions tab: scripted examples, local state |
+| `MissingMeasures` and Library seeding create real measures and cards | Metric tree: mock numbers, fake query timers |
+
+## Gotchas
+
+- The Dimensions tab ignores the Definition draft. "This metric" on the Dimensions tab picks a scripted
+  example, so a real metric shows other terms and columns. That is expected, not a bug.
+- `useIsV7()` alone isn't enough in `DefinitionEditor.tsx`: V7 behaviour also needs `inlineSegments`
+  passed in.
+- A measure's table comes from `MEASURE_TABLES` by measure name, because the list endpoint doesn't
+  return it. Measures created in the prototype are added to that map in memory, so only until the next
+  reload. A measure created elsewhere (the real UI, the `mb` CLI) is listed under "Measures" in the
+  suggestions and has no table, so no columns or segments, until its name is added to `catalog.ts`.
