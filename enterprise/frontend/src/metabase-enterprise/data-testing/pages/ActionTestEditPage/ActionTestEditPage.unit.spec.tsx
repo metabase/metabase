@@ -261,7 +261,7 @@ describe("ActionTestEditPage", () => {
       within(check).getByText("This query must return no rows"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("switch", { name: "Use a fixed current time" }),
+      screen.queryByRole("button", { name: "Current time" }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Order ID" })).toHaveValue("");
   });

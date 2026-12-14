@@ -115,7 +115,7 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   ...transformTestMutations,
   editor: {
     getNowNote: () =>
-      t`Transforms written in SQL can't use it. SQL in this test reads the real time.`,
+      t`Set a fixed time for relative dates. SQL transforms and SQL in the test still use the real time.`,
     hasParameters: false,
     checkKinds: ["rows", "sql", "empty"],
     getInputsDescription: () =>

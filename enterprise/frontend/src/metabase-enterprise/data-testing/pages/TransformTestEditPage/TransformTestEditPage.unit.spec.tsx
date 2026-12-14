@@ -450,7 +450,10 @@ describe("TransformTestEditPage", () => {
       "Only paid orders count",
     );
     expect(screen.getByLabelText("Table")).toHaveValue("public.orders");
-    expect(screen.getByText(/In the UTC timezone\./)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Current time" }),
+    ).toHaveTextContent("Jan 15, 2026, 10:30:00");
+    expect(screen.getByText("UTC")).toBeInTheDocument();
 
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Refunds are dropped");
@@ -544,8 +547,11 @@ describe("TransformTestEditPage", () => {
     setup({ initialRoute: EDIT_TEST_URL });
 
     await userEvent.click(
-      await screen.findByRole("switch", { name: "Use a fixed current time" }),
+      await screen.findByRole("button", { name: "Clear fixed time" }),
     );
+    expect(
+      screen.getByRole("button", { name: "Current time" }),
+    ).toHaveTextContent("When the test runs");
     await userEvent.click(getSaveButton());
 
     await waitFor(() =>

@@ -1,11 +1,17 @@
 import { t } from "ttag";
 
 import { useSetting } from "metabase/settings";
-import { DateTimePicker, Divider, Stack, Switch, Text } from "metabase/ui";
+import {
+  DateTimePicker,
+  Divider,
+  Group,
+  Icon,
+  Stack,
+  Text,
+  Title,
+} from "metabase/ui";
 
 import {
-  NOW_PICKER_FORMAT,
-  getCurrentNow,
   getNowFromPickerValue,
   getNowPickerValue,
   getNowTimezone,
@@ -24,47 +30,51 @@ export function DataTestNowField({
 }: DataTestNowFieldProps) {
   const systemTimezone = useSetting("system-timezone");
   const timezone = getNowTimezone(systemTimezone);
-  const label = t`Use a fixed current time`;
-  const isFixed = now !== null;
+  const label = t`Current time`;
 
   return (
-    <Stack gap="lg" component="section" aria-label={t`Current time`}>
+    <Stack gap="lg" component="section" aria-label={label}>
       <Divider />
-      <Stack gap="md">
-        <Switch
-          label={label}
-          aria-label={label}
-          description={t`Keep relative dates like “last 30 days” the same across test runs.`}
-          checked={isFixed}
-          onChange={(event) =>
-            onChange(event.currentTarget.checked ? getCurrentNow() : null)
-          }
-        />
-        {isFixed && (
-          <Stack gap="xs" ps="2.75rem">
-            <DateTimePicker
-              aria-label={t`Current time`}
-              w={260}
-              maw="100%"
-              withSeconds
-              valueFormat={NOW_PICKER_FORMAT}
-              value={getNowPickerValue(now, systemTimezone)}
-              onChange={(value) => {
-                const newNow =
-                  value !== null
-                    ? getNowFromPickerValue(value, systemTimezone)
-                    : null;
-                if (newNow !== null) {
-                  onChange(newNow);
-                }
-              }}
-            />
-            <Text c="text-secondary" fz="sm">
-              {t`In the ${timezone} timezone.`} {note}
-            </Text>
-          </Stack>
-        )}
-      </Stack>
+      <Group justify="space-between">
+        <Stack gap="xs" flex="1 1 17rem">
+          <Title order={4}>{label}</Title>
+          <Text c="text-secondary">{note}</Text>
+        </Stack>
+        <Group gap="sm">
+          <DateTimePicker
+            aria-label={label}
+            placeholder={t`When the test runs`}
+            styles={{
+              placeholder: { color: "var(--mb-color-text-secondary)" },
+            }}
+            leftSection={<Icon name="calendar" size={16} />}
+            clearable
+            clearButtonProps={{
+              "aria-label": t`Clear fixed time`,
+              style: { color: "var(--mb-color-text-secondary)" },
+            }}
+            submitButtonProps={{ "aria-label": t`Apply time` }}
+            w="17rem"
+            maw="100%"
+            withSeconds
+            valueFormat="MMM D, YYYY, HH:mm:ss"
+            value={now === null ? null : getNowPickerValue(now, timezone)}
+            onChange={(value) => {
+              if (value === null) {
+                onChange(null);
+                return;
+              }
+              const instant = getNowFromPickerValue(value, timezone);
+              if (instant !== null) {
+                onChange(instant);
+              }
+            }}
+          />
+          <Text c="text-secondary" fz="sm">
+            {timezone}
+          </Text>
+        </Group>
+      </Group>
     </Stack>
   );
 }

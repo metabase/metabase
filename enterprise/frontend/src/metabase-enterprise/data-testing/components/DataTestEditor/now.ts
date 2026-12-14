@@ -3,11 +3,8 @@ import { dayjs } from "metabase/dayjs";
 const UTC_TIMEZONE = "UTC";
 const PICKER_VALUE_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/;
-const MINUTE_MS = 60 * 1000;
 const MIN_NOW_MS = Date.parse("1970-01-01T00:00:01Z");
 const MAX_NOW_MS = Date.parse("2038-01-19T03:14:07Z");
-
-export const NOW_PICKER_FORMAT = "YYYY-MM-DD HH:mm:ss";
 
 type WallTime = {
   year: number;
@@ -116,10 +113,6 @@ export function getNowFromPickerValue(
   return formatInstant(
     wallTimeMs - getTimezoneOffsetMs(estimatedInstantMs, timezone),
   );
-}
-
-export function getCurrentNow() {
-  return formatInstant(Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS);
 }
 
 export function isNowInRange(now: string) {

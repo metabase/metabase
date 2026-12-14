@@ -93,7 +93,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   ...cardTestMutations,
   editor: {
     getNowNote: () =>
-      t`Queries written in SQL, or built on a SQL question, can't use it. SQL in this test reads the real time.`,
+      t`Set a fixed time for relative dates. This excludes SQL questions, questions based on them, and SQL in the test.`,
     hasParameters: false,
     checkKinds: ["rows", "sql", "empty"],
     getInputsDescription: () =>
