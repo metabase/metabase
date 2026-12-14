@@ -781,65 +781,51 @@
                     :description "Order table"
                     :database_id 42
                     :database_schema "public"
-                    :official false
                     :updated_at "2024-01-01"
                     :created_at "2024-01-01"}]
       (is (= expected (#'search/postprocess-search-result result))))))
 
-(deftest ^:parallel postprocess-search-result-curation-signals-test
-  (testing "non-null curation signals (curated, official collection, table data_layer) carried through"
-    (is (=? {:type       "table"
-             :curated    true
-             :official   true
-             :data_layer "final"}
-            (#'search/postprocess-search-result
-             {:model          "table"
-              :id             9
-              :table_name     "Gold"
-              :name           "Gold"
-              :database_id    1
-              :table_schema   "public"
-              :curated        true
-              :data_layer     "final"
-              :collection     {:id 3 :name "Official" :authority_level "official"}})))))
-
-(deftest ^:parallel search-result-xml-renders-curation-signals-test
-  (testing "the XML the LLM sees carries curated and data_layer for a table result, and no data_authority"
-    (let [result (#'search/postprocess-search-result
-                  {:model          "table"
-                   :id             9
-                   :table_name     "Gold"
-                   :name           "Gold"
-                   :database_id    1
-                   :table_schema   "public"
-                   :curated        true
-                   :data_authority "authoritative"
-                   :data_layer     "final"
-                   :collection     {:id 3 :name "Official" :authority_level "official"}})
-          xml    (llm-shape/search-result->xml result)]
-      (is (str/includes? xml "is_curated=\"true\""))
-      (is (str/includes? xml "is_official=\"true\""))
-      (is (str/includes? xml "data_layer=\"final\""))
-      (is (not (str/includes? xml "data_authority"))))))
+(deftest ^:parallel table-search-carries-curation-without-official-authority-test
+  (doseq [synced-official? [false true]
+          [data-layer curated?] [["internal" false] ["final" true]]]
+    (testing (str "Synced official " synced-official? ", " data-layer " table")
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly synced-official?)]
+        (let [result (#'search/postprocess-search-result {:model        "table"
+                                                          :id           9
+                                                          :table_name   "Gold"
+                                                          :database_id  1
+                                                          :table_schema "public"
+                                                          :curated      curated?
+                                                          :data_layer   data-layer
+                                                          :collection   {:id              3
+                                                                         :name            "Official"
+                                                                         :authority_level "official"}})
+              xml    (llm-shape/search-result->xml result)]
+          (is (= {:curated curated?, :data_layer data-layer}
+                 (select-keys result [:curated :data_layer :official :verified])))
+          (is (str/includes? xml (str "is_curated=\"" curated? "\"")))
+          (is (str/includes? xml (str "data_layer=\"" data-layer "\"")))
+          (is (not (str/includes? xml "is_official="))))))))
 
 (deftest ^:parallel postprocess-search-result-library-membership-test
-  (let [metric {:model  "metric", :id 9, :name "Completed deliveries"
-                :scores [{:name :official-collection, :score 0, :weight 1, :contribution 0}]}]
-    (testing "Library membership comes from the type of the result's collection"
-      (is (true? (:in_library (#'search/postprocess-search-result
-                               (assoc metric :collection {:id 3 :name "Metrics" :type "library-metrics"})))))
-      (is (false? (:in_library (#'search/postprocess-search-result
-                                (assoc metric :collection {:id 4 :name "Other" :type nil}))))))
-    (testing "A result from an engine without the official collection score leaves membership unspecified"
-      (let [result (assoc metric :scores [{:name :text, :score 1}])]
-        (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
+  (let [metric {:model "metric", :id 9, :name "Completed deliveries"}]
+    (are [facts expected] (= expected
+                             (select-keys (#'search/postprocess-search-result (merge metric facts)) [:in_library]))
+      ;; Only explicitly evaluated ancestry is emitted.
+      {:in_library true}  {:in_library true}
+      {:in_library false} {:in_library false}
+      {}                  {})))
 
 (deftest search-tool-library-membership-test
   (mt/with-test-user :crowberto
-    (mt/with-premium-features #{:library :official-collections}
-      (search.tu/with-appdb-search-if-available-without-fallback
-        (mt/with-temp [:model/Collection {library-id :id}  {:type collection/library-metrics-collection-type}
-                       :model/Collection {official-id :id} {:authority_level "official"}]
+    (mt/with-premium-features #{:library :content-verification :remote-sync}
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-temp [:model/Collection {library-id :id}  {:type "library", :is_remote_synced false}
+                       :model/Collection {child-id :id}    {:location (str "/" library-id "/"), :type "library-metrics"
+                                                            :is_remote_synced false}
+                       :model/Collection {plain-id :id}    {:is_remote_synced false}
+                       :model/Collection {imported-id :id} {:location (str "/" plain-id "/"), :type "library-metrics"
+                                                            :is_remote_synced false}]
           (mt/with-model-cleanup [:model/Card]
             (let [mp (mt/metadata-provider)
                   metric {:type                   :metric
@@ -849,17 +835,31 @@
                           :visualization_settings {}
                           :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                                       (lib/aggregate (lib/count)))}
-                  [library-metric official-metric]
-                  (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id library-id)
-                                       (assoc metric :name "MembershipScope Maple" :collection_id official-id)])
-                  result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
-                                                                :entity_types    ["metric"]})
-                  data (get-in result [:structured-output :data])
-                  flags-by-id (u/for-map [hit data]
-                                [(:id hit) (select-keys hit [:in_library :curated :official])])]
-              (is (= {(:id library-metric)  {:in_library true,  :curated true, :official false}
-                      (:id official-metric) {:in_library false, :curated true, :official true}}
-                     flags-by-id)))))))))
+                  [{library-metric :id} {verified-metric :id} {imported-metric :id}]
+                  (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id child-id)
+                                       (assoc metric :name "MembershipScope Maple" :collection_id plain-id)
+                                       (assoc metric :name "MembershipScope Birch" :collection_id imported-id)])
+                  appdb? (= :search.engine/appdb (search.engine/default-engine))
+                  flags  (fn [curated-only?]
+                           (u/for-map [hit (get-in (invoke-search [#'search/search-tool]
+                                                                  {:keyword_queries ["MembershipScope"]
+                                                                   :entity_types    ["metric"]}
+                                                                  {:use_verified_content curated-only?}
+                                                                  "internal")
+                                                   [:structured-output :data])]
+                             [(:id hit) (select-keys hit [:in_library :curated])]))]
+              (mt/with-verified! {:card [verified-metric]}
+                (doseq [synced-official? [false true]]
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly synced-official?)]
+                    (testing (str (search.engine/default-engine) ", synced Official " synced-official?)
+                      (is (= (cond-> {library-metric {:in_library true, :curated true}}
+                               (not synced-official?) (assoc verified-metric {:in_library false, :curated true}))
+                             (flags true)))
+                      (is (= {library-metric  (cond-> {:in_library true} appdb? (assoc :curated true))
+                              verified-metric (cond-> {:in_library false}
+                                                appdb? (assoc :curated (not synced-official?)))
+                              imported-metric (cond-> {:in_library false} appdb? (assoc :curated false))}
+                             (flags false))))))))))))))
 
 (deftest search-tool-document-library-membership-test
   (mt/with-test-user :crowberto
@@ -935,7 +935,7 @@
                                 metabot.db/collection-curation-info-by-id (fn [ids]
                                                                             (is (= #{synced-id} ids))
                                                                             {synced-id {:is_remote_synced true}})]
-      (is (= [true true false]
+      (is (= [true true nil]
              (mapv (comp :official #'search/postprocess-search-result)
                    (#'search/mark-synced-collections hits)))))))
 

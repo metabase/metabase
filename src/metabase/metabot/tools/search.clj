@@ -6,7 +6,6 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
-   [metabase.collections.core :as collections]
    [metabase.collections.curation :as collections.curation]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
@@ -49,9 +48,8 @@
               "transform"))
 
 (defn- postprocess-search-result
-  "Transform a single search result to match the appropriate entity-specific schema, keeping `:curated` (from the
-  appdb and semantic engines) and `:data_layer` (tables only) where the result carries them."
-  [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
+  "Return the entity-specific search result with curation labels and table data layers when present."
+  [{:keys [verified moderated_status collection curated data_layer can_write in_library] :as result}]
   (let [model (:model result)
         counted (collections.curation/official-signals)
         verified? (and (contains? counted :verified)
@@ -64,8 +62,6 @@
                     (= "official" (if (= model "collection")
                                     (some-> (:collection_authority_level result) name)
                                     (:authority_level collection-info))))
-        ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
-        indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
                                      :type        (metabot.search-models/search-model->entity-type model)
                                      :name        (:name result)
@@ -73,8 +69,7 @@
                                      :updated_at  (:updated_at result)
                                      :created_at  (:created_at result)}
                                     :weak_match (when (:weak_match result) true)
-                                    :in_library (when indexed-engine?
-                                                  (contains? collections/library-collection-types (:type collection))))]
+                                    :in_library in_library)]
     (case model
       "database"
       common-fields
@@ -90,8 +85,7 @@
           (merge {:name            (:table_name result)
                   :display_name    (:name result)
                   :database_id     (:database_id result)
-                  :database_schema (:table_schema result)
-                  :official        official?})
+                  :database_schema (:table_schema result)})
           (m/assoc-some :curated curated :data_layer data_layer))
 
       "dashboard"
@@ -618,6 +612,7 @@
                                                                    :is-superuser?   api/*is-superuser?*
                                                                    :offset          (or offset 0)
                                                                    :limit           limit}))
+                               :include-library-membership? true
                                :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
@@ -629,6 +624,10 @@
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
         visible         (search/with-stage page-ctx :enrich
                           #(->> data
+                                ;; Every ranked query applied the same curated filter before fusion.
+                                (map (fn [hit]
+                                       (cond-> hit
+                                         (and use-verified? (nil? (:curated hit))) (assoc :curated true))))
                                 mark-synced-collections
                                 (map postprocess-search-result)
                                 enrich-with-collection-descriptions

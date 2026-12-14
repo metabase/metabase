@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.models.interface :as mi]
@@ -211,6 +212,7 @@
          :collection_location
          :collection_name
          :collection_type
+         :root_collection_type
          :archived_directly
          :display_name
          :effective_parent
@@ -589,6 +591,65 @@
     (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
     (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
+(defn- result-table-id
+  [{:keys [model id table_id]}]
+  (case model
+    "table" id
+    ("measure" "segment") table_id
+    nil))
+
+(defn- result-collection-id
+  [{:keys [model id collection_id] :as result} published-collections]
+  (case model
+    ("table" "measure" "segment") (when-let [table-id (result-table-id result)]
+                                    (or (get published-collections table-id) :no-collection))
+    "collection" id
+    ("card" "dataset" "metric" "dashboard" "document") (when (contains? result :collection_id)
+                                                         (or collection_id :no-collection))
+    nil))
+
+(defn- add-library-membership
+  "Attach known Library ancestry to a page before collections are rewritten for display."
+  [results]
+  (let [results               (vec results)
+        without-root-type     (remove :root_collection_type results)
+        table-ids             (into #{} (filter pos-int?) (keep result-table-id without-root-type))
+        published-collections (when (seq table-ids)
+                                (collections/published-table-collection-ids table-ids))
+        collection-ids        (mapv #(when-not (:root_collection_type %)
+                                       (result-collection-id % published-collections))
+                                    results)
+        collections-by-id     (u/index-by :id (search.db/collection-permission-rows
+                                               (vec (into #{} (filter pos-int?) collection-ids))))
+        root-ids-by-id        (u/for-map [[id {:keys [location]}] collections-by-id
+                                          :when location
+                                          :let [root-id (if (= location "/")
+                                                          id
+                                                          (first (collection/location-path->ids location)))]
+                                          :when root-id]
+                                [id root-id])
+        known-root-types      (u/for-map [[id {:keys [location type]}] collections-by-id
+                                          :when (= "/" location)]
+                                [id type])
+        missing-root-ids      (into #{} (remove #(contains? known-root-types %)) (vals root-ids-by-id))
+        root-types            (into known-root-types (collections/root-collection-types-by-ids missing-root-ids))]
+    (mapv (fn [{:keys [root_collection_type] :as result} collection-id]
+            (let [root (find root-types (root-ids-by-id collection-id))]
+              (cond
+                root_collection_type
+                (assoc result :in_library (contains? collection/library-collection-types root_collection_type))
+
+                (= collection-id :no-collection)
+                (assoc result :in_library false)
+
+                root
+                (assoc result :in_library (contains? collection/library-collection-types (val root)))
+
+                :else
+                result)))
+          results
+          collection-ids)))
+
 (defn search-results
   "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
   API response shape. `ranked` is any ranked seq of normalized index records — the output of
@@ -607,6 +668,7 @@
   (cond-> (search.instrumentation/with-stage search-ctx :page
             (fn []
               (let [paginated-results (cond->> (paginate-results search-ctx ranked)
+                                        (:include-library-membership? search-ctx) add-library-membership
                                         true hydrate-dashboards
                                         true hydrate-user-metadata
                                         (:include-metadata? search-ctx) (add-metadata)

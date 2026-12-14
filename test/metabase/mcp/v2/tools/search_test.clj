@@ -843,3 +843,7 @@
             (is (= {:data rows, :returned 20, :total 20} (json/decode+kw data)))
             (is (str/includes? after "Returned 20 of at least 20"))
             (is (str/includes? after "narrow with \"type\""))))))))
+
+(deftest library-membership-is-selectable-test
+  (is (= {:in_library nil}
+         (#'tools.search/validate-fields! {:fields ["in_library"]}))))

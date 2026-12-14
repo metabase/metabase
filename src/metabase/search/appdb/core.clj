@@ -59,6 +59,7 @@
        ;; ideally we would make per-user computed attributes part of the spec itself.
        :bookmark   (pos? (:bookmarked index-row 0))
        :curated    (boolean (api/bit->boolean (:is_curated index-row)))
+       :root_collection_type (:root_collection_type index-row)
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
       ;; internal permission signal (published tables) — never surfaced in API responses

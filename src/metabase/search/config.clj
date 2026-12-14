@@ -580,6 +580,7 @@
    [:ids                                 {:optional true} [:set {:min 1} ms/PositiveInt]]
    [:include-dashboard-questions?        {:optional true} :boolean]
    [:include-metadata?                   {:optional true} :boolean]
+   [:include-library-membership?         {:optional true} :boolean]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])
 
 (defmulti column->string
