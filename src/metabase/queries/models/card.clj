@@ -3005,15 +3005,22 @@
            :metabot_chart_id]
    :skip  [:last_used_at :view_count :cache_invalidated_at]})
 
+(def ^:private card-schema-transform
+  "Exports `:card_schema` as it is, and imports a file without one at [[current-card-schema-version]], as an insert
+  stamps it. A file written by hand has none, and the column takes no NULL, so without this such a file imports once
+  and fails when it is imported again over the Card it made."
+  {:export (fn [_store _rows versions _opts] versions)
+   :import (fn [_store _entities versions _opts] (mapv #(or % current-card-schema-version) versions))})
+
 (defmethod serialization/spec :model/Card [_]
   {:schema              ::queries.schema/external-card
    :copy                [:archived :archived_directly :collection_position :description :display
-                         :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
-                         :card_schema]
+                         :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
                          :dataset_query_metrics_v2_migration_backup :cache_ttl :legacy_query :query_type :table_id
                          :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix]
-   :transform           {:database_id            queries.serialization/database-id-transform
+   :transform           {:card_schema            card-schema-transform
+                         :database_id            queries.serialization/database-id-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :dashboard_id           (serialization/fk-transform :model/Dashboard)
                          :document_id            (serialization/fk-transform :model/Document)

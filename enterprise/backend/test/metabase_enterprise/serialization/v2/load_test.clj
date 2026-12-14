@@ -21,6 +21,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.queries.core :as queries]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
@@ -1716,6 +1717,33 @@
                   (some #(when (serialization/target-not-found? %) (ex-data %))
                         (take-while some? (iterate ex-cause e)))))
           (is (not (t2/exists? :model/Card :entity_id card-eid))))))))
+
+(deftest card-without-card-schema-reimport-test
+  (testing "a Card file without `card_schema` imports, and imports again after an edit, at the current schema version"
+    (mt/with-empty-h2-app-db!
+      (ts/create! :model/Database :name "my-db")
+      (ts/create! :model/User :first_name "Geddy" :last_name "Lee" :email "glee@rush.yyz")
+      (let [eid  "0123456789abcdef_0123"
+            card {:serdes/meta            [{:model "Card" :id eid}]
+                  :entity_id              eid
+                  :name                   "Some card"
+                  :created_at             (t/instant)
+                  :creator_id             "glee@rush.yyz"
+                  :database_id            "my-db"
+                  :dataset_query          {:lib/type :mbql/query
+                                           :database "my-db"
+                                           :stages   [{:lib/type :mbql.stage/native :native "SELECT 1"}]}
+                  :display                :table
+                  :type                   :question
+                  :visualization_settings {}}]
+        (doseq [edit ["" " (edited)"]]
+          (serdes.load/load-metabase! (ts/ingestion-in-memory [(update card :name str edit)]))
+          (is (=? {:name        (str "Some card" edit)
+                   :card_schema queries/current-card-schema-version}
+                  (t2/select-one :model/Card :entity_id eid))))
+        (testing "and a file that holds a `card_schema` keeps it"
+          (serdes.load/load-metabase! (ts/ingestion-in-memory [(assoc card :card_schema 23)]))
+          (is (= 23 (t2/select-one-fn :card_schema :report_card :entity_id eid))))))))
 
 (deftest bare-import-test
   ;; If the dependencies of an entity exist in the receiving database, they don't need to be in the export.
