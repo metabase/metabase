@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 
 import {
@@ -9,6 +10,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   createMockMediaQueryList,
   renderWithProviders,
   screen,
@@ -79,7 +81,7 @@ describe("AppBar", () => {
       );
     });
 
-    it("renders the desktop app bar", () => {
+    it("renders the desktop app bar", async () => {
       setup({
         props: {
           isNavBarEnabled: true,
@@ -89,6 +91,7 @@ describe("AppBar", () => {
           isLogoVisible: true,
         },
       });
+      await act(() => fetchMock.callHistory.flush(true));
 
       expect(screen.getByTestId("main-logo")).toBeInTheDocument();
       expect(screen.getByTestId("sidebar-toggle")).toBeInTheDocument();
@@ -134,7 +137,7 @@ describe("AppBar", () => {
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
     });
 
-    it("renders the search bar when embedded", () => {
+    it("renders the search bar when embedded", async () => {
       setup({
         props: {
           isNavBarEnabled: true,
@@ -145,6 +148,7 @@ describe("AppBar", () => {
           isLogoVisible: true,
         },
       });
+      await act(() => fetchMock.callHistory.flush(true));
 
       expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
       expect(
