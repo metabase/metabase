@@ -374,6 +374,30 @@ describe("CommandSuggestion", () => {
     });
   });
 
+  it("links a recent product analysis", async () => {
+    const { command } = setup({
+      recentItems: [
+        ...RECENT_ITEMS,
+        createMockRecentCollectionItem({
+          id: 9,
+          name: "Weekly habit",
+          model: "product-analysis",
+        }),
+      ],
+    });
+
+    await userEvent.click(await screen.findByRole("option", { name: "Link" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Weekly habit/ }),
+    );
+
+    expect(command).toHaveBeenCalledWith({
+      selectItem: true,
+      entityId: 9,
+      model: "product-analysis",
+    });
+  });
+
   it("links a product analysis picked from Browse all", async () => {
     mockGetBoundingClientRect();
     const { command } = setup({ recentItems: [] });

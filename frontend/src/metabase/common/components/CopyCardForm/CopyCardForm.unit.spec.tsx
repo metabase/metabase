@@ -106,22 +106,37 @@ describe("CopyQuestionForm", () => {
     expect(saveButton).toBeDisabled();
   });
 
-  it("should call onSaved with a dashboardTabId if one is selected", async () => {
-    const values = {
-      name: "Foo",
-      collection_id: 1,
-      dashboard_id: 1,
-      description: null,
-      dashboard_tab_id: 1,
-    };
-    const { onSaved } = setup({ initialValues: values });
+  it.each<CardType>(["question", "product-analysis"])(
+    "should call onSaved with a dashboardTabId if one is selected for a %s",
+    async (model) => {
+      const values = {
+        name: "Foo",
+        collection_id: 1,
+        dashboard_id: 1,
+        description: null,
+        dashboard_tab_id: 1,
+      };
+      const { onSaved } = setup({ model, initialValues: values });
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Duplicate" }),
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Duplicate" }),
+      );
+      expect(onSaved).toHaveBeenCalledWith(values, {
+        dashboardTabId: values.dashboard_tab_id,
+      });
+    },
+  );
+
+  it.each<[CardType, string]>([
+    ["question", "What is the name of your question?"],
+    ["product-analysis", "What is the name of your analysis?"],
+  ])("should ask for the name of the %s", (model, placeholder) => {
+    setup({ model });
+
+    expect(screen.getByLabelText("Name")).toHaveAttribute(
+      "placeholder",
+      placeholder,
     );
-    expect(onSaved).toHaveBeenCalledWith(values, {
-      dashboardTabId: values.dashboard_tab_id,
-    });
   });
 
   it("should not show the dashboard tab input for models other than question", async () => {

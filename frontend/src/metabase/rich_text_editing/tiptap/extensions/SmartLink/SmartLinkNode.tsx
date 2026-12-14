@@ -317,7 +317,7 @@ export const SmartLinkComponent = memo(
           <span className={styles.smartLink}>
             <span className={styles.smartLinkInner}>
               <Icon name="hourglass" className={styles.icon} />
-              {t`Loading ${model}...`}
+              {t`Loading…`}
             </span>
           </span>
         </NodeViewWrapper>
@@ -337,7 +337,7 @@ export const SmartLinkComponent = memo(
               ) : (
                 <>
                   <Icon name="warning" className={styles.icon} />
-                  {error ? t`Failed to load` : t`Unknown`} {model}
+                  {error ? t`Failed to load` : t`Not found`}
                 </>
               )}
             </span>

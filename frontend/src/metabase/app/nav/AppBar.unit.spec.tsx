@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
@@ -623,6 +624,12 @@ describe("AppBar product analysis breadcrumbs", () => {
     });
 
     expect(await screen.findByTestId("app-bar")).toBeInTheDocument();
+    // The breadcrumbs of a saved analysis come from its card
+    expect(
+      fetchMock.callHistory
+        .calls()
+        .some((call) => new URL(call.url).pathname.startsWith("/api/card/")),
+    ).toBe(false);
     expect(
       within(getAppBar()).queryByText(/Our analytics/),
     ).not.toBeInTheDocument();

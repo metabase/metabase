@@ -13,17 +13,29 @@ import type {
   CollectionItemModel,
 } from "metabase-types/api";
 
-const ARCHIVABLE_MODELS: ReadonlySet<CollectionItemModel> = new Set([
-  "card",
-  "metric",
-  "dataset",
-  "product-analysis",
-  "snippet",
-  "document",
-  "dashboard",
-  "collection",
-  "exploration",
-] satisfies Extract<CollectionItemModel, ArchivableModel>[]);
+// A Record, so a new archivable collection item fails type-check until it
+// says whether bulk actions can archive it
+const IS_ARCHIVABLE_MODEL: Record<
+  Extract<CollectionItemModel, ArchivableModel>,
+  boolean
+> = {
+  card: true,
+  metric: true,
+  dataset: true,
+  "product-analysis": true,
+  snippet: true,
+  document: true,
+  dashboard: true,
+  collection: true,
+  exploration: true,
+  action: false,
+};
+
+const ARCHIVABLE_MODELS: ReadonlySet<string> = new Set(
+  Object.entries(IS_ARCHIVABLE_MODEL)
+    .filter(([, isArchivable]) => isArchivable)
+    .map(([model]) => model),
+);
 
 const isArchivableItem = (
   item: CollectionItem,

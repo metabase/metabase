@@ -66,7 +66,7 @@ export const AnalysisModal = ({
         <PLUGIN_CACHING.MetricCachingModal
           cardId={card.id}
           cardName={card.name}
-          targetModel="question"
+          targetModel="product-analysis"
           onClose={onClose}
         />
       );
@@ -92,6 +92,10 @@ export const AnalysisModal = ({
           shareUrl={Urls.productAnalysis(card.id, { includeSiteUrl: true })}
           triggeredFrom="question"
           inviteTarget={{ type: "question", id: card.id, name: card.name }}
+          inviteTargetAccessCopy={{
+            sectionLabel: t`Can view this analysis`,
+            warningMessage: t`None of the selected groups can view this analysis, so this person won't be able to see it.`,
+          }}
           onClose={onClose}
         />
       );

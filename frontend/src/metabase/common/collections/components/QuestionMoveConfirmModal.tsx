@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useLatest } from "react-use";
+import { match } from "ts-pattern";
 import { jt, msgid, ngettext, t } from "ttag";
 import { first } from "underscore";
 
@@ -100,15 +101,11 @@ export const QuestionMoveConfirmModal = ({
     if (isLoading) {
       return null;
     } else if (hasError) {
-      return t`Can't move this question into a dashboard`;
+      return getErrorHeading(selectedItems);
     } else if (cardsThatAppearInOtherDashboards) {
-      return ngettext(
-        msgid`Move this question?`,
-        `Move these questions?`,
-        cardsThatAppearInOtherDashboards?.length ?? 0,
-      );
+      return getHeading(selectedItems);
     }
-  }, [isLoading, hasError, cardsThatAppearInOtherDashboards]);
+  }, [isLoading, hasError, cardsThatAppearInOtherDashboards, selectedItems]);
 
   const content = useMemo(() => {
     // a bunch of weird checks to keep TS happy. destination should never be null if we're displaying the modal,
@@ -134,7 +131,7 @@ export const QuestionMoveConfirmModal = ({
       if (hasError) {
         return (
           <>
-            <Text>{t`This question currently appears in a dashboard that you don't have permission to edit.`}</Text>
+            <Text>{getErrorMessage(selectedItems)}</Text>
             <Modal.Footer>
               <Button onClick={onClose}>{t`Okay`}</Button>
             </Modal.Footer>
@@ -144,7 +141,7 @@ export const QuestionMoveConfirmModal = ({
         return (
           <>
             <Stack gap="sm">
-              <Text>{t`Moving a question into a dashboard removes it from all other dashboards it appears in`}</Text>
+              <Text>{getMoveMessage(selectedItems)}</Text>
               <List>
                 {cardsThatAppearInOtherDashboards.map((cd) => {
                   const card = selectedItems.find(
@@ -181,11 +178,7 @@ export const QuestionMoveConfirmModal = ({
                 {t`Cancel`}
               </Button>
               <Button variant="filled" onClick={onConfirm}>
-                {ngettext(
-                  msgid`Move it`,
-                  `Move them`,
-                  cardsThatAppearInOtherDashboards.length,
-                )}
+                {ngettext(msgid`Move it`, `Move them`, selectedItems.length)}
               </Button>
             </Modal.Footer>
           </>
@@ -215,6 +208,110 @@ export const QuestionMoveConfirmModal = ({
     </Modal>
   );
 };
+
+type MovedItem = Pick<CollectionItem, "model">;
+
+type MovedItemKind = "question" | "analysis" | "item";
+
+function getMovedItemKind(items: MovedItem[]): MovedItemKind {
+  if (items.every((item) => item.model === "card")) {
+    return "question";
+  }
+  if (items.every((item) => item.model === "product-analysis")) {
+    return "analysis";
+  }
+  return "item";
+}
+
+const getHeading = (items: MovedItem[]) =>
+  match(getMovedItemKind(items))
+    .with("question", () =>
+      ngettext(
+        msgid`Move this question?`,
+        `Move these questions?`,
+        items.length,
+      ),
+    )
+    .with("analysis", () =>
+      ngettext(
+        msgid`Move this analysis?`,
+        `Move these analyses?`,
+        items.length,
+      ),
+    )
+    .with("item", () =>
+      ngettext(msgid`Move this item?`, `Move these items?`, items.length),
+    )
+    .exhaustive();
+
+const getMoveMessage = (items: MovedItem[]) =>
+  match(getMovedItemKind(items))
+    .with(
+      "question",
+      () =>
+        t`Moving a question into a dashboard removes it from all other dashboards it appears in`,
+    )
+    .with(
+      "analysis",
+      () =>
+        t`Moving an analysis into a dashboard removes it from all other dashboards it appears in`,
+    )
+    .with(
+      "item",
+      () =>
+        t`Moving an item into a dashboard removes it from all other dashboards it appears in`,
+    )
+    .exhaustive();
+
+const getErrorHeading = (items: MovedItem[]) =>
+  match(getMovedItemKind(items))
+    .with("question", () =>
+      ngettext(
+        msgid`Can't move this question into a dashboard`,
+        `Can't move these questions into a dashboard`,
+        items.length,
+      ),
+    )
+    .with("analysis", () =>
+      ngettext(
+        msgid`Can't move this analysis into a dashboard`,
+        `Can't move these analyses into a dashboard`,
+        items.length,
+      ),
+    )
+    .with("item", () =>
+      ngettext(
+        msgid`Can't move this item into a dashboard`,
+        `Can't move these items into a dashboard`,
+        items.length,
+      ),
+    )
+    .exhaustive();
+
+const getErrorMessage = (items: MovedItem[]) =>
+  match(getMovedItemKind(items))
+    .with("question", () =>
+      ngettext(
+        msgid`This question currently appears in a dashboard that you don't have permission to edit.`,
+        `Some of these questions currently appear in dashboards that you don't have permission to edit.`,
+        items.length,
+      ),
+    )
+    .with("analysis", () =>
+      ngettext(
+        msgid`This analysis currently appears in a dashboard that you don't have permission to edit.`,
+        `Some of these analyses currently appear in dashboards that you don't have permission to edit.`,
+        items.length,
+      ),
+    )
+    .with("item", () =>
+      ngettext(
+        msgid`This item currently appears in a dashboard that you don't have permission to edit.`,
+        `Some of these items currently appear in dashboards that you don't have permission to edit.`,
+        items.length,
+      ),
+    )
+    .exhaustive();
 
 const DashboardNames = ({ names }: { names: string[] }) => {
   if (names.length === 0) {

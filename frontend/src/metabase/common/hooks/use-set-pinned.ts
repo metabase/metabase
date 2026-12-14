@@ -32,21 +32,25 @@ export type PinnableItem =
 
 export type PinnableModel = PinnableItem["model"];
 
-const PINNABLE_MODELS = new Set<PinnableModel>([
-  "card",
-  "dataset",
-  "metric",
-  "product-analysis",
-  "dashboard",
-  "document",
-  "exploration",
-]);
+// A Record, so adding a pinnable item fails type-check until it's listed here
+const IS_PINNABLE_MODEL: Record<PinnableModel, true> = {
+  card: true,
+  dataset: true,
+  metric: true,
+  "product-analysis": true,
+  dashboard: true,
+  document: true,
+  exploration: true,
+};
+
+const PINNABLE_MODELS: ReadonlySet<string> = new Set(
+  Object.keys(IS_PINNABLE_MODEL),
+);
 
 export function isPinnable<T extends { model: string }>(
   item: T,
 ): item is T & { model: PinnableModel } {
-  // Unjustified type cast. FIXME
-  return PINNABLE_MODELS.has(item.model as PinnableModel);
+  return PINNABLE_MODELS.has(item.model);
 }
 
 export function canPinItem(item: CollectionItem, collection?: Collection) {

@@ -6,6 +6,7 @@ import {
   setupDashboardEndpoints,
   setupDatabaseEndpoints,
   setupDocumentEndpoints,
+  setupNotFoundCardEndpoints,
   setupTableEndpoints,
   setupUnauthorizedCardEndpoints,
 } from "__support__/server-mocks";
@@ -151,6 +152,17 @@ describe("SmartLink", () => {
         "href",
         expect.stringMatching(/^\/product-analysis\/7/),
       );
+    });
+
+    it("should say it failed to load an analysis without naming its model", async () => {
+      setupNotFoundCardEndpoints(7);
+      setup({
+        model: "product-analysis",
+        entity: createMockCard({ id: 7, type: "product-analysis" }),
+      });
+
+      expect(await screen.findByText("Failed to load")).toBeInTheDocument();
+      expect(screen.queryByText(/product-analysis/)).not.toBeInTheDocument();
     });
   });
 

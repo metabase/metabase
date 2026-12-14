@@ -19,6 +19,7 @@ import {
 } from "metabase/common/components/Pickers/QuestionPicker";
 import { ContentViewportContext } from "metabase/common/context/ContentViewportContext";
 import DashboardS from "metabase/css/dashboard.module.css";
+import { DASHBOARD_CARD_MODELS } from "metabase/dashboard/constants";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { connect } from "metabase/redux";
@@ -421,7 +422,7 @@ class DashboardGridInner extends Component<
             ? getQuestionPickerValue(replaceCardModalDashCard.card)
             : undefined
         }
-        models={["card", "dataset", "metric", "product-analysis", "dashboard"]}
+        models={[...DASHBOARD_CARD_MODELS, "dashboard"]}
         options={{ hasConfirmButtons: false }}
         onChange={handleSelect}
         onClose={handleClose}

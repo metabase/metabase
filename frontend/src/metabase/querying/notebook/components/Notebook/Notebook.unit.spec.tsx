@@ -65,6 +65,12 @@ const TEST_RECENT_MODEL = createMockRecentCollectionItem({
   name: "Model",
 });
 
+const TEST_RECENT_ANALYSIS = createMockRecentCollectionItem({
+  model: "product-analysis",
+  name: "Analysis",
+  parent_collection: TEST_COLLECTION,
+});
+
 const TEST_RECENT_CARD = createMockRecentCollectionItem({
   model: "card",
   name: "Card",
@@ -132,6 +138,7 @@ function setup({
           TEST_RECENT_METRIC,
           TEST_RECENT_MODEL,
           TEST_RECENT_CARD,
+          TEST_RECENT_ANALYSIS,
         ]
       : [],
     ["selections"],
@@ -318,6 +325,22 @@ describe("Notebook", () => {
       );
       expect(screen.getByLabelText("Separator")).toHaveValue("");
     });
+  });
+
+  it("doesn't offer a recent product analysis as a data source", async () => {
+    setup({ question: createSummarizedQuestion("question") });
+
+    await goToEntityModal();
+    await userEvent.click(await screen.findByText(/Recent items/));
+    await waitForLoaderToBeRemoved();
+
+    await assertDataInPickerColumn({
+      columnIndex: 1,
+      data: [TEST_RECENT_CARD.name],
+    });
+    expect(
+      screen.queryByText(TEST_RECENT_ANALYSIS.name),
+    ).not.toBeInTheDocument();
   });
 
   describe("when filtering with modelsFilterList", () => {

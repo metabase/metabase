@@ -92,26 +92,34 @@ type MovedEntity<T extends MovableItem> = T extends {
                 ? Table
                 : Timeline;
 
-const MOVABLE_MODELS = new Set<MovableModel>([
-  "card",
-  "dataset",
-  "metric",
-  "product-analysis",
-  "dashboard",
-  "collection",
-  "snippet-collection",
-  "snippet",
-  "action",
-  "document",
-  "exploration",
-  "timeline",
-]);
+// A Record, so adding a movable item fails type-check until it says whether
+// collection item menus can move it
+const IS_MOVABLE_MODEL: Record<MovableModel, boolean> = {
+  card: true,
+  dataset: true,
+  metric: true,
+  "product-analysis": true,
+  dashboard: true,
+  collection: true,
+  "snippet-collection": true,
+  snippet: true,
+  action: true,
+  document: true,
+  exploration: true,
+  timeline: true,
+  table: false,
+};
+
+const MOVABLE_MODELS: ReadonlySet<string> = new Set(
+  Object.entries(IS_MOVABLE_MODEL)
+    .filter(([, isMovable]) => isMovable)
+    .map(([model]) => model),
+);
 
 export function isMovable<T extends { model: string }>(
   item: T,
 ): item is T & { model: MovableModel } {
-  // Unjustified type cast. FIXME
-  return MOVABLE_MODELS.has(item.model as MovableModel);
+  return MOVABLE_MODELS.has(item.model);
 }
 
 export type SetCollectionDestination =

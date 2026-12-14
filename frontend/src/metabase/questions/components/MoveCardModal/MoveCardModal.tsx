@@ -127,6 +127,19 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
     }
   };
 
+  const isAnalysis = card.type === "product-analysis";
+  const currentDashboard = (
+    <>
+      <Icon
+        key="icon"
+        name="dashboard"
+        style={{ marginBottom: -2 }}
+        size={20}
+      />{" "}
+      <DashboardName key="name" id={card.dashboard_id} />
+    </>
+  );
+
   if (confirmMoveState?.type === "dashboard-to-collection") {
     return (
       <ConfirmModal
@@ -137,19 +150,15 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         errorMessage={errorMessage}
         title={
           <Title order={3}>
-            {c(
-              "{0} is the dashboard name the question currently has dashcards in",
-            ).jt`Do you still want this question to appear in ${(
-              <>
-                <Icon
-                  key="icon"
-                  name="dashboard"
-                  style={{ marginBottom: -2 }}
-                  size={20}
-                />{" "}
-                <DashboardName key="name" id={card.dashboard_id} />
-              </>
-            )}?`}
+            {isAnalysis
+              ? c(
+                  "{0} is the dashboard name the analysis currently has dashcards in",
+                )
+                  .jt`Do you still want this analysis to appear in ${currentDashboard}?`
+              : c(
+                  "{0} is the dashboard name the question currently has dashcards in",
+                )
+                  .jt`Do you still want this question to appear in ${currentDashboard}?`}
           </Title>
         }
         message={
@@ -190,18 +199,11 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         errorMessage={errorMessage}
         title={
           <Title fz="1.25rem" lh={1.5}>
-            {c("{0} is the name of a dashboard")
-              .jt`Moving this question to another dashboard will remove it from ${(
-              <>
-                <Icon
-                  key="icon"
-                  name="dashboard"
-                  style={{ marginBottom: -2 }}
-                  size={20}
-                />{" "}
-                <DashboardName key="name" id={card.dashboard_id} />
-              </>
-            )}`}
+            {isAnalysis
+              ? c("{0} is the name of a dashboard")
+                  .jt`Moving this analysis to another dashboard will remove it from ${currentDashboard}`
+              : c("{0} is the name of a dashboard")
+                  .jt`Moving this question to another dashboard will remove it from ${currentDashboard}`}
           </Title>
         }
         message={t`You can move it to a collection if you want to use it in both dashboards.`}
@@ -218,7 +220,7 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
           {
             name: card.name,
             id: card.id,
-            model: "card",
+            model: getEntityTypeFromCardType(card.type),
           },
         ]}
         onConfirm={() => handleMoveConfirm(true)}

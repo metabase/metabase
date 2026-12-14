@@ -4,6 +4,7 @@ import {
   createTabSlug,
   fetchDataOrError,
   findDashCardForInlineParameter,
+  getClickBehaviorDescription,
   getCurrentTabDashboardCards,
   getDashcardGoalSourcesScope,
   getDashcardResultsError,
@@ -897,6 +898,25 @@ describe("supportsInlineParameters", () => {
     });
 
     expect(supportsInlineParameters(dashcard)).toBe(false);
+  });
+});
+
+describe("getClickBehaviorDescription", () => {
+  it("should open the drill-through menu of a question by default", () => {
+    expect(getClickBehaviorDescription(createMockDashboardCard())).toBe(
+      "Open the drill-through menu",
+    );
+  });
+
+  it("should do nothing for a product analysis by default, as it has no drills", () => {
+    const dashcard = createMockDashboardCard({
+      card: createMockCard({
+        type: "product-analysis",
+        product_analysis: createMockProductAnalysis(),
+      }),
+    });
+
+    expect(getClickBehaviorDescription(dashcard)).toBe("Do nothing");
   });
 });
 

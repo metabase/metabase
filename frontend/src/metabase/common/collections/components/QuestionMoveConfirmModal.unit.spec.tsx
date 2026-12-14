@@ -23,19 +23,19 @@ const ORANGE_DASHBOARD = { id: 3, name: "Orange Dashboard" };
 
 type SetupOpts = {
   cardDashboards: CardDashboardsResponse;
-  selectedItem?: Pick<CollectionItem, "id" | "model" | "name">;
+  selectedItems?: Pick<CollectionItem, "id" | "model" | "name">[];
   destination?: Destination;
   errorMessage?: string;
 };
 
 const setup = ({
   cardDashboards,
-  selectedItem = { id: CARD_ID, model: "card", name: CARD_NAME },
+  selectedItems = [{ id: CARD_ID, model: "card", name: CARD_NAME }],
   destination = { id: ORANGE_DASHBOARD.id, model: "dashboard" },
   errorMessage,
 }: SetupOpts) => {
   fetchMock.post("path:/api/cards/dashboards", cardDashboards, {
-    body: { card_ids: [CARD_ID] },
+    body: { card_ids: selectedItems.map((item) => item.id) },
   });
 
   const onConfirm = jest.fn<void, []>();
@@ -43,7 +43,7 @@ const setup = ({
 
   renderWithProviders(
     <QuestionMoveConfirmModal
-      selectedItems={[selectedItem]}
+      selectedItems={selectedItems}
       destination={destination}
       onConfirm={onConfirm}
       onClose={onClose}
@@ -86,16 +86,73 @@ describe("QuestionMoveConfirmModal", () => {
   it("names a product analysis that will be removed from other dashboards", async () => {
     setup({
       cardDashboards: [{ card_id: CARD_ID, dashboards: [BLUE_DASHBOARD] }],
-      selectedItem: {
-        id: CARD_ID,
-        model: "product-analysis",
-        name: "Weekly habit",
-      },
+      selectedItems: [
+        { id: CARD_ID, model: "product-analysis", name: "Weekly habit" },
+      ],
     });
 
-    expect(await screen.findByRole("listitem")).toHaveTextContent(
+    expect(await screen.findByText("Move this analysis?")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Moving an analysis into a dashboard removes it from all other dashboards it appears in",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent(
       "Weekly habit will be removed from Blue Dashboard",
     );
+  });
+
+  it("asks about the whole selection, listing only the items on other dashboards", async () => {
+    const ANALYSIS_ID = 2;
+    setup({
+      cardDashboards: [
+        { card_id: CARD_ID, dashboards: [] },
+        { card_id: ANALYSIS_ID, dashboards: [BLUE_DASHBOARD] },
+      ],
+      selectedItems: [
+        { id: CARD_ID, model: "card", name: CARD_NAME },
+        { id: ANALYSIS_ID, model: "product-analysis", name: "Weekly habit" },
+      ],
+    });
+
+    expect(await screen.findByText("Move these items?")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Moving an item into a dashboard removes it from all other dashboards it appears in",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "Weekly habit will be removed from Blue Dashboard",
+    );
+    expect(
+      screen.getByRole("button", { name: "Move them" }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains that the selection can't be moved when one of its items is blocked", async () => {
+    const ANALYSIS_ID = 2;
+    setup({
+      cardDashboards: [
+        { card_id: CARD_ID, dashboards: [BLUE_DASHBOARD] },
+        {
+          card_id: ANALYSIS_ID,
+          dashboards: [{ ...PURPLE_DASHBOARD, error: "unwritable-dashboard" }],
+        },
+      ],
+      selectedItems: [
+        { id: CARD_ID, model: "card", name: CARD_NAME },
+        { id: ANALYSIS_ID, model: "product-analysis", name: "Weekly habit" },
+      ],
+    });
+
+    expect(
+      await screen.findByText("Can't move these items into a dashboard"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Some of these items currently appear in dashboards that you don't have permission to edit.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("does not list the destination dashboard among the dashboards the question will be removed from", async () => {

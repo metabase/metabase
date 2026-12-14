@@ -645,7 +645,15 @@ function getItemByModel(value: OmniPickerValue, dispatch: DispatchFn) {
       return dispatch(
         actionApi.endpoints.getAction.initiate({ id: Number(value.id) }),
       ).unwrap();
+    case "database":
+    case "schema":
+    case "data-app":
+    case "exploration":
+    case "indexed-entity":
+    case "measure":
+      return Promise.resolve(null);
     default:
+      value satisfies never;
       return Promise.resolve(null);
   }
 }

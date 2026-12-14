@@ -47,6 +47,7 @@ import {
   createMockBookmark,
   createMockCollection,
   createMockDataset,
+  createMockGroup,
   createMockHabitDatasetData,
   createMockSettings,
   createMockTokenFeatures,
@@ -546,8 +547,13 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("invites someone to view the analysis", async () => {
-      setupGroupsEndpoint([]);
-      fetchMock.get("path:/api/permissions/invite-group-ids", []);
+      const allUsers = createMockGroup({
+        id: 1,
+        name: "All Users",
+        magic_group_type: "all-internal-users",
+      });
+      setupGroupsEndpoint([allUsers]);
+      fetchMock.get("path:/api/permissions/invite-group-ids", [allUsers.id]);
       setup({ card: createMockAnalysisCard(), isAdmin: true });
       await openMenu();
       await openShareSubmenu();
@@ -560,6 +566,13 @@ describe("AnalysisActionsMenu", () => {
         await screen.findByRole("dialog", {
           name: "Invite someone to view this analysis",
         }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        await screen.findByRole("combobox", { name: "Groups" }),
+      );
+      expect(
+        await screen.findByText("Can view this analysis"),
       ).toBeInTheDocument();
     });
   });
@@ -624,7 +637,7 @@ describe("AnalysisActionsMenu", () => {
       ).toBeInTheDocument();
     });
 
-    it("opens the caching settings as a question's", async () => {
+    it("opens the caching settings of the analysis", async () => {
       setupPerformanceEndpoints([]);
       setup({ card: createMockAnalysisCard(), tokenFeatures: TOKEN_FEATURES });
       await openMenu();
@@ -633,7 +646,7 @@ describe("AnalysisActionsMenu", () => {
 
       expect(
         await screen.findByRole("button", {
-          name: /Clear cache for this question/,
+          name: /Clear cache for this analysis/,
         }),
       ).toBeInTheDocument();
     });

@@ -1,4 +1,7 @@
-import type { CollectionItemModel } from "metabase-types/api";
+import {
+  COLLECTION_ITEM_MODELS,
+  type CollectionItemModel,
+} from "metabase-types/api";
 
 export type {
   CollectionContentTableColumn,
@@ -11,18 +14,28 @@ export const COLLECTION_PAGE_SIZE = 25;
 // Search and type filters appear once a collection has more items than this.
 export const FILTERS_VISIBILITY_THRESHOLD = 10;
 
-export const ALL_MODELS: CollectionItemModel[] = [
-  "dashboard",
-  "dataset",
-  "card",
-  "metric",
-  "product-analysis",
-  "snippet",
-  "collection",
-  "document",
-  "table",
-  "exploration",
-];
+// A Record, so a new collection item model fails type-check until it says
+// whether the collection page lists it
+const IS_COLLECTION_PAGE_MODEL: Record<CollectionItemModel, boolean> = {
+  dashboard: true,
+  dataset: true,
+  card: true,
+  metric: true,
+  "product-analysis": true,
+  snippet: true,
+  collection: true,
+  document: true,
+  table: true,
+  exploration: true,
+  "indexed-entity": false,
+  transform: false,
+  measure: false,
+  action: false,
+};
+
+export const ALL_MODELS: CollectionItemModel[] = COLLECTION_ITEM_MODELS.filter(
+  (model) => IS_COLLECTION_PAGE_MODEL[model],
+);
 
 export const TYPE_FILTER_MODELS = [
   "collection",

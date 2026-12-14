@@ -15,6 +15,7 @@ import type { BaseSelectListItemProps } from "metabase/common/components/SelectL
 import { usePagination } from "metabase/common/hooks/use-pagination";
 import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
 import { addCardWithVisualization } from "metabase/dashboard/actions";
+import { DASHBOARD_CARD_MODELS } from "metabase/dashboard/constants";
 import { getDashboardId, getSelectedTabId } from "metabase/dashboard/selectors";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useDispatch, useSelector } from "metabase/redux";
@@ -26,20 +27,11 @@ import type {
   CardId,
   CollectionId,
   CollectionItem,
-  CollectionItemModel,
-  SearchModel,
   SearchResult,
 } from "metabase-types/api";
 
 import S from "./QuestionList.module.css";
 import { trackVisualizeAnotherWayClicked } from "./analytics";
-
-const QUESTION_LIST_MODELS: (SearchModel & CollectionItemModel)[] = [
-  "card",
-  "dataset",
-  "metric",
-  "product-analysis",
-];
 
 interface QuestionListProps {
   searchText: string;
@@ -97,7 +89,7 @@ export function QuestionList({
           ...(showOnlyPublicCollections && {
             filter_items_in_personal_collection: "exclude" as const,
           }),
-          models: QUESTION_LIST_MODELS,
+          models: DASHBOARD_CARD_MODELS,
           offset: queryOffset,
           limit: DEFAULT_SEARCH_LIMIT,
           context: "entity-picker",
@@ -112,7 +104,7 @@ export function QuestionList({
     !isSearching
       ? {
           id: collectionId,
-          models: QUESTION_LIST_MODELS,
+          models: DASHBOARD_CARD_MODELS,
           offset: queryOffset,
           limit: DEFAULT_SEARCH_LIMIT,
         }

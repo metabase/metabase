@@ -62,6 +62,7 @@ const InvalidateNowFormBody = ({
         .with("question", () => t`Clear cache for this question`)
         .with("database", () => t`Clear cache for this database`)
         .with("metric", () => t`Clear cache for this metric`)
+        .with("product-analysis", () => t`Clear cache for this analysis`)
         .exhaustive(),
     [targetModel],
   );

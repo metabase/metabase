@@ -367,6 +367,13 @@ describe("MoveCardModal", () => {
       const confirmModal = await screen.findByTestId(
         "dashboard-to-dashboard-move-confirmation",
       );
+      await waitFor(() =>
+        expect(
+          within(confirmModal).getByRole("heading", { level: 1 }),
+        ).toHaveTextContent(
+          "Moving this analysis to another dashboard will remove it from Blue Dashboard",
+        ),
+      );
       await userEvent.click(
         within(confirmModal).getByRole("button", { name: "Okay" }),
       );

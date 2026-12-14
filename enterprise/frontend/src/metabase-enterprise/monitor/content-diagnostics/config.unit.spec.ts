@@ -150,7 +150,15 @@ describe("content diagnostics config", () => {
   it.each([
     [
       "empty",
-      ["question", "model", "metric", "dashboard", "document", "collection"],
+      [
+        "question",
+        "model",
+        "metric",
+        "product-analysis",
+        "dashboard",
+        "document",
+        "collection",
+      ],
     ],
     ["sparse", ["dashboard", "collection"]],
     ["crowded", ["dashboard", "document", "collection"]],

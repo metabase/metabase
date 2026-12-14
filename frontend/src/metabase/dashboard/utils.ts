@@ -128,7 +128,9 @@ export function isIFrameDashCard(
 
 export function isProductAnalysisDashCard(
   dashcard: BaseDashboardCard,
-): dashcard is QuestionDashboardCard {
+): dashcard is QuestionDashboardCard & {
+  card: Card & { type: "product-analysis" };
+} {
   return isQuestionDashCard(dashcard) && isProductAnalysisCard(dashcard.card);
 }
 
@@ -583,7 +585,10 @@ function isEmptyDatasetQuery(
 }
 
 export function hasActionsMenu(dashcard: DashboardCard) {
-  if (isEmptyDatasetQuery(dashcard.card.dataset_query)) {
+  if (
+    isEmptyDatasetQuery(dashcard.card.dataset_query) ||
+    isProductAnalysisDashCard(dashcard)
+  ) {
     return false;
   }
 
