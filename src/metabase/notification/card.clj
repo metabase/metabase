@@ -95,8 +95,8 @@
                                      (filter (comp seq #(nth % 2)) changes))
           :when            reason]
     (notify-card-notifications-deleted! reason actor
-                                                          (map (fn [[_old new-card notifications]] [new-card notifications])
-                                                               triples))))
+                                        (map (fn [[_old new-card notifications]] [new-card notifications])
+                                             triples))))
 
 (defn card-change-invalidates-alerts?
   "Whether the change from `old-card` to `new-card`, other than archiving it, invalidates the alerts of the Card."
