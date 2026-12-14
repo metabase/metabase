@@ -1606,3 +1606,33 @@
                 (is (= [email] (:recipients message)))
                 (is (str/includes? (-> message :message first :content)
                                    (str "notification-handler-id=" handler-id)))))))))))
+
+(deftest handler-dashboard-options-round-trip-test
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query users)}]
+    (mt/with-model-cleanup [:model/Notification]
+      (let [handler       {:channel_type "channel/email"
+                           :recipients   [{:type "notification-recipient/user" :user_id (mt/user->id :crowberto)}]}
+            create!       (fn [handler & [status]]
+                            (mt/user-http-request :crowberto :post (or status 200) "notification"
+                                                  {:payload_type  "notification/card"
+                                                   :active        true
+                                                   :creator_id    (mt/user->id :crowberto)
+                                                   :payload       {:card_id card-id :send_condition "has_result"}
+                                                   :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 0 * * ?" :ui_display_type "cron/raw"}]
+                                                   :handlers      [handler]}))
+            created       (create! (assoc handler :subject "Weekly KPIs" :attachment_only true :include_pdf true))]
+        (testing "POST stores the options and returns them"
+          (is (=? {:handlers [{:subject "Weekly KPIs" :attachment_only true :include_pdf true}]} created)))
+        (testing "GET hydrates them"
+          (is (=? {:handlers [{:subject "Weekly KPIs" :attachment_only true :include_pdf true}]}
+                  (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id created))))))
+        (testing "PUT changes them, and null clears the subject"
+          (is (=? {:handlers [{:subject nil :attachment_only false :include_pdf true}]}
+                  (mt/user-http-request :crowberto :put 200 (format "notification/%d" (:id created))
+                                        (update created :handlers (fn [[h]] [(assoc h :subject nil :attachment_only false)]))))))
+        (testing "a handler without them gets the defaults"
+          (is (=? {:handlers [{:subject nil :attachment_only false :include_pdf false}]}
+                  (create! handler))))
+        (testing "an invalid subject is a 400"
+          (doseq [subject ["" "a\nb" (apply str (repeat 256 "x"))]]
+            (create! (assoc handler :subject subject) 400)))))))

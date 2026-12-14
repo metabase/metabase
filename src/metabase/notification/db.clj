@@ -61,7 +61,10 @@
    [:notification_id {:optional true} [:maybe ms/PositiveInt]]
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
-   [:active          {:optional true} [:maybe :boolean]]])
+   [:active          {:optional true} [:maybe :boolean]]
+   [:subject         {:optional true} [:maybe :string]]
+   [:attachment_only {:optional true} :boolean]
+   [:include_pdf     {:optional true} :boolean]])
 
 (def ^:private NotificationRecipientRow
   "A whole NotificationRecipient row for insert."

@@ -384,7 +384,8 @@
 (mr/def ::CreateNotificationHandlerParams
   "Schema for :model/NotificationHandler on a create request."
   [:select-keys ::notification.schema/notification-handler
-   [:notification_id :channel_type :channel_id :template_id :active :created_at :updated_at]])
+   [:notification_id :channel_type :channel_id :template_id :active :subject :attachment_only :include_pdf :created_at
+    :updated_at]])
 
 (defn- validate-notification-handler
   [notification-handler]
@@ -680,7 +681,7 @@
 
 (def ^:private handler-columns
   "The columns of a NotificationHandler that an update writes."
-  [:notification_id :channel_type :channel_id :template_id :active])
+  [:notification_id :channel_type :channel_id :template_id :active :subject :attachment_only :include_pdf])
 
 (def ^:private recipient-columns
   "The columns of a NotificationRecipient that an update writes."
@@ -1539,7 +1540,7 @@
   {:skip? false})
 
 (defmethod change-log/spec :model/NotificationHandler [_model]
-  {:track [:channel_type :notification_id :channel_id :template_id :active]
+  {:track [:channel_type :notification_id :channel_id :template_id :active :subject :attachment_only :include_pdf]
    :skip  []})
 
 (defmethod app-db-copy/spec :model/NotificationRecipient [_model]
