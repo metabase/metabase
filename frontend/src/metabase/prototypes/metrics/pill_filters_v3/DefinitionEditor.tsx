@@ -182,7 +182,7 @@ export function DefinitionEditor({
   const expressionDraftKey = expressionDraft?.key;
   /** Bar below: the name the formula bar gives the measure, shown in its pill. */
   const [formulaName, setFormulaName] = useState("");
-  /** Popover steps, Bar below, V7 custom expression: what was typed before New measure, its name. */
+  /** What was typed before New measure, as its name; V7 itself ignores it. */
   const [draftMeasureName, setDraftMeasureName] = useState("");
   const keepDraftMeasureName = (item: BarItem) => {
     if (popoverStyle != null || isFormula || isInlineExpression) {
