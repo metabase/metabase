@@ -1,12 +1,12 @@
+import type { Editor } from "@tiptap/core";
 import type { ReactNode, Ref } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
+import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
 
 import {
   type DraftPick,
-  type DraftState,
   type DraftStep,
   type DraftSuggestion,
   findDraftStartingAt,
@@ -14,83 +14,85 @@ import {
   readDraft,
 } from "../../editor";
 import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
-import type { FilterBarAdapter } from "../../types";
+import type { FilterBarAdapter, KeyHandler } from "../../types";
 
-import { AnchorTarget, type GetAnchorRect } from "./AnchorTarget";
-import { type ListKeys, SuggestionList } from "./SuggestionList/SuggestionList";
+import { AnchorTarget } from "./AnchorTarget";
+import { SuggestionList } from "./SuggestionList/SuggestionList";
 import type { SuggestionGroup } from "./SuggestionList/utils";
+import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
 import { getColumnSuggestions } from "./columns";
 import { getOperatorSuggestions } from "./operators";
+import type { ExternalEditorView } from "./types";
 
-const LOGIC_OPERATORS = [
-  ...Object.values(BOOL_OP_TEXT),
-  ...Object.values(PAREN_TEXT),
-];
+type PopoverView<F> =
+  | { type: "externalEditor"; pos: number; content: ReactNode }
+  | { type: "valuePicker"; content: ReactNode }
+  | {
+      type: "suggestionList";
+      suggestion: DraftSuggestion<F>;
+      step: DraftStep;
+      groups: SuggestionGroup<DraftPick<F>>[];
+      exact: DraftPick<F> | null;
+    };
 
-type DraftListView<F> = {
-  step: DraftStep;
-  groups: SuggestionGroup<DraftPick<F>>[];
-  exact: DraftPick<F> | null;
-};
+const getPopoverView = <F,>({
+  adapter,
+  suggestion,
+  externalEditor,
+  valuePicker,
+}: FilterPopoverProps<F>): PopoverView<F> | null => {
+  if (externalEditor?.content) {
+    return { type: "externalEditor", ...externalEditor };
+  } else if (valuePicker) {
+    return { type: "valuePicker", content: valuePicker };
+  }
 
-const NEW_DRAFT: Pick<DraftState, "step" | "column"> = {
-  step: "column",
-  column: null,
-};
+  if (!suggestion) {
+    return null;
+  }
 
-const getDraftListView = <F,>(
-  adapter: FilterBarAdapter<F>,
-  { editor, range, query }: DraftSuggestion<F>,
-): DraftListView<F> | null => {
+  const { editor, range, query } = suggestion;
   const { doc } = editor.state;
   const draft = findDraftStartingAt(doc, range.from);
-  const view = match(draft ? readDraft(draft) : NEW_DRAFT)
-    .with(
-      { step: "column" },
-      (): DraftListView<F> =>
-        getColumnSuggestions(
-          adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
-          query,
-        ),
+  const list = match(draft ? readDraft(draft) : null)
+    .with(P.union(null, { step: "column" }), () =>
+      getColumnSuggestions(
+        adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
+        query,
+      ),
     )
     .with(
       { step: "operator", column: P.nonNullable },
-      ({ column: { column, targetTree } }): DraftListView<F> =>
-        getOperatorSuggestions(
+      ({ column: { column, targetTree } }) =>
+        getOperatorSuggestions<F>(
           adapter.tree(targetTree).operators(column),
           query,
         ),
     )
     .otherwise(() => null);
-  return view && view.groups.length > 0 ? view : null;
+  if (!list || list.groups.length === 0) {
+    return null;
+  }
+  return { type: "suggestionList", suggestion, ...list };
 };
 
 type FilterPopoverProps<F> = {
+  editor: Editor;
   adapter: FilterBarAdapter<F>;
   suggestion: DraftSuggestion<F> | null;
-  externalEditor: ReactNode;
-  getExternalEditorRect: GetAnchorRect;
-  listKeys: Ref<ListKeys>;
+  externalEditor: ExternalEditorView | null;
+  valuePicker: ReactNode;
+  keyHandlerRef: Ref<KeyHandler>;
   onDismiss: () => void;
 };
 
-export const FilterPopover = <F,>({
-  adapter,
-  suggestion,
-  externalEditor,
-  getExternalEditorRect,
-  listKeys,
-  onDismiss,
-}: FilterPopoverProps<F>) => {
-  const hasExternalEditor = Boolean(externalEditor);
-  const listView =
-    suggestion && !hasExternalEditor
-      ? getDraftListView(adapter, suggestion)
-      : null;
+export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
+  const { editor, keyHandlerRef, onDismiss } = props;
+  const view = getPopoverView(props);
 
   return (
     <Popover
-      opened={hasExternalEditor || listView !== null}
+      opened={view !== null}
       position="bottom-start"
       offset={{ mainAxis: 8, crossAxis: -8 }}
       trapFocus={false}
@@ -99,57 +101,72 @@ export const FilterPopover = <F,>({
     >
       <Popover.Target>
         <AnchorTarget
-          getRect={
-            hasExternalEditor ? getExternalEditorRect : suggestion?.getCaretRect
+          getRect={() =>
+            match(view)
+              .with({ type: "externalEditor" }, ({ pos }) =>
+                getPillRectAt(editor, pos),
+              )
+              .with({ type: "valuePicker" }, { type: "suggestionList" }, () =>
+                getCaretAnchorRect(editor),
+              )
+              .with(null, () => null)
+              .exhaustive()
           }
         />
       </Popover.Target>
       <Popover.Dropdown p={0}>
-        {hasExternalEditor
-          ? externalEditor
-          : listView &&
-            suggestion && (
+        {match(view)
+          .with({ type: "externalEditor" }, ({ content }) => content)
+          .with({ type: "valuePicker" }, ({ content }) => (
+            <Box onMouseDown={(event) => event.preventDefault()}>{content}</Box>
+          ))
+          .with(
+            { type: "suggestionList" },
+            ({ suggestion, step, groups, exact }) => (
               <SuggestionList
-                key={listView.step}
-                groups={listView.groups}
+                key={step}
+                groups={groups}
                 query={suggestion.query}
-                exact={listView.exact}
-                keys={listKeys}
-                footer={
-                  listView.step === "column" && (
-                    <Flex
-                      align="center"
-                      justify="space-between"
-                      py="sm"
-                      px="xl"
-                    >
-                      <Flex align="center" gap="sm" c="text-secondary">
-                        <Icon name="info" size={12} />
-                        <Text fz="sm" lh={1.15} c="inherit">
-                          {t`Logic operators available`}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="3px">
-                        {LOGIC_OPERATORS.map((operator, index) => (
-                          <Flex key={operator} align="flex-end">
-                            <Kbd fz="sm" c="text-primary" tt="uppercase">
-                              {operator}
-                            </Kbd>
-                            {index < LOGIC_OPERATORS.length - 1 && (
-                              <Text fz="sm" lh={1.15} c="text-secondary">
-                                ,
-                              </Text>
-                            )}
-                          </Flex>
-                        ))}
-                      </Flex>
-                    </Flex>
-                  )
-                }
+                exact={exact}
+                keys={keyHandlerRef}
+                footer={step === "column" && <LogicOperatorsFooter />}
                 onPick={suggestion.pick}
               />
-            )}
+            ),
+          )
+          .with(null, () => null)
+          .exhaustive()}
       </Popover.Dropdown>
     </Popover>
   );
 };
+
+const LOGIC_OPERATORS = [
+  ...Object.values(BOOL_OP_TEXT),
+  ...Object.values(PAREN_TEXT),
+];
+
+const LogicOperatorsFooter = () => (
+  <Flex align="center" justify="space-between" py="sm" px="xl">
+    <Flex align="center" gap="sm" c="text-secondary">
+      <Icon name="info" size={12} />
+      <Text fz="sm" lh={1.15} c="inherit">
+        {t`Logic operators available`}
+      </Text>
+    </Flex>
+    <Flex align="center" gap="3px">
+      {LOGIC_OPERATORS.map((operator, index) => (
+        <Flex key={operator} align="flex-end">
+          <Kbd fz="sm" c="text-primary" tt="uppercase">
+            {operator}
+          </Kbd>
+          {index < LOGIC_OPERATORS.length - 1 && (
+            <Text fz="sm" lh={1.15} c="text-secondary">
+              ,
+            </Text>
+          )}
+        </Flex>
+      ))}
+    </Flex>
+  </Flex>
+);

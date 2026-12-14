@@ -3,9 +3,12 @@
    [clojure.test :refer :all]
    [metabase.channel.core :as channel]
    [metabase.channel.impl.http-test :as channel.http-test]
+   [metabase.config.core :as config]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -108,6 +111,68 @@
                  (get-channel user 200)
                  (is (= #{chn-1}
                         (get-channels (:id user)))))))))))))
+
+(deftest channel-usage-info-test
+  (notification.tu/with-notification-cleanup!
+    (mt/with-temp [:model/Channel      {chn :id}      (assoc default-test-channel :name (mt/random-name))
+                   :model/Channel      {other :id}    (assoc default-test-channel :name (mt/random-name))
+                   :model/Pulse        {pulse :id}    {:name "Sends to the channel"}
+                   :model/Pulse        {archived :id} {:name "Archived" :archived true}
+                   :model/PulseChannel _              {:pulse_id pulse :channel_id chn :channel_type "http"}
+                   :model/PulseChannel _              {:pulse_id archived :channel_id chn :channel_type "http"}]
+      (let [handler (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
+            create! (fn [handlers & {:keys [active] :or {active true}}]
+                      (models.notification/create-notifications!
+                       [{:payload_type :notification/testing :active active :handlers handlers}]))
+            usage   (fn [user status channel-id]
+                      (mt/user-http-request user :get status (format "channel/%d/usage-info" channel-id)))]
+        (create! [(handler chn)])
+        (create! [(handler chn) (handler other)])
+        (create! [(handler chn)] :active false)
+        (testing (str "counts the active notifications that send to the channel, those that it is the only "
+                      "destination of, and the unarchived dashboard subscriptions that send to it")
+          (is (= {:notifications 2 :notifications_with_no_other_destination 1 :dashboard_subscriptions 1}
+                 (usage :crowberto 200 chn)))
+          (is (= {:notifications 1 :notifications_with_no_other_destination 0 :dashboard_subscriptions 0}
+                 (usage :crowberto 200 other))))
+        (testing "a user who cannot read the channel gets a 403"
+          (usage :rasta 403 chn))))))
+
+(deftest channel-usage-info-dashboard-subscriptions-test
+  (mt/with-temp [:model/Channel      {chn :id}          (assoc default-test-channel :name (mt/random-name))
+                 :model/Channel      {unused :id}       (assoc default-test-channel :name (mt/random-name))
+                 :model/Dashboard    {dashboard :id}    {:name "Bird sightings"}
+                 :model/Dashboard    {trashed :id}      {:name "Old bird sightings" :archived true}
+                 :model/Pulse        {subscription :id} {:name "Daily sightings" :dashboard_id dashboard}
+                 :model/Pulse        {disabled :id}     {:name "Paused sightings" :dashboard_id dashboard}
+                 :model/Pulse        {in-trash :id}     {:name "Old daily sightings" :dashboard_id trashed}
+                 :model/Pulse        {legacy-alert :id} {:name "Toucan alert" :alert_condition "rows"}
+                 :model/PulseChannel _                  {:pulse_id subscription :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id subscription :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id disabled :channel_id chn :channel_type "http"
+                                                         :enabled  false}
+                 :model/PulseChannel _                  {:pulse_id in-trash :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id legacy-alert :channel_id chn :channel_type "http"}]
+    (let [subscriptions (fn [channel-id]
+                          (:dashboard_subscriptions
+                           (mt/user-http-request :crowberto :get 200 (format "channel/%d/usage-info" channel-id))))]
+      (testing (str "counts each subscription once, and only an enabled one of a dashboard that is not in the Trash, "
+                    "not the Pulses of alerts that the migration to notifications left in place")
+        (is (= 1 (subscriptions chn))))
+      (testing "a channel that no subscription sends to has 0"
+        (is (= 0 (subscriptions unused)))))))
+
+(deftest channel-is-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/Channel {chn :id} (assoc default-test-channel :name (mt/random-name))]
+      (worktree.tu/with-worktree [worktree-id]
+        (let [opts (worktree.tu/worktree-request-options worktree-id)]
+          (testing "the usage info returns a 400, so the delete dialog shows no count"
+            (is (=? "Webhooks can only be changed in the default worktree."
+                    (mt/user-http-request :crowberto :get 400 (format "channel/%d/usage-info" chn) opts))))
+          (testing "a delete returns a 400 and leaves the channel active"
+            (mt/user-http-request :crowberto :put 400 (format "channel/%d" chn) opts {:active false})
+            (is (true? (t2/select-one-fn :active :model/Channel :id chn)))))))))
 
 (deftest ensure-channel-is-namespaced-test
   (testing "POST /api/channel return 400 if channel type is not namespaced"

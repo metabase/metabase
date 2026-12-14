@@ -15,19 +15,14 @@ const getColumnItems = (
   query: Lib.Query,
   stageIndex: number,
   group: Lib.ColumnGroup,
-) =>
+): ColumnListItem[] =>
   Lib.getColumnsFromColumnGroup(group).map((column) => {
     const columnInfo = Lib.displayInfo(query, stageIndex, column);
     return {
-      name: columnInfo.name,
-      displayName: columnInfo.displayName,
-      filterPositions: columnInfo.filterPositions,
+      ...columnInfo,
       column,
-      query,
       stageIndex,
-      combinedName: `${columnInfo.table?.name ?? ""} ${columnInfo.name}`,
       combinedDisplayName: `${columnInfo.table?.displayName ?? ""} ${columnInfo.displayName}`,
-      longDisplayName: columnInfo.longDisplayName,
     };
   });
 
@@ -35,7 +30,7 @@ const getSegmentItems = (
   query: Lib.Query,
   stageIndex: number,
   groupInfo: Lib.ColumnGroupDisplayInfo,
-) =>
+): SegmentListItem[] =>
   groupInfo.isSourceTable
     ? Lib.availableSegments(query, stageIndex).map((segment) => ({
         ...Lib.displayInfo(query, stageIndex, segment),

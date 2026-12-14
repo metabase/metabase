@@ -48,11 +48,14 @@ export const getColumnGroups = (
           })),
         },
         {
-          items: columnItems.map(({ column, displayName }) => ({
-            type: "column",
-            column: toFilterColumn(column, displayName),
-            targetTree: stageIndexes.indexOf(stageIndex),
-          })),
+          items: columnItems.map(
+            ({ column, displayName, longDisplayName }) => ({
+              type: "column",
+              column: toFilterColumn(column, longDisplayName),
+              label: displayName,
+              targetTree: stageIndexes.indexOf(stageIndex),
+            }),
+          ),
         },
       ],
     }),

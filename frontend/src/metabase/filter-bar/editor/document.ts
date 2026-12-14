@@ -14,6 +14,7 @@ import {
   type Token,
   type TokensByTree,
   applyImplicitAnds,
+  dropTrailingEmptyTrees,
   isConnectorToken,
   isPillToken,
   isSameTokensByTree,
@@ -48,7 +49,9 @@ export const tokensToContent = <F>(
 ): JSONContent => ({
   type: "doc",
   content: join(
-    tokensByTree.map((tokens) => tokens.map(tokenToNode)),
+    dropTrailingEmptyTrees(tokensByTree).map((tokens) =>
+      tokens.map(tokenToNode),
+    ),
     thenContent,
   ),
 });
@@ -162,22 +165,10 @@ export const normalizeDocument = <F>(editor: Editor) => {
   }
 };
 
-const getRangeRect = (editor: Editor, range: Range) => {
-  const dom = editor.view.nodeDOM(range.from);
-  if (dom instanceof Element && range.to > range.from) {
-    return dom.getBoundingClientRect();
-  }
-  const { top, bottom, left } = editor.view.coordsAtPos(range.from);
-  return new DOMRect(left, top, 0, bottom - top);
-};
-
-const getPillRangeAt = (editor: Editor, pos: number): Range => {
+export const getPillRangeAt = (editor: Editor, pos: number): Range => {
   const node = editor.state.doc.nodeAt(pos);
   return { from: pos, to: isPillNode(node) ? pos + node.nodeSize : pos };
 };
-
-export const getPillRectAt = (editor: Editor, pos: number) =>
-  getRangeRect(editor, getPillRangeAt(editor, pos));
 
 export const placePillAt = <F>(
   editor: Editor,

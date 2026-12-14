@@ -1,6 +1,6 @@
 export {
-  getPillRectAt,
   getNodeViewTreeIndex,
+  getPillRangeAt,
   getTreeIndexAt,
   normalizeDocument,
   placePillAt,
@@ -8,9 +8,10 @@ export {
   tokensToContent,
   replaceDocument,
 } from "./document";
-export { getClickedField } from "./draft/plugins/click";
-export { editClickedPart, placeCaretInField } from "./draft/layout";
+export { handleNodeClick } from "./draft/click";
+export { updateDraftValues } from "./draft/actions";
 export { findDraftStartingAt, readDraft } from "./draft/read";
+export type { ValuePickerInfo } from "./draft/types";
 export type {
   DraftPart,
   DraftState,

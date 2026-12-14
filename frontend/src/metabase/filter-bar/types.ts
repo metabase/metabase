@@ -48,7 +48,13 @@ export type PillContent =
   | ExpressionPillContent;
 
 export type ColumnItem<F> =
-  | { type: "column"; column: FilterColumn; targetTree?: number }
+  | {
+      type: "column";
+      column: FilterColumn;
+      /** label used in the suggestion list; if not given, `column.label` is used */
+      label?: string;
+      targetTree?: number;
+    }
   | { type: "filter"; filter: F; label: string; icon: IconName }
   | {
       type: "externalEditor";
@@ -75,6 +81,19 @@ export type ExternalEditorProps<F> = {
   onClose: () => void;
 };
 
+export type KeyHandler = (event: KeyboardEvent) => boolean;
+
+export type ValuePickerProps = {
+  parts: FilterParts;
+  query: string;
+  inputIndex: number;
+  keys: Ref<KeyHandler>;
+  onChange: (change: {
+    values: readonly unknown[];
+    shouldCommit: boolean;
+  }) => void;
+};
+
 export type FilterBarTreeAdapter<F> = {
   columnGroups: () => readonly ColumnGroup<F>[];
   operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
@@ -82,6 +101,7 @@ export type FilterBarTreeAdapter<F> = {
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
   renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
+  renderValuePicker?: (props: ValuePickerProps) => ReactNode;
 };
 
 export type FilterBarAdapter<F> = {

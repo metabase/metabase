@@ -16,6 +16,7 @@ type GetNavbarCollectionsOpts = {
   tenantCollectionId: CollectionId | null | undefined;
   isTenantUser: boolean;
   isRemoteSyncEnabled: boolean;
+  isSyncedContentOfficial: boolean;
 };
 
 export function getNavbarCollections({
@@ -25,12 +26,16 @@ export function getNavbarCollections({
   tenantCollectionId,
   isTenantUser,
   isRemoteSyncEnabled,
+  isSyncedContentOfficial,
 }: GetNavbarCollectionsOpts): NavbarCollection[] {
   const regularCollections = rootCollections.filter(
     (collection) =>
       !isExamplesCollection(collection) &&
       !isLibraryRootOrSubCollection(collection) &&
-      !isSyncedCollection(collection, { isRemoteSyncEnabled }),
+      !(
+        isSyncedContentOfficial &&
+        isSyncedCollection(collection, { isRemoteSyncEnabled })
+      ),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),

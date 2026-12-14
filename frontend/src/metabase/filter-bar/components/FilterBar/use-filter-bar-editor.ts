@@ -1,22 +1,24 @@
+import type { Editor } from "@tiptap/core";
+import type { Node as PmNode } from "@tiptap/pm/model";
 import { useEditor, useEditorState } from "@tiptap/react";
-import {
-  useCallback,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
 
-import { type DraftSuggestion, readTokens } from "../../editor";
+import {
+  type DraftSuggestion,
+  type ExtensionContext,
+  handleNodeClick,
+  normalizeDocument,
+  readTokens,
+} from "../../editor";
 import { isPillToken } from "../../model";
-import type { FilterBarProps, FilterParts } from "../../types";
-import type { ListKeys } from "../FilterPopover/types";
+import type { FilterBarProps, FilterParts, KeyHandler } from "../../types";
 
 import { createExtensions } from "./extensions";
 import { useExternalEditor } from "./use-external-editor";
 import { useFilterErrors } from "./use-filter-errors";
 import { useHostSync } from "./use-host-sync";
+import { useValuePicker } from "./use-value-picker";
 
 export const useFilterBarEditor = <F>({
   defaultValue = [],
@@ -26,31 +28,34 @@ export const useFilterBarEditor = <F>({
   ref,
 }: FilterBarProps<F>) => {
   const [suggestion, setSuggestion] = useState<DraftSuggestion<F> | null>(null);
-  const listKeysRef = useRef<ListKeys | null>(null);
-  const adapterRef = useLatest(adapter);
-  const { error, showError, settleErrors, resetErrors } = useFilterErrors<F>();
+  const { error, showError, settleErrors, resetErrors } = useFilterErrors();
   const { initialContent, emit, setValue } = useHostSync({
     defaultValue,
     adapter,
     onChange,
     onReplace: resetErrors,
   });
-  const externalEditor = useExternalEditor(adapter);
 
-  const getAdapter = useCallback(() => adapterRef.current, [adapterRef]);
-  const handleSuggestionKeyDown = useCallback(
-    (event: KeyboardEvent) => listKeysRef.current?.(event) ?? false,
-    [],
+  const popoverKeyHandlerRef = useRef<KeyHandler | null>(null);
+
+  const externalEditor = useExternalEditor(adapter);
+  const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
+
+  const adapterRef = useLatest(adapter);
+  const extensionContext = useMemo(
+    (): ExtensionContext<F> => ({
+      getAdapter: () => adapterRef.current,
+      openExternalEditor: externalEditor.open,
+      onSuggestionChange: setSuggestion,
+      onValuePickerChange: valuePicker.update,
+      onPopoverKeyDown: (event) =>
+        popoverKeyHandlerRef.current?.(event) ?? false,
+    }),
+    [adapterRef, externalEditor.open, valuePicker.update],
   );
   const extensions = useMemo(
-    () =>
-      createExtensions({
-        getAdapter,
-        openExternalEditor: externalEditor.open,
-        onSuggestionChange: setSuggestion,
-        onSuggestionKeyDown: handleSuggestionKeyDown,
-      }),
-    [getAdapter, externalEditor.open, handleSuggestionKeyDown],
+    () => createExtensions(extensionContext),
+    [extensionContext],
   );
 
   const editor = useEditor({
@@ -62,16 +67,17 @@ export const useFilterBarEditor = <F>({
       emit(editor);
       showError(editor);
     },
-    onBlur: ({ editor }) => settleErrors(editor),
+    onBlur: ({ editor }) => {
+      normalizeDocument<F>(editor);
+      settleErrors(editor);
+    },
   });
 
   useImperativeHandle(
     ref,
     () => ({
       setValue: (value) => {
-        if (editor) {
-          setValue(editor, value);
-        }
+        setValue(editor, value);
       },
     }),
     [editor, setValue],
@@ -79,16 +85,21 @@ export const useFilterBarEditor = <F>({
 
   const hasFilters = useEditorState({
     editor,
-    selector: ({ editor }) =>
-      editor ? readTokens<F>(editor).flat().some(isPillToken) : false,
+    selector: ({ editor }) => readTokens<F>(editor).flat().some(isPillToken),
   });
 
   const context = useMemo(
     () => ({
       formatValues: (treeIndex: number, parts: FilterParts) =>
         adapter.tree(treeIndex).formatValues(parts),
+      onNodeClick: (
+        editor: Editor,
+        node: PmNode,
+        pos: number,
+        event: MouseEvent,
+      ) => handleNodeClick(extensionContext, editor, node, pos, event),
     }),
-    [adapter],
+    [adapter, extensionContext],
   );
 
   return {
@@ -96,16 +107,14 @@ export const useFilterBarEditor = <F>({
     error,
     hasFilters,
     clear: () => {
-      if (editor) {
-        setValue(editor, []);
-        onChange([]);
-      }
+      setValue(editor, []);
+      onChange([]);
     },
     suggestion,
-    listKeysRef,
-    getExternalEditorRect: () => externalEditor.getRect(editor),
+    popoverKeyHandlerRef,
     dismissExternalEditor: () => externalEditor.dismiss(editor),
     externalEditor: externalEditor.render(editor),
+    valuePicker: valuePicker.render(editor, extensionContext),
     context,
   };
 };

@@ -26,6 +26,7 @@ import {
 import * as Urls from "metabase/urls";
 
 import { useGetSuggestedMetabotPromptsQuery } from "../../api";
+import type { MetabotAgentId } from "../../state";
 
 import S from "./MetabotGreeting.module.css";
 
@@ -41,11 +42,13 @@ const getTitleText = () => {
 
 interface MetabotGreetingProps {
   conversationId: string;
+  agentId: MetabotAgentId;
   suggestionModels: SuggestionModel[];
 }
 
 export const MetabotGreeting = ({
   conversationId,
+  agentId,
   suggestionModels,
 }: MetabotGreetingProps) => {
   const [title] = useState(getTitleText);
@@ -56,7 +59,7 @@ export const MetabotGreeting = ({
       open: openAiProviderConfigurationModal,
     },
   ] = useDisclosure(false);
-  const metabot = useMetabotConversation(conversationId);
+  const metabot = useMetabotConversation(conversationId, agentId);
   const { canUseNlq, hasNlqAccess } = useUserMetabotPermissions();
 
   const suggestedPromptsReq = useGetSuggestedMetabotPromptsQuery(

@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { type ReactNode, createRef, useImperativeHandle } from "react";
 
 import {
   focusBar,
@@ -15,6 +15,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 
 import {
   MOCK_ADAPTER,
@@ -31,6 +32,8 @@ import type {
   FilterBarAdapter,
   FilterBarHandle,
   FilterTrees,
+  KeyHandler,
+  ValuePickerProps,
 } from "../../types";
 
 import { FilterBar } from "./FilterBar";
@@ -54,7 +57,20 @@ const renderMockExternalEditor = ({
   </>
 );
 
-const ADAPTER: FilterBarAdapter<MockFilter> = {
+const PICKER_COLUMN = "status";
+
+type MockValuePickerProps = ValuePickerProps & {
+  onKeyDown: KeyHandler;
+};
+
+const MockValuePicker = ({ keys, onKeyDown }: MockValuePickerProps) => {
+  useImperativeHandle(keys, () => onKeyDown);
+  return <div data-testid="value-picker" />;
+};
+
+const createAdapter = (
+  renderValuePicker: (props: ValuePickerProps) => ReactNode,
+): FilterBarAdapter<MockFilter> => ({
   tree: (treeIndex) => {
     const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
     return {
@@ -77,25 +93,36 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
         },
       ],
       renderExternalEditor: renderMockExternalEditor,
+      renderValuePicker,
     };
   },
-};
+});
 
 type Trees = FilterTrees<MockFilter>;
 
 type SetupOpts = {
   value?: Trees;
   autoFocus?: boolean;
+  onPickerKeyDown?: KeyHandler;
 };
 
-const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
+const setup = async ({
+  value = [],
+  autoFocus,
+  onPickerKeyDown = () => false,
+}: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
+  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) =>
+    props.parts.column.value === PICKER_COLUMN ? (
+      <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />
+    ) : null,
+  );
   const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
     <FilterBar
       ref={ref}
       defaultValue={value}
-      adapter={ADAPTER}
+      adapter={createAdapter(renderValuePicker)}
       autoFocus={autoFocus}
       onChange={onChange}
     />,
@@ -103,7 +130,7 @@ const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
   await act(() => Promise.resolve());
   const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
-  return { onChange, sendValue };
+  return { onChange, sendValue, renderValuePicker };
 };
 
 const getErrorElements = () =>
@@ -263,9 +290,9 @@ describe("FilterBar", () => {
         value: [or(leaf(mockSegment("A")), leaf(mockSegment("B")))],
       });
       act(() => {
-        const editor = getTiptapEditor();
-        editor?.view.focus();
-        editor?.state.doc.descendants((node, pos) => {
+        const editor = checkNotNull(getTiptapEditor());
+        editor.view.focus();
+        editor.state.doc.descendants((node, pos) => {
           if (node.type.name === "connector") {
             editor.commands.setNodeSelection(pos);
           }
@@ -299,6 +326,89 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Active users"]);
     });
 
+    it("does not focus the bar when a pill is pressed", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+      const operator = within(screen.getByTestId("filter-pill")).getByText(
+        "is",
+      );
+
+      await userEvent.pointer({ keys: "[MouseLeft>]", target: operator });
+
+      expect(getEditor()).not.toHaveFocus();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
+    it("edits the clicked part of a pill", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+
+      await click(within(screen.getByTestId("filter-pill")).getByText("is"));
+
+      expect(getEditor()).toHaveFocus();
+      expect(screen.getByText("is not")).toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+    });
+
+    it("edits the clicked part of a draft", async () => {
+      await setup({ value: [leaf(mockFilter("status", "=", "paid"))] });
+      await click(within(screen.getByTestId("filter-pill")).getByText("is"));
+
+      await click(within(getEditor()).getByText("Status"));
+
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+      expect(screen.queryByText("is not")).not.toBeInTheDocument();
+    });
+
+    it("opens the editor of a clicked pill with no parts", async () => {
+      await setup({ value: [leaf(mockExpression("[Total] > 10"))] });
+
+      await click(screen.getByText("[Total] > 10"));
+
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
+    });
+
+    it("selects a clicked pill it can't edit", async () => {
+      await setup({ value: [leaf(mockSegment("Active users"))] });
+
+      await click(screen.getByText("Active users"));
+
+      expect(getEditor()).toHaveFocus();
+      expect(screen.getByTestId("filter-pill")).toHaveAttribute(
+        "data-selected",
+      );
+    });
+
+    it.each([
+      { clicked: "20", expected: "Subtotalis between205and100" },
+      { clicked: "100", expected: "Subtotalis between20and1005" },
+    ])(
+      "puts the caret in the clicked value $clicked of a range",
+      async ({ clicked, expected }) => {
+        await setup({
+          value: [leaf(mockFilter("subtotal", "between", "20", "100"))],
+        });
+
+        await click(
+          within(screen.getByTestId("filter-pill")).getByText(clicked),
+        );
+        await typeText("5");
+        await userEvent.keyboard("{Enter}");
+
+        expect(getPillTexts()).toEqual([expected]);
+      },
+    );
+    it("edits the values when their hidden count is clicked", async () => {
+      await setup({
+        value: [leaf(mockFilter("state", "=", "CA", "NY", "TX", "WA", "OR"))],
+      });
+
+      await click(screen.getByText("+2"));
+      await typeText("NV");
+      await userEvent.keyboard("{Enter}");
+
+      expect(getPillTexts()).toEqual(["StateisCA, NY, TX, …+3"]);
+    });
     it("does not call onChange while a filter is being typed", async () => {
       const { onChange } = await setup();
 
@@ -517,9 +627,9 @@ describe("FilterBar", () => {
     it("moves the draft after then once a Summaries column is picked", async () => {
       await setup({ value: [leaf(mockSegment("Active users"))] });
       act(() => {
-        const editor = getTiptapEditor();
-        editor?.view.focus();
-        editor?.commands.setTextSelection(editor.state.doc.content.size);
+        const editor = checkNotNull(getTiptapEditor());
+        editor.view.focus();
+        editor.commands.setTextSelection(editor.state.doc.content.size);
       });
       await typeText("count");
       await userEvent.keyboard("{Enter}");
@@ -546,11 +656,151 @@ describe("FilterBar", () => {
     );
   });
 
+  describe("value picker", () => {
+    const goToValues = async (column: string, operator: string) => {
+      await focusBar();
+      await typeText(column);
+      await userEvent.keyboard("{Enter}");
+      await click(screen.getByText(operator));
+    };
+
+    it("renders the picker only at the value step", async () => {
+      await setup();
+
+      await focusBar();
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+
+      await goToValues(PICKER_COLUMN, "is");
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+    });
+
+    it("passes the draft parts and the typed text", async () => {
+      const { renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
+        parts: {
+          column: { value: PICKER_COLUMN },
+          operator: { operator: "=" },
+          values: [],
+        },
+        inputIndex: 0,
+        query: "",
+      });
+
+      await typeText("pe");
+
+      expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
+        query: "pe",
+      });
+    });
+
+    it("sets the draft values without committing", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await act(async () =>
+        renderValuePicker.mock.lastCall?.[0].onChange({
+          values: ["paid", "refunded"],
+          shouldCommit: false,
+        }),
+      );
+
+      expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
+        parts: { values: ["paid", "refunded"] },
+      });
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("commits the draft with the picked values", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await act(async () =>
+        renderValuePicker.mock.lastCall?.[0].onChange({
+          values: ["paid"],
+          shouldCommit: true,
+        }),
+      );
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+      ]);
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+    });
+
+    it("lets the picker handle keys before the bar", async () => {
+      const onPickerKeyDown = jest
+        .fn<boolean, [KeyboardEvent]>()
+        .mockReturnValue(true);
+      const { onChange } = await setup({ onPickerKeyDown });
+      await goToValues(PICKER_COLUMN, "is");
+      await typeText("re");
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(onPickerKeyDown).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: "Enter" }),
+      );
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+    });
+
+    it("handles keys the picker does not", async () => {
+      const onPickerKeyDown = jest
+        .fn<boolean, [KeyboardEvent]>()
+        .mockReturnValue(false);
+      const { onChange } = await setup({ onPickerKeyDown });
+      await goToValues(PICKER_COLUMN, "is");
+      await typeText("re");
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(onPickerKeyDown).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: "Enter" }),
+      );
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "re")),
+      ]);
+    });
+
+    it("shows no popover when the adapter has no picker for the column", async () => {
+      const { onChange } = await setup();
+
+      await goToValues("subtotal", "greater than");
+
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+      await typeText("10");
+      await userEvent.keyboard("{Enter}");
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter("subtotal", ">", "10")),
+      ]);
+    });
+
+    it("hides the picker when the bar loses focus", async () => {
+      await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await blur();
+
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+    });
+  });
+
   describe("focus", () => {
     it("focuses the bar with autoFocus", async () => {
       await setup({ autoFocus: true });
 
       await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("puts the caret in the first tree when the last trees are empty", async () => {
+      await setup({ value: [leaf(mockSegment("A")), and()], autoFocus: true });
+
+      expect(await screen.findByText("Active users")).toBeInTheDocument();
     });
   });
 });

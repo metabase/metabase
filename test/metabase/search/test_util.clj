@@ -54,8 +54,9 @@
          ~@body))))
 
 (defn index-labelled-documents!
-  "Insert `docs`, a map from a label to card attributes, into the active app-db search index.
-  Each document becomes a card, with the id that `label->id` gives its label."
+  "Insert `docs` into the active app-db search index, in order. `docs` is a map or an ordered seq of
+  `[label attrs]` pairs. Each document is a card unless its `attrs` set another `:model`, and `attrs` override the
+  id that `label->id` gives its label."
   [docs label->id]
   (#'specialization/batch-upsert!
    (search.index/active-table)

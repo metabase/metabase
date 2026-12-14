@@ -12,4 +12,9 @@
   font-weight: bold;
   line-height: 1;
   white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--mb-color-background_surface-secondary-hover);
+  }
 }

@@ -23,6 +23,7 @@ export {
   PAREN_TEXT,
   boolOpToken,
   closeToken,
+  dropTrailingEmptyTrees,
   isSameTokensByTree,
   openToken,
   pillToken,

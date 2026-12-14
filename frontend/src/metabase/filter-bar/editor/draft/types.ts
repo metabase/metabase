@@ -40,6 +40,8 @@ export type DraftPart = ColumnPart | OperatorPart | ValuesPart;
 
 export type DraftState = {
   step: DraftStep;
+  /** Steps the draft can be placed at, in order */
+  allowedSteps: readonly DraftStep[];
   edited: DraftPart | null;
   column: ColumnPart | null;
   operator: OperatorPart | null;
@@ -60,3 +62,10 @@ export type DraftPick<F> =
   | ColumnItem<F>
   | { type: "operator"; operator: FilterOperator }
   | { type: "boolOp"; boolOp: BoolOpToken["type"] };
+
+export type ValuePickerInfo = {
+  targetTree: number;
+  parts: FilterParts;
+  query: string;
+  inputIndex: number;
+};

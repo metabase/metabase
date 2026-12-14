@@ -72,6 +72,8 @@ If you're using SSO, you should deactivate the account in Metabase as well as yo
 
 To reactivate a deactivated account, click the **Deactivated** radio button at the top of the people list to see the list of deactivated accounts. Click on the icon on the far right to reactivate that account, allowing them to log in to Metabase again.
 
+Reactivated accounts lose their admin rights, so you'll need to add admins back to the Administrators group.
+
 ## Deleting an account
 
 Metabase doesn't explicitly support account deletion. Instead, Metabase deactivates accounts so people can't log in to them, while it preserves any questions, models, dashboards, and other items created by those accounts.
