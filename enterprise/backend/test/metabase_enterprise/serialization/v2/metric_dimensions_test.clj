@@ -1,5 +1,6 @@
 (ns metabase-enterprise.serialization.v2.metric-dimensions-test
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
@@ -24,6 +25,7 @@
 
 (def ^:private dim-a-id "11111111-1111-4111-8111-111111111111")
 (def ^:private dim-b-id "22222222-2222-4222-8222-222222222222")
+(def ^:private dim-c-id "33333333-3333-4333-8333-333333333333")
 
 (def ^:private ingestion-in-memory ts/ingestion-in-memory)
 
@@ -38,80 +40,82 @@
 (defn- by-model [entities model-name]
   (filter #(-> % :serdes/meta last :model (= model-name)) entities))
 
-(defn- metric-query [db-id table-id field-id]
-  (let [metadata-provider (lib-be/application-database-metadata-provider db-id)
-        table             (lib.metadata/table metadata-provider table-id)
-        query             (lib/query metadata-provider table)
-        field             (lib.metadata/field metadata-provider field-id)]
-    (lib/aggregate query (lib/sum field))))
+(defn- metric-entity
+  "The entity of the Card named \"Total Amount\" among `entities`."
+  [entities]
+  (m/find-first #(= "Total Amount" (:name %)) (by-model entities "Card")))
 
-(defn- metric-dimensions [category-field-id title-field-id]
-  [{:id             dim-a-id
-    :name           "CATEGORY"
-    :display-name   "Category"
-    :effective-type :type/Text
-    :status         :status/active
-    :default        true
-    :sources        [{:type :field, :field-id category-field-id}]}
-   {:id             dim-b-id
-    :name           "TITLE"
-    :display-name   "Title"
-    :effective-type :type/Text
-    :status         :status/active
-    :sources        [{:type :field, :field-id title-field-id}]}])
+(def ^:private curated-dimensions
+  "A curated dimension list for the metric of [[create-source-metric!]]: a column of its own table that is the default
+  dimension, a column reached through a foreign key that a user renamed and described, and another column of its own
+  table."
+  [{:id dim-b-id, :name "created_at", :column "created_at", :default true, :default-temporal-unit :month}
+   {:id           dim-c-id
+    :name         "title"
+    :column       "title"
+    :fk           "product_id"
+    :display-name "Product title"
+    :description  "The title of the product sold"}
+   {:id dim-a-id, :name "category", :column "category"}])
 
-(defn- metric-dimension-mappings
-  [sales-table-id products-table-id category-field-id title-field-id product-fk-id]
-  [{:type         :table
-    :table-id     sales-table-id
-    :dimension-id dim-a-id
-    :target       [:field {:lib/uuid "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"} category-field-id]}
-   {:type         :table
-    :table-id     products-table-id
-    :dimension-id dim-b-id
-    :target       [:field {:lib/uuid     "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-                           :source-field product-fk-id}
-                   title-field-id]}])
-
-(defn- create-source-metric! []
-  (let [collection (ts/create! :model/Collection :name "Metrics")
+(defn- create-source-metric!
+  "The metric \"Total Amount\" on `sales`, whose `product_id` is a foreign key to `products`, with no dimension list.
+  The file `metric_exported_before_curated_dimensions.yaml` holds an export of this metric: keep the two in step."
+  []
+  (let [collection (ts/create! :model/Collection :name "Metrics" :entity_id "MetricsCollectionAAAA")
         database   (ts/create! :model/Database :name "metric-db")
         sales      (ts/create! :model/Table :name "sales" :db_id (:id database))
         products   (ts/create! :model/Table :name "products" :db_id (:id database))
-        amount     (ts/create! :model/Field :name "amount" :table_id (:id sales))
-        category   (ts/create! :model/Field :name "category" :table_id (:id sales))
-        product-fk (ts/create! :model/Field :name "product_id" :table_id (:id sales))
-        title      (ts/create! :model/Field :name "title" :table_id (:id products))
+        amount     (ts/create! :model/Field :name "amount" :table_id (:id sales) :base_type :type/Float)
+        _category  (ts/create! :model/Field :name "category" :table_id (:id sales) :base_type :type/Text)
+        _created   (ts/create! :model/Field :name "created_at" :table_id (:id sales) :base_type :type/DateTime)
+        product-pk (ts/create! :model/Field :name "id" :table_id (:id products)
+                               :base_type :type/Integer :semantic_type :type/PK)
+        _fk        (ts/create! :model/Field :name "product_id" :table_id (:id sales)
+                               :base_type :type/Integer :semantic_type :type/FK
+                               :fk_target_field_id (:id product-pk))
+        _title     (ts/create! :model/Field :name "title" :table_id (:id products) :base_type :type/Text)
         user       (ts/create! :model/User :first_name "Tom" :last_name "Scholz" :email "tom@bost.on")
-        card       (ts/create! :model/Card
-                               :name               "Total Amount"
-                               :type               :metric
-                               :database_id        (:id database)
-                               :table_id           (:id sales)
-                               :collection_id      (:id collection)
-                               :creator_id         (:id user)
-                               :dataset_query      (metric-query (:id database) (:id sales) (:id amount))
-                               :dimensions         (metric-dimensions (:id category) (:id title))
-                               :dimension_mappings (metric-dimension-mappings
-                                                    (:id sales) (:id products)
-                                                    (:id category) (:id title) (:id product-fk)))]
-    {:sales sales, :category category, :title title, :card card}))
+        mp         (lib-be/application-database-metadata-provider (:id database))
+        query      (-> (lib/query mp (lib.metadata/table mp (:id sales)))
+                       (lib/aggregate (lib/sum (lib.metadata/field mp (:id amount)))))]
+    (ts/create! :model/Card
+                :name          "Total Amount"
+                :entity_id     "TotalAmountMetricAAAA"
+                :type          :metric
+                :database_id   (:id database)
+                :table_id      (:id sales)
+                :collection_id (:id collection)
+                :creator_id    (:id user)
+                :dataset_query query)))
 
-(defn- assert-portable-extraction! [serialized]
-  (let [card (m/find-first #(= "Total Amount" (:name %)) (by-model serialized "Card"))]
-    (is (=? [{:id dim-a-id :sources [{:field-id ["metric-db" nil "sales" "category"]}]}
-             {:id dim-b-id :sources [{:field-id ["metric-db" nil "products" "title"]}]}]
-            (:dimensions card)))
-    (is (=? [{:dimension-id dim-a-id
-              :table-id     ["metric-db" nil "sales"]
-              :target       [:field {} ["metric-db" nil "sales" "category"]]}
-             {:dimension-id dim-b-id
-              :table-id     ["metric-db" nil "products"]
-              :target       [:field {:source-field ["metric-db" nil "sales" "product_id"]}
-                             ["metric-db" nil "products" "title"]]}]
-            (:dimension_mappings card)))
-    (is (not (contains? (first (serialization/import-dependencies :model/Card [card]))
-                        [:model/Database "metric-db"])))))
+(defn- create-curated-source-metric!
+  "[[create-source-metric!]] with [[curated-dimensions]] stored."
+  []
+  (let [card (create-source-metric!)]
+    (metrics.tu/store-curated-dimensions! (:id card) curated-dimensions)
+    card))
+
+(defn- store-list-in-earlier-format!
+  "Store a dimension list for the metric Card with `card-id` in the earlier format, in `dimensions` and
+  `dimension_mappings`: the dimensions of [[curated-dimensions]], with the copies of column properties that format
+  held. Returns the stored `{:dimensions … :dimension-mappings …}`."
+  [card-id]
+  (let [{entity-id :entity_id, query :dataset_query} (t2/select-one :model/Card :id card-id)
+        {:keys [dimensions dimension-mappings]} (metrics.tu/every-reachable-dimension-list entity-id query)
+        stored (mapv (fn [{:keys [column fk], :as curated-dimension}]
+                       (let [dimension (m/find-first #(and (= column (:name %))
+                                                           (= (if fk "connection" "main") (-> % :group :type)))
+                                                     dimensions)
+                             mapping   (m/find-first #(= (:id dimension) (:dimension-id %)) dimension-mappings)]
+                         {:dimension (merge dimension (dissoc curated-dimension :column :fk))
+                          :mapping   (assoc mapping :dimension-id (:id curated-dimension))}))
+                     curated-dimensions)
+        dimension-list {:dimensions         (mapv :dimension stored)
+                        :dimension-mappings (mapv :mapping stored)}]
+    (t2/update! :model/Card :id card-id {:dimensions         (:dimensions dimension-list)
+                                         :dimension_mappings (:dimension-mappings dimension-list)})
+    dimension-list))
 
 (defn- prepare-destination! []
   (let [other-db    (ts/create! :model/Database :name "other-db")
@@ -120,68 +124,89 @@
       (ts/create! :model/Field :name (str "junk-field-" i) :table_id (:id other-table)))
     (ts/create! :model/User :first_name "Tom" :last_name "Scholz" :email "tom@bost.on")))
 
-(defn- assert-remapped-import! [source]
-  (let [sales     (t2/select-one :model/Table :name "sales")
-        products  (t2/select-one :model/Table :name "products")
-        category  (t2/select-one :model/Field :table_id (:id sales) :name "category")
-        product-fk (t2/select-one :model/Field :table_id (:id sales) :name "product_id")
-        title      (t2/select-one :model/Field :table_id (:id products) :name "title")
-        card       (t2/select-one :model/Card :name "Total Amount")]
-    (is (not= (-> source :sales :id) (:id sales)))
-    (is (not= (-> source :category :id) (:id category)))
-    (is (not= (-> source :title :id) (:id title)))
-    (is (=? [{:id dim-a-id :sources [{:field-id (:id category)}]}
-             {:id dim-b-id :sources [{:field-id (:id title)}]}]
-            (:dimensions card)))
-    (is (=? [{:dimension-id dim-a-id
-              :table-id     (:id sales)
-              :target       [:field {} (:id category)]}
-             {:dimension-id dim-b-id
-              :table-id     (:id products)
-              :target       [:field {:source-field (:id product-fk)} (:id title)]}]
-            (:dimension_mappings card)))
-    (is (= [dim-a-id] (into [] (comp (filter :default) (map :id)) (:dimensions card))))))
+(defn- stored-dimension-columns
+  "The dimension columns of the Card named `metric-name` as the app DB holds them."
+  [metric-name]
+  (metrics.tu/stored-dimension-list (t2/select-one-pk :model/Card :name metric-name)))
 
-(deftest metric-v2-dimensions-test
-  (testing "curated metric dimensions and mappings are portable"
+(defn- field-id [table-name field-name]
+  (t2/select-one-pk :model/Field
+                    :table_id (t2/select-one-pk :model/Table :name table-name)
+                    :name     field-name))
+
+(defn- check-curated-metric
+  "Asserts that the metric \"Total Amount\" of the current app DB stores `expected` as its curated dimensions and
+  nothing in the columns of the earlier format, and that a reader gets each dimension mapped to the Field of this
+  app DB that its column key names."
+  [expected]
+  (let [card (t2/select-one :model/Card :name "Total Amount")]
+    (is (= expected (:curated_dimensions card)))
+    (is (=? {:dimensions nil, :dimension_mappings nil}
+            (stored-dimension-columns "Total Amount")))
+    (let [{:keys [dimensions], mappings :dimension_mappings} (first (metrics/with-dimensions [card]))]
+      (is (= (mapv #(-> (select-keys % [:id :name :description :default :default-temporal-unit])
+                        (assoc :status :status/active))
+                   expected)
+             (mapv #(select-keys % [:id :name :description :default :default-temporal-unit :status]) dimensions)))
+      (is (= (select-keys {dim-a-id [(field-id "sales" "category") nil]
+                           dim-b-id [(field-id "sales" "created_at") nil]
+                           dim-c-id [(field-id "products" "title") (field-id "sales" "product_id")]}
+                          (map :id expected))
+             (into {}
+                   (map (fn [{:keys [dimension-id], [_tag opts target-field-id] :target}]
+                          [dimension-id [target-field-id (:source-field opts)]]))
+                   mappings))))))
+
+(deftest metric-curated-dimensions-test
+  (testing "the curated dimensions of a metric are exported as they are stored, and hold no reference to resolve"
     (ts/with-dbs [source-db dest-db]
-      (let [source     (ts/with-db source-db (create-source-metric!))
-            serialized (ts/with-db source-db (extract-all))]
-        (assert-portable-extraction! serialized)
+      (let [serialized (ts/with-db source-db
+                         (create-curated-source-metric!)
+                         (extract-all))
+            metric     (metric-entity serialized)]
+        (is (= curated-dimensions (:curated_dimensions metric)))
+        (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                 :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                metric))
+        (testing "no dimension is exported with the path of a Field or of a Table"
+          (is (every? #(every? (some-fn string? keyword? true?) (vals %)) (:curated_dimensions metric))))
         (ts/with-db dest-db
           (prepare-destination!)
           (serdes.load/load-metabase! (ingestion-in-memory serialized))
-          (assert-remapped-import! source))))))
+          (check-curated-metric curated-dimensions)
+          (testing "a second import changes nothing"
+            (let [updated-at #(t2/select-one-fn :updated_at :model/Card :name "Total Amount")
+                  before     (updated-at)]
+              (serdes.load/load-metabase! (ingestion-in-memory serialized))
+              (check-curated-metric curated-dimensions)
+              (is (= before (updated-at))))))))))
 
-(deftest metric-v2-dimensions-yaml-round-trip-test
-  (testing "curated metric dimensions and mappings import from YAML, where their types are strings"
+(deftest metric-curated-dimensions-yaml-round-trip-test
+  (testing "curated dimensions import from YAML, where their keyword values are strings"
     (ts/with-dbs [source-db dest-db]
-      (let [source     (ts/with-db source-db (create-source-metric!))
-            serialized (ts/with-db source-db (mapv through-yaml (extract-all)))]
+      (let [serialized (ts/with-db source-db
+                         (create-curated-source-metric!)
+                         (mapv through-yaml (extract-all)))]
+        (is (= "month" (-> (metric-entity serialized) :curated_dimensions first :default-temporal-unit))
+            "sanity check: the YAML holds the temporal unit as a string")
         (ts/with-db dest-db
           (prepare-destination!)
           (serdes.load/load-metabase! (ingestion-in-memory serialized))
-          (assert-remapped-import! source))))))
+          (check-curated-metric curated-dimensions))))))
 
-(deftest metric-v2-dimensions-deletion-propagates-test
-  (testing "deleting a curated dimension on the source deletes it on the destination after import"
+(deftest metric-curated-dimensions-deletion-propagates-test
+  (testing "removing a curated dimension on the source removes it on the destination after import"
     (ts/with-dbs [source-db dest-db]
-      (let [source (ts/with-db source-db (create-source-metric!))
+      (let [source         (ts/with-db source-db (create-curated-source-metric!))
             extract-source #(ts/with-db source-db (extract-all))]
         (ts/with-db dest-db
           (prepare-destination!)
           (serdes.load/load-metabase! (ingestion-in-memory (extract-source))))
         (ts/with-db source-db
-          (t2/update! :model/Card :id (-> source :card :id)
-                      {:dimensions         (filterv #(= dim-a-id (:id %))
-                                                    (-> source :card :dimensions))
-                       :dimension_mappings (filterv #(= dim-a-id (:dimension-id %))
-                                                    (-> source :card :dimension_mappings))}))
+          (metrics.tu/store-curated-dimensions! (:id source) (filterv #(= dim-a-id (:id %)) curated-dimensions)))
         (ts/with-db dest-db
           (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
-          (let [card (t2/select-one :model/Card :name "Total Amount")]
-            (is (= [dim-a-id] (mapv :id (:dimensions card))))
-            (is (= [dim-a-id] (mapv :dimension-id (:dimension_mappings card))))))))))
+          (check-curated-metric (filterv #(= dim-a-id (:id %)) curated-dimensions)))))))
 
 ;;; A metric stores a dimension list only once a user edits it. One that stores none has a default list, computed
 ;;; when it is read, and exports no list.
@@ -198,6 +223,9 @@
         product-pk (ts/create! :model/Field :name "id" :table_id (:id products)
                                :base_type :type/Integer :semantic_type :type/PK)
         user       (ts/create! :model/User :first_name "Tom" :last_name "Scholz" :email "tom@bost.on")
+        mp         (lib-be/application-database-metadata-provider (:id database))
+        query      (-> (lib/query mp (lib.metadata/table mp (:id sales)))
+                       (lib/aggregate (lib/sum (lib.metadata/field mp (:id amount)))))
         metric!    (fn [metric-name]
                      (ts/create! :model/Card
                                  :name          metric-name
@@ -206,7 +234,7 @@
                                  :table_id      (:id sales)
                                  :collection_id (:id collection)
                                  :creator_id    (:id user)
-                                 :dataset_query (metric-query (:id database) (:id sales) (:id amount))))
+                                 :dataset_query query))
         old-metric (metric! "Old Metric")
         new-metric (metric! "New Metric")]
     (ts/create! :model/Field :name "category" :table_id (:id sales))
@@ -226,11 +254,6 @@
         (map :name)
         (:dimensions (first (metrics/with-dimensions [(t2/select-one :model/Card :name metric-name)])))))
 
-(defn- stored-dimension-columns
-  "The dimension columns of the Card named `metric-name` as the app DB holds them."
-  [metric-name]
-  (metrics.tu/stored-dimension-list (t2/select-one-pk :model/Card :name metric-name)))
-
 (defn- assert-default-dimensions
   "Asserts that the two metrics of [[create-source-metrics-without-dimensions!]] store no dimensions in the current
   app DB and that both have the same default list: the columns of their own table."
@@ -238,7 +261,7 @@
   (doseq [metric-name ["Old Metric" "New Metric"]]
     (testing metric-name
       (testing "stores no dimensions"
-        (is (= {:dimensions nil, :dimension_mappings nil}
+        (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
                (stored-dimension-columns metric-name))))
       (testing "has the columns of its own table, and none that a foreign key reaches"
         (is (= #{"amount" "category" "product_id"}
@@ -255,6 +278,7 @@
             (testing metric-name
               (let [metric (m/find-first #(= metric-name (:name %)) cards)]
                 (is (=? {:name               metric-name
+                         :curated_dimensions (symbol "nil #_\"key is not present.\"")
                          :dimensions         (symbol "nil #_\"key is not present.\"")
                          :dimension_mappings (symbol "nil #_\"key is not present.\"")}
                         metric))
@@ -279,32 +303,102 @@
                 (assert-default-dimensions)))))))))
 
 (deftest metric-without-dimensions-import-clears-stored-dimensions-test
-  (testing "importing a metric that stores no dimensions leaves none stored on a destination that stored some"
-    (ts/with-dbs [source-db dest-db]
-      (let [source         (ts/with-db source-db (create-source-metric!))
-            extract-source #(ts/with-db source-db (extract-all))]
-        (ts/with-db dest-db
-          (prepare-destination!)
-          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
-          (is (seq (:dimensions (stored-dimension-columns "Total Amount")))))
-        (ts/with-db source-db
-          (t2/query-one {:update (t2/table-name :model/Card)
-                         :set    {:dimensions nil, :dimension_mappings nil}
-                         :where  [:= :id (-> source :card :id)]}))
-        (ts/with-db dest-db
-          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
-          (is (= {:dimensions nil, :dimension_mappings nil}
-                 (stored-dimension-columns "Total Amount"))))))))
+  (testing "importing a metric with no curated dimensions leaves none stored on a destination that stored some"
+    (doseq [[label store-on-destination!]
+            {"as curated dimensions"  #(metrics.tu/store-curated-dimensions! % curated-dimensions)
+             "in the earlier format" store-list-in-earlier-format!}]
+      (testing label
+        (ts/with-dbs [source-db dest-db]
+          (let [extract-source #(ts/with-db source-db (extract-all))]
+            (ts/with-db source-db (create-source-metric!))
+            (ts/with-db dest-db
+              (prepare-destination!)
+              (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+              (store-on-destination! (t2/select-one-pk :model/Card :name "Total Amount"))
+              (is (some some? (vals (stored-dimension-columns "Total Amount"))))
+              (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+              (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+                     (stored-dimension-columns "Total Amount"))))))))))
 
-(deftest metric-dimensions-of-older-export-are-stored-test
-  (testing "an export made before a metric could store no dimensions, which names the dimensions of every metric,
-            imports with its dimensions stored"
+;;; A dimension list in the earlier format: `dimensions`, each with a copy of the properties of its column, and
+;;; `dimension_mappings`, each with a field reference.
+
+(def ^:private curated-dimensions-of-earlier-format
+  "What [[curated-dimensions]] are after a round trip through the earlier format, which stored a display name for
+  every dimension: that of its column, unless a user gave it another."
+  (mapv (fn [curated-dimension display-name]
+          (assoc curated-dimension :display-name display-name))
+        curated-dimensions
+        ["Created At" "Product title" "Category"]))
+
+(deftest metric-list-in-earlier-format-exports-as-curated-dimensions-test
+  (testing "a metric that still stores its dimension list in the earlier format exports it as curated dimensions"
     (ts/with-dbs [source-db dest-db]
-      (let [source     (ts/with-db source-db (create-source-metric!))
-            serialized (ts/with-db source-db (extract-all))]
-        (is (seq (:dimensions (m/find-first #(= "Total Amount" (:name %)) (by-model serialized "Card")))))
-        (ts/with-db dest-db
-          (prepare-destination!)
-          (serdes.load/load-metabase! (ingestion-in-memory serialized))
-          (assert-remapped-import! source)
-          (is (seq (:dimensions (stored-dimension-columns "Total Amount")))))))))
+      (let [serialized (ts/with-db source-db
+                         (store-list-in-earlier-format! (:id (create-source-metric!)))
+                         (is (=? {:curated_dimensions nil, :dimensions some?, :dimension_mappings some?}
+                                 (stored-dimension-columns "Total Amount")))
+                         (extract-all))
+            metric     (metric-entity serialized)]
+        (is (= curated-dimensions-of-earlier-format (:curated_dimensions metric)))
+        (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                 :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                metric))
+        (testing "and imports as curated dimensions"
+          (ts/with-db dest-db
+            (prepare-destination!)
+            (serdes.load/load-metabase! (ingestion-in-memory serialized))
+            (check-curated-metric curated-dimensions-of-earlier-format)))))))
+
+(defn- metric-exported-before-curated-dimensions
+  "The entity of the metric of [[create-source-metric!]] as the release before `curated_dimensions` exported it, with
+  a dimension list that a user edited: read from a file that the export of that release wrote."
+  []
+  (serialization/parse-entity-yaml
+   (slurp (io/resource "serialization/metric_exported_before_curated_dimensions.yaml"))))
+
+(deftest metric-dimensions-of-older-export-are-converted-test
+  (testing "an export made before `curated_dimensions`, which holds the dimension list of a metric in `dimensions` and
+            `dimension_mappings` with the paths of its Fields, imports with the list as curated dimensions"
+    (let [older-entity (metric-exported-before-curated-dimensions)]
+      (testing "sanity check: the file holds the list in the earlier format"
+        (is (=? {:name               "Total Amount"
+                 :curated_dimensions (symbol "nil #_\"key is not present.\"")
+                 :dimensions         [{:id dim-b-id} {:id dim-c-id} {:id dim-a-id}]
+                 :dimension_mappings [{:target ["field" {} ["metric-db" nil "sales" "created_at"]]}
+                                      {:target ["field"
+                                                {:source-field ["metric-db" nil "sales" "product_id"]}
+                                                ["metric-db" nil "products" "title"]]}
+                                      {:target ["field" {} ["metric-db" nil "sales" "category"]]}]}
+                older-entity)))
+      (doseq [[label prepare-metric!]
+              {"onto a destination without the metric"
+               (fn [])
+
+               "onto a metric with no dimension list"
+               (fn [] (t2/select-one-pk :model/Card :name "Total Amount"))
+
+               "onto a metric with other curated dimensions"
+               (fn []
+                 (metrics.tu/store-curated-dimensions!
+                  (t2/select-one-pk :model/Card :name "Total Amount")
+                  [{:id (str (random-uuid)), :name "amount", :column "amount"}]))
+
+               "onto a metric that stores the list in the earlier format"
+               (fn []
+                 (store-list-in-earlier-format! (t2/select-one-pk :model/Card :name "Total Amount")))}]
+        (testing label
+          (ts/with-dbs [source-db dest-db]
+            (let [serialized     (ts/with-db source-db
+                                   (create-source-metric!)
+                                   (extract-all))
+                  without-metric (into [] (remove #(= "Total Amount" (:name %))) serialized)]
+              (ts/with-db dest-db
+                (prepare-destination!)
+                (if (= label "onto a destination without the metric")
+                  (serdes.load/load-metabase! (ingestion-in-memory without-metric))
+                  (do
+                    (serdes.load/load-metabase! (ingestion-in-memory serialized))
+                    (prepare-metric!)))
+                (serdes.load/load-metabase! (ingestion-in-memory (conj without-metric older-entity)))
+                (check-curated-metric curated-dimensions-of-earlier-format)))))))))
