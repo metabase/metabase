@@ -48,6 +48,18 @@ describe("PaletteModals", () => {
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
     });
+
+    it("closes shortcuts when the global shortcut is pressed again", async () => {
+      setup();
+      await userEvent.keyboard("{Shift>}?{/Shift}");
+      expect(
+        await screen.findByRole("dialog", { name: "Shortcuts" }),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Shift>}?{/Shift}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    });
   });
 
   describe("dashboard creation", () => {
