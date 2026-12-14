@@ -1245,23 +1245,29 @@
                                 :field-id     ["test-data (h2)" "PUBLIC" "PRODUCTS" "CATEGORY"]}]}]})
 
 (deftest external-query-test
-  (let [external-query  #(:query (mt/user-http-request :crowberto :post 200 "dataset/external"
-                                                       {:query (lib/prepare-for-serialization %)}))
-        equal-external? #(lib.equality/= (lib/normalize ::lib.schema/external-query %1)
-                                         (lib/normalize ::lib.schema/external-query %2))]
-    (testing "MBQL query"
-      (is (equal-external? external-orders-count-query
-                           (external-query (orders-count-query)))))
-    (testing "native query"
-      (is (equal-external? external-products-by-category-query
-                           (external-query (products-by-category-query)))))))
+  (testing "MBQL query"
+    (is (->> {:query (lib/prepare-for-serialization (orders-count-query))}
+             (mt/user-http-request :crowberto :post 200 "dataset/external")
+             :query
+             (lib/normalize ::lib.schema/external-query)
+             (lib.equality/= (lib/normalize ::lib.schema/external-query external-orders-count-query)))))
+  (testing "native query"
+    (is (->> {:query (lib/prepare-for-serialization (products-by-category-query))}
+             (mt/user-http-request :crowberto :post 200 "dataset/external")
+             :query
+             (lib/normalize ::lib.schema/external-query)
+             (lib.equality/= (lib/normalize ::lib.schema/external-query external-products-by-category-query))))))
 
 (deftest instance-query-test
-  (let [instance-query #(lib/normalize ::lib.schema/query
-                                       (:query (mt/user-http-request :crowberto :post 200 "dataset/instance" {:query %})))]
-    (testing "MBQL query"
-      (is (lib.equality/= (orders-count-query)
-                          (instance-query external-orders-count-query))))
-    (testing "native query"
-      (is (lib.equality/= (products-by-category-query)
-                          (instance-query external-products-by-category-query))))))
+  (testing "MBQL query"
+    (is (->> {:query external-orders-count-query}
+             (mt/user-http-request :crowberto :post 200 "dataset/instance")
+             :query
+             (lib/normalize ::lib.schema/query)
+             (lib.equality/= (orders-count-query)))))
+  (testing "native query"
+    (is (->> {:query external-products-by-category-query}
+             (mt/user-http-request :crowberto :post 200 "dataset/instance")
+             :query
+             (lib/normalize ::lib.schema/query)
+             (lib.equality/= (products-by-category-query))))))
