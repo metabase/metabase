@@ -913,33 +913,35 @@
            (is (mr/validate ::models.notification/FullyHydratedNotification (existing)))))))))
 
 (deftest update-dashboard-notification-change-log-test
-  (do-with-dashboard-cards!
-   2
-   (fn [dashboard-id [[card-1 dc-1] [card-2 dc-2]]]
-     (mt/with-premium-features #{:change-log}
-       (notification.tu/with-notification-cleanup!
-         (let [[created] (models.notification/create-notifications!
-                          [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards
-                                                                 [{:card_id card-1 :dashboard_card_id dc-1}
-                                                                  {:card_id card-2 :dashboard_card_id dc-2}]})])
-               nd-id     (:payload_id created)
-               entries   (fn [table-name ids action]
-                           (t2/count :model/ChangeLog :table_name table-name :action action :row_id [:in ids]))
-               old-ids   (mapv :id (stored-dashcards nd-id))]
-           (testing "creating logs the rows"
-             (is (= 1 (entries "notification_dashboard" [nd-id] "insert")))
-             (is (= 2 (entries "notification_dashboard_card" old-ids "insert"))))
-           (models.notification/update-notification!
-            (:id created)
-            (update-in (models.notification/hydrate-notification created) [:payload :dashboard_subscription_dashcards] (comp vec reverse)))
-           (testing "replacing the cards logs the deleted and the inserted rows"
-             (is (= 2 (entries "notification_dashboard_card" old-ids "delete")))
-             (is (= 2 (entries "notification_dashboard_card" (mapv :id (stored-dashcards nd-id)) "insert"))))
-           (let [card-ids (mapv :id (stored-dashcards nd-id))]
-             (models.notification/delete-notifications! [(:id created)])
-             (testing "deleting logs the payload row and the cards the database deletes with it"
-               (is (= 1 (entries "notification_dashboard" [nd-id] "delete")))
-               (is (= 2 (entries "notification_dashboard_card" card-ids "delete")))))))))))
+  ;; An OSS build writes no change log, even with the feature on, as in `metabase.change-log.events-test`.
+  (when config/ee-available?
+    (do-with-dashboard-cards!
+     2
+     (fn [dashboard-id [[card-1 dc-1] [card-2 dc-2]]]
+       (mt/with-premium-features #{:change-log}
+         (notification.tu/with-notification-cleanup!
+           (let [[created] (models.notification/create-notifications!
+                            [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards
+                                                                   [{:card_id card-1 :dashboard_card_id dc-1}
+                                                                    {:card_id card-2 :dashboard_card_id dc-2}]})])
+                 nd-id     (:payload_id created)
+                 entries   (fn [table-name ids action]
+                             (t2/count :model/ChangeLog :table_name table-name :action action :row_id [:in ids]))
+                 old-ids   (mapv :id (stored-dashcards nd-id))]
+             (testing "creating logs the rows"
+               (is (= 1 (entries "notification_dashboard" [nd-id] "insert")))
+               (is (= 2 (entries "notification_dashboard_card" old-ids "insert"))))
+             (models.notification/update-notification!
+              (:id created)
+              (update-in (models.notification/hydrate-notification created) [:payload :dashboard_subscription_dashcards] (comp vec reverse)))
+             (testing "replacing the cards logs the deleted and the inserted rows"
+               (is (= 2 (entries "notification_dashboard_card" old-ids "delete")))
+               (is (= 2 (entries "notification_dashboard_card" (mapv :id (stored-dashcards nd-id)) "insert"))))
+             (let [card-ids (mapv :id (stored-dashcards nd-id))]
+               (models.notification/delete-notifications! [(:id created)])
+               (testing "deleting logs the payload row and the cards the database deletes with it"
+                 (is (= 1 (entries "notification_dashboard" [nd-id] "delete")))
+                 (is (= 2 (entries "notification_dashboard_card" card-ids "delete"))))))))))))
 
 (deftest delete-dashboard-notification-test
   (notification.tu/with-dashboard-notification
