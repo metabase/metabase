@@ -168,6 +168,8 @@ export function CardDataEditor({
   // Version C has all of Version B
   const isVersionB = version !== "a";
   const isCompact = version === "c";
+  // Version C (the final one): a card's series take no filters here, and aren't broken out
+  const isFinal = version === "vc";
   const filterCount = useSelector((state) => {
     const dashcard = getDashCardById(state, dashcardId);
     return dashcard != null && isQuestionDashCard(dashcard)
@@ -179,7 +181,11 @@ export function CardDataEditor({
       {/* Version C shows Data, like the other sections, once the card has something in it */}
       {(!isCompact || draft.series.length > 0) && (
         <Box className={S.Section} data-testid="card-data-section">
-          <DataHeader {...props} />
+          {isFinal ? (
+            <Text className={S.SectionLabel}>{t`Data`}</Text>
+          ) : (
+            <DataHeader {...props} />
+          )}
           {draft.series.length > 0 && (
             <Box className={S.Well}>
               {draft.series.map((series) => (
@@ -286,7 +292,7 @@ export function CardDataEditor({
               label={isVersionB ? t`Add dimension` : undefined}
             />
           </Box>
-          {isVersionB && (
+          {isVersionB && !isFinal && (
             <Box className={S.Section} data-testid="card-breakout-section">
               <Text className={S.SectionLabel}>{t`Break out by`}</Text>
               {draft.splits.map((split) => (
