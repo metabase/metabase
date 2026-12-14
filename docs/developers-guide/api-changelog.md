@@ -16,6 +16,19 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
+  To get a collection's ancestors, use `GET /api/collection/:id`.
+
+- Search endpoints no longer accept `ids` or `display_type`. Requests that include either parameter return
+  `400 Bad Request`. To look up known items, use their resource endpoints, such as `GET /api/card/:id`,
+  `GET /api/dashboard/:id`, or `GET /api/apps/:slug` from the host page for a Data App.
+
+- `GET /api/search` has a `curated=true` filter, for verified items, items in official or remote-synced collections,
+  and Library content. Use `verified=true` for verified items only.
+
+- The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
+  for Before (`~<date>`) and After (`<date>~`).
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
