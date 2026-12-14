@@ -120,7 +120,7 @@ describe("DashboardSubscriptionsButton", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("should not render the subscriptions button and should not call pulse/form_input inside a data app", async () => {
+  it("should not render the subscriptions button and should not call channel/form-input inside a data app", async () => {
     // A subscription is scheduled email delivered out of band, so it is not part of the
     // data-app surface. `/api/pulse` is unscoped for data apps, so a subscriptions button
     // offered here would 403 as soon as it was clicked.
@@ -165,7 +165,7 @@ function setupDashboardRelatedEndpoints(
 async function getSubscriptionChannelInfoRequests() {
   const gets = await findRequests("GET");
   return gets.filter((req) =>
-    req.url.match(new RegExp("/api/pulse/form_input$")),
+    req.url.match(new RegExp("/api/channel/form-input$")),
   );
 }
 

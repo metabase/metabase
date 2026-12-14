@@ -90,7 +90,7 @@ export const subscriptionApi = Api.injectEndpoints({
     getChannelInfo: builder.query<ChannelApiResponse, void>({
       query: () => ({
         method: "GET",
-        url: `/api/pulse/form_input`,
+        url: `/api/channel/form-input`,
       }),
       providesTags: () => provideSubscriptionChannelListTags(),
     }),

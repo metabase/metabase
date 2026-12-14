@@ -313,7 +313,7 @@ describe("DashboardSubscriptionsButton", () => {
       // With the permission, the button appears once the channel setup loads.
       // Without it, the channel setup is never requested.
       await waitForRequestsToSettle();
-      expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
+      expect(fetchMock.callHistory.called("path:/api/channel/form-input")).toBe(
         false,
       );
       expect(

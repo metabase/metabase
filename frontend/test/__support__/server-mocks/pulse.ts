@@ -14,7 +14,7 @@ import type { MockResponse } from "./types";
 export const setupNotificationChannelsEndpoints = (
   channelData: DeepPartial<Required<ChannelApiResponse["channels"]>>,
 ) => {
-  fetchMock.get("path:/api/pulse/form_input", { channels: channelData });
+  fetchMock.get("path:/api/channel/form-input", { channels: channelData });
 };
 
 export const setupUnsubscribeFromPulseEndpoint = (

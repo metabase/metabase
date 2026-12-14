@@ -118,7 +118,7 @@ describe("SecurityCenterPromoCard", () => {
       fetchMock.callHistory.calls("path:/api/ee/security-center/advisories"),
     ).toHaveLength(0);
     expect(
-      fetchMock.callHistory.calls("path:/api/pulse/form_input"),
+      fetchMock.callHistory.calls("path:/api/channel/form-input"),
     ).toHaveLength(0);
   });
 

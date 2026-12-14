@@ -21,7 +21,7 @@ const mockedSlack = {
 
 export function mockSlackConfigured() {
   // First, let's get the actual config (email might have already been configured and we want to preserve that)
-  cy.request("GET", "/api/pulse/form_input").then(({ body }) => {
+  cy.request("GET", "/api/channel/form-input").then(({ body }) => {
     const originalEmailConfig = body.channels.email;
 
     const mockedConfig = Object.assign({}, body, {
@@ -33,6 +33,6 @@ export function mockSlackConfigured() {
 
     // Stubbing the response in advance
     // (Cypress will intercept it when we navigate to "Dashboard subscriptions" or a question alert)
-    cy.intercept("GET", "/api/pulse/form_input", mockedConfig);
+    cy.intercept("GET", "/api/channel/form-input", mockedConfig);
   });
 }
