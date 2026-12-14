@@ -1,26 +1,35 @@
 import userEvent from "@testing-library/user-event";
 
 import { render, screen } from "__support__/ui";
-import type { UndoVariant } from "metabase/redux/store/undo";
 
-import { Toast } from "./Toaster";
+import { Toast, type ToastProps, type ToastVariant } from "./Toast";
 
-function setup({ variant }: { variant?: UndoVariant } = {}) {
-  const onConfirm = jest.fn();
-  const onSecondary = jest.fn();
-  const onDismiss = jest.fn();
+type ToastActionProps = Pick<
+  ToastProps,
+  "confirmText" | "onConfirm" | "secondaryText" | "onSecondary"
+>;
+
+interface SetupOpts {
+  variant?: ToastVariant;
+  actions?: ToastActionProps;
+}
+
+function setup({ variant, actions }: SetupOpts = {}) {
+  const onConfirm = jest.fn<void, []>();
+  const onSecondary = jest.fn<void, []>();
+  const onDismiss = jest.fn<void, []>();
+  const defaultActions: ToastActionProps = {
+    confirmText: "Retry",
+    onConfirm,
+    secondaryText: "Details",
+    onSecondary,
+  };
 
   render(
     <Toast
-      show
       variant={variant}
       message="Something happened"
-      confirmText="Retry"
-      confirmAriaLabel="Retry"
-      secondaryText="Details"
-      secondaryAriaLabel="Details"
-      onConfirm={onConfirm}
-      onSecondary={onSecondary}
+      {...(actions ?? defaultActions)}
       onDismiss={onDismiss}
     />,
   );
@@ -48,7 +57,18 @@ describe("Toast", () => {
     ).toEqual(["Details", "Retry"]);
   });
 
-  it.each<UndoVariant>(["negative", "warning"])(
+  it("renders a button only when it has both its text and its handler", () => {
+    setup({
+      actions: { onConfirm: jest.fn<void, []>(), secondaryText: "Details" },
+    });
+
+    expect(screen.getByText("Something happened")).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toEqual([
+      screen.getByRole("button", { name: "Close" }),
+    ]);
+  });
+
+  it.each<ToastVariant>(["negative", "warning"])(
     "renders the %s variant with working actions",
     async (variant) => {
       const { onConfirm, onSecondary, onDismiss } = setup({ variant });
