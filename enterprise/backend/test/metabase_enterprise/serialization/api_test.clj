@@ -11,6 +11,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.compress :as u.compress]
    [metabase.util.random :as u.random]
    [metabase.util.yaml :as u.yaml]
@@ -671,40 +672,52 @@
         (is (= "urquan" (t2/select-one-fn :name :model/Dashboard :id (:id dash))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
 
-(deftest lint-reports-errors-by-file-test
-  (testing "each file that does not read as an entity, or whose entity does not match the schema of its model, has one error"
+(defn- linted-collection-yaml
+  "The YAML of a hand-written Collection with the `extra` keys."
+  [extra]
+  (u.yaml/generate-string (merge {"name"        "Linted"
+                                  "slug"        "linted"
+                                  "entity_id"   (u/generate-nano-id)
+                                  "serdes/meta" [{"model" "Collection"}]}
+                                 extra)))
+
+(deftest lint-read-error-test
+  (testing "each file that does not read as an entity of a model that serialization supports has a read error"
     (mt/with-premium-features #{:serialization}
-      (let [collection (fn [extra]
-                         (u.yaml/generate-string (merge {"name"        "Linted"
-                                                         "slug"        "linted"
-                                                         "serdes/meta" [{"model" "Collection"}]}
-                                                        extra)))]
-        (is (=? {:status  "failed"
-                 :summary {:errors 4 :warnings 0 :files 5}
-                 :rules   {:read-error {:severity "error"}
-                           :schema-error    {:severity "error"}}
-                 :results [{:rule_id "read-error"
-                            :file    "collections/broken.yaml"
-                            :message "Failed to read file: collections/broken.yaml"
-                            :detail  #"(?s)while parsing a flow sequence.*"}
-                           {:rule_id "schema-error"
-                            :file    "collections/invalid.yaml"
-                            :message #"Invalid Collection \"b{21}\": .*"
-                            :detail  #".*\"name\".*"}
-                           {:rule_id "schema-error"
-                            :file    "collections/short_id.yaml"
-                            :message #"Invalid Collection \"short\": .*"
-                            :detail  #".*\"entity_id\".*"}
-                           {:rule_id "read-error"
-                            :file    "collections/unknown.yaml"
-                            :message "Failed to read file: collections/unknown.yaml"
-                            :detail  #".*NoSuchModel.*"}]}
-                (lint! 200 (archive-bytes
-                            {"collections/valid.yaml"    (collection {"entity_id" (apply str (repeat 21 \a))})
-                             "collections/invalid.yaml"  (collection {"entity_id" (apply str (repeat 21 \b)) "name" 42})
-                             "collections/short_id.yaml" (collection {"entity_id" "short"})
-                             "collections/broken.yaml"   "name: [unclosed\n"
-                             "collections/unknown.yaml"  (collection {"serdes/meta" [{"model" "NoSuchModel"}]})}))))))))
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:read-error-type {:severity "error"}}
+               :results [{:rule_id "read-error-type"
+                          :file    "collections/broken.yaml"
+                          :message "Failed to read file: collections/broken.yaml"
+                          :detail  #"(?s)while parsing a flow sequence.*"}
+                         {:rule_id "read-error-type"
+                          :file    "collections/unknown.yaml"
+                          :message "Failed to read file: collections/unknown.yaml"
+                          :detail  #".*NoSuchModel.*"}]}
+              (lint! 200 (archive-bytes
+                          {"collections/valid.yaml"   (linted-collection-yaml {})
+                           "collections/broken.yaml"  "name: [unclosed\n"
+                           "collections/unknown.yaml" (linted-collection-yaml {"serdes/meta" [{"model" "NoSuchModel"}]})})))))))
+
+(deftest lint-schema-error-test
+  (testing "each file whose entity does not match the schema of its model has a schema error"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:schema-error-type {:severity "error"}}
+               :results [{:rule_id "schema-error-type"
+                          :file    "collections/invalid.yaml"
+                          :message #"Invalid Collection .*"
+                          :detail  #".*\"name\".*"}
+                         {:rule_id "schema-error-type"
+                          :file    "collections/short_id.yaml"
+                          :message #"Invalid Collection \"short\": .*"
+                          :detail  #".*\"entity_id\".*"}]}
+              (lint! 200 (archive-bytes
+                          {"collections/valid.yaml"    (linted-collection-yaml {})
+                           "collections/invalid.yaml"  (linted-collection-yaml {"name" 42})
+                           "collections/short_id.yaml" (linted-collection-yaml {"entity_id" "short"})})))))))
 
 (deftest lint-invalid-archive-test
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
@@ -715,8 +728,8 @@
     (mt/with-premium-features #{:serialization}
       (let [known-files (set (.list (io/file api.serialization/parent-dir)))
             ba          (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
-        (with-redefs [api.serialization/lint-unpack-limits {:max-entries 1}]
+        (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
           (is (= "Cannot unpack archive: Archive exceeds max entries (1)" (lint! 422 ba))))
-        (with-redefs [api.serialization/lint-unpack-limits {:max-uncompressed-bytes 6}]
+        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
           (is (= "Cannot unpack archive: Archive expands beyond max uncompressed bytes (6)" (lint! 422 ba))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))

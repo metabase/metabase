@@ -17,6 +17,7 @@
    [metabase.appearance.core :as appearance]
    [metabase.logger.core :as logger]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.schema :as serialization.schema]
    [metabase.server.streaming-response :as sr]
    [metabase.util :as u]
    [metabase.util.compress :as u.compress]
@@ -24,7 +25,6 @@
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.random :as u.random]
    [ring.core.protocols :as ring.protocols])
@@ -150,12 +150,18 @@
   (when (.exists dir)
     (run! io/delete-file (reverse (file-seq dir)))))
 
+(def ^:private unpack-limits
+  "The [[u.compress/untgz]] limits of an uploaded archive, which refuse one that unpacks to too many files or bytes,
+  before it fills the disk."
+  {:max-entries            100000
+   :max-uncompressed-bytes (* 1024 1024 1024)})
+
 (defn- unpack!
   "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
-  with the HTTP `:status` of the client error when the archive does not unpack, unpacks beyond the [[u.compress/untgz]]
-  `limits`, or holds no such directory."
-  ^File [file ^File dst limits]
-  (let [cnt  (try (u.compress/untgz file dst limits)
+  with the HTTP `:status` of the client error when the archive does not unpack, unpacks beyond the [[unpack-limits]],
+  or holds no such directory."
+  ^File [file ^File dst]
+  (let [cnt  (try (u.compress/untgz file dst unpack-limits)
                   (catch Exception e
                     (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
                                     {:status 422}
@@ -182,7 +188,7 @@
                                                     {:additive *additive-logging*})]
                    (try                 ; try/catch inside logging to log errors
                      (log/infof "Serdes import, size %s" size)
-                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst nil)))
+                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst)))
                                              {:continue-on-error continue-on-error
                                               :reindex?          reindex?})
                      (catch Exception e
@@ -354,45 +360,10 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
-(def ^:private lint-unpack-limits
-  "The [[u.compress/untgz]] limits of an archive to lint, which refuse an archive that unpacks to too many files or
-  bytes, before it fills the disk."
-  {:max-entries            100000
-   :max-uncompressed-bytes (* 1024 1024 1024)})
-
-(def ^:private lint-rules
-  "The rule of each error type of [[v2.lint/lint-dir]]."
-  {:read-error   {:severity    :error
-                  :description "The file does not read as an entity of a model that serialization supports."}
-   :schema-error {:severity    :error
-                  :description "The entity does not match the schema of its model."}})
-
-(mr/def ::lint-report
-  [:map {:closed true}
-   [:status  [:enum :passed :failed]]
-   [:summary [:map {:closed true}
-              [:errors   nat-int?]
-              [:warnings nat-int?]
-              [:files    nat-int?]]]
-   [:rules   [:map-of ::v2.lint/rule-id [:map {:closed true}
-                                         [:severity    [:enum :error :warning]]
-                                         [:description :string]]]]
-   [:results [:sequential ::v2.lint/error]]])
-
-(mu/defn- lint-report :- ::lint-report
-  "The report of what [[v2.lint/lint-dir]] returns."
-  [{:keys [files errors]} :- ::v2.lint/lint]
-  {:status  (if (seq errors) :failed :passed)
-   :summary {:errors   (count errors)
-             :warnings 0
-             :files    files}
-   :rules   (select-keys lint-rules (map :rule_id errors))
-   :results errors})
-
-(api.macros/defendpoint :post "/lint" :- ::lint-report
+(api.macros/defendpoint :post "/lint" :- ::serialization.schema/lint-report
   "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one file: it does not read as an entity of a model that serialization supports (`read-error`), or
-  its entity does not match the schema of its model (`schema-error`). The check is the one every export passes: it
+  error of one file: it does not read as an entity of a model that serialization supports (`read-error-type`), or its
+  entity does not match the schema of its model (`schema-error-type`). The check is the one every export passes: it
   includes queries and references, and rejects unknown keys. /lint reads the files as /import does, so of several
   files that hold the same entity it checks one, and it does not check `settings.yaml`.
   `summary.files` counts the entity files checked.
@@ -407,10 +378,10 @@
   (api/check-superuser)
   (let [dst (io/file parent-dir (u.random/random-name))]
     (try
-      (lint-report (v2.lint/lint-dir (try
-                                       (unpack! (:tempfile file) dst lint-unpack-limits)
-                                       (catch ExceptionInfo e
-                                         (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e))))))
+      (v2.lint/lint-dir (try
+                          (unpack! (:tempfile file) dst)
+                          (catch ExceptionInfo e
+                            (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e)))))
       (finally
         (delete-dir! dst)
         (io/delete-file (:tempfile file) true)))))

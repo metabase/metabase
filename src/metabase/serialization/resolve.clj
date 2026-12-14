@@ -23,20 +23,20 @@
 (set! *warn-on-reflection* true)
 
 (defn resolved-value
-  "What `found`, a map from input to result, holds for the input `x` of `model`, or a [[serialization.error/target-not-found]] error when it
-  holds none."
+  "What `found`, a map from input to result, holds for the input `x` of `model`, or a
+  [[serialization.error/target-not-found-error]] when it holds none."
   [found model x]
   (if (contains? found x)
     (get found x)
-    (throw (serialization.error/target-not-found model x))))
+    (throw (serialization.error/target-not-found-error model x))))
 
 (defn found-or-nil
-  "What `f` returns, or nil when it throws a [[serialization.error/target-not-found]] error."
+  "What `f` returns, or nil when it throws a [[serialization.error/target-not-found-error]]."
   [f]
   (try
     (f)
     (catch clojure.lang.ExceptionInfo e
-      (when-not (serialization.error/target-not-found? e)
+      (when-not (serialization.error/target-not-found-error? e)
         (throw e)))))
 
 (defn- add-input
