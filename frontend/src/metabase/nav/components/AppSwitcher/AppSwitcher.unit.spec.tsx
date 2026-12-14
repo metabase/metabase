@@ -20,7 +20,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import { AppSwitcher } from "./AppSwitcher";
-import type { CurrentApp } from "./types";
+import type { AppSwitcherApp } from "./types";
 
 const FIRST_NAME = "Testy";
 const USER = createMockUser({ first_name: FIRST_NAME });
@@ -439,7 +439,7 @@ const openProfileLink = async () => {
 const openHelpSubmenu = async () =>
   await userEvent.click(await screen.findByRole("menuitem", { name: "Help" }));
 
-const assertActiveApp = async (current: CurrentApp) => {
+const assertActiveApp = async (current: AppSwitcherApp["id"]) => {
   expect(
     await within(await getMainAppMenuItem()).findByRole("img", {
       name: current === "main" ? /check_filled/i : /dashboard/i,

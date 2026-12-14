@@ -5,10 +5,10 @@ import { prepareInitials } from "metabase/common/utils/user";
 import * as Urls from "metabase/urls";
 import type { User } from "metabase-types/api";
 
-import type { AppSwitcherApp, CurrentApp } from "./types";
+import type { AppSwitcherApp } from "./types";
 
-export function getCurrentApp(pathname: string): CurrentApp {
-  return match<string, CurrentApp>(pathname)
+export function getCurrentApp(pathname: string): AppSwitcherApp["id"] {
+  return match<string, AppSwitcherApp["id"]>(pathname)
     .when(
       (path) => path.startsWith(Urls.admin()),
       () => "admin",

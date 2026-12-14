@@ -1,6 +1,6 @@
 import type { IconName } from "metabase-types/api";
 
-export type CurrentApp =
+type CurrentApp =
   | "main"
   | "admin"
   | "data-studio"
