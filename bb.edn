@@ -127,7 +127,7 @@
    :doc "Parse the backend and write target/usages.index, which find-usages reads"
    :examples [["./bin/mage index-usages" "Index the working tree as it is now"]]
    :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/index! parsed))}
+   :task (task! (mage.find-usages/write-index!))}
 
   find-usages
   {:group "Find usages"
@@ -138,7 +138,7 @@
    :options [["-n" "--hops N" "Stop after N hops, 3 by default" :parse-fn parse-long]]
    :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A full name, as a.b/c, :model/A, :event/a, :a.b/schema or :hydration_key"}]]
    :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/find! parsed))}
+   :task (task! (mage.find-usages/print-usages parsed))}
 
   changed-names
   {:group "Find usages"
@@ -149,7 +149,7 @@
                 [:string {:name "before", :description "The commit before the change"}]
                 [:string {:name "after", :description "The commit after it"}]]
    :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/changed! parsed))}
+   :task (task! (mage.find-usages/print-changed-names parsed))}
 
   load-namespaces
   {:group "Tests & checks"

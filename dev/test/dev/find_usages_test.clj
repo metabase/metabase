@@ -9,6 +9,7 @@
    [dev.find-usages.changed :as changed]
    [dev.find-usages.index :as index])
   (:import
+   (java.io StringWriter)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)))
 
@@ -81,6 +82,9 @@
     "(defn- feather [x] x)"
     "(mr/def ::plumage [:map {:decode/normalize feather}])"
     "(defn plumage [] ::plumage)"
+    "(derive :is_fed ::happy)"
+    "(defmulti mood identity)"
+    "(defmethod mood ::happy [_] \"merry\")"
     "(defn late [] (requiring-resolve 'metabase.birds.impl/season))"]
 
    "test/metabase/birds/api_test.clj"
@@ -110,24 +114,27 @@
       (finally
         (sh/sh "rm" "-r" (str dir))))))
 
-(defn- do-with-links! [f]
-  (do-with-checkout! #(f (find-usages/links (#'index/build %)))))
+(defn- do-with-graph! [f]
+  (do-with-checkout! #(f (find-usages/graph (index/index %)))))
+
+(def ^:private is-fed-method
+  "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))")
 
 (defn- summary
   "The hop, the kind and the place of each of `places`, with the var or the line of code that each is in."
   [places]
   (into #{} (map (juxt :hop :kind :in)) places))
 
-(defn- places-from [links & names]
-  (summary (find-usages/usages links names nil)))
+(defn- places-from [graph & names]
+  (summary (find-usages/usages graph names nil)))
 
 (deftest var-usages-test
-  (do-with-links!
-   (fn [links]
-     (are [v expected] (= expected (places-from links v))
+  (do-with-graph!
+   (fn [graph]
+     (are [v expected] (= expected (places-from graph v))
        "metabase.birds.impl/weigh"
        #{[1 :use "metabase.birds.impl/feed!"]
-         [1 :use "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
+         [1 :use is-fed-method]
          [2 :hydrate "metabase.birds.api/fed"]
          [2 :use "metabase.birds.api/feed"]
          [2 :handle "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"]
@@ -159,90 +166,92 @@
        #{})
      (testing "a protocol and its method both have the implementations"
        (doseq [v ["metabase.birds.impl/Nest" "metabase.birds.impl/lay"]]
-         (is (some #(= [1 :implement] (take 2 %)) (places-from links v))))
-       (is (contains? (places-from links "metabase.birds.impl/lay")
+         (is (some #(= [1 :implement] (take 2 %)) (places-from graph v))))
+       (is (contains? (places-from graph "metabase.birds.impl/lay")
                       [1 :use "metabase.birds.impl/season"])))
      (testing "`hops` limits how far it goes"
-       (is (= #{1 2} (into #{} (map :hop) (find-usages/usages links ["metabase.birds.impl/weigh"] 2))))))))
+       (is (= #{1 2} (into #{} (map :hop) (find-usages/usages graph ["metabase.birds.impl/weigh"] 2))))))))
 
 (def ^:private bird-usages
   #{[1 :read "metabase.birds.api/feed"]
     [1 :write "metabase.birds.api/feed"]
     [1 :hook "(t2/define-before-insert :model/Bird [bird] (hatch bird))"]
-    [1 :method "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
+    [1 :method is-fed-method]
     [1 :method "(methodical/defmethod t2/table-name :model/Bird [_] (nest-table))"]
     [1 :hook "(t2/define-before-update :hook/timestamped? [row] (touch row))"]
-    [1 :other "(doto :model/Bird (derive :hook/timestamped?))"]
+    [1 :derive "(doto :model/Bird (derive :hook/timestamped?))"]
     [2 :use "metabase.birds.api-test/feed-test"]})
 
 (deftest model-usages-test
-  (do-with-links!
-   (fn [links]
-     (is (= bird-usages (places-from links ":model/Bird")))
+  (do-with-graph!
+   (fn [graph]
+     (is (= bird-usages (places-from graph ":model/Bird")))
      (testing "what a hook, a hook of a trait, or a method of Toucan calls leads to what uses the model"
        (doseq [v ["metabase.birds.impl/hatch" "metabase.models.interface/touch" "metabase.birds.impl/nest-table"]]
          (is (set/subset? #{[2 :read "metabase.birds.api/feed"]
                             [2 :write "metabase.birds.api/feed"]
                             [3 :use "metabase.birds.api-test/feed-test"]}
-                          (places-from links v))))))))
+                          (places-from graph v))))))))
 
 (deftest event-usages-test
-  (do-with-links!
-   (fn [links]
+  (do-with-graph!
+   (fn [graph]
      (is (= #{[1 :publish "metabase.birds.impl/feed!"]
               [1 :derive "(events/derive! :event/bird-feed ::feeding)"]
               [1 :handle "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"]
               [1 :maybe "metabase.birds.events/republish!"]
               [2 :use "metabase.birds.api/feed"]
               [3 :use "metabase.birds.api-test/feed-test"]}
-            (places-from links ":event/bird-feed"))))))
+            (places-from graph ":event/bird-feed"))))))
 
 (deftest schema-usages-test
-  (do-with-links!
-   (fn [links]
+  (do-with-graph!
+   (fn [graph]
      (is (= #{[1 :define "(mr/def ::bird [:map [:wing-span :int]])"]
               [1 :use "(mr/def ::flock [:sequential ::bird])"]
               [2 :use "metabase.birds.api/schema"]}
-            (places-from links ":metabase.birds.impl/bird"))))))
+            (places-from graph ":metabase.birds.impl/bird"))))))
 
 (deftest hydration-usages-test
-  (do-with-links!
-   (fn [links]
-     (is (= #{[1 :define "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
+  (do-with-graph!
+   (fn [graph]
+     (is (= #{[1 :define is-fed-method]
               [1 :hydrate "metabase.birds.api/fed"]}
-            (places-from links ":is_fed"))))))
+            (places-from graph ":is_fed"))))))
 
 (deftest several-names-test
-  (do-with-links!
-   (fn [links]
+  (do-with-graph!
+   (fn [graph]
      (testing "a place that several names lead to is at its distance from the nearest"
-       (is (= (conj bird-usages [1 :use "metabase.birds.api-test/feed-test"])
-              (conj (places-from links ":model/Bird" "metabase.birds.api/feed") [2 :use "metabase.birds.api-test/feed-test"])))))))
+       (is (= (-> bird-usages
+                  (disj [2 :use "metabase.birds.api-test/feed-test"])
+                  (conj [1 :use "metabase.birds.api-test/feed-test"]))
+              (places-from graph ":model/Bird" "metabase.birds.api/feed")))))))
 
-(deftest find!-test
+(deftest print-usages-test
   (do-with-checkout!
    (fn [dir]
-     (let [find! (fn [& names]
-                   (let [err (java.io.StringWriter.)]
-                     {:out (binding [*err* err] (with-out-str (find-usages/find! {:dir dir, :names names})))
-                      :err (str err)}))]
+     (let [printed (fn [& names]
+                     (let [err (StringWriter.)]
+                       {:out (binding [*err* err] (with-out-str (find-usages/print-usages {:dir dir, :names names})))
+                        :err (str err)}))]
        (git! dir "init" "-q")
        (testing "it never makes an index"
-         (is (thrown-with-msg? Exception #"Run ./bin/mage index-usages first" (find! ":is_fed"))))
+         (is (thrown-with-msg? Exception #"Run ./bin/mage index-usages first" (printed ":is_fed"))))
        (with-out-str (index/write! {:dir dir}))
        (testing "it prints a line for each place"
-         (is (= {:out "1\tquoted\tsrc/metabase/birds/api.clj:13\tmetabase.birds.api/late\tmetabase.birds.impl/season\n"
+         (is (= {:out "1\tquoted\tsrc/metabase/birds/api.clj:16\tmetabase.birds.api/late\tmetabase.birds.impl/season\n"
                  :err ""}
-                (find! "metabase.birds.impl/season"))))
+                (printed "metabase.birds.impl/season"))))
        (testing "it names what nothing uses"
-         (let [{:keys [out err]} (find! ":model/Brid")]
+         (let [{:keys [out err]} (printed ":model/Brid")]
            (is (= "" out))
            (is (str/starts-with? err "Nothing uses :model/Brid."))))
        (testing "it refuses a name that is not full"
-         (is (thrown-with-msg? Exception #"is not a full name" (find! "season"))))
+         (is (thrown-with-msg? Exception #"is not a full name" (printed "season"))))
        (testing "it says when the source has changed"
          (spit (io/file dir "src/metabase/birds/api.clj") "\n" :append true)
-         (let [{:keys [out err]} (find! "metabase.birds.impl/season")]
+         (let [{:keys [out err]} (printed "metabase.birds.impl/season")]
            (is (str/starts-with? out "1\tquoted"))
            (is (str/starts-with? err "The source has changed since the index was written."))))))))
 
@@ -254,7 +263,7 @@
      (git! dir "commit" "-q" "-m" "Birds")
      (let [changed-by (fn [edits]
                         (git! dir "checkout" "-q" "master")
-                        (write-sources! dir (merge-with (fn [lines edit] (edit lines)) (select-keys sources (keys edits)) edits))
+                        (write-sources! dir (into {} (for [[file edit] edits] [file (edit (sources file))])))
                         (git! dir "checkout" "-q" "--detach")
                         (git! dir "commit" "-q" "--allow-empty" "-a" "-m" "Change birds")
                         (changed/changed-names {:dir dir, :before "master", :after "HEAD"}))

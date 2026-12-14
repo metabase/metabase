@@ -52,7 +52,7 @@ and non-test code come first.
 | Name | Kinds |
 |---|---|
 | Var | `use`, `method` of the multimethod, `implement` of the protocol, `quoted` symbol resolved at runtime |
-| Model | `read`, `write`, `hook` (also those of its traits), `method` that dispatches on it, `other` |
+| Model | `read`, `write`, `hook` and `method` that dispatch on it or on one of its traits, `derive`, `other` |
 | Event | `publish`, `handle`, `derive`, `other`, `maybe` (publishes a topic that is not written there) |
 | Schema | `define`, `use` |
 | Hydration key | `define`, `hydrate` |

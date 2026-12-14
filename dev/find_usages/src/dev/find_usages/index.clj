@@ -1,11 +1,6 @@
 (ns dev.find-usages.index
-  "What clj-kondo's parser knows of the backend, arranged for [[dev.find-usages]] to read.
-
-  [[write!]] makes the index and writes it to [[index-path]], and [[read!]] only reads that file. Nothing else makes an
-  index. Run the first with `./bin/mage index-usages`.
-
-  Everything here comes from clj-kondo's analysis: which var or keyword is at which position, and the span of each
-  call. Nothing is found by searching text."
+  "The index that [[dev.find-usages]] reads: which var or keyword clj-kondo's parser sees at which position, and
+  what the call around it does with it."
   (:require
    [clj-kondo.core :as clj-kondo]
    [clojure.java.io :as io]
@@ -35,45 +30,53 @@
                 (filter #(.isFile (io/file dir %))))
           (str/split-lines out))))
 
-(defn analyze
-  "clj-kondo's analysis of the source under `paths` in `dir`, with file names relative to `dir` and without the items that
-  a macro makes, which have no position. `config-dir` is where the config is. Its warnings are left out, since the config
-  names hooks that it does not have."
+(defn analysis
+  "clj-kondo's analysis of the source under `paths` in `dir`, with file names relative to `dir` and without the items
+  that a macro makes, which have no position. `config-dir` is where the config is."
   [dir config-dir paths]
   (let [root     (str (.getPath (io/file dir)) File/separator)
-        relative #(cond-> % (str/starts-with? (:filename %) root) (update :filename subs (count root)))]
-    (update-vals (binding [*err* (Writer/nullWriter)]
-                   (:analysis
-                    (clj-kondo/run! {:lint       (into [] (comp (map #(io/file dir %)) (filter #(.exists ^File %)) (map str)) paths)
-                                     :config-dir (io/file config-dir)
-                                     :cache      false
-                                     :parallel   true
-                                     :config     {:analysis {:keywords true, :protocol-impls true, :symbols true}}})))
-                 #(into [] (comp (filter :row) (map relative)) %))))
+        relative #(cond-> % (str/starts-with? (:filename %) root) (update :filename subs (count root)))
+        lint     (into [] (comp (map #(io/file dir %)) (filter #(.exists ^File %)) (map str)) paths)
+        ;; the config names hooks that it does not have, which kondo warns of
+        found    (binding [*err* (Writer/nullWriter)]
+                   (clj-kondo/run! {:lint       lint
+                                    :config-dir (io/file config-dir)
+                                    :cache      false
+                                    :parallel   true
+                                    :config     {:analysis {:keywords true, :protocol-impls true, :symbols true}}}))]
+    (update-vals (:analysis found) #(into [] (comp (filter :row) (map relative)) %))))
+
+(defn var-name
+  "The full name of the var in an item of the analysis that has it under `:ns` and `:name`."
+  [{var-ns :ns, simple-name :name}]
+  (str var-ns "/" simple-name))
+
+;;;; Items
 
 (defn- position ^long [row col]
   (+ (* 1000000 (long row)) (long col)))
 
-(defn item
-  "The usage or keyword `found` as a map with its `:start` and `:end` positions, those of the whole call for a call. What a
-  macro hook makes out of a form has the position of that form, and is no `:call?`."
-  [{:keys [row col end-row end-col name-row name-col to from-var reg filename lang] item-ns :ns, item-name :name, :as found}]
-  (let [start (position row col)]
-    {:file     filename
-     :lang     lang
-     :start    start
-     :end      (if end-row (position end-row end-col) start)
-     :line     (or name-row row)
-     :row      row
-     :call?    (boolean (and to name-col (not= [row col] [(or name-row row) name-col])))
-     :var      (when to (str to "/" item-name))
-     :kw       (when-not to (if item-ns (str item-ns "/" item-name) (str item-name)))
-     :from     (when from-var (str (:from found) "/" from-var))
-     :ns       (str (:from found))
-     :reg      (some-> reg str)
-     :method?  (boolean (:defmethod found))}))
+(defn- item
+  "The usage or keyword `found` in the analysis, with the full name of its `:var` or its `:kw`. One that is called spans
+  the whole call. What a macro hook makes out of a form has the position of that form, and is no `:call?`."
+  [{:keys [row col end-row end-col name-row name-col to from from-var reg filename lang defmethod] :as found}]
+  (let [line (or name-row row)]
+    {:file    filename
+     :lang    lang
+     :ns      (str (or from (:ns found)))
+     :row     row
+     :end-row (or end-row row)
+     :start   (position row col)
+     :end     (position (or end-row row) (or end-col col))
+     :line    line
+     :call?   (boolean (and to name-col (not= [row col] [line name-col])))
+     :var     (when to (str to "/" (:name found)))
+     :kw      (when-not to (str ":" (when (:ns found) (str (:ns found) "/")) (:name found)))
+     :from    (when from-var (str from "/" from-var))
+     :reg     (some-> reg str)
+     :method? (boolean defmethod)}))
 
-(defn nest
+(defn- nested
   "The `items` of one file, each with the `:calls` it is inside of, the innermost first, and whether it is the `:first?`
   item in the innermost."
   [items]
@@ -90,28 +93,25 @@
                (cond-> filled (and call (not= start (:start call))) (conj (:start call)))
                (conj! acc (assoc item :calls (doall open) :first? (not (filled (:start call))))))))))
 
-;;;; Meaning
+;;;; Kinds of use
 
-(def method-macros
-  "The macros that define a method of a multimethod."
+(def ^:private method-macros
   #{"clojure.core/defmethod" "methodical.core/defmethod" "metabase.util.malli/defmethod"})
 
-(def ^:private re-export-macros
-  #{"potemkin/import-fn" "potemkin/import-macro" "potemkin/import-def" "metabase.util.namespaces/import-fns"
-    "metabase.util.namespaces/import-fn" "metabase.util.namespaces/import-def"})
-
-(def schema-macros
-  "The macros that register a Malli schema."
+(def ^:private schema-macros
   #{"metabase.util.malli.registry/def" "metabase.legacy-mbql.schemas.macros/defclause"
     "metabase.legacy-mbql.schemas.macros/defclause*" "metabase.lib.schema.mbql-clause/define-mbql-clause"})
 
 (defn publish?
-  "Whether the item publishes an event, or is a method that handles one."
-  [{v :var}]
-  (and v (re-find #"^metabase\.events\.(core|impl)/publish-event!$" v)))
+  "Whether the var named `v` publishes an event. The methods that handle one are methods of it."
+  [v]
+  (boolean (re-find #"^metabase\.events\.(core|impl)/publish-event!$" v)))
 
-(defn toucan-kind
-  "What a call of the var `v` does to the rows of a model, or nil when it is no Toucan call that takes one."
+(defn- derive? [v]
+  (boolean (re-find #"/derive!?$" v)))
+
+(defn- toucan-kind
+  "What a call of the var named `v` does to a model, or nil when it is no Toucan call that takes one."
   [v]
   (when (re-find #"^(toucan2|metabase\.app-db)\." v)
     (condp re-find (last (str/split v #"/" 2))
@@ -121,191 +121,223 @@
       #"select|query|count|exists|sum|reducible|table-name|primary-key" :read
       nil)))
 
-(defn hydration-key
-  "The name of the hydration key that a keyword item is, as `hydrate/can_write`: an argument of a call that hydrates it, or
-  of one that defines how. `method-starts` are the starts of the `defmethod` calls that do."
-  [method-starts {:keys [kw] [call] :calls}]
-  (when (and kw
-             (not (str/includes? kw "/"))
-             (not= kw "default")
-             (or (contains? method-starts (:start call))
-                 (re-find #"^(toucan2\.(core|hydrate)/hydrate|metabase\.models\.interface/define-.*hydration-method)$"
-                          (str (:var call)))))
-    (str "hydrate/" kw)))
+(defn- multimethod?
+  "Whether the item is the multimethod that the call around it defines a method of."
+  [{v :var, :keys [first? method? calls]}]
+  (boolean (and v (or method? (and first? (method-macros (:var (first calls))))))))
 
-(defn hydration-method-starts
-  "The starts of the `defmethod` calls among the nested `items` of a file that define how a key is hydrated."
-  [items]
-  (into #{}
-        (for [{v :var, :keys [first?] [call] :calls} items
-              :when (and v first? (method-macros (:var call)) (re-find #"^toucan2\..*hydrat" v))]
-          (:start call))))
+(defn- hydration-kind
+  "The kind of a keyword with no namespace, which only matters as a key that is hydrated."
+  [call multimethod kw]
+  (when (and call (not= kw ":default"))
+    (cond
+      (re-find #"^toucan2\..*hydrat" (str multimethod))                                [:define call]
+      (re-find #"^metabase\.models\.interface/define-.*hydration-method$" (:var call)) [:define call]
+      (re-find #"^toucan2\.(core|hydrate)/hydrate$" (:var call))                       [:hydrate call])))
 
-(defn- lifecycle-builder?
-  "Whether the item makes a lifecycle event, whose topic derives `:metabase/lifecycle-event` when it is published."
-  [{v :var}]
-  (and v (re-find #"^metabase\.events\.(core|publish)/(create|update|delete|touch)-event$" v)))
+(defn- model-kind
+  "The kind of a model, or of a trait of models, that no macro dispatches on."
+  [[call :as calls]]
+  (let [[kind by] (some #(when-let [kind (toucan-kind (:var %))] [kind %]) calls)]
+    ;; a model that the body of a hook mentions is not the one that it is a hook of
+    (if (or (nil? kind) (and (= kind :hook) (not= by call)))
+      [:other nil]
+      [kind by])))
 
-(defn- derive-call? [{v :var}]
-  (and v (re-find #"/derive!?$" v)))
+(defn- keyword-kind
+  "The kind of a keyword item and the call that makes it one, or nil when it names nothing that is indexed.
+  `multimethods` are those of the file, by the start of the `defmethod` call."
+  [multimethods registered {:keys [kw reg] [call :as calls] :calls}]
+  (let [multimethod (multimethods (:start call))
+        derived?    (and call (or (derive? (:var call)) (= "clojure.core/doto" (:var call))))
+        model?      (re-find #"^:(model|hook)/" kw)
+        event?      (str/starts-with? kw ":event/")]
+    (cond
+      (schema-macros reg)                                    [:define call]
+      (not (str/includes? kw "/"))                           (hydration-kind call multimethod kw)
+      (and (registered kw) (not model?) (not event?))        [:use nil]
+      multimethod                                            [(if (publish? multimethod) :handle :method) call]
+      derived?                                               [:derive call]
+      model?                                                 (model-kind calls)
+      event?                                                 (if-let [by (some #(when (publish? (:var %)) %) calls)]
+                                                               [:publish by]
+                                                               [:other nil]))))
 
-(defn- event? [kw]
-  (and kw (str/starts-with? kw "event/")))
+(defn items
+  "The items that the analysis `found` in one file, outside of `comment` forms. Each has the `:calls` around it, the
+  innermost first, the `:kind` of use that it is, if any, and the call that it is one `:by`. `registered` are the names
+  of the schemas."
+  [registered found]
+  (let [nested-items (remove #(= "clojure.core/comment" (:var (last (:calls %)))) (nested (map item found)))
+        multimethods (into {} (comp (filter multimethod?) (map (juxt (comp :start first :calls) :var))) nested-items)]
+    (for [{v :var, :as item} nested-items
+          :let [[kind by] (cond
+                            (multimethod? item) [:method (first (:calls item))]
+                            v                   [:use nil]
+                            :else               (keyword-kind multimethods registered item))]]
+      (assoc item :kind kind :by by))))
+
+;;;; Derivations
 
 (defn multimap
   "The map from each key of the `[k v]` `pairs` to the vector of its distinct values."
   [pairs]
   (update-vals (reduce (fn [m [k v]] (update m k (fnil conj #{}) v)) {} pairs) vec))
 
-(defn- renamed
-  "The name that a re-export in `line` gives the var named `var-name`: the second in `(import-fn ns/a b)` or `[a b]`."
-  [line var-name]
-  (let [quoted (Pattern/quote var-name)]
-    (or (second (re-find (re-pattern (str "(?:/|\\[)" quoted "\\s+([^\\s()\\[\\]]+)[)\\]]")) line))
-        var-name)))
+(defn closure
+  "The names that `links` lead to from `start`, with `start`."
+  [links start]
+  (loop [seen #{start}, todo [start]]
+    (if-let [found (seq (remove seen (mapcat links todo)))]
+      (recur (into seen found) (distinct found))
+      seen)))
+
+(defn- lifecycle-event?
+  "Whether the var named `v` makes a lifecycle event, whose topic derives `:metabase/lifecycle-event` when it is
+  published."
+  [v]
+  (boolean (re-find #"^metabase\.events\.(core|publish)/(create|update|delete|touch)-event$" v)))
+
+(defn- derived-children
+  "The keywords that the `derive` call gives the parent `b`, or the parent `a` when it is inside a `doto`. `args` are
+  the keywords by the start of the call that takes them. A child that is computed is taken to be any of the `events`
+  that the same top-level form names, or else that the file names."
+  [args events {:keys [calls start] v :var} [a b]]
+  (let [top    (:start (last calls) start)
+        object (some #(when (= "clojure.core/doto" (:var %)) %) calls)]
+    (cond
+      b                                        [a]
+      object                                   (take 1 (args (:start object)))
+      (str/starts-with? v "metabase.events.") (into []
+                                                    (comp (map :kw) (distinct))
+                                                    (or (seq (filter #(= top (:start (last (:calls %)))) events))
+                                                        events)))))
 
 (defn derivations
-  "The `[parent child]` keywords that the `items` of one file derive. A child that is computed is taken to be any event
-  that the same top-level form names, or else that the file names."
+  "The `[parent child]` keywords that the `items` of one file derive. A child with no namespace is left out, since it
+  could be taken for a hydration key."
   [items]
   (let [keywords (filter :kw items)
-        events   (filter (comp event? :kw) keywords)
-        args     (group-by (comp :start first :calls) keywords)]
+        events   (filter #(str/starts-with? (:kw %) ":event/") keywords)
+        args     (update-vals (group-by (comp :start first :calls) keywords) #(map :kw (sort-by :start %)))]
     (concat
-     (for [call   (filter derive-call? items)
-           :let   [[a b] (map :kw (sort-by :start (args (:start call))))
-                   top    (:start (or (last (:calls call)) call))
-                   object (first (filter #(= "clojure.core/doto" (:var %)) (:calls call)))]
-           :when  a
-           child  (cond
-                    b                        [a]
-                    object                   (take 1 (map :kw (sort-by :start (args (:start object)))))
-                    (str/starts-with? (:var call) "metabase.events.")
-                    (distinct (map :kw (or (seq (filter #(= top (:start (last (:calls %)))) events)) events))))]
+     (for [{v :var, :keys [start] :as item} items
+           :when                            (and v (derive? v))
+           :let                             [[a b :as parents] (args start)]
+           :when                            a
+           child                            (derived-children args events item parents)
+           :when                            (str/includes? child "/")]
        [(or b a) child])
-     (for [builder (filter lifecycle-builder? items)
-           :let    [call (first (filter publish? (:calls builder)))]
-           :when   call
-           event   events
-           :when   (some #(= (:start call) (:start %)) (:calls event))]
-       ["metabase/lifecycle-event" (:kw event)]))))
+     (for [{v :var, :keys [calls]} items
+           :when                   (and v (lifecycle-event? v))
+           :let                    [published (some #(when (publish? (:var %)) (:start %)) calls)]
+           :when                   published
+           event                   events
+           :when                   (some #(= published (:start %)) (:calls event))]
+       [":metabase/lifecycle-event" (:kw event)]))))
+
+;;;; Files
+
+(def ^:private re-export-macros
+  #{"potemkin/import-fn" "potemkin/import-macro" "potemkin/import-def" "potemkin/import-vars"
+    "metabase.util.namespaces/import-fns" "metabase.util.namespaces/import-fn" "metabase.util.namespaces/import-def"})
+
+(defn- renamed
+  "The name that a re-export in `line` gives the var `simple-name`: the second in `(import-fn ns/a b)` or `[a b]`."
+  [line simple-name]
+  (let [quoted (Pattern/quote simple-name)]
+    (or (second (re-find (re-pattern (str "(?:/|\\[)" quoted "\\s+([^\\s()\\[\\]]+)[)\\]]")) line))
+        simple-name)))
 
 (defn- vars-around
   "A function from a position to the vars among the `definitions` of one file whose definition it is in."
   [definitions]
   (let [spans (for [{:keys [row col end-row end-col] :as definition} definitions]
-                [(position row col) (position (or end-row row) (or end-col col)) (str (:ns definition) "/" (:name definition))])]
+                [(position row col) (position (or end-row row) (or end-col col)) (var-name definition)])]
     (memoize (fn [at]
-               (into [] (comp (filter (fn [[from to]] (<= (long from) (long at) (long to)))) (map peek) (distinct)) spans)))))
+               (into []
+                     (comp (filter (fn [[start end]] (<= (long start) (long at) (long end)))) (map peek) (distinct))
+                     spans)))))
 
-(defn- file-facts
-  "The uses, keywords, re-exports and derivations in one file, from its nested `items`, its `definitions` and its `lines`."
-  [items definitions lines registered]
-  (let [file     (:file (first items))
-        around   (vars-around definitions)
-        line     #(str/trim (nth lines (dec (long %)) ""))
-        form     (fn [{:keys [calls from start row]}]
-                   (let [{top-row :row, top-var :var} (last calls)]
-                     {:file  file
-                      :names (if from [from] (around start))
-                      :label (line (or top-row row))
-                      :macro top-var}))
-        hydrates (hydration-method-starts items)
-        linking? (fn [{[call] :calls}]
-                   (or (derive-call? call) (method-macros (:var call)) (= "clojure.core/doto" (:var call))))]
-    {:uses     (for [{v :var, :keys [calls first? method? line] :as item} items
-                     :when (and v
-                                (str/starts-with? v "metabase")
-                                (not (re-export-macros (:var (last calls))))
-                                (not (#{"potemkin/import-vars" "clojure.core/comment"} (:var (last calls)))))]
-                 [v [(form item) line (if (or method? (and first? (method-macros (:var (first calls))))) :method :use)]])
-     :keywords (for [{:keys [kw calls line reg] :as item} items
-                     :let [hydration (hydration-key hydrates item)]
-                     :when (and kw
-                                (not= "clojure.core/comment" (:var (last calls)))
-                                (or hydration (re-find #"^(model|event|hook)/" kw) (registered kw) (linking? item)))]
-                 [(or hydration kw) {:form     (form item)
-                                     :line     line
-                                     :calls    (mapv :var calls)
-                                     :defines? (or (contains? schema-macros reg)
-                                                   (boolean (and hydration (not (str/ends-with? (:var (first calls)) "/hydrate")))))}])
-     :exports  (for [{v :var, :keys [calls row] item-ns :ns} items
-                     :when (and v (re-export-macros (:var (last calls))))]
-                 [v (str item-ns "/" (renamed (line row) (last (str/split v #"/" 2))))])
+(defn- top-level-form
+  "The top-level form that the item is in, whose code is in `lines`."
+  [around lines {:keys [file calls from start row]}]
+  (let [top (last calls)]
+    {:file  file
+     :names (if from [from] (around start))
+     :label (str/trim (nth lines (dec (long (or (:row top) row))) ""))
+     :macro (:var top)}))
+
+(defn- file-index
+  "What one file adds to the parts of the [[index]], from its `items`, its `definitions` and its `lines`."
+  [items definitions lines]
+  (let [around     (vars-around definitions)
+        form       #(top-level-form around lines %)
+        re-export? #(re-export-macros (:var (last (:calls %))))
+        ours?      #(or (:kw %) (str/starts-with? (:var %) "metabase"))
+        named      (into #{} (comp (filter #(= :publish (:kind %))) (map (comp :start :by))) items)]
+    {:uses     (for [{:keys [kind line kw] v :var :as item} items
+                     :when (and kind (ours? item) (not (re-export? item)))]
+                 [(or kw v) [(form item) line kind]])
+     :exports  (for [{v :var, :keys [row] :as item} items
+                     :when (and v (re-export? item) (not= "potemkin/import-vars" (:var (last (:calls item)))))]
+                 [v (str (:ns item) "/" (renamed (nth lines (dec (long row)) "") (last (str/split v #"/" 2))))])
      :derived  (derivations items)
-     :computed (for [{:keys [calls method?] :as item} items
-                     :when (and (publish? item)
-                                (not method?)
-                                (not (method-macros (:var (first calls))))
-                                (:call? item)
-                                (not-any? #(and (event? (:kw %)) (some (fn [call] (= (:start item) (:start call))) (:calls %)))
-                                          items))]
-                 [(form item) (:line item)])}))
+     :computed (for [{v :var, :keys [kind call? start line] :as item} items
+                     :when (and v (publish? v) (= kind :use) call? (not (named start)))]
+                 [(form item) line])}))
+
+(defn- unparsed-uses
+  "The uses that are no items: the implementations of protocols, and the symbols that are quoted."
+  [{:keys [var-definitions protocol-impls symbols]}]
+  (let [around (update-vals (group-by :filename var-definitions) vars-around)
+        form   (fn [{:keys [filename row col from impl-ns]}]
+                 {:file  filename
+                  :names ((around filename (constantly [])) (position row col))
+                  :label (str (or impl-ns from))
+                  :macro nil})]
+    (concat (for [{:keys [protocol-ns protocol-name method-name row] :as implementation} protocol-impls
+                  used [protocol-name method-name]]
+              [(str protocol-ns "/" used) [(form implementation) row :implement]])
+            (for [{:keys [row] :as quoted} symbols]
+              [(str (:symbol quoted)) [(form quoted) row :quoted]]))))
 
 (defn- number-forms
-  "The `index` with each form replaced by its place in a vector of them, under `:forms`."
-  [{:keys [uses keywords computed] :as index}]
-  (let [forms (into [] (distinct) (concat (map first (mapcat val uses))
-                                          (map :form (mapcat val keywords))
-                                          (map first computed)))
-        id    (zipmap forms (range))]
-    (assoc index
+  "The index with each form replaced by its place in a vector of them, under `:forms`."
+  [{:keys [uses computed] :as found}]
+  (let [forms  (into [] (comp cat (map first) (distinct)) (conj (vals uses) computed))
+        number (zipmap forms (range))]
+    (assoc found
            :forms    forms
-           :uses     (update-vals uses (partial mapv #(update % 0 id)))
-           :keywords (update-vals keywords (partial mapv #(update % :form id)))
-           :computed (mapv #(update % 0 id) computed))))
+           :uses     (update-vals uses (partial mapv #(update % 0 number)))
+           :computed (mapv #(update % 0 number) computed))))
 
-(defn- build
+(defn index
   "The index of the source in `dir`, a map of:
 
   - `:forms`, the top-level forms, as maps of `:file`, the vars it defines as `:names`, its first line as `:label`, and
     the `:macro` it calls
-  - `:defined`, from a var to its `[file line]` places
-  - `:uses`, from a var to its `[form line kind]` uses, a kind being `:use`, `:method`, `:implement` or `:quoted`
+  - `:uses`, from the full name of a var or a keyword to its `[form line kind]` uses, `form` being a place in `:forms`
   - `:exports`, from a var to the names it is re-exported under
-  - `:keywords`, from a model, event, hook or schema keyword, or a hydration key as `hydrate/can_write`, to its uses, as
-    maps of `:form`, `:line`, the vars of the `:calls` around it from the innermost, and whether it `:defines?` a schema
-    or how to hydrate the key there
   - `:derived`, from a keyword to the ones that derive from it
   - `:computed`, the `[form line]` places that publish an event whose topic is not written there"
   [dir]
-  (let [{:keys [var-definitions var-usages keywords protocol-impls symbols]}
-        (analyze dir (io/file dir ".clj-kondo") source-paths)
-
-        metabase?   #(str/starts-with? (str %) "metabase")
-        registered  (into #{} (comp (map item) (filter (comp schema-macros :reg)) (map :kw)) keywords)
-        defined-in  (group-by :filename var-definitions)
-        by-file     (group-by (juxt :file :lang) (map item (concat var-usages keywords)))
-        facts       (doall (pmap (fn [[[file] items]]
-                                   (update-vals (file-facts (nest items) (defined-in file)
-                                                            (str/split-lines (slurp (io/file dir file))) registered)
-                                                doall))
-                                 by-file))
-        around      (update-vals defined-in vars-around)
-        at          (fn [{:keys [filename row col] :as found} kind]
-                      [{:file  filename
-                        :names (if-let [vars-at (around filename)] (vars-at (position row col)) [])
-                        :label (str (or (:impl-ns found) (:from found)))
-                        :macro nil}
-                       row kind])]
+  (let [{:keys [var-definitions var-usages keywords] :as found} (analysis dir (io/file dir ".clj-kondo") source-paths)
+        registered  (into #{} (comp (filter (comp schema-macros str :reg)) (map (comp :kw item))) keywords)
+        definitions (group-by :filename var-definitions)
+        files       (pmap (fn [[[file] in-file]]
+                            (let [lines (str/split-lines (slurp (io/file dir file)))]
+                              (update-vals (file-index (items registered in-file) (definitions file) lines) doall)))
+                          (group-by (juxt :filename :lang) (concat var-usages keywords)))
+        all         (fn [part] (mapcat part files))]
     (number-forms
-     {:defined    (multimap (for [{:keys [filename row imported-ns] :as definition} var-definitions
-                                  :when (and (metabase? (:ns definition)) (not imported-ns))]
-                              [(str (:ns definition) "/" (:name definition)) [filename row]]))
-      :uses       (multimap (concat (mapcat :uses facts)
-                                    (for [{:keys [protocol-ns protocol-name method-name] :as impl} protocol-impls
-                                          :when (metabase? protocol-ns)
-                                          used  [protocol-name method-name]]
-                                      [(str protocol-ns "/" used) (at impl :implement)])
-                                    (for [{:keys [symbol] :as quoted} symbols
-                                          :when (metabase? symbol)]
-                                      [(str symbol) (at quoted :quoted)])))
-      :exports    (multimap (concat (mapcat :exports facts)
-                                    (for [{:keys [imported-ns] :as definition} var-definitions :when imported-ns]
-                                      [(str imported-ns "/" (:name definition)) (str (:ns definition) "/" (:name definition))])))
-      :keywords   (multimap (mapcat :keywords facts))
-      :derived    (multimap (mapcat :derived facts))
-      :computed   (into [] (comp (mapcat :computed) (distinct)) facts)})))
+     {:uses     (multimap (concat (all :uses)
+                                  (filter #(str/starts-with? (first %) "metabase") (unparsed-uses found))))
+      :exports  (multimap (concat (all :exports)
+                                  (for [{:keys [imported-ns] :as definition} var-definitions :when imported-ns]
+                                    [(var-name (assoc definition :ns imported-ns)) (var-name definition)])))
+      :derived  (multimap (all :derived))
+      :computed (distinct (all :computed))})))
 
 ;;;; File
 
@@ -324,26 +356,26 @@
     (apply str (map #(format "%02x" %) (.digest digest)))))
 
 (defn write!
-  "Makes the index of the source in `:dir`, as it is now, and writes it in place of the one that is there."
+  "Writes the [[index]] of the source in `:dir`, as it is now, to [[index-path]]."
   [{:keys [dir], :or {dir "."}}]
   (let [file    (io/file dir index-path)
         source  (fingerprint dir)
-        index   (assoc (build dir) :source source)
-        partial (File/createTempFile "usages" ".tmp" (doto (.getParentFile (.getAbsoluteFile file)) .mkdirs))]
-    (with-open [out (io/output-stream partial)]
-      (transit/write (transit/writer out :msgpack) index))
-    (.renameTo partial file)
+        written (assoc (index dir) :source source)
+        scratch (File/createTempFile "usages" ".tmp" (doto (.getParentFile (.getAbsoluteFile file)) .mkdirs))]
+    (with-open [out (io/output-stream scratch)]
+      (transit/write (transit/writer out :msgpack) written))
+    (.renameTo scratch file)
     (println "Wrote" index-path)))
 
-(defn read!
-  "The index that [[write!]] left in `dir`. Fails when there is none, and warns when the source has changed since."
+(defn written-index
+  "The index that [[write!]] left in `dir`. Throws when there is none, and warns when the source has changed since."
   [dir]
   (let [file (io/file dir index-path)]
     (when-not (.exists file)
       (throw (ex-info (str "There is no " index-path ". Run ./bin/mage index-usages first.") {})))
-    (let [index (with-open [in (io/input-stream file)]
-                  (transit/read (transit/reader in :msgpack)))]
-      (when (not= (:source index) (fingerprint dir))
+    (let [written (with-open [in (io/input-stream file)]
+                    (transit/read (transit/reader in :msgpack)))]
+      (when (not= (:source written) (fingerprint dir))
         (binding [*out* *err*]
           (println "The source has changed since the index was written. Run ./bin/mage index-usages to update it.")))
-      index)))
+      written)))

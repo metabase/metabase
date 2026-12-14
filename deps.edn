@@ -581,7 +581,7 @@
    :main-opts
    ["-m" "clj-kondo.main"]}
 
-  ;; clojure -X:find-usages dev.find-usages/find! :names '["metabase.events.core/publish-event!"]'
+  ;; clojure -X:find-usages dev.find-usages/print-usages :names '["metabase.events.core/publish-event!"]'
   ;;
   ;; Find what uses a var, a model, an event or a schema; see `./bin/mage find-usages --help`. Only needs clj-kondo, so
   ;; it starts fast.
