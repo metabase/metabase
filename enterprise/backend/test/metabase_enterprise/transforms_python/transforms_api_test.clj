@@ -86,7 +86,7 @@
                                                                :database (mt/id)}})
                                :source :body)))))))))))))
 
-(deftest ^:parallel update-python-transform-feature-flag-test
+(deftest update-python-transform-feature-flag-test
   (mt/with-premium-features #{:transforms-basic :transforms-python}
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "Updating a python transform requires both :transforms-basic and :transforms-python features"

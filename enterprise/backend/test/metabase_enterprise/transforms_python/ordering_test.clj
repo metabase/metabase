@@ -37,7 +37,7 @@
   (mt/with-metadata-provider (mt/id)
     (transforms-base.i/table-dependencies transform)))
 
-(deftest ^:parallel python-transform-basic-dependencies-test
+(deftest python-transform-basic-dependencies-test
   (testing "Python transforms with source-tables dependencies are extracted correctly"
     (mt/with-temp [:model/Transform {t1 :id} (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))
                                                      (transforms.tu/source-table-entry "products" (mt/id :products))])]
@@ -45,7 +45,7 @@
                {:table (mt/id :products)}}
              (transform-deps-for-db (t2/select-one :model/Transform :id t1)))))))
 
-(deftest ^:parallel python-transform-ordering-test
+(deftest python-transform-ordering-test
   (testing "Python transforms are ordered correctly based on source-tables dependencies"
     (let [schema (transforms.tu/default-schema-or-public)]
       (mt/with-temp [:model/Table     {table1 :id} {:schema schema   :name "output_1"}
@@ -57,7 +57,7 @@
                 t2 #{t1}}
                (:dependencies (ordering/transform-ordering #{t1 t2} (t2/select :model/Transform :id [:in [t1 t2]])))))))))
 
-(deftest ^:parallel python-transform-multiple-dependencies-test
+(deftest python-transform-multiple-dependencies-test
   (testing "Python transforms with multiple table dependencies"
     (let [schema (transforms.tu/default-schema-or-public)]
       (mt/with-temp [:model/Table     {table1 :id, table1-name :name} {:schema schema}
@@ -79,7 +79,7 @@
                 t3 #{t1 t2}}
                (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]])))))))))
 
-(deftest ^:parallel mixed-transform-ordering-test
+(deftest mixed-transform-ordering-test
   (testing "Python and query transforms are ordered together correctly"
     (let [schema (transforms.tu/default-schema-or-public)]
       (mt/with-temp [:model/Table     {table1 :id} {:schema   schema :name "sql_output"}

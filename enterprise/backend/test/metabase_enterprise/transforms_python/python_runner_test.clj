@@ -375,7 +375,7 @@
                  (u/for-map [{:keys [name base_type]} (:fields metadata)]
                    [name (python-runner/restricted-insert-type base_type)]))))))))
 
-(deftest ^:parallel transform-function-with-library-test
+(deftest transform-function-with-library-test
   (testing "transform function can use libraries"
     (mt/test-drivers #{:postgres}
       (mt/with-dynamic-fn-redefs [t2/select-fn->fn (fn [k v model]
@@ -401,7 +401,7 @@
                    #_#_:stderr ""}
                   result)))))))
 
-(deftest ^:parallel transform-function-without-libraries-test
+(deftest transform-function-without-libraries-test
   (testing "transform function works when no libraries exist"
     (mt/test-drivers #{:postgres}
       (mt/with-dynamic-fn-redefs [t2/select-fn->fn (fn [k v model]
@@ -418,7 +418,7 @@
                    :stdout (ok-stdout 1 1)}
                   result)))))))
 
-(deftest ^:parallel transform-function-library-import-error-test
+(deftest transform-function-library-import-error-test
   (testing "transform function handles missing library gracefully"
     (mt/test-drivers #{:postgres}
       (mt/with-dynamic-fn-redefs [t2/select-fn->fn (fn [k v model]

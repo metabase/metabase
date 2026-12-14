@@ -34,7 +34,7 @@
                         (thunk)
                         (log/warn "Skipping S3 tests because localstack isn't running"))))
 
-(deftest ^:parallel s3-read-write-test
+(deftest s3-read-write-test
   (mt/test-drivers #{:postgres}
     (testing "We can open an s3 connection, and read and write things"
       (with-open [s3-client (s3/create-s3-client)]
@@ -56,7 +56,7 @@
               (finally
                 (Files/deleteIfExists tmp-file)))))))))
 
-(deftest ^:parallel open-s3-shared-storage-test
+(deftest open-s3-shared-storage-test
   (mt/test-drivers #{:postgres}
     (testing "open-s3-shared-storage! returns closeable derefable"
       (mt/with-premium-features #{:transforms-python :transforms}

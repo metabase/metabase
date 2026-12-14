@@ -7,7 +7,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest ^:parallel get-python-transform-with-different-target-database-test
+(deftest get-python-transform-with-different-target-database-test
   (testing "GET /api/transform/:id correctly fetches target table from different database"
     (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
       (mt/with-temp [:model/Database target-db {:engine :h2

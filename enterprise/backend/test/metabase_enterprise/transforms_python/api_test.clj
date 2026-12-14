@@ -10,7 +10,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest ^:parallel test-run-test
+(deftest test-run-test
   (mt/test-drivers #{:postgres}
     (mt/with-premium-features #{:transforms-basic :transforms-python}
       (let [program ["import pandas as pd"
@@ -38,7 +38,7 @@
     (mt/with-premium-features features
       (mt/user-http-request-full-response user :post "ee/transforms-python/test-run" body))))
 
-(deftest ^:parallel test-run-with-inputs-test
+(deftest test-run-with-inputs-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)
     (mt/dataset transforms-dataset/transforms-test
       (let [program       ["def transform(customers):" "  return customers"]
@@ -48,7 +48,7 @@
         (is (nil? (:error body)))
         (is (seq (:rows (:output body))))))))
 
-(deftest ^:parallel test-run-empty-results-test
+(deftest test-run-empty-results-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)
     (mt/dataset transforms-dataset/transforms-test
       (let [program       ["import pandas as pd" "def transform(customers):" "  return pd.DataFrame()"]
@@ -58,7 +58,7 @@
         (is (nil? (:error body)))
         (is (empty? (:rows (:output body))))))))
 
-(deftest ^:parallel test-run-error-test
+(deftest test-run-error-test
   (mt/test-drivers #{:postgres}
     (let [program ["import pandas as pd" "def transform():" "  totallynotsourcecode"]
           {:keys [status body]} (test-run :program program)]
@@ -66,7 +66,7 @@
       (is (=? {:message "Python execution failure (exit code 1)"} (:error body)))
       (is (str/includes? (:logs body "") "Traceback")))))
 
-(deftest ^:parallel test-run-feature-test
+(deftest test-run-feature-test
   (mt/test-drivers #{:postgres}
     (is (=? {:status 402} (test-run :features #{})))
     (testing "transforms alone is not enough"
@@ -83,7 +83,7 @@
               (is (=? {:status 403} (test-run :user :rasta)))
               (is (=? {:status 200} (test-run :user :lucky))))))))))
 
-(deftest ^:parallel test-run-input-limit-test
+(deftest test-run-input-limit-test
   (mt/test-drivers #{:postgres}
     (mt/dataset transforms-dataset/transforms-test
       (testing "maximum"
@@ -96,7 +96,7 @@
               response      (test-run :program program :source-tables source-tables :extra-opts {:per_input_row_limit 2})]
           (is (=? {:body {:output {:rows #(= 2 (count %))}}} response)))))))
 
-(deftest ^:parallel test-run-output-limit-test
+(deftest test-run-output-limit-test
   (mt/test-drivers #{:postgres}
     (testing "maximum"
       (is (=? {:status 400} (test-run :extra-opts {:output_row_limit 10000}))))
@@ -118,7 +118,7 @@
         (let [response (test-run :program program)]
           (is (=? {:body {:error {:message "Python execution timed out"}}} response)))))))
 
-(deftest ^:parallel test-run-cols-meta-empty-return-test
+(deftest test-run-cols-meta-empty-return-test
   (mt/test-drivers #{:postgres}
     (let [program  ["import pandas as pd"
                     "def transform():"
