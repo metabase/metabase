@@ -22,6 +22,7 @@ const withDecorations = {
 export const createExtensions = <F,>(context: EditorContext<F>) =>
   createEditorExtensions({
     caretClassName: S.caret,
+    promptClassName: S.prompt,
     inputClassName: PartsS.input,
     nodeViews: {
       pill: ReactNodeViewRenderer(PillNodeView, withDecorations),

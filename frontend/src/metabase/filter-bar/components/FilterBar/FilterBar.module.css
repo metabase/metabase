@@ -50,6 +50,23 @@
   & :global(.ProseMirror:active) .caret {
     visibility: hidden;
   }
+
+  &
+    :global(.ProseMirror:not(.ProseMirror-focused))
+    .prompt[data-prompt="short"] {
+    display: none;
+  }
+}
+
+.prompt {
+  color: var(--filter-bar-placeholder-color, var(--mb-color-text-disabled));
+  vertical-align: top;
+  pointer-events: none;
+  user-select: none;
+
+  &::after {
+    content: attr(data-prompt-text);
+  }
 }
 
 .caret {

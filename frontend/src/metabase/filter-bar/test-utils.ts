@@ -62,6 +62,7 @@ export const createTestExtensions = <F = string>(
 ) =>
   createEditorExtensions<F>({
     caretClassName: "caret",
+    promptClassName: "prompt",
     context: createTestContext(context),
   });
 

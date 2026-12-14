@@ -16,10 +16,12 @@ import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
+import { createPrompt } from "./plugins/prompt";
 import { createTrailingThens } from "./plugins/trailing-thens";
 
 type EditorExtensionsOptions<F> = {
   caretClassName: string;
+  promptClassName: string;
   inputClassName?: string;
   nodeViews?: NodeViews;
   context: EditorContext<F>;
@@ -27,6 +29,7 @@ type EditorExtensionsOptions<F> = {
 
 export const createEditorExtensions = <F>({
   caretClassName,
+  promptClassName,
   inputClassName,
   nodeViews,
   context,
@@ -42,6 +45,7 @@ export const createEditorExtensions = <F>({
     createTrailingThens(),
     createBlankClick(),
     createCaret(caretClassName),
+    createPrompt(promptClassName),
     createDraftLifecycle(),
     createDraftPlaceholders(),
     createDraftKeys(),
