@@ -200,7 +200,6 @@
 
 (defn- skipped-file
   [ids path entity]
-  (log/warn (serialization/too-new-message path entity))
   {:path           path
    :key            (skipped-key entity)
    :entity         entity
@@ -270,6 +269,12 @@
                         paths)
        :skipped   skipped})
     {:documents {} :skipped []}))
+
+(defn warn-skipped!
+  "Logs a warning for each of the `skipped` files (see [[tree-documents]])."
+  [skipped]
+  (doseq [{:keys [path entity]} skipped]
+    (log/warn (serialization/too-new-message path entity))))
 
 (mu/defn skipped-keys :- [:set :metabase.serialization.entity/key]
   "The keys of the entities whose files the `trees`, results of [[tree-documents]], skip."

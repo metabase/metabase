@@ -142,6 +142,7 @@
   [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
   (let [{:keys [tip base ours theirs remote-changed?
                 skipped-keys skipped]}  (state repo branch base-version)
+        _                          (content/warn-skipped! skipped)
         ours                       (content/assoc-paths (content/load-documents repo ours (keys ours)) skipped)
         {:keys [merged conflicts]} (if (and merge? (not force?))
                                      (remote-sync.merge/merge-documents base ours theirs)
@@ -188,7 +189,9 @@
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
   [[pull!]], reading the documents even when `tip` is `base-version`."
   [repo tip base-version {:keys [force? report] :or {report no-report}}]
-  (let [{:keys [base ours theirs]} (tip-state repo tip base-version)
+  (let [{:keys [base ours theirs
+                skipped]}          (tip-state repo tip base-version)
+        _                          (content/warn-skipped! skipped)
         {:keys [merged conflicts]} (if force?
                                      {:merged theirs}
                                      (remote-sync.merge/merge-documents base ours theirs))

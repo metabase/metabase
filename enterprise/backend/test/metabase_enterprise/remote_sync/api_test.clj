@@ -215,6 +215,36 @@
              (mt/user-http-request :crowberto :post 200 "ee/remote-sync/test-connection"
                                    {:git-sync-url url :remote-sync-url (str url "-missing")}))))))
 
+(deftest only-pull-and-push-log-skipped-files-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (is (=? {:status "successful"} (push!)))
+          (remote-sync.tu/commit! url "main" {"collections/main/synced/newer.yaml"
+                                              (str "entity_id: newernewernewernewer0\nname: Newer\n"
+                                                   "serdes/meta:\n- model: CardTest\n  schema_version: 1\n")})
+          (let [skip-warnings (fn [messages]
+                                (filterv #(str/starts-with? (str (:message %)) "Skipping ") (messages)))]
+            (testing "a pull logs one warning for the file it skips"
+              (mt/with-log-messages-for-level [messages [metabase-enterprise.remote-sync :warn]]
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {})]
+                  (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+                (is (=? [{:message #"^Skipping \"collections/main/synced/newer\.yaml\": .*"}]
+                        (skip-warnings messages)))))
+            (testing "a dirty check over the skipped file logs no warning"
+              (mt/with-log-messages-for-level [messages [metabase-enterprise.remote-sync :warn]]
+                (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
+                (is (=? {:dirty []} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))
+                (is (= [] (skip-warnings messages)))))
+            (testing "a push logs one warning for the file it skips"
+              (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
+              (mt/with-log-messages-for-level [messages [metabase-enterprise.remote-sync :warn]]
+                (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+                (is (=? [{:message #"^Skipping \"collections/main/synced/newer\.yaml\": .*"}]
+                        (skip-warnings messages)))))))))))
+
 (deftest push-and-pull-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
