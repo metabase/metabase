@@ -14,11 +14,18 @@
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- fixture-select [row]
-  {:select (into (mapv (fn [[k v]] [[:lift (if (#{:model_created_at :model_updated_at} k) (t/offset-date-time v) v)] k])
-                       (sort-by key (assoc (dissoc row :native-content) :root_collection_type nil)))
-                 [[[:to_tsvector [:lift (:name row)]] :text_search_vector]
-                  [[:to_tsvector [:lift (str (:name row) " " (:native-content row))]]
-                   :text_search_with_native_query_vector]])})
+  (let [index-row (-> row
+                      (dissoc :native-content)
+                      (assoc :root_collection_type nil
+                             :data_layer nil
+                             :official_collection false
+                             :is_remote_synced false)
+                      (update :model_created_at t/offset-date-time)
+                      (update :model_updated_at t/offset-date-time))]
+    {:select (into (mapv (fn [[k v]] [[:lift v] k]) (sort-by key index-row))
+                   [[[:to_tsvector [:lift (:name row)]] :text_search_vector]
+                    [[:to_tsvector [:lift (str (:name row) " " (:native-content row))]]
+                     :text_search_with_native_query_vector]])}))
 
 (deftest semantic-registered-filters-test
   ;; The predicates use PostgreSQL alone, so they can run without pgvector or an embedding provider.
