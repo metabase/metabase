@@ -778,6 +778,25 @@ describe("FilterBar", () => {
       });
     });
 
+    it("passes the filter of an edited pill", async () => {
+      const filter = mockFilter(PICKER_COLUMN, "=", "paid");
+      const { renderValuePicker } = await setup({ value: [leaf(filter)] });
+
+      await editPill(0);
+
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(renderValuePicker.mock.lastCall?.[0].filter).toEqual(filter);
+    });
+
+    it("passes no filter for a new draft", async () => {
+      const { renderValuePicker } = await setup();
+
+      await goToValues(PICKER_COLUMN, "is");
+
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(renderValuePicker.mock.lastCall?.[0].filter).toBeUndefined();
+    });
+
     it("sets the draft values without committing", async () => {
       const { onChange, renderValuePicker } = await setup();
       await goToValues(PICKER_COLUMN, "is");

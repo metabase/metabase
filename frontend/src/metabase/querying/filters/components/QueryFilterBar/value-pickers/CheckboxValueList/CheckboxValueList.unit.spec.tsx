@@ -85,23 +85,60 @@ describe("CheckboxValueList", () => {
       ["2", 42],
     ]);
 
-    it.each([
-      { list: "short", options: OPTIONS },
-      { list: "long", options: LONG_LIST_OPTIONS },
-    ])("shows the row count of each value in a $list list", ({ options }) => {
-      setup({ options, counts: COUNTS });
+    const WIDE_WINDOW_WIDTH = 2000;
+
+    const setupWideWindow = () => {
+      document.documentElement.style.fontSize = "16px";
+      jest
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockReturnValue(WIDE_WINDOW_WIDTH);
+    };
+
+    const queryCountInRow = (label: string | RegExp, count: string) =>
+      within(screen.getByRole("option", { name: label })).queryByText(count);
+
+    afterEach(() => {
+      document.documentElement.style.fontSize = "";
+      jest.restoreAllMocks();
+    });
+
+    it("shows the row count of each value and 0 for a value without rows", () => {
+      setup({ counts: COUNTS });
 
       expect(screen.getByText("1.5k")).toBeInTheDocument();
       expect(screen.getByText("42")).toBeInTheDocument();
-      expect(screen.getAllByText("0")).toHaveLength(options.length - 2);
-      expect(getOptionLabels()).toHaveLength(options.length + 1);
+      expect(screen.getAllByText("0")).toHaveLength(1);
+      expect(getOptionLabels()).toHaveLength(OPTIONS.length + 1);
+    });
+
+    it("shows the counts as bars beside the rows of a short list", () => {
+      setupWideWindow();
+      setup({ counts: COUNTS });
+
+      expect(screen.getByText("42")).toBeInTheDocument();
+      expect(queryCountInRow("Apple", "42")).not.toBeInTheDocument();
+    });
+
+    it("shows the counts in the rows of a long list", () => {
+      setupWideWindow();
+      setup({ options: LONG_LIST_OPTIONS, counts: COUNTS });
+
+      expect(queryCountInRow(/Apple/, "42")).toBeInTheDocument();
+    });
+
+    it("shows the counts in the rows when the bars do not fit", () => {
+      setup({ counts: COUNTS });
+
+      expect(queryCountInRow(/Apple/, "42")).toBeInTheDocument();
     });
 
     it("toggles a value by a click on its bar", async () => {
+      setupWideWindow();
       const { onChange } = setup({ counts: COUNTS });
 
       await userEvent.click(screen.getByText("42"));
 
+      expect(onChange).toHaveBeenCalledTimes(1);
       expect(onChange).toHaveBeenCalledWith(["2"]);
     });
   });

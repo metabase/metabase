@@ -25,6 +25,12 @@ const createCategoryClause = (query: Lib.Query, value: string) =>
 const getDisplayNames = (query: Lib.Query, clauses: Lib.Clause[]) =>
   clauses.map((clause) => Lib.displayInfo(query, 0, clause).displayName);
 
+const getBreakoutColumnNames = (query: Lib.Query) =>
+  Lib.breakouts(query, 0).map((breakout) => {
+    const column = checkNotNull(Lib.breakoutColumn(query, 0, breakout));
+    return Lib.displayInfo(query, 0, column).name;
+  });
+
 describe("getValueCountsQuery", () => {
   it("counts the rows by the column", () => {
     const query = createQuery();
@@ -36,7 +42,7 @@ describe("getValueCountsQuery", () => {
     expect(
       getDisplayNames(countsQuery, Lib.aggregations(countsQuery, 0)),
     ).toEqual(["Count"]);
-    expect(Lib.breakouts(countsQuery, 0)).toHaveLength(1);
+    expect(getBreakoutColumnNames(countsQuery)).toEqual(["CATEGORY"]);
   });
 
   it("drops the edited filter and keeps the other filters", () => {
@@ -57,7 +63,7 @@ describe("getValueCountsQuery", () => {
     );
   });
 
-  it("keeps an OR that the edited filter is a part of", () => {
+  it("drops nothing when the edited filter is a part of an OR", () => {
     const emptyQuery = createQuery();
     const query = Lib.filter(
       emptyQuery,
@@ -82,17 +88,28 @@ describe("getValueCountsQuery", () => {
     );
   });
 
-  it("drops the summary, the limit and the later stages", () => {
-    const query = Lib.appendStage(Lib.limit(createSummarizedQuery(), 0, 10));
+  it("drops the summary, the sort, the limit and the later stages", () => {
+    const summarizedQuery = createSummarizedQuery();
+    const [sortColumn] = Lib.orderableColumns(summarizedQuery, 0);
+    const query = Lib.appendStage(
+      Lib.limit(Lib.orderBy(summarizedQuery, 0, sortColumn), 0, 10),
+    );
 
     const countsQuery = checkNotNull(
-      getValueCountsQuery(query, 0, findCategoryColumn(query)),
+      getValueCountsQuery(
+        query,
+        0,
+        findStringColumn(query, "PEOPLE", "SOURCE"),
+      ),
     );
 
     expect(Lib.stageCount(countsQuery)).toBe(1);
     expect(Lib.currentLimit(countsQuery, 0)).toBeNull();
-    expect(Lib.aggregations(countsQuery, 0)).toHaveLength(1);
-    expect(Lib.breakouts(countsQuery, 0)).toHaveLength(1);
+    expect(Lib.orderBys(countsQuery, 0)).toHaveLength(0);
+    expect(
+      getDisplayNames(countsQuery, Lib.aggregations(countsQuery, 0)),
+    ).toEqual(["Count"]);
+    expect(getBreakoutColumnNames(countsQuery)).toEqual(["SOURCE"]);
   });
 });
 

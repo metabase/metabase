@@ -28,6 +28,7 @@ import {
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { columnFinder } from "metabase-lib/test-helpers";
+import type { Dataset } from "metabase-types/api";
 import {
   createMockDataset,
   createMockFieldValues,
@@ -494,7 +495,7 @@ describe("QueryFilterBar", () => {
     describe("stats", () => {
       const STATS_PATH = "path:/api/dataset/stats";
 
-      beforeEach(() => {
+      const setupStats = () =>
         setupAdhocStatsQueryEndpoint(
           createMockDataset({
             data: {
@@ -505,9 +506,9 @@ describe("QueryFilterBar", () => {
             },
           }),
         );
-      });
 
       it("shows the row count of each value", async () => {
+        setupStats();
         await setup({ query: createAutoRunQuery() });
         await goToValues("category", "Is");
 
@@ -516,10 +517,33 @@ describe("QueryFilterBar", () => {
         expect(screen.getAllByText("0")).toHaveLength(2);
       });
 
+      it("leaves the edited filter out of its stats", async () => {
+        setupStats();
+        const emptyQuery = createAutoRunQuery();
+        const query = Lib.filter(
+          emptyQuery,
+          0,
+          Lib.stringFilterClause({
+            operator: "=",
+            column: findStringColumn(emptyQuery, "PRODUCTS", "CATEGORY"),
+            values: ["Gadget"],
+            options: {},
+          }),
+        );
+        await setup({ query });
+
+        await editPill(0);
+        await waitFor(() =>
+          expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1),
+        );
+
+        const statsCall = fetchMock.callHistory.lastCall(STATS_PATH);
+        const statsQuery: unknown = await statsCall?.request?.json();
+        expect(JSON.stringify(statsQuery)).not.toContain("Gadget");
+      });
+
       it("lets a value be picked before the stats arrive", async () => {
-        fetchMock.removeRoutes();
-        setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
-        setupAdhocStatsQueryEndpoint(createMockDataset(), { delay: 60_000 });
+        setupAdhocStatsQueryEndpoint(() => new Promise<Dataset>(() => {}));
         const { getNewQuery } = await setup({
           query: createAutoRunQuery(),
         });
@@ -531,15 +555,8 @@ describe("QueryFilterBar", () => {
         expect(getFilterValues(getNewQuery())).toEqual([["Gadget"]]);
       });
 
-      it("does not ask for stats when the database does not run queries automatically", async () => {
-        await setup();
-        await goToValues("category", "Is");
-
-        expect(await getValueOption("Gadget")).toBeInTheDocument();
-        expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
-      });
-
       it("does not ask for stats of a column with search", async () => {
+        setupStats();
         await setup({ query: createAutoRunQuery() });
         await goToValues("email", "Is");
 

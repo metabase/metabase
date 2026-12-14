@@ -2,7 +2,8 @@ import fetchMock from "fetch-mock";
 
 import { setupAdhocStatsQueryEndpoint } from "__support__/server-mocks";
 import { act, renderHookWithProviders, waitFor } from "__support__/ui";
-import type * as Lib from "metabase-lib";
+import { delay } from "metabase/utils/promise";
+import * as Lib from "metabase-lib";
 import { createMockDataset } from "metabase-types/api/mocks";
 
 import {
@@ -22,23 +23,31 @@ type SetupOpts = {
   hasColumn?: boolean;
 };
 
+const findCategoryColumn = (query: Lib.Query) =>
+  findStringColumn(query, "PRODUCTS", "CATEGORY");
+
 const setup = ({
   query = createAutoRunQuery(),
   hasColumn = true,
 }: SetupOpts = {}) => {
-  const column = findStringColumn(query, "PRODUCTS", "CATEGORY");
-
-  const { result } = renderHookWithProviders(
-    () =>
+  const { result, rerender } = renderHookWithProviders(
+    (props: { query: Lib.Query }) =>
       useValueCounts({
-        query,
+        query: props.query,
         stageIndex: 0,
-        column: hasColumn ? column : null,
+        column: hasColumn ? findCategoryColumn(props.query) : null,
       }),
-    { storeInitialState },
+    { storeInitialState, initialProps: { query } },
   );
 
-  return { result };
+  const sendQuery = (nextQuery: Lib.Query) => rerender({ query: nextQuery });
+
+  return { result, sendQuery };
+};
+
+const waitForPendingRequests = async () => {
+  await act(() => delay(0));
+  await act(() => fetchMock.callHistory.flush(true));
 };
 
 describe("useValueCounts", () => {
@@ -59,22 +68,73 @@ describe("useValueCounts", () => {
     );
   });
 
-  it("does not ask for stats without a column", () => {
+  it("does not ask for stats without a column", async () => {
     setupAdhocStatsQueryEndpoint(createMockDataset());
 
     const { result } = setup({ hasColumn: false });
+    await waitForPendingRequests();
 
     expect(result.current).toBeNull();
     expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
   });
 
-  it("does not ask for stats when the database does not run queries automatically", () => {
+  it("does not ask for stats when the database does not run queries automatically", async () => {
     setupAdhocStatsQueryEndpoint(createMockDataset());
 
     const { result } = setup({ query: createQuery() });
+    await waitForPendingRequests();
 
     expect(result.current).toBeNull();
     expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+  });
+
+  it("returns nothing when the stats fail", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({
+        error: "Something went wrong",
+        data: { rows: [["Gadget", 53]] },
+      }),
+    );
+
+    const { result } = setup();
+    await waitFor(() =>
+      expect(fetchMock.callHistory.called(STATS_PATH)).toBe(true),
+    );
+    await waitForPendingRequests();
+
+    expect(result.current).toBeNull();
+  });
+
+  it("asks for stats again when the query changes", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+    );
+    const query = createAutoRunQuery();
+    const { sendQuery } = setup({ query });
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1),
+    );
+
+    sendQuery(Lib.limit(query, 0, 10));
+    await waitForPendingRequests();
+    expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
+
+    sendQuery(
+      Lib.filter(
+        query,
+        0,
+        Lib.stringFilterClause({
+          operator: "=",
+          column: findStringColumn(query),
+          values: ["Rustic"],
+          options: {},
+        }),
+      ),
+    );
+
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(2),
+    );
   });
 
   it("gives up when the stats take longer than the limit", async () => {
