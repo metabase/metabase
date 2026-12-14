@@ -646,8 +646,9 @@
         ;;
         ;; The show_chart argument does nothing unless run_query can read the query's results, so a turn where it
         ;; can't declares the query tools without it. The notebook builder needs run_query; the SQL tools also need
-        ;; SQL execution.
-        ;; Removing it edits the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
+        ;; SQL execution. Where it is declared it is required, so the model decides for every query whether the
+        ;; user sees it, and forgetting is not a decision.
+        ;; Both edit the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
         run-query?   (contains? base-tools "run_query")
         no-chart-arg (cond-> #{}
                        (not run-query?)
@@ -655,10 +656,14 @@
 
                        (not (and run-query? (scope/sql-execution-allowed?)))
                        (into tools/sql-query-tool-names))
-        tools        (update-vals (reduce #(m/update-existing %1 %2 tools/without-show-chart)
+        tools        (update-vals (reduce (fn [entries tool-name]
+                                            (m/update-existing entries tool-name (if (no-chart-arg tool-name)
+                                                                                   tools/without-show-chart
+                                                                                   tools/with-required-show-chart)))
                                           (tools/->entries (vals base-tools) memory-atom metabot profile-id)
-                                          no-chart-arg)
-                                  #(assoc % :declaration (delay (self.schema/tool-function %))))
+                                          tools/query-generation-tool-names)
+                                  (fn [tool]
+                                    (assoc tool :declaration (delay (self.schema/tool-function tool)))))
         prompt-inputs (messages/system-prompt-inputs context profile tools)
         system-msg    (messages/system-message prompt-inputs)
         ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for
