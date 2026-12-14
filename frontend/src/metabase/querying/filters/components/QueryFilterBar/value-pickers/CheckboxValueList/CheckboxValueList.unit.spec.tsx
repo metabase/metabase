@@ -12,6 +12,16 @@ const OPTIONS: CheckboxValueOption[] = [
   { value: "3", label: "Facebook" },
 ];
 
+const LONG_LIST_OPTIONS: CheckboxValueOption[] = [
+  ...OPTIONS,
+  { value: "4", label: "Google" },
+  { value: "5", label: "Microsoft" },
+  { value: "6", label: "Netflix" },
+  { value: "7", label: "Nvidia" },
+  { value: "8", label: "Oracle" },
+  { value: "9", label: "Tesla" },
+];
+
 type SetupOpts = {
   options?: CheckboxValueOption[];
   selectedValues?: string[];
@@ -69,18 +79,31 @@ const getSelectAllCheckbox = () =>
   );
 
 describe("CheckboxValueList", () => {
-  it("shows the row count of each value", () => {
-    setup({
-      counts: new Map([
-        ["1", 1500],
-        ["2", 42],
-      ]),
+  describe("counts", () => {
+    const COUNTS = new Map([
+      ["1", 1500],
+      ["2", 42],
+    ]);
+
+    it.each([
+      { list: "short", options: OPTIONS },
+      { list: "long", options: LONG_LIST_OPTIONS },
+    ])("shows the row count of each value in a $list list", ({ options }) => {
+      setup({ options, counts: COUNTS });
+
+      expect(screen.getByText("1.5k")).toBeInTheDocument();
+      expect(screen.getByText("42")).toBeInTheDocument();
+      expect(screen.getAllByText("0")).toHaveLength(options.length - 2);
+      expect(getOptionLabels()).toHaveLength(options.length + 1);
     });
 
-    expect(screen.getByText("1.5k")).toBeInTheDocument();
-    expect(screen.getByText("42")).toBeInTheDocument();
-    expect(screen.getByText("0")).toBeInTheDocument();
-    expect(getOptionLabels()).toHaveLength(4);
+    it("toggles a value by a click on its bar", async () => {
+      const { onChange } = setup({ counts: COUNTS });
+
+      await userEvent.click(screen.getByText("42"));
+
+      expect(onChange).toHaveBeenCalledWith(["2"]);
+    });
   });
 
   it("shows every option under a Select all row", () => {

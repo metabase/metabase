@@ -78,7 +78,7 @@ export const renderValuePicker = (
     .with(
       { type: "field-values" },
       ({ fieldId, canListValues, canSearchValues }) => (
-        <Box w="20rem">
+        <Box miw="20rem">
           <FieldValuesList
             {...props}
             sourceQuery={query}
