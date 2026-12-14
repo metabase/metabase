@@ -181,7 +181,7 @@ export const SuggestionList = <T,>({
       <Box
         className={S.list}
         w="20rem"
-        mah="25rem"
+        mah="27.5rem"
         onMouseDownCapture={(event) => event.preventDefault()}
       >
         <Combobox.Options className={S.items} p={0}>

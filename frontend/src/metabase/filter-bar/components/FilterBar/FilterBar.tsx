@@ -19,7 +19,7 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
     clear,
     suggestion,
     popoverKeyHandlerRef,
-    dismissExternalEditor,
+    dismissPopover,
     externalEditor,
     valuePicker,
     context,
@@ -54,7 +54,7 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
         externalEditor={externalEditor}
         valuePicker={valuePicker}
         keyHandlerRef={popoverKeyHandlerRef}
-        onDismiss={dismissExternalEditor}
+        onDismiss={dismissPopover}
       />
       {hasFilters && (
         <ActionIcon

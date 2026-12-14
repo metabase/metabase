@@ -7,7 +7,9 @@ import { useLatest } from "react-use";
 import {
   type DraftSuggestion,
   type ExtensionContext,
+  abandonPickerDraft,
   handleNodeClick,
+  hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
 } from "../../editor";
@@ -58,6 +60,11 @@ export const useFilterBarEditor = <F>({
     [extensionContext],
   );
 
+  const settleDocument = (editor: Editor) => {
+    normalizeDocument<F>(editor);
+    settleErrors(editor);
+  };
+
   const editor = useEditor({
     extensions,
     content: initialContent,
@@ -68,8 +75,9 @@ export const useFilterBarEditor = <F>({
       showError(editor);
     },
     onBlur: ({ editor }) => {
-      normalizeDocument<F>(editor);
-      settleErrors(editor);
+      if (!hasFocusedValuePicker(editor)) {
+        settleDocument(editor);
+      }
     },
   });
 
@@ -112,7 +120,20 @@ export const useFilterBarEditor = <F>({
     },
     suggestion,
     popoverKeyHandlerRef,
-    dismissExternalEditor: () => externalEditor.dismiss(editor),
+    dismissPopover: ({ refocus }: { refocus: boolean }) => {
+      if (
+        externalEditor.close(editor, { refocus }) ||
+        !hasFocusedValuePicker(editor)
+      ) {
+        return;
+      }
+      abandonPickerDraft(editor);
+      if (refocus) {
+        editor.commands.focus();
+      } else {
+        settleDocument(editor);
+      }
+    },
     externalEditor: externalEditor.render(editor),
     valuePicker: valuePicker.render(editor, extensionContext),
     context,

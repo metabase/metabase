@@ -12,15 +12,21 @@ import {
   insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
-  setDraftValues,
 } from "./layout";
+import { abandonDraft } from "./plugins/lifecycle";
 import {
   findDraftAt,
   findDraftStartingAt,
   getDraftRange,
   readDraft,
 } from "./read";
-import type { ColumnPart, DraftPos, DraftState, DraftStep } from "./types";
+import type {
+  ColumnPart,
+  DraftPos,
+  DraftState,
+  DraftStep,
+  ExternalEditorRequest,
+} from "./types";
 
 const splitList = (text: string) =>
   text
@@ -99,13 +105,21 @@ export const commitDraft = <F>(
 };
 
 export const pickColumn = <F>(
-  { getAdapter }: ExtensionContext<F>,
+  context: ExtensionContext<F>,
   editor: Editor,
   range: Range,
   column: FilterColumn,
   targetTree: number,
 ) => {
-  const operators = getAdapter().tree(targetTree).operators(column);
+  if (column.editor) {
+    pickExternalEditor(context, editor, range, {
+      editor: column.editor,
+      column,
+      targetTree,
+    });
+    return;
+  }
+  const operators = context.getAdapter().tree(targetTree).operators(column);
   const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
@@ -129,20 +143,21 @@ export const pickColumn = <F>(
   );
 };
 
+/** Opens an external editor in place of the draft at `range`. A pill being edited stays in the bar until the editor applies a filter. */
 export const pickExternalEditor = <F>(
   { openExternalEditor }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
-  externalEditor: string,
-  targetTree: number,
+  request: Omit<ExternalEditorRequest<F>, "pos" | "filter">,
 ) => {
-  editor.commands.deleteRange(range);
-  openExternalEditor({
-    editor: externalEditor,
-    // not `range.from`: the deletion can also remove a `then` left at the end
-    pos: editor.state.selection.from,
-    targetTree,
-  });
+  const { tr } = editor.state;
+  const draft = findDraftStartingAt(tr.doc, range.from);
+  editor.view.dispatch(
+    draft ? abandonDraft(tr, draft) : tr.delete(range.from, range.to),
+  );
+  // the deletion can also remove `then`s left at the end of the document
+  const pos = Math.min(range.from, editor.state.doc.content.size);
+  openExternalEditor({ ...request, pos });
 };
 
 export const pickOperator = <F>(
@@ -161,7 +176,11 @@ export const pickOperator = <F>(
     values: previousValues,
   } = readDraft(draft);
   const previous = operatorPart?.operator;
-  const keepsValues = previous?.valueKind === operator.valueKind;
+  // picker values are opaque to the Bar, so only the operator that picked them keeps them
+  const keepsValues =
+    previous?.valueKind === operator.valueKind &&
+    (operator.valueKind !== "picker" ||
+      previous.operator === operator.operator);
   const values = keepsValues ? previousValues : [];
   placeDraftInput(
     editor,
@@ -215,23 +234,4 @@ export const editPill = <F>(
     },
     step,
   );
-};
-
-export const updateDraftValues = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  values: readonly unknown[],
-  shouldCommit: boolean,
-) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  if (!draft) {
-    return;
-  }
-  setDraftValues(editor, draft, values);
-  if (shouldCommit) {
-    const updatedDraft = findDraftAt(editor.state.selection.$from);
-    if (updatedDraft) {
-      commitDraft(context, editor, updatedDraft);
-    }
-  }
 };

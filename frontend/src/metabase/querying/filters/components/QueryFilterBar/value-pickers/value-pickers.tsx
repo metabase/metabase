@@ -1,6 +1,7 @@
 import { match } from "ts-pattern";
 
 import type { ValuePickerProps } from "metabase/filter-bar";
+import type { DatePickerValueType } from "metabase/querying/common/types";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { FieldId } from "metabase-types/api";
@@ -9,15 +10,23 @@ import {
   canListFieldValues,
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
+import { getDatePickerType } from "../dates";
 
+import { DateValuePicker } from "./DateValuePicker";
 import { FieldValuesList } from "./FieldValuesList";
 
-type ValuePickerType = {
-  type: "field-values";
-  fieldId: FieldId;
-  canListValues: boolean;
-  canSearchValues: boolean;
-};
+type ValuePickerType =
+  | {
+      type: "field-values";
+      fieldId: FieldId;
+      canListValues: boolean;
+      canSearchValues: boolean;
+    }
+  | {
+      type: "date";
+      column: Lib.ColumnMetadata;
+      pickerType: DatePickerValueType;
+    };
 
 const LIST_OPERATORS = ["=", "!="];
 
@@ -30,12 +39,14 @@ const getValuePickerType = (
     operator,
   } = parts;
 
-  if (
-    !Lib.isColumnMetadata(column) ||
-    Lib.isBoolean(column) ||
-    Lib.isTemporal(column) ||
-    !LIST_OPERATORS.includes(operator.operator)
-  ) {
+  if (!Lib.isColumnMetadata(column)) {
+    return null;
+  }
+  if (Lib.isDateOrDateTime(column)) {
+    const pickerType = getDatePickerType(operator.operator);
+    return pickerType ? { type: "date", column, pickerType } : null;
+  }
+  if (Lib.isTemporal(column) || !LIST_OPERATORS.includes(operator.operator)) {
     return null;
   }
 
@@ -58,7 +69,11 @@ const getValuePickerType = (
   return { type: "field-values", fieldId, canListValues, canSearchValues };
 };
 
-export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
+export const renderValuePicker = (
+  query: Lib.Query,
+  stageIndex: number,
+  props: ValuePickerProps,
+) =>
   match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
@@ -73,5 +88,18 @@ export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
         </Box>
       ),
     )
+    .with({ type: "date" }, ({ column, pickerType }) => (
+      <DateValuePicker
+        query={query}
+        stageIndex={stageIndex}
+        column={column}
+        type={pickerType}
+        value={props.parts.values[0]}
+        onChange={(value) =>
+          props.onChange({ values: [value], shouldCommit: true })
+        }
+        onBack={props.onBack}
+      />
+    ))
     .with(null, () => null)
     .exhaustive();

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
+import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";
 
 import { createQueryAdapter } from "./adapter";
@@ -32,9 +33,10 @@ export const useQueryFilterBar = ({
   const ref = useRef<FilterBarHandle<Lib.FilterClause>>(null);
   const syncedQueryRef = useRef(query);
   const [defaultValue] = useState(() => queryToTrees(query, stageIndexes));
+  const dateFormatting = useSetting("custom-formatting")?.["type/Temporal"];
   const adapter = useMemo(
-    () => createQueryAdapter(query, stageIndexes),
-    [query, stageIndexes],
+    () => createQueryAdapter(query, stageIndexes, dateFormatting),
+    [query, stageIndexes, dateFormatting],
   );
 
   useEffect(() => {

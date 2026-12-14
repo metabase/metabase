@@ -136,6 +136,17 @@ const TEXT_OPERATORS: FilterOperatorGroup[] = [
   [{ operator: "is-empty", displayName: "is empty", valueKind: "none" }],
 ];
 
+const DATE_OPERATORS: FilterOperatorGroup[] = [
+  [
+    {
+      operator: "relative",
+      displayName: "in",
+      menuLabel: "Relative date range…",
+      valueKind: "picker",
+    },
+  ],
+];
+
 type MockColumn = {
   column: FilterColumn;
   operators: FilterOperatorGroup[];
@@ -165,7 +176,7 @@ const MOCK_COLUMNS: MockColumn[] = [
   },
   {
     column: { value: "created-at", label: "Created At", icon: "calendar" },
-    operators: [],
+    operators: DATE_OPERATORS,
     treeIndex: 0,
   },
   {
