@@ -110,16 +110,23 @@
               (t2/delete! :model/Dashboard :entity_id [:in [(eid \v) (eid \w)]]))))))))
 
 (deftest lint-all-test
-  (testing "returns the error of each key whose entity fails to read or does not match the schema of its model"
-    (let [entities   {:valid   {:serdes/meta [{:model "Collection"}] :entity_id (eid \a) :name "coll"}
-                      :invalid {:serdes/meta [{:model "Collection"}] :entity_id (eid \b) :name 42}
-                      :http    {:serdes/meta [{:model "Action"}] :entity_id (eid \c) :type "http" :name 42}}
+  (testing "returns the error of each key whose entity fails to read, names no model, or doesn't match its model's schema"
+    (let [entities   {:valid    {:serdes/meta [{:model "Collection"}] :entity_id (eid \a) :name "coll"}
+                      :invalid  {:serdes/meta [{:model "Collection"}] :entity_id (eid \b) :name 42}
+                      :http     {:serdes/meta [{:model "Action"}] :entity_id (eid \c) :type "http" :name 42}
+                      :no-model {:entity_id (eid \d) :name "coll"}
+                      :bad-meta {:serdes/meta [{:model 42}] :entity_id (eid \e) :name "coll"}}
           read-batch (fn [ks]
                        (mapv #(if (= :unreadable %) (throw (ex-info "unreadable" {})) (entities %)) ks))]
       (is (=? [{:key :invalid :type :invalid-entity :error #(= {:name ["should be a string" "non-blank string"]}
                                                                (:error (ex-data %)))}
+               {:key :empty :type :unreadable-entity :error #(= "The entity is empty" (ex-message %))}
+               {:key :no-model :type :unreadable-entity :error #(= "The entity names no model in its serdes/meta"
+                                                                   (ex-message %))}
+               {:key :bad-meta :type :unreadable-entity :error #(= "The entity names no model in its serdes/meta"
+                                                                   (ex-message %))}
                {:key :unreadable :type :unreadable-entity :error #(= "unreadable" (ex-message %))}]
-              (serialization/lint-all [:valid :invalid :http :unreadable] read-batch))))))
+              (serialization/lint-all [:valid :invalid :http :empty :no-model :bad-meta :unreadable] read-batch))))))
 
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"

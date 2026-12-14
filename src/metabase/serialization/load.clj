@@ -344,18 +344,28 @@
                   [k nil e])))
             batch))))
 
+(defn- model-error
+  "The error of `entity` when it names no model, which an import needs to read its key, or nil."
+  [entity]
+  (cond
+    (nil? entity)
+    (ex-info "The entity is empty" {})
+
+    (nil? (try (serialization.entity/model-of entity) (catch Exception _ nil)))
+    (ex-info "The entity names no model in its serdes/meta" {})))
+
 (defn lint-all
   "The `{:key k :type type :error e}` of each of the keys `ks` whose entity `read-batch`, a fn of a batch of keys
-  returning their entities called a batch at a time, fails to read (`:unreadable-entity`), or whose entity does not
-  match the schema of its model (`:invalid-entity`)."
+  returning their entities called a batch at a time, fails to read or names no model (`:unreadable-entity`), or does
+  not match the schema of its model (`:invalid-entity`)."
   [ks read-batch]
   (into []
         (comp (partition-all serialization.util/batch-size)
               (mapcat #(read-each (vec %) read-batch))
               (keep (fn [[k entity read-error]]
-                      (if read-error
-                        {:key k :type :unreadable-entity :error read-error}
-                        (when-let [e (some-> entity check-error)]
+                      (if-let [e (or read-error (model-error entity))]
+                        {:key k :type :unreadable-entity :error e}
+                        (when-let [e (check-error entity)]
                           {:key k :type :invalid-entity :error e})))))
         ks))
 

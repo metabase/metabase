@@ -147,9 +147,10 @@
 
 (defn- unpack!
   "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
-  with the HTTP `:status` of the client error when the archive does not unpack or holds no such directory."
-  ^File [file ^File dst]
-  (let [cnt  (try (u.compress/untgz file dst)
+  with the HTTP `:status` of the client error when the archive does not unpack, unpacks beyond the [[u.compress/untgz]]
+  `limits`, or holds no such directory."
+  ^File [file ^File dst limits]
+  (let [cnt  (try (u.compress/untgz file dst limits)
                   (catch Exception e
                     (throw (ex-info "Cannot unpack archive" {:status 422} e))))
         path (find-serialization-dir dst)]
@@ -174,7 +175,7 @@
                                                     {:additive *additive-logging*})]
                    (try                 ; try/catch inside logging to log errors
                      (log/infof "Serdes import, size %s" size)
-                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst)))
+                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst nil)))
                                              {:continue-on-error continue-on-error
                                               :reindex?          reindex?})
                      (catch Exception e
@@ -347,6 +348,11 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
+(def ^:private lint-unpack-limits
+  "The [[u.compress/untgz]] limits of an archive to lint, which refuse a tar bomb before it fills the disk."
+  {:max-entries            100000
+   :max-uncompressed-bytes (* 1024 1024 1024)})
+
 (def ^:private lint-rules
   "One rule per error type of [[v2.lint/lint-dir]]."
   {:unreadable-entity {:severity    :error
@@ -406,7 +412,7 @@
   (let [dst (io/file parent-dir (u.random/random-name))]
     (try
       (lint-report (v2.lint/lint-dir (try
-                                       (unpack! (:tempfile file) dst)
+                                       (unpack! (:tempfile file) dst lint-unpack-limits)
                                        (catch ExceptionInfo e
                                          (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e))))))
       (finally

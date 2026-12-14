@@ -683,7 +683,7 @@
     (mt/with-premium-features #{:serialization}
       (let [card (slurp (io/resource "instance_analytics/collections/main/usage_analytics/metabase_metrics/most_viewed_cards.yaml"))]
         (is (=? {:status  "failed"
-                 :summary {:errors 3 :warnings 0 :files 4}
+                 :summary {:errors 4 :warnings 0 :files 5}
                  :rules   {:unreadable-entity {:severity "error"}
                            :invalid-entity    {:severity "error"}}
                  :results [{:rule_id "unreadable-entity"
@@ -694,6 +694,10 @@
                             :file    "collections/card.yaml"
                             :message "Invalid Card \"T1vsVJUAfg30Fqiw4Dywa\": {:display \"should be a keyword\"}"
                             :detail  "{\"display\":\"should be a keyword\"}"}
+                           {:rule_id "unreadable-entity"
+                            :file    "collections/empty.yaml"
+                            :message "The entity is empty"
+                            :detail  nil}
                            {:rule_id "invalid-entity"
                             :file    "collections/unknown.yaml"
                             :message "No serialization spec defined for model :model/NoSuchModel"
@@ -701,6 +705,7 @@
                 (lint! 200 (archive! {"collections/valid.yaml"   card
                                       "collections/card.yaml"    (str/replace card #"(?m)^display: table$" "display: 42")
                                       "collections/broken.yaml"  "name: [unclosed\n"
+                                      "collections/empty.yaml"   "# no entity\n"
                                       "collections/unknown.yaml" (u.yaml/generate-string
                                                                   {"name" "unknown" "serdes/meta" [{"model" "NoSuchModel"}]})}))))))))
 
@@ -708,4 +713,13 @@
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
     (mt/with-premium-features #{:serialization}
       (is (= "Cannot unpack archive" (lint! 422 (.getBytes "not an archive" "UTF-8"))))
-      (is (re-find #"No source dir detected" (lint! 400 (archive! {"other/file.txt" "text"})))))))
+      (is (re-find #"No source dir detected" (lint! 400 (archive! {"other/file.txt" "text"}))))))
+  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422, leaving no files behind"
+    (mt/with-premium-features #{:serialization}
+      (let [known-files (set (.list (io/file api.serialization/parent-dir)))
+            ba          (archive! {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
+        (with-redefs [api.serialization/lint-unpack-limits {:max-entries 2}]
+          (is (= "Cannot unpack archive" (lint! 422 ba))))
+        (with-redefs [api.serialization/lint-unpack-limits {:max-uncompressed-bytes 6}]
+          (is (= "Cannot unpack archive" (lint! 422 ba))))
+        (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
