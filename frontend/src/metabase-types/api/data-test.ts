@@ -1,14 +1,22 @@
 import type { WritebackAction, WritebackActionId } from "./actions";
 import type { Card, CardId } from "./card";
 import type { DataTestRun } from "./data-test-run";
+import type { DatabaseId } from "./database";
 import type { Measure, MeasureId } from "./measure";
 import type { Segment, SegmentId } from "./segment";
+import type { SchemaName, TableId } from "./table";
 import type { Transform, TransformId } from "./transform";
 import type { UserId } from "./user";
 
 export type DataTestTable = {
   schema?: string | null;
   name: string;
+};
+
+export type DataTestSubjectTable = {
+  id: TableId;
+  db_id: DatabaseId;
+  schema: SchemaName | null;
 };
 
 export type DataTestColumn = {
@@ -58,6 +66,15 @@ export type DataTestExpectation =
   | DataTestEqualsExpectation
   | DataTestEmptyExpectation;
 
+export type DataTestExpectationType = DataTestExpectation["type"];
+
+export type DataTestRequest = {
+  name: string;
+  description?: string | null;
+  inputs: DataTestInput[];
+  expectations: DataTestExpectation[];
+};
+
 export type TransformTestId = number;
 
 export type TransformTest = {
@@ -67,6 +84,7 @@ export type TransformTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -74,6 +92,15 @@ export type TransformTest = {
   last_run: DataTestRun | null;
   transform?: Transform;
 };
+
+export type CreateTransformTestRequest = DataTestRequest & {
+  transform_id: TransformId;
+  now?: string | null;
+};
+
+export type UpdateTransformTestRequest = { id: TransformTestId } & Partial<
+  Omit<CreateTransformTestRequest, "transform_id">
+>;
 
 export type ListTransformTestsRequest = {
   "transform-id"?: TransformId;
@@ -146,6 +173,7 @@ export type CardTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -154,6 +182,15 @@ export type CardTest = {
   can_run: boolean;
   card?: Card;
 };
+
+export type CreateCardTestRequest = DataTestRequest & {
+  card_id: CardId;
+  now?: string | null;
+};
+
+export type UpdateCardTestRequest = { id: CardTestId } & Partial<
+  Omit<CreateCardTestRequest, "card_id">
+>;
 
 export type ListCardTestsRequest = {
   "card-id"?: CardId;
@@ -164,6 +201,10 @@ export type RunCardTestResponse = RunTransformTestResponse;
 
 export type ActionTestId = number;
 
+export type ActionTestParameterValue = string | number | boolean | null;
+
+export type ActionTestParameters = Record<string, ActionTestParameterValue>;
+
 export type ActionTest = {
   id: ActionTestId;
   entity_id: string;
@@ -171,7 +212,7 @@ export type ActionTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
-  parameters: Record<string, string | number | boolean | null> | null;
+  parameters: ActionTestParameters | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -179,6 +220,15 @@ export type ActionTest = {
   last_run: DataTestRun | null;
   action?: WritebackAction;
 };
+
+export type CreateActionTestRequest = DataTestRequest & {
+  action_id: WritebackActionId;
+  parameters?: ActionTestParameters | null;
+};
+
+export type UpdateActionTestRequest = { id: ActionTestId } & Partial<
+  Omit<CreateActionTestRequest, "action_id">
+>;
 
 export type ListActionTestsRequest = {
   "action-id"?: WritebackActionId;
@@ -196,6 +246,7 @@ export type SegmentTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -204,6 +255,15 @@ export type SegmentTest = {
   can_run: boolean;
   segment?: Segment;
 };
+
+export type CreateSegmentTestRequest = DataTestRequest & {
+  segment_id: SegmentId;
+  now?: string | null;
+};
+
+export type UpdateSegmentTestRequest = { id: SegmentTestId } & Partial<
+  Omit<CreateSegmentTestRequest, "segment_id">
+>;
 
 export type ListSegmentTestsRequest = {
   "segment-id"?: SegmentId;
@@ -230,6 +290,15 @@ export type MeasureTest = {
   can_run: boolean;
   measure?: Measure;
 };
+
+export type CreateMeasureTestRequest = DataTestRequest & {
+  measure_id: MeasureId;
+  now?: string | null;
+};
+
+export type UpdateMeasureTestRequest = { id: MeasureTestId } & Partial<
+  Omit<CreateMeasureTestRequest, "measure_id">
+>;
 
 export type ListMeasureTestsRequest = {
   "measure-id"?: MeasureId;

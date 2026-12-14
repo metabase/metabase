@@ -1,13 +1,16 @@
 import type {
+  CreateSegmentTestRequest,
   ListSegmentTestsRequest,
   RunSegmentTestResponse,
   SegmentTest,
   SegmentTestId,
+  UpdateSegmentTestRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
 import {
   idTag,
+  invalidateTags,
   listTag,
   provideSegmentTestListTags,
   provideSegmentTestTags,
@@ -41,6 +44,38 @@ export const segmentTestApi = EnterpriseApi.injectEndpoints({
         listTag("data-test-run"),
       ],
     }),
+    createSegmentTest: builder.mutation<SegmentTest, CreateSegmentTestRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/segment-test",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("segment-test")]),
+    }),
+    updateSegmentTest: builder.mutation<SegmentTest, UpdateSegmentTestRequest>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/segment-test/${id}`,
+        body,
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [
+          listTag("segment-test"),
+          idTag("segment-test", id),
+        ]),
+    }),
+    deleteSegmentTest: builder.mutation<void, SegmentTestId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/segment-test/${id}`,
+      }),
+      invalidatesTags: (_, error, id) =>
+        invalidateTags(error, [
+          listTag("segment-test"),
+          idTag("segment-test", id),
+        ]),
+    }),
   }),
 });
 
@@ -48,4 +83,7 @@ export const {
   useListSegmentTestsQuery,
   useGetSegmentTestQuery,
   useRunSegmentTestMutation,
+  useCreateSegmentTestMutation,
+  useUpdateSegmentTestMutation,
+  useDeleteSegmentTestMutation,
 } = segmentTestApi;
