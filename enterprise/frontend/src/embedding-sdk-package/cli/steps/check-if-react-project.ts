@@ -13,8 +13,21 @@ import {
   hasPackageJson,
 } from "../utils/get-package-version";
 
-const isReactVersionSupported = (version: string) =>
-  semver.satisfies(semver.coerce(version)!, "19.x");
+// Matches the SDK's React peer range in package.template.json.
+const SUPPORTED_REACT_RANGE = "^19.2.0";
+
+// `version` is the installed version, or the package.json range when React
+// isn't installed yet. An installed prerelease, like the 19.2 canary that
+// Next.js 15 bundles, is checked as is, so it doesn't pass as 19.2.0.
+export const isReactVersionSupported = (version: string) => {
+  const comparableVersion =
+    semver.valid(version) ?? semver.coerce(version)?.version;
+
+  return (
+    comparableVersion !== undefined &&
+    semver.satisfies(comparableVersion, SUPPORTED_REACT_RANGE)
+  );
+};
 
 export const checkIfReactProject: CliStepMethod = async (state) => {
   const spinner = ora("Checking if this is a React project…").start();

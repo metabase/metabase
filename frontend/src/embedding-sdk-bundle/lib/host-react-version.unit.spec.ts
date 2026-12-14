@@ -1,12 +1,11 @@
 import {
-  getHostReactMajorVersion,
   getUnsupportedReactVersionMessage,
   isHostReactVersionSupported,
   logUnsupportedReactVersionOnce,
 } from "./host-react-version";
 
-// MINIMUM_SUPPORTED_REACT_MAJOR_VERSION is 19, so React 18 stands in for an
-// unsupported host throughout. When it moves to 20, move these versions up by one.
+// The SDK requires React 19.2, so 19.1.1 stands in for an unsupported host
+// throughout. When the minimum moves up, move these versions up with it.
 let mockReactVersion: string | undefined;
 
 jest.mock("react", () => ({
@@ -16,57 +15,64 @@ jest.mock("react", () => ({
   },
 }));
 
-describe("getHostReactMajorVersion", () => {
-  it.each([
-    ["18.3.1", 18],
-    ["19.0.0", 19],
-    ["19.1.0-canary-abc", 19],
-  ])("returns the major of %s", (version, major) => {
-    mockReactVersion = version;
-
-    expect(getHostReactMajorVersion()).toBe(major);
-  });
-
-  it("returns null when the host React version is unknown", () => {
-    mockReactVersion = undefined;
-
-    expect(getHostReactMajorVersion()).toBeNull();
-  });
-});
+const UNSUPPORTED_REACT_MESSAGE =
+  "The Metabase modular embedding SDK requires React 19.2 or later, but this application is running React 19.1.1. Upgrade your application to React 19.2 or later to display embedded content.";
 
 describe("isHostReactVersionSupported", () => {
-  it("does not support React 18", () => {
-    mockReactVersion = "18.3.1";
+  it.each([
+    "18.3.1",
+    "19.0.0",
+    "19.1.1",
+    // The React canary that Next.js 15 bundles, which lacks useEffectEvent.
+    "19.2.0-canary-0bdb9206-20250818",
+  ])("does not support React %s", (version) => {
+    mockReactVersion = version;
 
     expect(isHostReactVersionSupported()).toBe(false);
   });
 
-  it("supports React 19", () => {
-    mockReactVersion = "19.0.0";
+  it.each(["19.2.0", "19.2.3", "19.3.0-canary-abc", "19.3.1", "20.0.0"])(
+    "supports React %s",
+    (version) => {
+      mockReactVersion = version;
 
-    expect(isHostReactVersionSupported()).toBe(true);
-  });
+      expect(isHostReactVersionSupported()).toBe(true);
+    },
+  );
 
-  it("treats an unknown host React version as supported", () => {
-    mockReactVersion = undefined;
+  it.each([undefined, "", "not-a-version"])(
+    "treats an unknown host React version (%p) as supported",
+    (version) => {
+      mockReactVersion = version;
 
-    expect(isHostReactVersionSupported()).toBe(true);
-  });
+      expect(isHostReactVersionSupported()).toBe(true);
+    },
+  );
 });
 
 describe("getUnsupportedReactVersionMessage", () => {
-  it("names the required and the detected React major versions", () => {
-    mockReactVersion = "18.3.1";
+  it("names the required and the detected React versions", () => {
+    mockReactVersion = "19.1.1";
+
+    expect(getUnsupportedReactVersionMessage()).toBe(UNSUPPORTED_REACT_MESSAGE);
+  });
+
+  it.each([
+    // Next.js 15 and Next.js 14 App Router canaries.
+    "19.2.0-canary-0bdb9206-20250818",
+    "18.3.0-canary-14898b6a9-20240318",
+  ])("adds the Next.js App Router hint for the prerelease %s", (version) => {
+    mockReactVersion = version;
 
     expect(getUnsupportedReactVersionMessage()).toBe(
-      "The Metabase modular embedding SDK requires React 19 or newer, but this application is running React 18. Upgrade your application to React 19 to display embedded content.",
+      `The Metabase modular embedding SDK requires React 19.2 or later, but this application is running React ${version}. Upgrade your application to React 19.2 or later to display embedded content. If it uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary.`,
     );
   });
 });
 
 describe("logUnsupportedReactVersionOnce", () => {
   it("logs the unsupported React message once across calls", () => {
-    mockReactVersion = "18.3.1";
+    mockReactVersion = "19.1.1";
     const consoleError = jest
       .spyOn(console, "error")
       .mockImplementation(() => {});
@@ -75,9 +81,7 @@ describe("logUnsupportedReactVersionOnce", () => {
     logUnsupportedReactVersionOnce();
 
     expect(consoleError).toHaveBeenCalledTimes(1);
-    expect(consoleError).toHaveBeenCalledWith(
-      "The Metabase modular embedding SDK requires React 19 or newer, but this application is running React 18. Upgrade your application to React 19 to display embedded content.",
-    );
+    expect(consoleError).toHaveBeenCalledWith(UNSUPPORTED_REACT_MESSAGE);
 
     consoleError.mockRestore();
   });
