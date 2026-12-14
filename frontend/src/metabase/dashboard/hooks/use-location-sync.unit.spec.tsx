@@ -70,4 +70,13 @@ describe("useLocationSync", () => {
       10,
     );
   });
+
+  it("does not rewrite a hash without synced keys on mount (metabase#61741)", async () => {
+    setup("/dashboard/1#theme=night&bordered=true");
+
+    expect(await screen.findByTestId("fullscreen")).toHaveTextContent("false");
+    expect(screen.getByTestId("url")).toHaveTextContent(
+      /^\/dashboard\/1#theme=night&bordered=true$/,
+    );
+  });
 });
