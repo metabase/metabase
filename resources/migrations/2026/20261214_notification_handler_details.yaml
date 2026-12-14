@@ -15,6 +15,6 @@ databaseChangeLog:
               - column:
                   name: details
                   type: ${text.type}
-                  remarks: JSON options of the handler that depend on its channel (subject, attachment_only, include_pdf), or NULL for none
+                  remarks: JSON options of the handler that depend on its channel, or NULL for none
                   constraints:
                     nullable: true
