@@ -84,6 +84,29 @@ import type {
 } from "./types";
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
 
+/**
+ * PROTOTYPE: what opens the menu of a card while the dashboard is edited. Version B: a
+ * right-click on the card, in "Build". Version C: a button in the card's top left corner, in
+ * "Build" and in "Style".
+ */
+function getCardMenuTrigger({
+  prototypeVersion,
+  isEditingDashboardLayout,
+  showsStyleBar,
+}: {
+  prototypeVersion: string;
+  isEditingDashboardLayout: boolean;
+  showsStyleBar: boolean;
+}): "button" | "right-click" | null {
+  if (!isEditingDashboardLayout || prototypeVersion === "a") {
+    return null;
+  }
+  if (prototypeVersion === "vc") {
+    return "button";
+  }
+  return showsStyleBar ? null : "right-click";
+}
+
 function canEditQuery(query: Lib.Query) {
   const { isNative, isEditable } = Lib.queryDisplayInfo(query);
   return !isNative && isEditable;
@@ -451,8 +474,13 @@ function DashCardInner({
 
   // PROTOTYPE (Version B): in "Build", a card shows nothing on hover. What its toolbar had is in
   // the menu that a right-click on the card opens.
-  const hasContextMenu =
-    prototypeVersion !== "a" && isEditingDashboardLayout && !showsStyleBar;
+  const menuTrigger = getCardMenuTrigger({
+    prototypeVersion,
+    isEditingDashboardLayout,
+    showsStyleBar,
+  });
+  const hasMenuButton = menuTrigger === "button";
+  const hasContextMenu = menuTrigger != null;
   const [contextMenuPosition, setContextMenuPosition] =
     useState<ContextMenuPosition | null>(null);
   const handleContextMenu = (event: MouseEvent) => {
@@ -461,7 +489,7 @@ function DashCardInner({
     const isOnCard =
       event.target instanceof Node &&
       cardElement?.contains(event.target) === true;
-    if (hasContextMenu && cardElement != null && isOnCard) {
+    if (hasContextMenu && !hasMenuButton && cardElement != null && isOnCard) {
       event.preventDefault();
       const { left, top } = cardElement.getBoundingClientRect();
       setContextMenuPosition({
@@ -599,6 +627,7 @@ function DashCardInner({
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
               [S.isAction]: isAction,
               [S.isBuilderCard]: isEditingDashboardLayout,
+              [S.hasMenuButton]: hasMenuButton,
               [S.isBuildingQuery]: isBuildingQuery || isDropTarget,
               [S.isDimmed]: isDimmed,
               [S.isDraggedOver]: isDraggingFromPanel,
@@ -622,6 +651,9 @@ function DashCardInner({
           {hasContextMenu && (
             <CardContextMenu
               position={contextMenuPosition}
+              onOpenFromButton={
+                hasMenuButton ? setContextMenuPosition : undefined
+              }
               series={series}
               dashcard={dashcard}
               question={question}

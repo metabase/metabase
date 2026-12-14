@@ -134,3 +134,9 @@
   pointer-events: none;
   transition: none !important;
 }
+
+/* PROTOTYPE (Version C): the card has a menu button in its top left corner while the dashboard
+   is edited. The card's title starts after it, and is cut short when there is no room. */
+.hasMenuButton [data-testid="legend-caption"] {
+  padding-left: 1.6875rem;
+}
