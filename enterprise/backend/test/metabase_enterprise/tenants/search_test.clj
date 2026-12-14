@@ -79,7 +79,7 @@
               (perms/revoke-collection-permissions! (perms/all-external-users-group) shared-id)
               (perms/grant-collection-read-permissions! (perms/all-external-users-group) shared-id)
               (is (false? (:can_write (mt/user-http-request tenant-user-id :get 200
-                                                           (str "collection/" shared-id)))))
+                                                            (str "collection/" shared-id)))))
               (mt/user-http-request :crowberto :put 200 (str "card/" archived-id) {:archived true})
               (doseq [engine (filter search.engine/supported-engine?
                                      [:search.engine/in-place :search.engine/appdb])]
