@@ -2163,6 +2163,17 @@
       (update :effective_ancestors (partial map #(update % :id integer?)))
       (update :effective_location collection-test/location-path-ids->names)))
 
+(defn- collection-ancestor
+  "A Collection named `collection-name` as [[format-ancestors]] returns it."
+  [collection-name]
+  {:name              collection-name
+   :type              nil
+   :id                true
+   :can_write         false
+   :personal_owner_id nil
+   :authority_level   nil
+   :is_remote_synced  false})
+
 (defn- api-get-collection-ancestors
   "Call the API with Rasta to fetch `collection-or-id` and put the `:effective_` results in a nice format for the tests
   below."
@@ -2208,7 +2219,7 @@
   (testing "does a second-level Collection have its parent and its children?"
     (with-collection-hierarchy! [a b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors c))))
       (testing "children"
@@ -2219,8 +2230,8 @@
   (testing "Does a third-level Collection? have its parent and its children?"
     (with-collection-hierarchy! [a b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}
-                                      {:name "C", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")
+                                      (collection-ancestor "C")]
                 :effective_location  "/A/C/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2232,7 +2243,7 @@
                 "and say we are a child of A")
     (with-collection-hierarchy! [a b d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2241,7 +2252,7 @@
   (testing "for D: If, on the other hand, we remove A, we should see C as the only ancestor and as a root-level Collection."
     (with-collection-hierarchy! [b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "C", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "C")]
                 :effective_location  "/C/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2252,7 +2263,7 @@
   (testing "for C: if we remove D we should get E and F as effective children"
     (with-collection-hierarchy! [a b c e f g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors c))))
       (testing "children"
@@ -2300,7 +2311,9 @@
                  :id                true,
                  :type              nil
                  :personal_owner_id root-owner-id,
-                 :can_write         true}]
+                 :can_write         true
+                 :authority_level   nil
+                 :is_remote_synced  false}]
                (:effective_ancestors (api-get-collection-ancestors collection))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
