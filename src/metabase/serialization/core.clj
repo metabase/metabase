@@ -127,6 +127,7 @@
   export-in-bulk
   found-or-nil
   import-in-bulk
+  options
   target-not-found
   target-not-found?
   visit-some]

@@ -321,3 +321,82 @@
             [:aggregation {} (fake-uuid 1)]]
            (export-with-field-stub [[:field {:lib/uuid (fake-uuid 1)} "name"]
                                     [:aggregation {} (fake-uuid 1)]])))))
+
+(deftest ^:parallel keep-cte-uuids-on-export-test
+  (testing "uuids that `:source-cte` points at are kept, at any depth, and the others are dropped"
+    (let [venues   (lib/query meta/metadata-provider (meta/table-metadata :venues))
+          join     (lib/join-clause (lib/wrap-as-cte venues "b")
+                                    [(lib/= (meta/field-metadata :venues :id) (meta/field-metadata :venues :id))])
+          query    (-> (lib/join venues join)
+                       (lib/wrap-as-cte "a")
+                       (update :ctes conj {:lib/type :mbql/cte
+                                           :lib/uuid (fake-uuid 1)
+                                           :cte-name "c"
+                                           :query    (dissoc venues :lib/metadata :database)}))
+          exported (export-with-field-stub query)
+          a-uuid   (-> query :ctes first :lib/uuid)
+          b-uuid   (-> query :ctes first :query :stages first :joins first :ctes first :lib/uuid)]
+      (is (= [a-uuid nil] (map :lib/uuid (:ctes exported))))
+      (is (= b-uuid (-> exported :ctes first :query :stages first :joins first :ctes first :lib/uuid)))))
+  (testing "a stage outside a query keeps the uuid its `:source-cte` points at"
+    (is (= [{:lib/type :mbql/cte :lib/uuid (fake-uuid 1) :cte-name "a"}
+            {:lib/type :mbql.stage/mbql :source-cte (fake-uuid 1)}
+            {:lib/type :mbql/cte :cte-name "b"}]
+           (export-with-field-stub [{:lib/type :mbql/cte :lib/uuid (fake-uuid 1) :cte-name "a"}
+                                    {:lib/type :mbql.stage/mbql :source-cte (fake-uuid 1)}
+                                    {:lib/type :mbql/cte :lib/uuid (fake-uuid 2) :cte-name "b"}]))))
+  (testing "a stage reading a CTE keeps the uuid of the CTE its join reads"
+    (is (= [{:lib/type :mbql/cte :lib/uuid (fake-uuid 1) :cte-name "a"}
+            {:lib/type :mbql/cte :lib/uuid (fake-uuid 2) :cte-name "b"}
+            {:lib/type   :mbql.stage/mbql
+             :source-cte (fake-uuid 1)
+             :joins      [{:stages [{:lib/type :mbql.stage/mbql :source-cte (fake-uuid 2)}]}]}]
+           (export-with-field-stub [{:lib/type :mbql/cte :lib/uuid (fake-uuid 1) :cte-name "a"}
+                                    {:lib/type :mbql/cte :lib/uuid (fake-uuid 2) :cte-name "b"}
+                                    {:lib/type   :mbql.stage/mbql
+                                     :source-cte (fake-uuid 1)
+                                     :joins      [{:stages [{:lib/type   :mbql.stage/mbql
+                                                             :source-cte (fake-uuid 2)}]}]}])))))
+
+(defn- cte-round-trip
+  "`query` exported with [[database-stubs]] and imported with every Table and Field id mapped to 2 and 3."
+  [query]
+  (->> query
+       (export-one database-stubs)
+       (import-one {:database (constantly 1) :table (constantly 2) :field (constantly 3)})))
+
+(deftest ^:parallel cte-round-trip-test
+  (testing "a query reading from a CTE whose body is a set operation imports with local ids"
+    (let [query    (-> (lib/union-all [(lib/query meta/metadata-provider (meta/table-metadata :venues))
+                                       (lib/query meta/metadata-provider (meta/table-metadata :venues))])
+                       (lib/wrap-as-cte "u"))
+          imported (cte-round-trip query)]
+      (is (=? {:ctes   [{:lib/uuid (-> query :ctes first :lib/uuid)
+                         :query    {:set-operation {:branches [{:stages [{:source-table 2}]}
+                                                               {:stages [{:source-table 2}]}]}}}]
+               :stages [{:source-cte (-> query :ctes first :lib/uuid)}]}
+              imported))))
+  (testing "a query joining a CTE imports with local ids"
+    (let [wrapped  (lib/wrap-as-cte (lib/query meta/metadata-provider (meta/table-metadata :venues)) "v")
+          join     (lib/join-clause wrapped [(lib/= (meta/field-metadata :categories :id)
+                                                    (meta/field-metadata :venues :category-id))])
+          query    (lib/join (lib/query meta/metadata-provider (meta/table-metadata :categories)) join)
+          cte-uuid (-> wrapped :ctes first :lib/uuid)]
+      (is (=? {:stages [{:source-table 2
+                         :joins        [{:ctes       [{:lib/uuid cte-uuid
+                                                       :query    {:stages [{:source-table 2}]}}]
+                                         :stages     [{:source-cte cte-uuid}]
+                                         :conditions [[:= {} [:field {} 3] [:field {} 3]]]}]}]}
+              (cte-round-trip query)))))
+  (testing "a CTE that no `:source-cte` points at imports with a new uuid"
+    (let [venues   (lib/query meta/metadata-provider (meta/table-metadata :venues))
+          query    (-> (lib/wrap-as-cte venues "used")
+                       (update :ctes conj {:lib/type :mbql/cte
+                                           :lib/uuid (fake-uuid 1)
+                                           :cte-name "unused"
+                                           :query    (dissoc venues :lib/metadata :database)}))
+          imported (cte-round-trip query)]
+      (is (=? {:ctes   [{:cte-name "used" :lib/uuid (-> query :ctes first :lib/uuid)}
+                        {:cte-name "unused" :lib/uuid (every-pred string? (complement #{(fake-uuid 1)}))}]
+               :stages [{:source-cte (-> query :ctes first :lib/uuid)}]}
+              imported)))))

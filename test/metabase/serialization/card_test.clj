@@ -2,10 +2,15 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
+   [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.column :as lib.metadata.column]
    [metabase.queries.models.card.metadata :as card.metadata]
+   [metabase.queries.serialization :as queries.serialization]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.protocol.stub :as protocol.stub]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -133,3 +138,121 @@
               (is (=? {:dataset_query   {:stages [{:native "SELECT ID, NAME FROM VENUES ORDER BY ID"}]}
                        :result_metadata nil}
                       (t2/select-one :model/Card :id (:id card)))))))))))
+
+(defn- orders-habit-analysis
+  "A Habit analysis of the orders table, with a condition on `TOTAL` and a breakout by `PRODUCT_ID`."
+  []
+  (let [mp     (mt/metadata-provider)
+        base   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        column (fn [column-name] (m/find-first (comp #{column-name} :name) (lib/returned-columns base)))]
+    {:kind              :habit
+     :base-query        base
+     :date-range        "past100years"
+     :columns.person    (lib.metadata.column/column-unique-key (column "USER_ID"))
+     :columns.timestamp (lib.metadata.column/column-unique-key (column "CREATED_AT"))
+     :habit.active      {:name "big" :conditions [(lib/> (column "TOTAL") 100)]}
+     :habit.values      :count
+     :granularity       :day
+     :breakout          (lib/ref (column "PRODUCT_ID"))}))
+
+(defn- integers
+  "The integers anywhere in `x`."
+  [x]
+  (let [acc (volatile! #{})]
+    (walk/postwalk #(do (when (int? %) (vswap! acc conj %)) %) x)
+    @acc))
+
+(defn- export-analysis
+  "`analysis` exported by the transform of `product_analysis`, against the app DB."
+  [analysis]
+  (first ((:export queries.serialization/product-analysis-transform) serialization/app-db-store nil [analysis] {})))
+
+(defn- without-uuids
+  "`x` without the `:lib/uuid`s of its maps."
+  [x]
+  (walk/postwalk #(cond-> % (map? %) (dissoc :lib/uuid)) x))
+
+(deftest product-analysis-round-trip-test
+  (testing "a product analysis exports with references and loads back to the same analysis and query"
+    (mt/with-model-cleanup [:model/Card]
+      (let [{card-id :id} (mt/user-http-request :crowberto :post 200 "card"
+                                                {:name                   (mt/random-name)
+                                                 :type                   :product-analysis
+                                                 :display                :line
+                                                 :visualization_settings {}
+                                                 :product_analysis       (orders-habit-analysis)})
+            card     (t2/select-one :model/Card :id card-id)
+            db-name  (t2/select-one-fn :name :model/Database :id (mt/id))
+            orders   [db-name "PUBLIC" "ORDERS"]
+            exported (extract-one :model/Card card)]
+        (is (=? {:base-query   {:database db-name
+                                :stages   [{:source-table orders}]}
+                 :habit.active {:conditions [[:> {} [:field {} (conj orders "TOTAL")] 100]]}
+                 :breakout     [:field {} (conj orders "PRODUCT_ID")]}
+                (:product_analysis exported)))
+        (testing "the only integer in the exported analysis is the literal of its condition"
+          (is (= #{100} (integers (:product_analysis exported)))))
+        (serialization/load :model/Card [exported])
+        (let [loaded (t2/select-one :model/Card :id card-id)]
+          (is (= (without-uuids (:product_analysis card))
+                 (without-uuids (:product_analysis loaded))))
+          (testing "saving the loaded analysis compiles the query the card stores"
+            (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                                  {:product_analysis (:product_analysis loaded)})
+            (is (= (without-uuids (:dataset_query loaded))
+                   (without-uuids (t2/select-one-fn :dataset_query :model/Card :id card-id))))))))))
+
+(deftest product-analysis-import-with-local-ids-test
+  (testing "an exported product analysis imports with the ids of the importing instance"
+    (let [db-name  (t2/select-one-fn :name :model/Database :id (mt/id))
+          orders   [db-name "PUBLIC" "ORDERS"]
+          exported (export-analysis (orders-habit-analysis))
+          store    (protocol.stub/stub-store
+                    {:database (constantly 1)
+                     :table    (fn [table-ref] (when (= orders table-ref) 2))
+                     :field    (fn [field-ref] ({(conj orders "TOTAL")      3
+                                                 (conj orders "PRODUCT_ID") 4} field-ref))})
+          [imported] ((:import queries.serialization/product-analysis-transform) store nil [exported] {})]
+      (is (=? {:kind         :habit
+               :base-query   {:database 1
+                              :stages   [{:source-table 2}]}
+               :habit.active {:conditions [[:> {:lib/uuid string?} [:field {:lib/uuid string?} 3] 100]]}
+               :breakout     [:field {:lib/uuid string?} 4]}
+              imported)))))
+
+(deftest product-analysis-import-schema-validation-test
+  (let [db-name  (t2/select-one-fn :name :model/Database :id (mt/id))
+        orders   [db-name "PUBLIC" "ORDERS"]
+        exported (assoc (export-analysis (orders-habit-analysis)) :granularity "decade")
+        store    (protocol.stub/stub-store {:database (constantly 1)
+                                            :table    (constantly 2)
+                                            :field    (constantly 3)})
+        import   #((:import queries.serialization/product-analysis-transform) store nil [exported] %)]
+    (testing "an analysis this instance's schema rejects is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"does not match this Metabase's product analysis schema"
+                            (import {}))))
+    (testing ":skip-schema-validation? imports it anyway"
+      (is (=? [{:granularity :decade
+                :base-query  {:database 1 :stages [{:source-table 2}]}}]
+              (import {:skip-schema-validation? true}))))
+    (testing "the export holds the base query's table by reference"
+      (is (= orders (get-in exported [:base-query :stages 0 :source-table]))))))
+
+(deftest product-analysis-dependencies-test
+  (testing "a Card depends on the Tables and Fields its product analysis reads"
+    (is (= #{[:model/Table (mt/id :orders)]
+             [:model/Field (mt/id :orders :total)]
+             [:model/Field (mt/id :orders :product_id)]}
+           (->> (queries.serialization/export-dependencies [{:product_analysis (orders-habit-analysis)}])
+                first
+                (filter (comp #{:model/Table :model/Field} first))
+                set))))
+  (testing "an exported Card depends on the Card its product analysis reads from"
+    (let [card-eid "AAAAAAAAAAAAAAAAAAAAA"]
+      (is (= [#{[:model/Card card-eid]}]
+             (queries.serialization/import-dependencies
+              [{:product_analysis {:base-query {:lib/type :mbql/query
+                                                :database "db"
+                                                :stages   [{:lib/type    :mbql.stage/mbql
+                                                            :source-card card-eid}]}}}]))))))

@@ -528,10 +528,18 @@
     [:* [:schema [:ref ::stage.additional]]]]
    [:ref ::stages.valid-refs]])
 
+(defn- normalize-cte-definition
+  "`cte`, a CTE definition, with keyword keys and a `:lib/uuid`, a new one when it has none."
+  [cte]
+  (when-let [cte (common/normalize-map cte)]
+    (cond-> cte
+      (not (:lib/uuid cte)) (assoc :lib/uuid (str (random-uuid))))))
+
 (mr/def ::cte-definition
   "One named common table expression. `:cte-name` is the alias the compiler emits for this CTE."
   [:map
-   {:decode/normalize common/normalize-map :closed true}
+   {:closed           true
+    :decode/normalize #'normalize-cte-definition}
    [:lib/type [:= {:decode/normalize common/normalize-keyword} :mbql/cte]]
    [:lib/uuid [:ref ::common/uuid]]
    [:cte-name [:ref ::common/non-blank-string]]
