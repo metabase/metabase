@@ -30,11 +30,6 @@ import GrabberS from "metabase/css/components/grabber.module.css";
 import CS from "metabase/css/core/index.css";
 import { getIsTenantUser } from "metabase/current-user";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { DraggableSidebarLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
@@ -44,6 +39,9 @@ import * as Urls from "metabase/urls";
 import { isFocusVisible } from "metabase/utils/dom";
 import type { Bookmark } from "metabase-types/api";
 
+import { SidebarDraggableLink } from "../../SidebarDraggableLink";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarSection } from "../../SidebarSection";
 import type { NavbarSelection, SelectedItem } from "../types";
 
 import S from "./BookmarksSection.module.css";
@@ -114,7 +112,7 @@ const BookmarkItem = ({
 
   return (
     <Sortable id={bookmark.id} key={bookmark.id}>
-      <DraggableSidebarLink
+      <SidebarDraggableLink
         className={S.bookmark}
         url={url}
         icon={icon}
@@ -137,7 +135,7 @@ const BookmarkItem = ({
         }
       >
         {bookmark.name}
-      </DraggableSidebarLink>
+      </SidebarDraggableLink>
     </Sortable>
   );
 };

@@ -1,37 +1,18 @@
 import cx from "classnames";
 import type { MouseEvent, ReactNode } from "react";
 import { isValidElement } from "react";
-import _ from "underscore";
 
 import { EntityIcon } from "metabase/common/components/EntityIcon";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { TreeNode } from "metabase/common/components/tree/TreeNode";
 import type { IconData } from "metabase/common/utils/icon";
 import CS from "metabase/css/core/index.css";
-import { Flex, Icon, type IconProps } from "metabase/ui";
+import { Flex, Icon } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
-import { LongItemNameTooltip, SidebarItemName } from "./SidebarItemName";
-import S from "./SidebarItems.module.css";
-
-export interface SidebarLinkProps {
-  children: string;
-  url?: string;
-  icon?: IconName | IconProps | IconData;
-  isSelected?: boolean;
-  left?: ReactNode;
-  right?: ReactNode;
-  onClick?: (event: MouseEvent) => void;
-  target?: string;
-  rel?: string;
-  className?: string;
-}
-
-function isIconPropsObject(
-  icon: string | IconProps | IconData,
-): icon is IconProps | IconData {
-  return _.isObject(icon);
-}
+import S from "../../sidebar-links.module.css";
+import { SidebarItemName } from "../SidebarItemName";
+import { SidebarItemNameTooltip } from "../SidebarItemNameTooltip";
 
 function disableImageDragging(e: MouseEvent) {
   // https://www.redips.net/firefox/disable-image-dragging/
@@ -42,14 +23,11 @@ function disableImageDragging(e: MouseEvent) {
 }
 
 interface SidebarLinkIconProps {
-  icon: IconName | IconProps | IconData;
+  icon: IconName | IconData;
 }
 
 function SidebarLinkIcon({ icon }: SidebarLinkIconProps) {
-  if (isValidElement(icon)) {
-    return icon;
-  }
-  const iconProps = isIconPropsObject(icon) ? icon : { name: icon };
+  const iconProps = typeof icon === "string" ? { name: icon } : icon;
   const hasIconUrl = "iconUrl" in iconProps && iconProps.iconUrl;
 
   return (
@@ -63,24 +41,38 @@ function SidebarLinkIcon({ icon }: SidebarLinkIconProps) {
           aria-hidden
         />
       ) : (
-        <Icon {...iconProps} aria-hidden />
+        <Icon name={iconProps.name} color={iconProps.color} aria-hidden />
       )}
     </TreeNode.IconContainer>
   );
 }
 
+type SidebarLinkProps = {
+  children: string;
+  url?: string;
+  icon?: IconName | IconData;
+  left?: ReactNode;
+  right?: ReactNode;
+  target?: string;
+  rel?: string;
+  className?: string;
+  "aria-label"?: string;
+  isSelected?: boolean;
+  onClick?: (event: MouseEvent) => void;
+};
+
 export function SidebarLink({
   children,
   icon,
   url,
-  isSelected = false,
   left = null,
   right = null,
-  onClick,
   target,
   rel,
   className,
-  ...props
+  "aria-label": ariaLabel,
+  isSelected = false,
+  onClick,
 }: SidebarLinkProps) {
   const content = (
     <>
@@ -96,13 +88,12 @@ export function SidebarLink({
       className={cx(S.nodeRoot, { [S.selected]: isSelected }, className)}
       bdrs="xxs"
       pl="md"
-      aria-label={children}
+      aria-label={ariaLabel ?? children}
       aria-selected={isSelected}
       onMouseDown={disableImageDragging}
-      {...props}
     >
       {isValidElement(left) && <div>{left}</div>}
-      <LongItemNameTooltip itemName={children}>
+      <SidebarItemNameTooltip itemName={children}>
         {url ? (
           <Flex
             component={ForwardRefLink}
@@ -132,7 +123,7 @@ export function SidebarLink({
             {content}
           </Flex>
         )}
-      </LongItemNameTooltip>
+      </SidebarItemNameTooltip>
       {isValidElement(right) && <div>{right}</div>}
     </TreeNode.Root>
   );

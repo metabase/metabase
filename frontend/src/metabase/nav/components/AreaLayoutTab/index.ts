@@ -1,0 +1,1 @@
+export { AreaLayoutTab } from "./AreaLayoutTab";

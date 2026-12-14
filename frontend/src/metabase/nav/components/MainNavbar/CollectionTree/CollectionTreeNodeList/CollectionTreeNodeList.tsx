@@ -2,11 +2,11 @@ import { useCallback } from "react";
 
 import { useListCollectionItemsQuery } from "metabase/api";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
-import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import type { NavbarCollection } from "metabase/nav/types";
 import { Box, Flex, Skeleton } from "metabase/ui";
 
+import { SidebarCollectionLink } from "../../../SidebarCollectionLink";
 import { getChildCollectionsRequest } from "../../utils";
 import { CollectionTreeError } from "../CollectionTreeError";
 import { useChildCollectionsPrefetch } from "../hooks";

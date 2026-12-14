@@ -9,7 +9,7 @@ interface SetupOpts {
 }
 
 const setup = ({ isNavbarOpened = true }: SetupOpts = {}) => {
-  const onNavbarToggle = jest.fn();
+  const onNavbarToggle = jest.fn<void, [boolean]>();
 
   renderWithProviders(
     <AreaLayout
@@ -28,10 +28,12 @@ const setup = ({ isNavbarOpened = true }: SetupOpts = {}) => {
 };
 
 describe("AreaLayout", () => {
-  it("renders its children", () => {
-    setup();
+  describe("rendering", () => {
+    it("renders its children", () => {
+      setup();
 
-    expect(screen.getByTestId("content")).toHaveTextContent("Content");
+      expect(screen.getByTestId("content")).toHaveTextContent("Content");
+    });
   });
 
   describe("sidebar toggle shortcuts", () => {

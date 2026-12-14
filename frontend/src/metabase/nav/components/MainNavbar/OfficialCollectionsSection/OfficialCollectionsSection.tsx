@@ -3,14 +3,12 @@ import { t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
 import { useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
 import type { CollectionItem } from "metabase-types/api";
 
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarSection } from "../../SidebarSection";
 import {
   CollectionTree,
   type CollectionTreeSelection,

@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 
-import { SidebarSection } from "metabase/nav/components/Sidebar";
 import type { NavbarCollection } from "metabase/nav/types";
 import type { Collection } from "metabase-types/api";
 
+import { SidebarSection } from "../../SidebarSection";
 import {
   CollectionTree,
   type CollectionTreeSelection,

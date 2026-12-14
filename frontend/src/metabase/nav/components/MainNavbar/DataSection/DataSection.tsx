@@ -4,16 +4,14 @@ import { c, t } from "ttag";
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { AddDataModal } from "metabase/nav/components/AddDataModal";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { useUserSetting } from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
 import { trackAddDataModalOpened } from "../analytics";
 import type { DataLinks, NavbarSelection } from "../types";
 

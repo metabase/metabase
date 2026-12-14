@@ -10,11 +10,6 @@ import {
   getIsTenantUser,
   getUserCanWriteToCollections,
 } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import {
@@ -26,6 +21,9 @@ import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection, CollectionItem } from "metabase-types/api";
 
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
 import {
   CollectionTree,
   type CollectionTreeSelection,

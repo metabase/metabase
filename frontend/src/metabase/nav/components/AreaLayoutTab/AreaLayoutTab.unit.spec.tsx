@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
 
-import { AreaTab } from "./AreaTab";
+import { AreaLayoutTab } from "./AreaLayoutTab";
 
 interface SetupOpts {
   isGated?: boolean;
@@ -20,7 +20,7 @@ const setup = ({
     <Route
       path="/"
       element={
-        <AreaTab
+        <AreaLayoutTab
           label="Dependency diagnostics"
           icon="search_check"
           to="/monitor/dependency-diagnostics"
@@ -35,7 +35,7 @@ const setup = ({
   );
 };
 
-describe("AreaTab", () => {
+describe("AreaLayoutTab", () => {
   it("marks the selected tab as the current page for assistive tech", () => {
     setup({ isSelected: true });
 

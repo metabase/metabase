@@ -6,30 +6,30 @@ import { UpsellGem } from "metabase/common/components/upsells/components/UpsellG
 import { Box, FixedSizeIcon, Flex, Text, Tooltip } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
-import S from "./AreaLayout.module.css";
-import { TOOLTIP_OPEN_DELAY } from "./constants";
+import S from "../../area-layout.module.css";
+import { AREA_LAYOUT_TOOLTIP_OPEN_DELAY } from "../../constants";
 
-type AreaTabProps = {
+type AreaLayoutTabProps = {
   label: string;
   icon: IconName;
   to: string;
+  rightSection?: ReactNode;
   isSelected?: boolean;
   showLabel: boolean;
-  rightSection?: ReactNode;
   isGated?: boolean;
   onClick?: () => void;
 };
 
-export function AreaTab({
+export function AreaLayoutTab({
   label,
   icon,
   to,
+  rightSection,
   isSelected,
   showLabel,
-  rightSection,
   isGated,
   onClick,
-}: AreaTabProps) {
+}: AreaLayoutTabProps) {
   const upsellGem = isGated ? <UpsellGem.New size={14} /> : null;
   const effectiveRightSection = rightSection ?? upsellGem;
 
@@ -37,7 +37,7 @@ export function AreaTab({
     <Tooltip
       label={label}
       position="right"
-      openDelay={TOOLTIP_OPEN_DELAY}
+      openDelay={AREA_LAYOUT_TOOLTIP_OPEN_DELAY}
       disabled={showLabel}
     >
       <Flex

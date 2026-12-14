@@ -1,5 +1,6 @@
-import { SidebarSection } from "metabase/nav/components/Sidebar";
 import { Flex, Repeat, Skeleton } from "metabase/ui";
+
+import { SidebarSection } from "../../SidebarSection";
 
 const NavLinkSkeleton = () => (
   <Flex my="1rem" gap="sm" px="1rem">

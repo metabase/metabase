@@ -2,21 +2,21 @@ import type { ReactNode } from "react";
 
 import { Stack, Text } from "metabase/ui";
 
-import S from "./AreaLayout.module.css";
+import S from "../../area-layout.module.css";
 
-type AreaTabGroupProps = {
+type AreaLayoutTabGroupProps = {
   label: string;
-  showLabel: boolean;
   children: ReactNode;
   mb?: string;
+  showLabel: boolean;
 };
 
-export function AreaTabGroup({
+export function AreaLayoutTabGroup({
   label,
-  showLabel,
   children,
   mb,
-}: AreaTabGroupProps) {
+  showLabel,
+}: AreaLayoutTabGroupProps) {
   return (
     <Stack component="section" gap="0" mb={mb} aria-label={label}>
       {showLabel && (

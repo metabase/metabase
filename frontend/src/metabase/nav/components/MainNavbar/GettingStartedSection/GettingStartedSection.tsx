@@ -6,11 +6,6 @@ import { isExamplesCollection } from "metabase/common/collections/utils";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import CS from "metabase/css/core/index.css";
 import { AddDataModal } from "metabase/nav/components/AddDataModal";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import {
   getCanAccessOnboardingPage,
@@ -20,6 +15,9 @@ import { Collapse, Group, Icon, UnstyledButton } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { CollectionItem } from "metabase-types/api";
 
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
 import {
   CollectionTree,
   type CollectionTreeSelection,

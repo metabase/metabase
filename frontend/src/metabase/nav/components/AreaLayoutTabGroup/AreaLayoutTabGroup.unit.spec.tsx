@@ -1,16 +1,16 @@
 import { renderWithProviders, screen } from "__support__/ui";
 
-import { AreaTabGroup } from "./AreaTabGroup";
+import { AreaLayoutTabGroup } from "./AreaLayoutTabGroup";
 
 const setup = ({ showLabel = true }: { showLabel?: boolean } = {}) => {
   renderWithProviders(
-    <AreaTabGroup label="Content management" showLabel={showLabel}>
+    <AreaLayoutTabGroup label="Content management" showLabel={showLabel}>
       <div data-testid="child">{"Child item"}</div>
-    </AreaTabGroup>,
+    </AreaLayoutTabGroup>,
   );
 };
 
-describe("AreaTabGroup", () => {
+describe("AreaLayoutTabGroup", () => {
   it("renders a static heading with its children always visible", () => {
     setup();
 

@@ -1,9 +1,9 @@
 import { Button, FixedSizeIcon, Tooltip } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
-import { TOOLTIP_OPEN_DELAY } from "./constants";
+import { AREA_LAYOUT_TOOLTIP_OPEN_DELAY } from "../../constants";
 
-type AreaNavButtonProps = {
+type AreaLayoutNavButtonProps = {
   label: string;
   icon: IconName;
   showLabel: boolean;
@@ -11,20 +11,20 @@ type AreaNavButtonProps = {
 };
 
 /**
- * An action in the nav, sitting alongside the [[AreaTab]]s but not one of them:
+ * An action in the nav, sitting alongside the [[AreaLayoutTab]]s but not one of them:
  * it goes nowhere, so it is a button and never reads as the current page.
  */
-export function AreaNavButton({
+export function AreaLayoutNavButton({
   label,
   icon,
   showLabel,
   onClick,
-}: AreaNavButtonProps) {
+}: AreaLayoutNavButtonProps) {
   return (
     <Tooltip
       label={label}
       position="right"
-      openDelay={TOOLTIP_OPEN_DELAY}
+      openDelay={AREA_LAYOUT_TOOLTIP_OPEN_DELAY}
       disabled={showLabel}
     >
       <Button
@@ -32,7 +32,7 @@ export function AreaNavButton({
         size="md"
         fullWidth
         // Collapsed, this button sets the nav rail's width, so it takes the
-        // [[AreaTab]]s' 32px box rather than a button's taller, wider one.
+        // [[AreaLayoutTab]]s' 32px box rather than a button's taller, wider one.
         h={showLabel ? undefined : "xxl"}
         p={showLabel ? undefined : "sm"}
         leftSection={<FixedSizeIcon name={icon} display="block" />}

@@ -3,11 +3,9 @@ import { t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
+import { SidebarHeading } from "metabase/nav/components/SidebarHeading";
+import { SidebarSection } from "metabase/nav/components/SidebarSection";
+import { SidebarLink } from "metabase/nav/components/SidebarLink";
 import { useSelector } from "metabase/redux";
 import { matchPath, useLocation } from "metabase/router";
 import { Box } from "metabase/ui";

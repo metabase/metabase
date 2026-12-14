@@ -3,9 +3,9 @@ import { t } from "ttag";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Flex, Icon, Tooltip } from "metabase/ui";
 
-import S from "./StoreLink.module.css";
+import S from "./NavbarStoreLink.module.css";
 
-const StoreLink = () => {
+export function NavbarStoreLink() {
   return (
     <Tooltip label={t`Explore paid features`}>
       <ExternalLink
@@ -19,7 +19,4 @@ const StoreLink = () => {
       </ExternalLink>
     </Tooltip>
   );
-};
-
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default StoreLink;
+}

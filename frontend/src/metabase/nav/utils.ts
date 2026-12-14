@@ -39,6 +39,9 @@ export function isDashboardPath(pathname: string): boolean {
   );
 }
 
+export function isLongSidebarItemName(itemName: string) {
+  return itemName.length >= 35;
+
 type GetCollectionListOpts = {
   collection: Collection;
   baseCollectionId?: CollectionId | null;

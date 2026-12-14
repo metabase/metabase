@@ -175,7 +175,7 @@ describe("WhatsNewNotification", () => {
         }),
       });
       const dismissButton = await screen.findByRole("button", {
-        name: /close/i,
+        name: "Dismiss notification",
       });
       await userEvent.click(dismissButton);
 
@@ -206,7 +206,7 @@ describe("WhatsNewNotification", () => {
       });
       setup();
       await userEvent.click(
-        await screen.findByRole("button", { name: /close/i }),
+        await screen.findByRole("button", { name: "Dismiss notification" }),
       );
       expect(
         await screen.findByText("Could not acknowledge version"),

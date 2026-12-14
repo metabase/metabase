@@ -1,7 +1,6 @@
 import cx from "classnames";
 import type { KeyboardEvent } from "react";
-import { forwardRef, useEffect, useRef } from "react";
-import { usePrevious } from "react-use";
+import { forwardRef } from "react";
 import { t } from "ttag";
 
 import { getCollectionIcon } from "metabase/common/collections/utils";
@@ -10,19 +9,17 @@ import { CollectionDropTarget } from "metabase/common/components/dnd/CollectionD
 import { TreeNode } from "metabase/common/components/tree/TreeNode";
 import CS from "metabase/css/core/index.css";
 import { getIsTenantUser, getUserId } from "metabase/current-user";
-import type { NavbarCollection } from "metabase/nav/types";
 import { useSelector } from "metabase/redux";
-import {
-  getIsRemoteSyncEnabled,
-  getIsRemoteSyncMarkOfficial,
-} from "metabase/settings";
+import { useSetting } from "metabase/settings";
 import { Flex, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { LongItemNameTooltip, SidebarItemName } from "./SidebarItemName";
-import S from "./SidebarItems.module.css";
+import S from "../../sidebar-links.module.css";
+import type { NavbarCollection } from "../../types";
+import { SidebarItemName } from "../SidebarItemName";
+import { SidebarItemNameTooltip } from "../SidebarItemNameTooltip";
 
-const TIME_BEFORE_EXPANDING_ON_HOVER = 600;
+import { useExpandOnHover } from "./hooks";
 
 type SidebarCollectionLinkProps = {
   collection: NavbarCollection;
@@ -39,21 +36,50 @@ type SidebarCollectionLinkProps = {
 export const SidebarCollectionLink = forwardRef<
   HTMLLIElement,
   SidebarCollectionLinkProps
->(function SidebarCollectionLink(props, ref) {
+>(function SidebarCollectionLink(
+  {
+    collection,
+    depth,
+    isSelected,
+    isExpanded,
+    hasChildren,
+    onSelect,
+    onToggleExpand,
+    onPointerEnter,
+    onPointerLeave,
+  },
+  ref,
+) {
   return (
     <div
       data-testid="sidebar-collection-link-root"
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
     >
-      {props.collection.non_navigable ? (
-        <SidebarCollectionLinkContent {...props} isHovered={false} ref={ref} />
+      {collection.non_navigable ? (
+        <SidebarCollectionLinkContent
+          collection={collection}
+          depth={depth}
+          isSelected={isSelected}
+          isExpanded={isExpanded}
+          hasChildren={hasChildren}
+          isHovered={false}
+          onSelect={onSelect}
+          onToggleExpand={onToggleExpand}
+          ref={ref}
+        />
       ) : (
-        <CollectionDropTarget collection={props.collection}>
+        <CollectionDropTarget collection={collection}>
           {({ hovered }: { hovered: boolean }) => (
             <SidebarCollectionLinkContent
-              {...props}
+              collection={collection}
+              depth={depth}
+              isSelected={isSelected}
+              isExpanded={isExpanded}
+              hasChildren={hasChildren}
               isHovered={hovered}
+              onSelect={onSelect}
+              onToggleExpand={onToggleExpand}
               ref={ref}
             />
           )}
@@ -63,8 +89,15 @@ export const SidebarCollectionLink = forwardRef<
   );
 });
 
-type SidebarCollectionLinkContentProps = SidebarCollectionLinkProps & {
+type SidebarCollectionLinkContentProps = {
+  collection: NavbarCollection;
+  depth: number;
+  isSelected: boolean;
+  isExpanded: boolean;
+  hasChildren: boolean;
   isHovered: boolean;
+  onSelect: () => void;
+  onToggleExpand: () => void;
 };
 
 const SidebarCollectionLinkContent = forwardRef<
@@ -85,10 +118,9 @@ const SidebarCollectionLinkContent = forwardRef<
 ) {
   const userId = useSelector(getUserId);
   const isTenantUser = useSelector(getIsTenantUser);
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
-  const wasHovered = usePrevious(isHovered);
-  const timeoutId = useRef<number>(undefined);
+  const isRemoteSyncEnabled = useSetting("git-sync-enabled") === true;
+  const isRemoteSyncMarkOfficial =
+    useSetting("git-sync-mark-official") === true;
   const name =
     collection.personal_owner_id != null &&
     collection.personal_owner_id === userId
@@ -100,19 +132,7 @@ const SidebarCollectionLinkContent = forwardRef<
     isRemoteSyncMarkOfficial,
   });
 
-  useEffect(() => {
-    const justHovered = !wasHovered && isHovered;
-
-    if (justHovered && !isExpanded) {
-      timeoutId.current = window.setTimeout(() => {
-        if (isHovered) {
-          onToggleExpand();
-        }
-      }, TIME_BEFORE_EXPANDING_ON_HOVER);
-    }
-
-    return () => clearTimeout(timeoutId.current);
-  }, [wasHovered, isHovered, isExpanded, onToggleExpand]);
+  useExpandOnHover({ isHovered, isExpanded, onToggleExpand });
 
   const handleKeyDown = (event: KeyboardEvent) => {
     const shouldToggle =
@@ -127,7 +147,12 @@ const SidebarCollectionLinkContent = forwardRef<
   const content = (
     <>
       <TreeNode.IconContainer transparent={false} c="core-brand">
-        <Icon {...icon} aria-hidden />
+        <Icon
+          name={icon.name}
+          color={icon.color}
+          tooltip={icon.tooltip}
+          aria-hidden
+        />
       </TreeNode.IconContainer>
       <SidebarItemName>{name}</SidebarItemName>
     </>
@@ -164,7 +189,7 @@ const SidebarCollectionLinkContent = forwardRef<
           aria-hidden
         />
       </TreeNode.ExpandToggleButton>
-      <LongItemNameTooltip itemName={name}>
+      <SidebarItemNameTooltip itemName={name}>
         {collection.non_navigable ? (
           <Flex
             className={CS.cursorPointer}
@@ -189,7 +214,7 @@ const SidebarCollectionLinkContent = forwardRef<
             {content}
           </Flex>
         )}
-      </LongItemNameTooltip>
+      </SidebarItemNameTooltip>
     </TreeNode.Root>
   );
 });

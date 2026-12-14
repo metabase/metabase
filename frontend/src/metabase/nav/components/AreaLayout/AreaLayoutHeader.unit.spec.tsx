@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen } from "__support__/ui";
 
-import { AreaNavbarHeader } from "./AreaNavbarHeader";
+import { AreaLayout } from "./AreaLayout";
 
 interface SetupOpts {
   isNavbarOpened?: boolean;
@@ -10,10 +10,13 @@ interface SetupOpts {
 }
 
 const setup = ({ isNavbarOpened = true, title }: SetupOpts = {}) => {
-  const onNavbarToggle = jest.fn();
+  const onNavbarToggle = jest.fn<void, [boolean]>();
 
   renderWithProviders(
-    <AreaNavbarHeader
+    <AreaLayout
+      testId="area-navbar"
+      isLoading={false}
+      upperNav={null}
       logo={<div>{"Logo"}</div>}
       title={title}
       headerControls={<div>{"Header controls"}</div>}
@@ -25,7 +28,7 @@ const setup = ({ isNavbarOpened = true, title }: SetupOpts = {}) => {
   return { onNavbarToggle };
 };
 
-describe("AreaNavbarHeader", () => {
+describe("AreaLayout header", () => {
   it("renders the logo", () => {
     setup();
 

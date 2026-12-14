@@ -8,7 +8,7 @@ import { Flex } from "metabase/ui";
 
 import { AdminNavLink } from "../../AdminNavLink";
 import { AdminNavListItem } from "../../AdminNavListItem";
-import StoreLink from "../../StoreLink";
+import { NavbarStoreLink } from "../../NavbarStoreLink";
 
 type AdminNavbarDesktopProps = {
   adminPaths: AdminPath[];
@@ -78,5 +78,5 @@ function AdminStoreLink() {
   if (!isAdmin || tokenStatus?.valid) {
     return null;
   }
-  return <StoreLink />;
+  return <NavbarStoreLink />;
 }
