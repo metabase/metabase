@@ -1,0 +1,13 @@
+/* PROTOTYPE: styles for rolled-up cells on database and schema rows. */
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
