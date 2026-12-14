@@ -50,6 +50,14 @@
    ;; the value becomes a mail header, so a line break would let it inject headers
    [:re {:error/message "a single line"} #"\A[^\r\n]*\z"]])
 
+(mr/def ::notification-handler.details
+  "The `:details` column of a NotificationHandler, decoded: the options of a dashboard subscription. Absent booleans
+  mean false."
+  [:map {:closed true}
+   [:subject         {:optional true} [:maybe ::notification-handler.subject]]
+   [:attachment_only {:optional true} :boolean]
+   [:include_pdf     {:optional true} :boolean]])
+
 (mr/def ::notification-handler
   "A notification handler. The id is absent before insertion."
   [:map {:closed true}
@@ -59,9 +67,7 @@
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
    [:active          {:optional true} [:maybe :boolean]]
-   [:subject         {:optional true} [:maybe ::notification-handler.subject]]
-   [:attachment_only {:optional true} :boolean]
-   [:include_pdf     {:optional true} :boolean]
+   [:details         {:optional true} [:maybe ::notification-handler.details]]
    [:created_at      {:optional true} [:maybe [:or ms/TemporalInstant ms/TemporalString]]]
    [:updated_at      {:optional true} [:maybe [:or ms/TemporalInstant ms/TemporalString]]]])
 
@@ -82,9 +88,7 @@
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
    [:active          {:optional true} [:maybe :boolean]]
-   [:subject         {:optional true} [:maybe ::notification-handler.subject]]
-   [:attachment_only {:optional true} :boolean]
-   [:include_pdf     {:optional true} :boolean]
+   [:details         {:optional true} [:maybe ::notification-handler.details]]
    [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]])
 
@@ -200,8 +204,6 @@
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
    [:active          {:optional true} [:maybe :boolean]]
-   [:subject         {:optional true} [:maybe ::notification-handler.subject]]
-   [:attachment_only {:optional true} :boolean]
-   [:include_pdf     {:optional true} :boolean]
+   [:details         {:optional true} [:maybe ::notification-handler.details]]
    [:template        {:optional true} [:maybe :metabase.channel.schema/channel-template.create]]
    [:recipients      {:optional true} [:maybe [:sequential ::notification-recipient.create]]]])

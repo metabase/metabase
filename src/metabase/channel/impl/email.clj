@@ -292,8 +292,9 @@
       nil)))
 
 (mu/defmethod channel/render-notification [:channel/email :notification/dashboard] :- [:sequential EmailMessage]
-  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf subject attachment_dir]}]
-  (let [{:keys [dashboard_parts
+  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients details attachment_dir]}]
+  (let [{:keys [attachment_only include_pdf subject]} details
+        {:keys [dashboard_parts
                 dashboard_subscription
                 parameters
                 top_level_parameters

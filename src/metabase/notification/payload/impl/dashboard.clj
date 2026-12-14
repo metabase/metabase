@@ -33,8 +33,8 @@
   "True when every handler only sends attachments, and none needs the full dashboard for a PDF."
   [handlers]
   (boolean (and (seq handlers)
-                (every? :attachment_only handlers)
-                (not-any? :include_pdf handlers))))
+                (every? #(:attachment_only (:details %)) handlers)
+                (not-any? #(:include_pdf (:details %)) handlers))))
 
 (defn- attached-card-ids
   "Ids of the cards selected for attachment on a dashboard subscription."

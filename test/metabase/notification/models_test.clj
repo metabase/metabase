@@ -1017,7 +1017,7 @@
              (counted 2)
              (is (= (counted 2) (counted 6))))))))))
 
-(deftest notification-handler-dashboard-options-test
+(deftest notification-handler-details-test
   (mt/with-model-cleanup [:model/Notification]
     (let [create!  (fn [handler]
                      (first (models.notification/create-notifications!
@@ -1026,33 +1026,38 @@
                                :subscriptions []
                                :handlers     [(merge {:channel_type :channel/email :recipients []} handler)]}])))
           stored   (fn [noti] (t2/select-one :model/NotificationHandler :notification_id (:id noti)))]
-      (testing "a handler created without the options has the defaults: no subject, no attachment-only, no PDF"
-        (is (=? {:subject nil :attachment_only false :include_pdf false}
-                (stored (create! {})))))
-      (testing "a handler created with the options stores them, and a notification hydrates them"
-        (let [noti (create! {:subject "Weekly KPIs" :attachment_only true :include_pdf true})]
-          (is (=? {:subject "Weekly KPIs" :attachment_only true :include_pdf true} (stored noti)))
-          (is (=? [{:subject "Weekly KPIs" :attachment_only true :include_pdf true}]
-                  (:handlers (models.notification/hydrate-notification noti))))))
-      (testing "update-notification! changes each option, and leaves the others alone"
-        (let [noti     (create! {:subject "Weekly KPIs" :attachment_only true :include_pdf false})
-              update!  (fn [changes]
+      (testing "a handler created without details has none"
+        (is (nil? (:details (stored (create! {}))))))
+      (testing "a handler created with details stores them, and a notification hydrates them"
+        (let [details {:subject "Weekly KPIs" :attachment_only true :include_pdf true}
+              noti    (create! {:details details})]
+          (is (= details (:details (stored noti))))
+          (is (= [details] (map :details (:handlers (models.notification/hydrate-notification noti)))))))
+      (testing "each key can be set on its own"
+        (doseq [details [{:subject "S"} {:attachment_only true} {:include_pdf true}]]
+          (is (= details (:details (stored (create! {:details details})))))))
+      (testing "update-notification! replaces details as a whole"
+        (let [noti     (create! {:details {:subject "Weekly KPIs" :attachment_only true}})
+              update!  (fn [details]
                          (let [existing (models.notification/hydrate-notification noti)]
                            (models.notification/update-notification!
                             (:id existing)
-                            (update existing :handlers (fn [[handler]] [(-> handler (dissoc :channel) (merge changes))])))
-                           (stored noti)))]
-          (is (=? {:subject "Daily KPIs" :attachment_only true :include_pdf false}  (update! {:subject "Daily KPIs"})))
-          (is (=? {:subject "Daily KPIs" :attachment_only false :include_pdf false} (update! {:attachment_only false})))
-          (is (=? {:subject "Daily KPIs" :attachment_only false :include_pdf true}  (update! {:include_pdf true})))
-          (is (=? {:subject nil :attachment_only false :include_pdf true}           (update! {:subject nil})))))
+                            (update existing :handlers (fn [[handler]] [(-> handler (dissoc :channel) (assoc :details details))])))
+                           (:details (stored noti))))]
+          (is (= {:include_pdf true} (update! {:include_pdf true})))
+          (is (= {:subject "Daily KPIs"} (update! {:subject "Daily KPIs"})))
+          (is (nil? (update! nil)))))
       (testing "a subject must be one non-blank line of at most 255 characters"
         (doseq [subject ["" "   " "a\nb" "a\rb" (apply str (repeat 256 "x"))]]
-          (is (thrown? Exception (create! {:subject subject}))
+          (is (thrown? Exception (create! {:details {:subject subject}}))
               (pr-str subject)))
-        (is (=? {:subject (apply str (repeat 255 "x"))}
-                (stored (create! {:subject (apply str (repeat 255 "x"))})))))
-      (testing "the options are stored on a handler of any channel, and are not rejected"
+        (is (= {:subject (apply str (repeat 255 "x"))}
+               (:details (stored (create! {:details {:subject (apply str (repeat 255 "x"))}}))))))
+      (testing "an unknown key or a non-boolean flag in details is rejected"
+        (is (thrown? Exception (create! {:details {:foo "bar"}})))
+        (is (thrown? Exception (create! {:details {:include_pdf "yes"}}))))
+      (testing "details are stored on a handler of any channel, and are not rejected"
         (mt/with-temp [:model/Channel {chn-id :id} {:type :channel/slack :details {:channel "#general"}}]
-          (is (=? {:subject "S" :include_pdf true}
-                  (stored (create! {:channel_type :channel/slack :channel_id chn-id :subject "S" :include_pdf true})))))))))
+          (is (= {:subject "S" :include_pdf true}
+                 (:details (stored (create! {:channel_type :channel/slack :channel_id chn-id
+                                             :details {:subject "S" :include_pdf true}}))))))))))

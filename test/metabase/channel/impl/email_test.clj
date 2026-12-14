@@ -351,25 +351,26 @@
                                      :dashboard_subscription {:id 9 :dashboard_subscription_dashcards []}}}
         recipients   [{:type :notification-recipient/user :user {:email "test@example.com"}}]
         ;; handlers as a stored NotificationHandler hydrates, not hand-built maps
-        handler-of   (fn [columns]
+        handler-of   (fn [details]
                        (mt/with-model-cleanup [:model/Notification]
                          (let [[noti] (models.notification/create-notifications!
                                        [{:payload_type :notification/testing
                                          :active       true
                                          :subscriptions []
-                                         :handlers     [(merge {:channel_type :channel/email :recipients []} columns)]}])]
+                                         :handlers     [(cond-> {:channel_type :channel/email :recipients []}
+                                                      details (assoc :details details))]}])]
                            (-> (t2/select-one :model/NotificationHandler :notification_id (:id noti))
                                (assoc :recipients recipients)))))
-        render!      (fn [columns]
+        render!      (fn [details]
                        (mt/with-dynamic-fn-redefs [email.impl/render-part (fn [_timezone _part _options] {:content [:div "CARD-BODY"]})
                                      email.impl/dashboard-pdf-attachment (fn [& _] {:type :attachment :content-type "application/pdf"
                                                                                     :file-name "d.pdf" :content (java.net.URI. "file:///tmp/d.pdf")
                                                                                     :description "PDF"})]
                          (mt/with-temporary-setting-values [site-url "http://example.com"]
-                           (first (render-email! notification (handler-of columns))))))
+                           (first (render-email! notification (handler-of details))))))
         pdf?         (fn [message] (boolean (some #(= "application/pdf" (:content-type %)) (:message message))))]
     (testing "no options: the dashboard name is the subject, the content is inline, there is no PDF"
-      (let [message (render! {})]
+      (let [message (render! nil)]
         (is (= "Test Dashboard" (:subject message)))
         (is (str/includes? (-> message :message first :content) "CARD-BODY"))
         (is (not (pdf? message)))))

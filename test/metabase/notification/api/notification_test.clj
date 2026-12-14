@@ -1607,7 +1607,7 @@
                 (is (str/includes? (-> message :message first :content)
                                    (str "notification-handler-id=" handler-id)))))))))))
 
-(deftest handler-dashboard-options-round-trip-test
+(deftest handler-details-round-trip-test
   (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query users)}]
     (mt/with-model-cleanup [:model/Notification]
       (let [handler       {:channel_type "channel/email"
@@ -1620,19 +1620,26 @@
                                                    :payload       {:card_id card-id :send_condition "has_result"}
                                                    :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 0 * * ?" :ui_display_type "cron/raw"}]
                                                    :handlers      [handler]}))
-            created       (create! (assoc handler :subject "Weekly KPIs" :attachment_only true :include_pdf true))]
-        (testing "POST stores the options and returns them"
-          (is (=? {:handlers [{:subject "Weekly KPIs" :attachment_only true :include_pdf true}]} created)))
+            details       {:subject "Weekly KPIs" :attachment_only true :include_pdf true}
+            created       (create! (assoc handler :details details))
+            put!          (fn [details & [status]]
+                            (mt/user-http-request :crowberto :put (or status 200) (format "notification/%d" (:id created))
+                                                  (update created :handlers (fn [[h]] [(assoc h :details details)]))))]
+        (testing "POST stores the details and returns them"
+          (is (=? {:handlers [{:details details}]} created)))
         (testing "GET hydrates them"
-          (is (=? {:handlers [{:subject "Weekly KPIs" :attachment_only true :include_pdf true}]}
+          (is (=? {:handlers [{:details details}]}
                   (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id created))))))
-        (testing "PUT changes them, and null clears the subject"
-          (is (=? {:handlers [{:subject nil :attachment_only false :include_pdf true}]}
-                  (mt/user-http-request :crowberto :put 200 (format "notification/%d" (:id created))
-                                        (update created :handlers (fn [[h]] [(assoc h :subject nil :attachment_only false)]))))))
-        (testing "a handler without them gets the defaults"
-          (is (=? {:handlers [{:subject nil :attachment_only false :include_pdf false}]}
-                  (create! handler))))
-        (testing "an invalid subject is a 400"
-          (doseq [subject ["" "a\nb" (apply str (repeat 256 "x"))]]
-            (create! (assoc handler :subject subject) 400)))))))
+        (testing "PUT replaces details as a whole"
+          (is (= {:include_pdf true}
+                 (-> (put! {:include_pdf true}) :handlers first :details))))
+        (testing "PUT with null details clears them"
+          (is (nil? (-> (put! nil) :handlers first :details))))
+        (testing "a handler without details has none"
+          (is (nil? (-> (create! handler) :handlers first :details))))
+        (testing "invalid details are a 400"
+          (doseq [details [{:subject ""} {:subject "a\nb"} {:subject (apply str (repeat 256 "x"))}
+                           {:include_pdf "yes"}]]
+            (create! (assoc handler :details details) 400)))
+        (testing "an unknown key is dropped, as for other closed request maps"
+          (is (= {} (-> (create! (assoc handler :details {:foo "bar"})) :handlers first :details))))))))
