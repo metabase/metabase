@@ -119,7 +119,8 @@
                                               [:sequential :int]
                                               [:map {:closed true} [:major :int] [:minor :int]]]]
    [:cloud                  {:optional true} :boolean]
-   [:single-node            {:optional true} :boolean]])
+   [:single-node            {:optional true} :boolean]
+   [:chained-ctes           {:optional true} :boolean]])
 
 (mr/def ::task-details.empty
   [:map {:closed true}])

@@ -1595,3 +1595,21 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel stage-ctes-only-for-known-mysql-8-or-mariadb-test
+  (testing "Stage CTEs only on MySQL 8 and later, or MariaDB (QUE-1294)"
+    (doseq [[dbms-version expected] [[{:flavor "MySQL", :version "8.0.36", :semantic-version [8 0]}      true]
+                                     [{:flavor "MySQL", :version "8.4.0", :semantic-version [8 4]}       true]
+                                     [{:flavor "MySQL", :version "5.7.44", :semantic-version [5 7]}      false]
+                                     [{:flavor "MariaDB", :version "10.11.6", :semantic-version [10 11]} true]
+                                     [{:flavor "MariaDB"}                                                true]
+                                     [{:flavor "MySQL"}                                                  false]
+                                     [nil                                                                false]]]
+      (testing (pr-str dbms-version)
+        (is (= expected
+               (driver/database-supports? :mysql :stage-ctes {:lib/type     :metadata/database
+                                                              :id           1
+                                                              :engine       :mysql
+                                                              :dbms-version dbms-version})))))
+    (testing "No recorded version"
+      (is (false? (driver/database-supports? :mysql :stage-ctes {:lib/type :metadata/database, :id 1, :engine :mysql}))))))
