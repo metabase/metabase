@@ -66,8 +66,7 @@
 
 (mu/defn date-range-filter-clause :- [:sequential :any]
   "Build a date filter for a column or SQL expression from a search date string.
-  An open-ended range excludes the bound's whole day or minute, matching the query processor's \"before\" and
-  \"after\" filters."
+  An open-ended range excludes the bound's whole day for dates and whole minute for datetimes."
   [dt-col :- [:or :keyword vector?] dt-val :- :string]
   (let [step       (fn [bound n]
                      (if (instance? LocalDate bound)
