@@ -28,7 +28,7 @@ export const MISSING_REACT_DEPENDENCY = `
 
 export const UNSUPPORTED_REACT_VERSION = `
   Your app uses a version of React that is not supported. Upgrade to React 19.2 or later.
-  If your app uses the Next.js App Router, also upgrade to Next.js 16, because earlier versions bundle their own React canary.
+  If your app uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary.
   See https://metaba.se/sdk-docs
 
   Try downloading and running one of our samples instead:
