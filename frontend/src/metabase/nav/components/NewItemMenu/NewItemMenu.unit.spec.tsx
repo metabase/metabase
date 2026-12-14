@@ -1,19 +1,24 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import type { ComponentProps } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupDashboardCreationEndpoints,
   setupDatabasesEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
-import type { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
 import { Route } from "metabase/router";
-import type { Database, UserMetabotPermissions } from "metabase-types/api";
+import type {
+  Database,
+  Settings,
+  User,
+  UserMetabotPermissionsResponse,
+} from "metabase-types/api";
 import {
+  createMockSettings,
   createMockUser,
   createMockUserMetabotPermissions,
   createMockUserPermissions,
@@ -22,46 +27,32 @@ import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { NewItemMenu } from "./NewItemMenu";
 
-jest.mock("metabase/common/CreateDashboard/NewDashboardModal", () => ({
-  NewDashboardModal: ({
-    onClose,
-  }: ComponentProps<typeof NewDashboardModal>) => (
-    <div role="dialog" aria-label="New dashboard">
-      <button onClick={onClose}>Cancel</button>
-    </div>
-  ),
-}));
-
 type SetupOpts = {
   databases?: Database[];
-  canWrite?: boolean;
-  canCreateQueries?: boolean;
-  canCreateNativeQueries?: boolean;
-  isConfigured?: boolean;
-  metabotPermissions?: Partial<UserMetabotPermissions>;
+  user?: User;
+  settings?: Settings;
+  metabotPermissions?: UserMetabotPermissionsResponse;
 };
 
-const SAMPLE_DATABASE = createSampleDatabase();
-
 async function setup({
-  databases = [SAMPLE_DATABASE],
-  canWrite = true,
-  canCreateQueries = true,
-  canCreateNativeQueries = canCreateQueries,
-  isConfigured = true,
-  metabotPermissions,
-}: SetupOpts = {}) {
-  const settings = mockSettings({
-    "llm-metabot-configured?": isConfigured,
+  databases = [createSampleDatabase()],
+  user = createMockUser({
+    permissions: createMockUserPermissions({
+      can_create_queries: true,
+      can_create_native_queries: true,
+    }),
+    can_write_any_collection: true,
+  }),
+  settings = createMockSettings({
     "metabot-enabled?": true,
-  });
-
-  setupUserMetabotPermissionsEndpoint(
-    createMockUserMetabotPermissions(metabotPermissions),
-  );
+    "llm-metabot-configured?": true,
+  }),
+  metabotPermissions = createMockUserMetabotPermissions(),
+}: SetupOpts = {}) {
+  setupUserMetabotPermissionsEndpoint(metabotPermissions);
   setupDatabasesEndpoints(databases);
+  setupDashboardCreationEndpoints();
   setupEnterprisePlugins();
-
   const { store } = renderWithProviders(
     <>
       <Route
@@ -73,27 +64,16 @@ async function setup({
     {
       withRouter: true,
       storeInitialState: createMockState({
-        settings,
-        currentUser: createMockUser({
-          permissions: createMockUserPermissions({
-            can_create_queries: canCreateQueries,
-            can_create_native_queries: canCreateNativeQueries,
-          }),
-          can_write_any_collection: canWrite,
-        }),
+        settings: mockSettings(settings),
+        currentUser: user,
       }),
     },
   );
   await userEvent.click(await screen.findByText("New"));
-
   return { store };
 }
 
 describe("NewItemMenu", () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
   describe("item visibility", () => {
     it("renders the available menu items", async () => {
       await setup();
@@ -108,7 +88,14 @@ describe("NewItemMenu", () => {
     });
 
     it("hides query creation for users without data permissions (metabase#22447)", async () => {
-      await setup({ canCreateQueries: false });
+      await setup({
+        user: createMockUser({
+          permissions: createMockUserPermissions({
+            can_create_queries: false,
+            can_create_native_queries: false,
+          }),
+        }),
+      });
 
       expect(
         await screen.findByRole("menuitem", { name: /Dashboard/ }),
@@ -122,7 +109,14 @@ describe("NewItemMenu", () => {
     });
 
     it("shows native queries without query-builder access", async () => {
-      await setup({ canCreateQueries: false, canCreateNativeQueries: true });
+      await setup({
+        user: createMockUser({
+          permissions: createMockUserPermissions({
+            can_create_queries: false,
+            can_create_native_queries: true,
+          }),
+        }),
+      });
 
       expect(
         screen.getByRole("menuitem", { name: /SQL query$/ }),
@@ -136,7 +130,14 @@ describe("NewItemMenu", () => {
     });
 
     it("shows questions without native query access", async () => {
-      await setup({ canCreateQueries: true, canCreateNativeQueries: false });
+      await setup({
+        user: createMockUser({
+          permissions: createMockUserPermissions({
+            can_create_queries: true,
+            can_create_native_queries: false,
+          }),
+        }),
+      });
 
       expect(
         screen.getByRole("menuitem", { name: /Question$/ }),
@@ -147,13 +148,22 @@ describe("NewItemMenu", () => {
     });
 
     it("shows AI exploration when NLQ access exists but AI is not configured", async () => {
-      await setup({ isConfigured: false });
+      await setup({
+        settings: createMockSettings({
+          "metabot-enabled?": true,
+          "llm-metabot-configured?": false,
+        }),
+      });
 
       expect(await screen.findByText("AI exploration")).toBeInTheDocument();
     });
 
     it("hides AI exploration without NLQ access", async () => {
-      await setup({ metabotPermissions: { "metabot-nlq": "no" } });
+      await setup({
+        metabotPermissions: createMockUserMetabotPermissions({
+          "metabot-nlq": "no",
+        }),
+      });
       await act(() => fetchMock.callHistory.flush(true));
 
       expect(await screen.findByText("Question")).toBeInTheDocument();
@@ -161,7 +171,15 @@ describe("NewItemMenu", () => {
     });
 
     it("hides dashboard and document creation without collection write access", async () => {
-      await setup({ canWrite: false });
+      await setup({
+        user: createMockUser({
+          can_write_any_collection: false,
+          permissions: createMockUserPermissions({
+            can_create_queries: true,
+            can_create_native_queries: true,
+          }),
+        }),
+      });
       expect(await screen.findByText("Question")).toBeInTheDocument();
       expect(await screen.findByText("SQL query")).toBeInTheDocument();
       expect(screen.queryByText("Dashboard")).not.toBeInTheDocument();

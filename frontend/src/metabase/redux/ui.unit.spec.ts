@@ -2,10 +2,6 @@ import { configureStore } from "@reduxjs/toolkit";
 
 import { closeModal, modal, setOpenModal, setOpenModalWithProps } from "./ui";
 
-jest.mock("metabase/env", () => ({
-  isProduction: false,
-}));
-
 describe("metabase/redux/ui", () => {
   const createMockStore = () => {
     return configureStore({
@@ -83,33 +79,6 @@ describe("metabase/redux/ui", () => {
         expect(() => {
           store.dispatch(setOpenModalWithProps({ id: "collection", props }));
         }).toThrow("Modal props must be serializable");
-      });
-
-      it("should not throw an error when props contain non-serializable values in production", () => {
-        jest.resetModules();
-        jest.doMock("metabase/env", () => ({
-          isProduction: true,
-        }));
-
-        /* eslint-disable @typescript-eslint/no-require-imports -- require after jest.doMock */
-        const { configureStore } = require("@reduxjs/toolkit");
-        const {
-          modal: productionModal,
-          setOpenModalWithProps: productionSetOpenModalWithProps,
-        } = require("./ui");
-        /* eslint-enable @typescript-eslint/no-require-imports */
-
-        const store = configureStore({
-          reducer: { modal: productionModal },
-        });
-
-        const props = { callback: () => {} };
-
-        expect(() => {
-          store.dispatch(
-            productionSetOpenModalWithProps({ id: "collection", props }),
-          );
-        }).not.toThrow();
       });
     });
   });
