@@ -14,6 +14,7 @@ import {
   type Token,
   type TokensByTree,
   applyImplicitAnds,
+  dropTrailingEmptyTrees,
   isConnectorToken,
   isPillToken,
   isSameTokensByTree,
@@ -48,7 +49,9 @@ export const tokensToContent = <F>(
 ): JSONContent => ({
   type: "doc",
   content: join(
-    tokensByTree.map((tokens) => tokens.map(tokenToNode)),
+    dropTrailingEmptyTrees(tokensByTree).map((tokens) =>
+      tokens.map(tokenToNode),
+    ),
     thenContent,
   ),
 });

@@ -23,8 +23,11 @@ import PartsS from "../pill/PartsCommon.module.css";
 import { PillFrame } from "../pill/PillFrame/PillFrame";
 import { PillPart } from "../pill/PillPart/PillPart";
 
+import { useNodeClick } from "./use-node-click";
+
 export const PillNodeView = (props: NodeViewProps) => {
   const { node, selected, decorations, deleteNode } = props;
+  const nodeClick = useNodeClick(props);
 
   if (isDraftNode(node)) {
     return (
@@ -45,7 +48,7 @@ export const PillNodeView = (props: NodeViewProps) => {
   const isOpaque = isOpaquePillContent(content);
 
   return (
-    <NodeViewWrapper as="span">
+    <NodeViewWrapper as="span" {...nodeClick}>
       <PillFrame
         isSelected={selected}
         hasError={hasErrorDecoration(decorations)}
