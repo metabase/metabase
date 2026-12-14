@@ -31,13 +31,13 @@
    [metabase.metrics.core :as metrics]
    [metabase.models.db :as models.db]
    [metabase.models.interface :as mi]
+   [metabase.notification.card :as notification.card]
    [metabase.notification.models :as notification.models]
    [metabase.parameters.core :as parameters]
    [metabase.parameters.params :as params]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.public-sharing.core :as public-sharing]
-   [metabase.pulse.core :as pulse]
    [metabase.queries.audit :as queries.audit]
    [metabase.queries.cached-result :as cached-result]
    [metabase.queries.card-schema :as card-schema]
@@ -2155,7 +2155,7 @@
   by id as they are after their writes."
   [before changes after]
   (and (some #(contains? changes %) alert-content-columns)
-       (pulse/card-change-invalidates-alerts? before (get after (:id before)))))
+       (notification.card/card-change-invalidates-alerts? before (get after (:id before)))))
 
 (defn- delete-alerts-of-changed-cards!
   "Deletes the alerts of the Cards among `updates` that their change from `before` to `after` invalidates."
@@ -2396,7 +2396,7 @@
   that invalidates them."
   [entries after notifications actor]
   (mdb/do-after-commit
-   #(pulse/notify-alerts-deleted!
+   #(notification.card/notify-alerts-deleted!
      actor
      (for [{:keys [before changes]} entries
            :let                     [id (:id before)]

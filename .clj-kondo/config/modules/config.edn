@@ -2091,6 +2091,7 @@
            embedding
            events
            funnysql
+           lib
            lib.schema
            models
            parameters
@@ -2436,7 +2437,6 @@
            permissions
            premium-features
            public-sharing
-           pulse
            query-permissions
            query-processor
            remote-sync
