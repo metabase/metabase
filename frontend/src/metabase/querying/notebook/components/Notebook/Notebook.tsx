@@ -1,10 +1,12 @@
+import type { ComponentType } from "react";
+
 import type { DataPickerValue } from "metabase/common/components/Pickers/DataPicker";
 import { useDispatch } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Box } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
-import type { NotebookDataPickerOptions } from "../../types";
+import type { NotebookDataPickerOptions, NotebookStepProps } from "../../types";
 import { NotebookStepList } from "../NotebookStepList";
 
 import { VisualizeButton } from "./VisualizationButton";
@@ -23,6 +25,7 @@ export type NotebookProps = {
   readOnly?: boolean;
   modelsFilterList?: DataPickerValue["model"][];
   dataPickerOptions?: NotebookDataPickerOptions;
+  FilterBarStep?: ComponentType<NotebookStepProps>;
 };
 
 export const Notebook = ({
@@ -38,6 +41,7 @@ export const Notebook = ({
   setQueryBuilderMode,
   modelsFilterList,
   dataPickerOptions,
+  FilterBarStep,
 }: NotebookProps) => {
   const dispatch = useDispatch();
 
@@ -50,6 +54,7 @@ export const Notebook = ({
     <NotebookProvider
       modelsFilterList={modelsFilterList}
       dataPickerOptions={dataPickerOptions}
+      FilterBarStep={FilterBarStep}
     >
       <Box pos="relative" p={{ base: "1rem", sm: "2rem" }}>
         <NotebookStepList

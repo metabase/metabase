@@ -59,4 +59,4 @@
     (are [ns-name] (= [] (findings! ns-name "(mu/defn f \"Doc.\" [a] a) (defn g \"Doc.\" [a] a)"))
       "metabase.task-history.core"
       "metabase-enterprise.metabot.doctor-other"
-      "metabase-enterprise.metabot.doctor.tools-test")))
+      "metabase-enterprise.metabot.doctor.tools.warehouse-test")))

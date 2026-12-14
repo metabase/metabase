@@ -12,6 +12,7 @@ import type {
   NotebookStep as INotebookStep,
   NotebookStepAction,
 } from "../../types";
+import { useNotebookContext } from "../Notebook/context";
 
 import { NotebookActionButton } from "./NotebookActionButton";
 import S from "./NotebookStep.module.css";
@@ -91,7 +92,15 @@ export function NotebookStep({
     }
   }, [step, updateQuery]);
 
-  const { title, color, Step, StepHeader } = getStepConfig(step.type);
+  const { FilterBarStep } = useNotebookContext();
+  const {
+    title,
+    color,
+    Step: DefaultStep,
+    StepHeader,
+  } = getStepConfig(step.type);
+  const Step =
+    step.type === "filter" && FilterBarStep ? FilterBarStep : DefaultStep;
 
   const canPreview = step.previewQuery != null && !readOnly;
   const hasPreviewButton = !isPreviewOpen && canPreview;

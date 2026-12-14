@@ -5,6 +5,7 @@ import {
   AND,
   OR,
   TEST_ADAPTER,
+  createTestContext,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -16,8 +17,8 @@ import {
 import type { FilterColumn, FilterOperator } from "../../types";
 import { tokensToContent } from "../document";
 
+import { handleNodeClick } from "./click";
 import {
-  editClickedPart,
   insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
@@ -315,7 +316,13 @@ describe("draft", () => {
     it("edits a part on click", () => {
       const { editor, read } = setupPillDraft(LIST, ["a"]);
       const draft = getCaretDraft(editor);
-      editClickedPart(editor, draft.node.child(0), draft.pos + 1);
+      handleNodeClick(
+        createTestContext(),
+        editor,
+        draft.node.child(0),
+        draft.pos + 1,
+        new MouseEvent("click"),
+      );
       expect(read()).toMatchObject({ step: "column", edited: COLUMN_PART });
     });
 

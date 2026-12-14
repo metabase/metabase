@@ -449,46 +449,60 @@
             view-data-priority)
       (holds (filter enough? (-> permissions.schema/data-permissions perm-type :values))))))
 
+(defn- grant-rows-query
+  "Select permission rows of the user's groups with the given values and scope."
+  [user-id perm-type values scope-where]
+  ^:allow-subquery
+  {:select [[[:inline 1] :one]]
+   :from   [[(t2/table-name :model/DataPermissions) :dp]]
+   :where  [:and
+            [:= :dp.perm_type [:literal perm-type]]
+            [:in :dp.perm_value (mapv (fn [s] [:literal s]) values)]
+            [:in :dp.group_id ^:allow-subquery {:select [:group_id]
+                                                :from   [(t2/table-name :model/PermissionsGroupMembership)]
+                                                :where  [:= :user_id [:inline user-id]]}]
+            scope-where]})
+
 (defn- rows-exist-clause
   "A clause holding when the user with `user-id` has a `perm-type` row with one of `values` matching `scope-where`."
   [user-id perm-type values scope-where]
-  [:exists ^:allow-subquery
-   {:select [[[:inline 1] :one]]
-    :from   [[(t2/table-name :model/DataPermissions) :dp]]
-    :where  [:and
-             [:= :dp.perm_type [:literal perm-type]]
-             [:in :dp.perm_value (mapv (fn [s] [:literal s]) values)]
-             [:in :dp.group_id ^:allow-subquery {:select [:group_id]
-                                                 :from   [(t2/table-name :model/PermissionsGroupMembership)]
-                                                 :where  [:= :user_id [:inline user-id]]}]
-             scope-where]}])
+  [:exists (grant-rows-query user-id perm-type values scope-where)])
 
 (mu/defn visible-tables-filter-clause :- [:fn vector?]
   "A HoneySQL where-clause holding when `column-or-exp` is a Table on which the user of `user-info` has, for each type
-  of `permission-mapping`, the required value or a more permissive one. Each Table, aliased `mt`, is probed on its own,
-  through the `data_permissions (table_id, ...)` index for its own rows and through its Database's rows, so a query
-  that filters a few Tables doesn't work out the permissions of every Table. See
-  `::permissions.schema/table-filter-options` for `options`."
+  of `permission-mapping`, the required value or a more permissive one.
+  With `:use-grant-sets?`, each Table checks membership in the user's table and database grant sets.
+  `metabase-enterprise.data-studio.db/published-table-clause` makes the same set-or-EXISTS choice: change both
+  together. See `::permissions.schema/table-filter-options` for `options`."
   [column-or-exp      :- ColumnOrExp
    user-info          :- ::permissions.schema/data-user-info
    permission-mapping :- ::permissions.schema/permission-mapping
-   {:keys [active-only? include-published-via-collection?]} :- ::permissions.schema/table-filter-options]
+   {:keys [active-only? include-published-via-collection? use-grant-sets?]}
+   :- ::permissions.schema/table-filter-options]
   (if (sees-every-row? user-info permission-mapping)
     every-row-clause
     (let [user-id          (:user-id user-info)
           published-clause (when (and include-published-via-collection?
                                       (contains? permission-mapping :perms/create-queries))
-                             (published-tables/published-table-clause user-info :mt))
-          holds   (fn [perm-type]
-                    (fn [values]
-                      [:or
-                       (rows-exist-clause user-id perm-type values [:= :dp.table_id :mt.id])
-                       (rows-exist-clause user-id perm-type values [:and
-                                                                    [:= :dp.db_id :mt.db_id]
-                                                                    [:= :dp.table_id nil]])
-                       (when (and (= perm-type :perms/create-queries)
-                                  (some #{:query-builder} values))
-                         published-clause)]))]
+                             (published-tables/published-table-clause user-info :mt :use-grant-sets? use-grant-sets?))
+          matches-grant    (fn [perm-type values table-col grant-col scope]
+                             (let [id-clause (if use-grant-sets?
+                                               ;; Keep NULL out of the set so its absence works under NOT as well.
+                                               [:not= grant-col nil]
+                                               [:= grant-col table-col])
+                                   rows      (grant-rows-query user-id perm-type values
+                                                               (if scope [:and id-clause scope] id-clause))]
+                               (if use-grant-sets?
+                                 [:in table-col (assoc rows :select [grant-col])]
+                                 [:exists rows])))
+          holds            (fn [perm-type]
+                             (fn [values]
+                               [:or
+                                (matches-grant perm-type values :mt.id :dp.table_id nil)
+                                (matches-grant perm-type values :mt.db_id :dp.db_id [:= :dp.table_id nil])
+                                (when (and (= perm-type :perms/create-queries)
+                                           (some #{:query-builder} values))
+                                  published-clause)]))]
       [:in column-or-exp
        ^:allow-subquery
        {:select [:mt.id]

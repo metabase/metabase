@@ -8,37 +8,46 @@ import { createQueryAdapter } from "./adapter";
 import { queryToTrees } from "./query-to-trees";
 import { treesToQuery } from "./trees-to-query";
 
+const isSameQuery = (left: Lib.Query, right: Lib.Query) =>
+  left === right ||
+  Lib.areQueriesEqual(
+    Lib.toJsQuery(Lib.dropEmptyStages(left)),
+    Lib.toJsQuery(Lib.dropEmptyStages(right)),
+  );
+
 type UseQueryFilterBarProps = {
   query: Lib.Query;
+  stageIndex?: number;
   onChange: (query: Lib.Query) => void;
 };
 
 export const useQueryFilterBar = ({
   query,
+  stageIndex,
   onChange,
 }: UseQueryFilterBarProps) => {
+  const stageIndexes = useMemo(
+    () => (stageIndex === undefined ? Lib.stageIndexes(query) : [stageIndex]),
+    [query, stageIndex],
+  );
   const ref = useRef<FilterBarHandle<Lib.FilterClause>>(null);
   const syncedQueryRef = useRef(query);
-  const [defaultValue] = useState(() => queryToTrees(query));
+  const [defaultValue] = useState(() => queryToTrees(query, stageIndexes));
   const dateFormatting = useSetting("custom-formatting")?.["type/Temporal"];
   const adapter = useMemo(
-    () => createQueryAdapter(query, dateFormatting),
-    [query, dateFormatting],
+    () => createQueryAdapter(query, stageIndexes, dateFormatting),
+    [query, stageIndexes, dateFormatting],
   );
 
   useEffect(() => {
-    const syncedQuery = syncedQueryRef.current;
-    const isSameQuery =
-      query === syncedQuery ||
-      Lib.areQueriesEqual(Lib.toJsQuery(query), Lib.toJsQuery(syncedQuery));
-    if (!isSameQuery) {
+    if (!isSameQuery(query, syncedQueryRef.current)) {
       syncedQueryRef.current = query;
-      ref.current?.setValue(queryToTrees(query));
+      ref.current?.setValue(queryToTrees(query, stageIndexes));
     }
-  }, [query]);
+  }, [query, stageIndexes]);
 
   const handleChange = (trees: FilterTrees<Lib.FilterClause>) => {
-    const nextQuery = treesToQuery(query, trees);
+    const nextQuery = treesToQuery(query, stageIndexes, trees);
     syncedQueryRef.current = nextQuery;
     onChange(nextQuery);
   };

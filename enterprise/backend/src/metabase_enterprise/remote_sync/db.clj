@@ -31,6 +31,12 @@
                 :where    (remote-sync/synced-filter-clause model :entity nil)
                 :order-by [[(u/qualified-key :entity pk) :asc]]})))
 
+(mu/defn synced-rows-exist? :- :boolean
+  "Whether remote sync syncs any row of `model`."
+  [model :- :keyword]
+  (t2/exists? model {:from  [[(t2/table-name model) :entity]]
+                     :where (remote-sync/synced-filter-clause model :entity nil)}))
+
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."
   [model :- :keyword]

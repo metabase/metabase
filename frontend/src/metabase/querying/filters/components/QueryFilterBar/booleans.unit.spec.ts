@@ -11,14 +11,14 @@ import { createQueryAdapter } from "./adapter";
 import { toFilterColumn } from "./columns";
 
 const readPill = (query: Lib.Query, filter: Lib.FilterClause) => {
-  const adapter = createQueryAdapter(query).tree(0);
+  const adapter = createQueryAdapter(query, [0]).tree(0);
   return { adapter, pill: adapter.toPill(filter) };
 };
 
 describe("QueryFilterBar boolean operators", () => {
   it("lists is true and is false, styled as values, instead of a value operator", () => {
     const column = findBooleanColumn(createQuery());
-    const operators = createQueryAdapter(createQuery())
+    const operators = createQueryAdapter(createQuery(), [0])
       .tree(0)
       .operators(toFilterColumn(column, ""));
 

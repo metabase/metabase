@@ -4,6 +4,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot-prompt :as metabot-prompt]
    [metabase.test :as mt]
@@ -79,7 +80,7 @@
         (create-prompt! metabot-id card-id)
         (t2/update! :model/Card :id card-id {:type :model})
         (is (=? [{:model_id card-id, :model :model}]
-                (metabot.db/prompts metabot-id nil nil false nil nil)))))))
+                (metabot.db/prompts metabot-id (metabot.curation/feature-gates) nil nil false nil nil)))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Card    {card-id :id}    {:type :metric}

@@ -17,7 +17,7 @@ import { createQueryAdapter } from "./adapter";
 import { toFilterColumn } from "./columns";
 
 const getOperatorGroups = (column: Lib.ColumnMetadata) =>
-  createQueryAdapter(createQuery())
+  createQueryAdapter(createQuery(), [0])
     .tree(0)
     .operators(toFilterColumn(column, ""));
 
@@ -34,7 +34,7 @@ const readPill = (
   filter: Lib.FilterClause,
   dateFormatting?: DateFormattingSettings,
 ) => {
-  const adapter = createQueryAdapter(query, dateFormatting).tree(0);
+  const adapter = createQueryAdapter(query, [0], dateFormatting).tree(0);
   const pill = adapter.toPill(filter);
   return {
     adapter,
@@ -83,7 +83,7 @@ describe("QueryFilterBar date operators", () => {
         value,
         unit: "day",
       });
-      const adapter = createQueryAdapter(query).tree(0);
+      const adapter = createQueryAdapter(query, [0]).tree(0);
 
       const pill = adapter.toPill(filter);
       expect(pill).toMatchObject({
@@ -143,7 +143,7 @@ describe("QueryFilterBar date operators", () => {
         values: [],
         unit: undefined,
       });
-      const adapter = createQueryAdapter(query).tree(0);
+      const adapter = createQueryAdapter(query, [0]).tree(0);
 
       const pill = adapter.toPill(filter);
       expect(pill).toMatchObject({

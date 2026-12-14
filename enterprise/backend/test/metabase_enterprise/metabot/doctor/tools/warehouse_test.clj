@@ -1,0 +1,337 @@
+(ns metabase-enterprise.metabot.doctor.tools.warehouse-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.tools.warehouse :as doctor.warehouse]
+   [metabase.driver.util :as driver.u]
+   [metabase.metabot.tools.core :as tools.core]
+   [metabase.metabot.tools.error :as tools.error]
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(defn- run-tool
+  "The output of `tool` for a superuser: with no arguments, for the database with `database-id`, or with the
+  arguments map `args`."
+  ([tool]
+   (run-tool tool {}))
+  ([tool database-id-or-args]
+   (mt/with-current-user (mt/user->id :crowberto)
+     (:output (tools.core/handle tool
+                                 (if (map? database-id-or-args)
+                                   database-id-or-args
+                                   {:database_id database-id-or-args})
+                                 nil)))))
+
+(def ^:private postgres-details
+  {:host                    "warehouse.example.com"
+   :port                    5432
+   :dbname                  "analytics"
+   :user                    "metabase_reader"
+   :password                "hunter2-password"
+   :ssl                     true
+   :tunnel-enabled          true
+   :tunnel-host             "bastion.example.com"
+   :tunnel-port             22
+   :tunnel-user             "tunnel_user"
+   :tunnel-private-key      "-----BEGIN OPENSSH PRIVATE KEY-----secret-key"
+   :tunnel-pass             "tunnel-secret"
+   :additional-options      "password=hidden-in-options"
+   :schema-filters-type     "inclusion"
+   :schema-filters-patterns "public,sales"})
+
+(deftest database-status-test
+  (mt/with-temp [:model/Database    {db-id :id} {:name                "Warehouse"
+                                                 :engine              :postgres
+                                                 :details             postgres-details
+                                                 :initial_sync_status "complete"}
+                 :model/TaskHistory _           {:db_id        db-id
+                                                 :task         "sync-fields"
+                                                 :status       :failed
+                                                 :task_details {:status  :failed
+                                                                :message "ERROR: permission denied for schema sales"}}
+                 :model/TaskHistory _           {:db_id db-id :task "sync" :status :success}]
+    (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+      (testing "the engine and the non-secret connection details"
+        (is (str/includes? out (str "Database: Warehouse (id " db-id ")")))
+        (is (str/includes? out "Engine: postgres"))
+        (doseq [line ["- host: warehouse.example.com" "- port: 5432" "- dbname: analytics" "- user: metabase_reader"
+                      "- ssl: true" "- tunnel-enabled: true" "- tunnel-host: bastion.example.com"
+                      "- tunnel-port: 22" "- tunnel-user: tunnel_user" "- schema-filters-type: inclusion"
+                      "- schema-filters-patterns: public,sales"]]
+          (is (str/includes? out line))))
+      (testing "no secret, also none that the driver does not mark as sensitive"
+        (doseq [secret ["hunter2-password" "secret-key" "tunnel-secret" "hidden-in-options"]]
+          (is (not (str/includes? out secret)))))
+      (testing "the initial sync status"
+        (is (str/includes? out "Initial sync: complete")))
+      (testing "the newest tasks and the error of a failed task"
+        (is (re-find #"(?m)^- sync: success, started " out))
+        (is (re-find #"(?m)^- sync-fields: failed, started .*: ERROR: permission denied for schema sales$" out))))))
+
+(deftest database-status-shows-sync-operations-test
+  (testing "step rows and the rows of other jobs do not push the newest sync operation out of the list"
+    (let [t0 (t/instant #t "2026-12-01T00:00:00Z")]
+      (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-ops"}}
+                     :model/TaskHistory _           {:db_id db-id :task "sync" :status :success
+                                                     :started_at t0 :ended_at t0}]
+        (mt/with-model-cleanup [:model/TaskHistory]
+          (t2/insert! :model/TaskHistory
+                      (for [i    (range 20)
+                            :let [time (t/plus t0 (t/hours (inc i)))]
+                            task ["persist-refresh" "sync-fields"]]
+                        {:db_id db-id :task task :status :success :started_at time :ended_at time}))
+          (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+            (is (re-find #"(?m)^- sync: success, started 2026-12-01T00:00Z" out))
+            (is (not (str/includes? out "persist-refresh")))
+            (is (not (str/includes? out "sync-fields: success")))))))))
+
+(deftest database-status-multi-line-error-test
+  (testing "a multi-line error stays on the line of its task"
+    (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-errors"}}
+                   :model/TaskHistory _           {:db_id        db-id
+                                                   :task         "sync-tables"
+                                                   :status       :failed
+                                                   :task_details {:message (str "ERROR: relation \"x\" does not exist\n"
+                                                                                "  Hint: check it")}}]
+      (is (re-find #"(?m)^- sync-tables: failed, started .*: ERROR: relation \"x\" does not exist Hint: check it$"
+                   (run-tool doctor.warehouse/database-status-tool db-id))))))
+
+(deftest database-status-task-error-fallback-test
+  (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-fallback"}}
+                 :model/TaskHistory _           {:db_id        db-id
+                                                 :task         "sync-tables"
+                                                 :status       :failed
+                                                 :task_details {:exception "class java.net.UnknownHostException"}}
+                 :model/TaskHistory _           {:db_id        db-id
+                                                 :task         "sync-fields"
+                                                 :status       :failed
+                                                 :task_details {}}]
+    (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+      (testing "a failed task with no message shows the class of its exception"
+        (is (re-find #"(?m)^- sync-tables: failed, started .*: class java\.net\.UnknownHostException$" out)))
+      (testing "a failed task with no message and no exception says that it has no error message"
+        (is (re-find #"(?m)^- sync-fields: failed, started .*: no error message$" out))))))
+
+(deftest database-status-failed-tasks-of-every-job-test
+  (testing "a job that fails often does not push the failure of another task out, and its error entries are shown"
+    (let [now (t/offset-date-time)]
+      (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-refresh"}}
+                     :model/TaskHistory _           {:db_id        db-id
+                                                     :task         "sync-fields"
+                                                     :status       :failed
+                                                     :started_at   (t/minus now (t/days 2))
+                                                     :ended_at     (t/minus now (t/days 2))
+                                                     :task_details {:message
+                                                                    "ERROR: permission denied for table orders"}}]
+        (mt/with-model-cleanup [:model/TaskHistory]
+          (t2/insert! :model/TaskHistory
+                      (for [hours (range 1 8)]
+                        {:db_id        db-id
+                         :task         "persist-refresh"
+                         :status       :failed
+                         :started_at   (t/minus now (t/hours hours))
+                         :ended_at     (t/minus now (t/hours hours))
+                         :task_details {:success       0
+                                        :error         1
+                                        :error-details [{:persisted-info-id 1
+                                                         :error             "permission denied for schema cache"}]}}))
+          (t2/insert! :model/TaskHistory {:db_id        db-id
+                                          :task         "sync-tables"
+                                          :status       :failed
+                                          :started_at   (t/minus now (t/days 30))
+                                          :ended_at     (t/minus now (t/days 30))
+                                          :task_details {:message "an old failure"}})
+          (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+            (is (str/includes? out "Failed tasks of this database in the last 7 days"))
+            (is (not (str/includes? out "an old failure")))
+            (is (re-find #"(?m)^- sync-fields: failed, .*: ERROR: permission denied for table orders$" out))
+            (is (= 5 (count (re-seq #"(?m)^- persist-refresh: failed, .*permission denied for schema cache" out))))
+            (is (not (str/includes? out "\"success\"")))))))))
+
+(deftest auto-sync-off-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-auto-sync"}}]
+    (testing "when scheduled syncs are off, both tools say so"
+      (mt/with-temporary-setting-values [disable-auto-sync true]
+        (doseq [out [(run-tool doctor.warehouse/database-status-tool db-id)
+                     (run-tool doctor.warehouse/database-overview-tool)]]
+          (is (str/includes? out "Scheduled syncs and scans are off on this instance")))))
+    (testing "when they are on, no line says anything about it"
+      (mt/with-temporary-setting-values [disable-auto-sync false]
+        (doseq [out [(run-tool doctor.warehouse/database-status-tool db-id)
+                     (run-tool doctor.warehouse/database-overview-tool)]]
+          (is (not (str/includes? out "disable-auto-sync"))))))))
+
+(deftest database-status-engine-specific-details-test
+  (testing "the connection details that name the target on Oracle, Athena and Databricks are shown"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  :h2
+                                                :details {:db             "mem:doctor-keys"
+                                                          :service-name   "ORCLPDB1"
+                                                          :region         "eu-west-1"
+                                                          :s3_staging_dir "s3://bucket/staging"
+                                                          :http-path      "/sql/1.0/warehouses/abc"
+                                                          :secret_key     "athena-secret"}}]
+      (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+        (doseq [line ["- service-name: ORCLPDB1" "- region: eu-west-1" "- s3_staging_dir: s3://bucket/staging"
+                      "- http-path: /sql/1.0/warehouses/abc"]]
+          (is (str/includes? out line)))
+        (is (not (str/includes? out "athena-secret")))))))
+
+(deftest database-status-without-tasks-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-none"}}]
+    (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+      (is (str/includes? out "- db: mem:doctor-none"))
+      (is (re-find #"Failed tasks of this database[^\n]*\n- none" out))
+      (is (str/includes? out "no failed rows does not show that sync works")))))
+
+(deftest database-status-h2-credentials-test
+  (testing "the USER and PASSWORD options of an H2 connection string are not shown, whatever their case"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  :h2
+                                                :details {:db (str "file:/data/h2;user=sa;IFEXISTS=TRUE;"
+                                                                   "PASSWORD=h2-secret")}}]
+      (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+        (is (str/includes? out "- db: file:/data/h2;IFEXISTS=TRUE"))
+        (is (not (str/includes? out "h2-secret")))
+        (is (not (re-find #"(?i)user=sa" out)))))))
+
+(deftest database-status-destination-database-test
+  (testing "a destination database of database routing is found"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Routed" :router_database_id (mt/id)}]
+      (is (str/includes? (run-tool doctor.warehouse/database-status-tool db-id)
+                         (str "Database: Routed (id " db-id ")"))))))
+
+(deftest database-overview-limit-and-name-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Doctor Unusual Warehouse" :engine :h2 :details {:db "mem:u"}}]
+    (with-redefs-fn {#'doctor.warehouse/max-overview-databases 1}
+      (fn []
+        (testing "past the limit, the overview says how many databases it leaves out and how to find one"
+          (let [out (run-tool doctor.warehouse/database-overview-tool)]
+            (is (re-find #"\(\d+ more databases are not listed\." out))
+            (is (str/includes? out "To find one of them, call database_overview again with a part of its name"))))
+        (testing "the name filter finds a database past the limit, case ignored"
+          (let [out (run-tool doctor.warehouse/database-overview-tool {:name "unusual WAREHOUSE"})]
+            (is (str/includes? out "whose name contains \"unusual WAREHOUSE\" (1;"))
+            (is (str/includes? out (str "- Doctor Unusual Warehouse (id " db-id ")")))
+            (is (not (str/includes? out "more databases are not listed")))))))))
+
+(deftest database-tools-unknown-database-test
+  (testing "a missing database is the declared not-found tool error"
+    (doseq [tool [doctor.warehouse/database-status-tool doctor.warehouse/check-database-connection-tool]]
+      (is (=? {:class :recoverable
+               :code  :metabase.metabot.tools.recoverable.common/not-found
+               :data  {:kind :database :id Integer/MAX_VALUE}}
+              (tools.error/classify
+               (is (thrown? clojure.lang.ExceptionInfo (run-tool tool Integer/MAX_VALUE)))))))))
+
+(deftest database-overview-test
+  (let [now (t/offset-date-time)]
+    (mt/with-temp [:model/Database    {ok-id :id}     {:name "Doctor A healthy" :engine :h2 :details {:db "mem:a"}
+                                                       :initial_sync_status "complete"}
+                   :model/Database    {broken-id :id} {:name "Doctor Z broken" :engine :h2 :details {:db "mem:z"}}
+                   :model/Database    {dest-id :id}   {:name "Doctor routed" :router_database_id (mt/id)}
+                   :model/TaskHistory _               {:db_id ok-id :task "sync" :status :success
+                                                       :started_at (t/minus now (t/minutes 5)) :ended_at now}
+                   :model/TaskHistory _               {:db_id broken-id :task "sync-fields" :status :failed
+                                                       :started_at (t/minus now (t/hours 1)) :ended_at now}
+                   :model/TaskHistory _               {:db_id broken-id :task "sync-tables" :status :failed
+                                                       :started_at (t/minus now (t/days 1)) :ended_at now}
+                   :model/TaskHistory _               {:db_id broken-id :task "sync-tables" :status :failed
+                                                       :started_at (t/minus now (t/days 30)) :ended_at now}]
+      (let [out       (run-tool doctor.warehouse/database-overview-tool)
+            line      (fn [id] (some #(when (str/includes? % (str "(id " id ")")) %) (str/split-lines out)))
+            position  (fn [id] (str/index-of out (str "(id " id ")")))]
+        (testing "a database with failed tasks in the last 7 days, and how many"
+          (is (re-find #"2 failed tasks in the last 7 days, newest started " (line broken-id)))
+          (is (str/includes? (line broken-id) "newest successful sync ended not yet")))
+        (testing "a healthy database with its sync schedule and its newest successful sync"
+          (is (str/includes? (line ok-id) "initial sync complete"))
+          ;; The Database model picks a random minute for the schedule, so only its shape is checked.
+          (is (re-find #"sync schedule `[0-9]+ [0-9]+ \* \* \* \? \*`" (line ok-id)))
+          (is (str/includes? (line ok-id) "no failed tasks in the last 7 days"))
+          (is (not (str/includes? (line ok-id) "newest successful sync ended not yet"))))
+        (testing "databases with failed tasks come first"
+          (is (< (position broken-id) (position ok-id))))
+        (testing "destination databases of database routing are not listed"
+          (is (nil? (position dest-id))))))))
+
+(defn- connection-error-of
+  "The error that `check_database_connection` gives when the driver fails with `message` and `cause`."
+  [message cause]
+  (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+    ;; The shape that `can-connect-with-details?` throws: the message of the driver, with the original cause.
+    (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
+                                                                     (throw (ex-info message {:message message} cause)))]
+      (let [out    (run-tool doctor.warehouse/check-database-connection-tool db-id)
+            prefix (str "Metabase cannot connect to Remote (id " db-id "): ")]
+        (is (str/starts-with? out prefix))
+        (subs out (count prefix))))))
+
+(deftest check-database-connection-test
+  (testing "the test database connects"
+    (is (= (str "Metabase connects to " (:name (mt/db)) " (id " (mt/id) ").")
+           (run-tool doctor.warehouse/check-database-connection-tool (mt/id)))))
+  (testing "a database whose file does not exist does not connect, and the tool gives the error"
+    (mt/with-temp [:model/Database {db-id :id} {:name    "Broken"
+                                                :engine  :h2
+                                                :details {:db "file:/doctor-test/does/not/exist;IFEXISTS=TRUE"}}]
+      (is (str/starts-with? (run-tool doctor.warehouse/check-database-connection-tool db-id)
+                            (str "Metabase cannot connect to Broken (id " db-id "): ")))))
+  (testing "a driver exception with no message is a failure, not a success"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Silent" :engine :h2 :details {:db "mem:silent"}}]
+      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _] (throw (NullPointerException.)))]
+        (is (= (str "Metabase cannot connect to Silent (id " db-id "): the driver gave no error message. "
+                    "Exceptions, outermost first: NullPointerException")
+               (run-tool doctor.warehouse/check-database-connection-tool db-id))))))
+  (testing "after the message of the driver come the exceptions of the chain, which can show the cause"
+    (doseq [[desc message cause expected]
+            [["a password that the database refuses"
+              "Looks like your Password is incorrect."
+              (java.sql.SQLException. "FATAL: password authentication failed for user \"metabase\"")
+              "SQLException: FATAL: password authentication failed for user \"metabase\""]
+             ["a host that does not resolve, where the driver repeats its own message"
+              "The connection attempt failed."
+              (java.sql.SQLException. "The connection attempt failed."
+                                      (java.net.UnknownHostException. "warehouse.example.invalid"))
+              "UnknownHostException: warehouse.example.invalid"]]]
+      (testing desc
+        (is (= (str message " Exceptions, outermost first: " expected)
+               (connection-error-of message cause))))))
+  (testing "a stub database is not tested"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
+      (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id)
+                         "placeholder connection details")))))
+
+(deftest check-database-connection-long-error-test
+  (testing "a long error keeps its innermost exception, which is usually the cause, and shortens the outer ones"
+    (let [pkix  (str "PKIX path building failed: " (apply str (repeat 200 "x")))
+          error (connection-error-of
+                 "SSL error."
+                 (javax.net.ssl.SSLHandshakeException.
+                  pkix
+                  (java.security.cert.CertificateException.
+                   (str "nested " pkix)
+                   (java.security.cert.CertPathValidatorException. "unable to find valid certification path"))))]
+      (is (str/starts-with? error "SSL error. Exceptions, outermost first: SSLHandshakeException: PKIX"))
+      (is (str/ends-with? error "... CertPathValidatorException: unable to find valid certification path"))
+      (is (= 500 (count error)))))
+  (testing "the innermost exception uses the room that the rest of the line leaves"
+    (let [root (str "{\"error\": \"" (apply str (repeat 300 "x")) "\"}")]
+      (is (= (str "Access denied. Exceptions, outermost first: IOException: " root)
+             (connection-error-of "Access denied." (java.io.IOException. root))))))
+  (testing "a long message of the driver keeps the label of the exceptions and the innermost exception"
+    (let [error (connection-error-of
+                 (apply str (repeat 600 "m"))
+                 (java.sql.SQLException. "the outer exception"
+                                         (java.net.UnknownHostException. "warehouse.example.invalid")))]
+      (is (str/ends-with? error (str "m... Exceptions, outermost first:... "
+                                     "UnknownHostException: warehouse.example.invalid")))
+      (is (= 500 (count error)))))
+  (testing "when every part is long, the innermost exception keeps its 150 characters"
+    (let [long-text #(apply str (repeat 600 %))
+          error     (connection-error-of
+                     (long-text "m")
+                     (java.sql.SQLException. ^String (long-text "o") (java.io.IOException. ^String (long-text "r"))))]
+      (is (re-find #"m\.\.\. Exceptions, outermost first:\.\.\. IOException: r{134}\.\.\.$" error))
+      (is (= 500 (count error))))))

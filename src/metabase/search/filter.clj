@@ -2,6 +2,7 @@
   (:require
    [clojure.set :as set]
    [honey.sql.helpers :as sql.helpers]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as qp.parameters.dates]
@@ -105,6 +106,15 @@
 
 (defmethod where-clause* ::single-value [_ k v] [:= k v])
 
+(defmethod where-clause* ::verified [_ k v]
+  (if (contains? (collections.curation/official-signals) :verified)
+    [:= k v]
+    [:= [:inline 0] [:inline 1]]))
+
+(defmethod where-clause* ::curated [_ _k _v]
+  (collections.curation/curated-index-honeysql #(keyword (str "search_index." (name %)))
+                                               (collections.curation/official-signals)))
+
 (defmethod where-clause* ::date-range [_ k v] (date-range-filter-clause k v))
 
 (defmethod where-clause* ::list [_ k v] [:in k v])
@@ -123,7 +133,7 @@
        collection-filter])))
 
 (defn personal-collections-where-clause
-  "Build a clause limiting the entries to those (not) within or within personal collections, if relevant."
+  "Build the personal-collection filter for a query with the collection joined as `:collection`."
   [{filter-type :filter-items-in-personal-collection :keys [current-user-id] :as search-ctx} collection-id-col]
   (case (or filter-type "all")
     "all" nil
@@ -139,19 +149,13 @@
                         collection-id-col)]
       [:or (with-filter "only-mine") (with-filter "exclude")])
 
-    ;; "only" / "exclude": use a single EXISTS / NOT EXISTS against `collection` so the WHERE size
-    ;; is constant regardless of how many personal collections live on the instance. The previous
-    ;; approach generated one :like predicate per personal collection, which timed out the search
-    ;; query on instances with many users.
-    ;; Correlated subquery: assumes the outer query has `:collection` as FROM or LEFT JOIN.
-    (let [descendant-of-personal-collection
-          [:exists ^:allow-subquery {:select [[[:inline 1]]]
-                                     :from   [[(t2/table-name :model/Collection) :pc]]
-                                     :where  [:and
-                                              [:not= :pc.personal_owner_id nil]
-                                              [:= :pc.location "/"]
-                                              [:like :collection.location
-                                               [:concat [:literal "/"] :pc.id [:literal "/%"]]]]}]]
+    (let [root-path (collection/first-location-segment-expr :collection.location)
+          personal-root-paths ^:allow-subquery
+          {:select [[[:concat [:literal "/"] :pc.id [:literal "/"]]]]
+           :from   [[(t2/table-name :model/Collection) :pc]]
+           :where  [:and [:not= :pc.personal_owner_id nil] [:= :pc.location "/"]]}
+          ;; Missing joined collections have no personal ancestor; keep the test Boolean rather than NULL.
+          descendant-of-personal-collection [:coalesce [:in root-path personal-root-paths] false]]
       (case filter-type
         "only"
         [:or

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { usePrevious } from "react-use";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
+import { useIsQueryFilterBarEnabled } from "metabase/querying/filters/components/QueryFilterBar";
 import type {
   DatasetEditorTab,
   QueryBuilderMode,
@@ -26,7 +27,6 @@ import {
   SavedQuestionLeftSide,
   ViewTitleHeaderRightSide,
 } from "./components";
-import { useIsQueryFilterBarEnabled } from "./use-is-query-filter-bar-enabled";
 
 interface ViewTitleHeaderProps {
   question: Question;

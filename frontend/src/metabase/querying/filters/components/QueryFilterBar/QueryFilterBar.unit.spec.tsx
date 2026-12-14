@@ -25,6 +25,7 @@ import {
 } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import { columnFinder } from "metabase-lib/test-helpers";
 import { createMockFieldValues } from "metabase-types/api/mocks";
 import {
   PEOPLE,
@@ -67,7 +68,8 @@ const setup = async ({ query = createQuery() }: SetupOpts = {}) => {
       setCurrentQuery(newQuery);
       onChange(newQuery);
     };
-    return <QueryFilterBar query={currentQuery} onChange={handleChange} />;
+    const filterQuery = Lib.ensureFilterStage(currentQuery);
+    return <QueryFilterBar query={filterQuery} onChange={handleChange} />;
   };
 
   renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState });
@@ -141,6 +143,23 @@ describe("QueryFilterBar", () => {
 
     expect(getFilterNames(getNewQuery(), 0)).toEqual(["Is Active is false"]);
     expect(getPillTexts()).toEqual(["User → Is Activeis false"]);
+  });
+
+  it("names a column of a joined table with its table in the draft and in the pill", async () => {
+    setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+    await setup();
+    await focusBar();
+
+    await typeText("categ");
+    expect(await screen.findByText("Category")).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByText("Product → Category")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Is", { exact: true }));
+    await userEvent.click(await screen.findByRole("option", { name: "Gizmo" }));
+    await userEvent.keyboard("{Enter}");
+
+    expect(getPillTexts()).toEqual(["Product → CategoryIsGizmo"]);
   });
 
   it("does not add a number filter with a text value", async () => {
@@ -228,6 +247,24 @@ describe("QueryFilterBar", () => {
 
     expect(getPillTexts()).toEqual(["Total>5"]);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows the filters of a query that lost a stage outside the bar", async () => {
+    const filterQuery = Lib.ensureFilterStage(createSummarizedQuery());
+    const column = columnFinder(
+      filterQuery,
+      Lib.filterableColumns(filterQuery, 1),
+    )(null, "count");
+    const query = Lib.filter(
+      filterQuery,
+      1,
+      Lib.numberFilterClause({ operator: ">", column, values: [5] }),
+    );
+    const { sendQuery } = await setup({ query });
+
+    await sendQuery(createQuery());
+
+    expect(getPillTexts()).toEqual([]);
   });
 
   it("keeps the typed parentheses after its own change", async () => {

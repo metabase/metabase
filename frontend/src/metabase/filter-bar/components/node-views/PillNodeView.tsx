@@ -23,8 +23,11 @@ import PartsS from "../pill/PartsCommon.module.css";
 import { PillFrame } from "../pill/PillFrame/PillFrame";
 import { PillPart } from "../pill/PillPart/PillPart";
 
+import { useNodeClick } from "./use-node-click";
+
 export const PillNodeView = (props: NodeViewProps) => {
   const { node, selected, decorations, deleteNode } = props;
+  const nodeClick = useNodeClick(props);
 
   if (isDraftNode(node)) {
     return (
@@ -45,11 +48,11 @@ export const PillNodeView = (props: NodeViewProps) => {
   const isOpaque = isOpaquePillContent(content);
 
   return (
-    <NodeViewWrapper as="span">
+    <NodeViewWrapper as="span" {...nodeClick}>
       <PillFrame
         isSelected={selected}
         hasError={hasErrorDecoration(decorations)}
-        pl={isOpaque ? "sm" : "xxs"}
+        isOpaqueContent={isOpaque}
         onRemove={deleteNode}
       >
         <Flex
@@ -61,7 +64,7 @@ export const PillNodeView = (props: NodeViewProps) => {
           {match(content)
             .with(P.when(isOpaquePillContent), ({ displayName, icon }) => (
               <>
-                <FixedSizeIcon name={icon} size={10} c="core-filter-strong" />
+                <FixedSizeIcon className={PartsS.icon} name={icon} size={10} />
                 <PillPart variant="value">{displayName}</PillPart>
               </>
             ))

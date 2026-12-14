@@ -65,6 +65,11 @@ describe("document", () => {
     expect(getNodeNames(editor)).toEqual(["pill", "then", "then", "pill"]);
   });
 
+  it("has no then for empty trees at the end", () => {
+    const { editor } = setup({ tokensByTree: [[A], [], []] });
+    expect(getNodeNames(editor)).toEqual(["pill"]);
+  });
+
   describe("normalizeDocument", () => {
     it("keeps a normalized document as it is", () => {
       const { editor } = setup({ tokensByTree: [[A, OR, B]] });

@@ -26,7 +26,7 @@
                                 :duplicate-require                                         1
                                 :main-without-gen-class                                    1
                                 :metabase/change-log-raw-write                             8
-                                :metabase/discourage-dynamic-vars                          281
+                                :metabase/discourage-dynamic-vars                          280
                                 :metabase/discourage-thread-factory                        3
                                 :metabase/discourage-wall-clock-arithmetic                 2
                                 :metabase/modules                                          15
@@ -47,7 +47,8 @@
                                 :unused-namespace                                          2
                                 :unused-private-var                                        1
                                 :unused-value                                              1}
- :discouraged-namespace-counts {:cheshire.core         3
+ :discouraged-namespace-counts {:app-db.core           1
+                                :cheshire.core         3
                                 :clojure.tools.logging 3
                                 :grouper.core          1
                                 :legacy-mbql.normalize 12

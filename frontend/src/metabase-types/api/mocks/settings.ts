@@ -297,6 +297,7 @@ export const createMockSettings = (
   "instance-creation": dayjs().toISOString(),
   "show-static-embed-terms": true,
   "show-modular-embed-terms": true,
+  "git-sync-mark-official": true,
   "google-auth-auto-create-accounts-domain": null,
   "google-auth-client-id": null,
   "google-auth-configured": false,

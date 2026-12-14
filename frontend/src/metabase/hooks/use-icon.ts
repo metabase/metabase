@@ -10,7 +10,11 @@ import type { IconData, ObjectWithModel } from "metabase/common/utils/icon";
 import { modelIconMap } from "metabase/common/utils/icon";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+  getIsSyncedContentOfficial,
+} from "metabase/settings";
 import { getIconForVisualizationType } from "metabase/viz-core";
 import type { VisualizationDisplay } from "metabase-types/api";
 
@@ -35,6 +39,8 @@ export const useGetIconForVisualizationType = () => {
 export const useGetIcon = () => {
   const getIconForVizType = useGetIconForVisualizationType();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   return useCallback(
     (
@@ -61,7 +67,7 @@ export const useGetIcon = () => {
             is_remote_synced: item.is_remote_synced,
             is_library_root: item.is_library_root,
           },
-          { isTenantUser, isRemoteSyncEnabled },
+          { isTenantUser, isRemoteSyncEnabled, isRemoteSyncMarkOfficial },
         );
       }
 
@@ -70,7 +76,7 @@ export const useGetIcon = () => {
       }
 
       if (
-        isContentVerificationEnabled({ isRemoteSyncEnabled }) &&
+        isContentVerificationEnabled({ isSyncedContentOfficial }) &&
         item.model === "dataset" &&
         item.moderated_status === "verified"
       ) {
@@ -79,6 +85,11 @@ export const useGetIcon = () => {
 
       return { name: modelIconMap?.[item.model] ?? "unknown" };
     },
-    [getIconForVizType, isRemoteSyncEnabled],
+    [
+      getIconForVizType,
+      isRemoteSyncEnabled,
+      isRemoteSyncMarkOfficial,
+      isSyncedContentOfficial,
+    ],
   );
 };

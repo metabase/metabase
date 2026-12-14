@@ -59,7 +59,13 @@ export type PillContent =
   | ExpressionPillContent;
 
 export type ColumnItem<F> =
-  | { type: "column"; column: FilterColumn; targetTree?: number }
+  | {
+      type: "column";
+      column: FilterColumn;
+      /** label used in the suggestion list; if not given, `column.label` is used */
+      label?: string;
+      targetTree?: number;
+    }
   | { type: "filter"; filter: F; label: string; icon: IconName }
   | {
       type: "externalEditor";

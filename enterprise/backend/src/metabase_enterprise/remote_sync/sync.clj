@@ -5,13 +5,21 @@
    [clojure.string :as str]
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
+   [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
+
+(mu/defn has-synced-content? :- :boolean
+  "Whether the app DB holds any content in the scope of a Git sync pull."
+  []
+  (boolean (some remote-sync.db/synced-rows-exist? (remote-sync/synced-models))))
 
 (defn- fetch-tip!
   "Fetches `repo` and returns the version at the tip of `branch`, throwing when the branch is gone."
