@@ -704,7 +704,8 @@
                    :model/Dashboard  {direct-id :id}   {:name              "Old sales"
                                                         :collection_id     sales-id
                                                         :archived          true
-                                                        :archived_directly true}]
+                                                        :archived_directly true}
+                   :model/Dashboard  {live-id :id}     {:name "Sales overview", :collection_id sales-id}]
       (collection/update-collections! [{:id (:id emea) :archived true}] nil)
       (collection/update-collections! [{:id (:id ops) :archived true}] nil)
       (let [read-dashboard #(:output (read-uris {:uris [(str "metabase://dashboard/" %)]}))]
@@ -723,7 +724,13 @@
           (let [output (read-dashboard direct-id)]
             (is (str/includes? output (str "<collection id=\"" sales-id "\" name=\"Sales\""
                                            " path=\"Our analytics / Sales\">")))
-            (is (str/includes? output " archived=\"true\">"))))))))
+            (is (str/includes? output " archived=\"true\">"))))
+        (testing "a live dashboard and collection omit the archived attribute"
+          (let [output (read-dashboard live-id)]
+            (is (str/includes? output (str "<dashboard id=\"" live-id "\"")))
+            (is (str/includes? output (str "<collection id=\"" sales-id "\" name=\"Sales\""
+                                           " path=\"Our analytics / Sales\"")))
+            (is (not (str/includes? output " archived=")))))))))
 
 (deftest read-collection-and-dashboard-authority-test
   (mt/with-current-user (mt/user->id :crowberto)

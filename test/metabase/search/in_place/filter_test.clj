@@ -505,7 +505,9 @@
                          :model/Card       _                {:name          "Quixotic card in a document"
                                                              :collection_id library-id
                                                              :document_id   doc-id}]
-            (mt/with-temp-env-var-value! [mb-git-sync-mode "git"
+            ;; AppDB must be active for request validation before the worktree selects in-place search.
+            (mt/with-temp-env-var-value! [mb-search-engine "appdb"
+                                          mb-git-sync-mode "git"
                                           mb-git-sync-type "read-write"
                                           mb-git-sync-url "https://example.com/repo.git"]
               (doseq [mark-official? [false true]]
