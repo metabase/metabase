@@ -63,7 +63,7 @@ Color names are the ones in Metabase's theme, such as `core-brand` and `text-pri
 
 | Peer dependency                                     | Supported version |
 | --------------------------------------------------- | ----------------- |
-| `react`, `react-dom`                                | `^19.0.0`         |
+| `react`, `react-dom`                                | `^19.2.0`         |
 | `dayjs`                                             | `^1.11.18`        |
 | `@mantine/core`, `@mantine/hooks`, `@mantine/dates` | `~9.9.1`          |
 
