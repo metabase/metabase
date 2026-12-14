@@ -4,16 +4,17 @@
   A spec is a map of:
 
   - `:schema`, the schema of an exported entity; dev and test check every export against it.
-  - `:schema-version`, optional, a positive integer written into the `:serdes/meta` of each exported entity as
-    `schema_version`. An import skips, with a warning, an entity whose version is greater than its model's on the
-    importing instance (0 when its spec declares none, or the instance does not know the model). Raise it when an
-    older Metabase would reject the new shape, or load it and drop data. The spec of a child model stored in its
-    parent's file may not declare one: such entities have no `:serdes/meta` of their own, so a change to a child's
-    shape raises its parent's version.
-  - `:version-schemas`, optional with `:schema-version`, a map from each older version that an export may write,
-    0 included, to the schema of an entity that version reads, closed, so that it matches no entity holding what
-    the version cannot read. An export writes the lowest version whose schema the entity, normalized by `:schema`,
-    matches, and no version for 0, so that an older Metabase reads every entity it can; else `:schema-version`.
+  - `:schema-version`, optional, a positive integer: the version of the shape of the model's entities. An entity whose
+    `schema_version` is greater than its model's on an instance, 0 when its spec declares none or the instance does
+    not know the model, is too new for that instance, and an import skips it with a warning. Raise it when an older
+    Metabase would reject the new shape, or load it and drop data. The spec of a child model stored in its parent's
+    file may not declare one: such entities have no `:serdes/meta` of their own, so a change to a child's shape raises
+    its parent's version.
+  - `:version-schemas`, allowed only with `:schema-version`: a map from each older version that an export may write to
+    the closed schema of the entities that version reads. An export writes into the `:serdes/meta` of an entity, as
+    `schema_version`, the lowest of these versions whose schema matches the entity normalized by `:schema` with a
+    `:serdes/meta` of its model alone, none for 0, and `:schema-version` when no schema matches. Without a schema for
+    0, every entity is written with a version.
   - `:copy`, the columns exported and imported as they are.
   - `:skip`, the columns that are not serialized (`:id`, `:created_at` and `:updated_at` never are).
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
@@ -102,14 +103,11 @@
    [:import-only? {:optional true} :boolean]])
 
 (defn- version-schemas-below-schema-version?
-  "Whether every version of the `:version-schemas` of `spec` is below its `:schema-version`, which it then has."
   [{:keys [schema-version version-schemas]}]
   (or (empty? version-schemas)
       (and schema-version (every? #(< % schema-version) (keys version-schemas)))))
 
 (defn- nested-child-with-schema-version?
-  "Whether `spec` is of a child model whose entities are stored in their parent's file, and declares a
-  `:schema-version`, which such entities do not store."
   [{:keys [parent] :as spec}]
   (and (some? (:schema-version spec)) parent (not (:import-only? parent))))
 
@@ -140,9 +138,9 @@
     [:entity-ref          {:optional true} fn?]
     [:rows-by-refs        {:optional true} fn?]
     [:rows-by-parent-pks  {:optional true} fn?]]
-   [:fn {:error/message "a child stored in its parent's file has no :schema-version; raise its parent's"}
+   [:fn {:error/message "a child stored in its parent's file may not declare :schema-version; raise its parent's"}
     (complement nested-child-with-schema-version?)]
-   [:fn {:error/message ":version-schemas holds only versions below :schema-version"}
+   [:fn {:error/message ":version-schemas requires :schema-version, and may hold only versions below it"}
     version-schemas-below-schema-version?]])
 
 (defn spec-of
