@@ -8,10 +8,11 @@
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.driver.common :as driver.common]
    [metabase.lib-metric.core :as lib-metric]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.query-processor.card-test :as qp.card-test]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.test :as qp]
@@ -52,7 +53,7 @@
         (lib/breakout (lib/with-temporal-bucket created-at :month)))))
 
 (defn- set-default-metric-dimension! [metric-id display-name]
-  (metrics/sync-dimensions! :metadata/metric [metric-id])
+  (metrics.tu/store-default-dimensions! metric-id)
   (let [metric    (t2/select-one :model/Card :id metric-id)
         dimension (some #(when (= display-name (:display-name %)) %) (:dimensions metric))
         dimensions (mapv #(if (= (:id dimension) (:id %))
@@ -196,6 +197,40 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo
                             #"Not found"
                             (run-query-for-dashcard dashboard-id card-id-2 dashcard-id-3))))))
+
+(deftest dashboard-metric-without-stored-dimensions-test
+  (testing "A dashboard metric that stores no dimensions has no default dimension, and runs its saved breakout"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card {new-metric :id} {:name          "New orders metric"
+                                                   :type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (count-of-orders-by-created-at-query)}
+                     :model/Card {old-metric :id} {:name          "Old orders metric"
+                                                   :type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (count-of-orders-by-created-at-query)}]
+        ;; A metric created before v64. A raw UPDATE, because before-insert stamps the current `card_schema`.
+        (t2/query-one {:update (t2/table-name :model/Card)
+                       :set    {:card_schema 23}
+                       :where  [:= :id old-metric]})
+        (doseq [[description metric-id] {"a metric created in v64 or later" new-metric
+                                         "a metric created before v64"      old-metric}]
+          (testing description
+            (let [metric (t2/select-one :model/Card :id metric-id)]
+              (testing "none of its dimensions is computed"
+                (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/default-dimensions
+                                            (fn [& _] (throw (ex-info "computed" {})))]
+                  (is (nil? (mt/as-admin (default-metric-dimension metric))))
+                  (is (= metric (mt/as-admin (qp.dashboard/card-with-default-metric-dimension metric))))))
+              (testing "its saved breakout is kept"
+                (is (=? [[:field {:temporal-unit :month} (mt/id :orders :created_at)]]
+                        (-> (mt/as-admin (qp.dashboard/card-with-default-metric-dimension metric))
+                            :dataset_query
+                            lib/breakouts))))
+              (testing "reading it stores nothing"
+                (is (nil? (:dimensions (metrics.tu/stored-dimension-list metric-id))))))))))))
 
 (deftest dashboard-metric-uses-default-curated-dimension-test
   (testing "A dashboard metric uses its active curated default dimension (UXW-4769)"

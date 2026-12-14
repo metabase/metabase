@@ -328,6 +328,7 @@ embedding_sdk_host_sample_apps: &embedding_sdk_host_sample_apps
   - *frontend_sources
   - *backend_sources
   - *shared_e2e
+  - ".github/actions/run-host-app-e2e/**"
   - "e2e/embedding-sdk-host-apps/**"
   - "e2e/test-host-app/**/*.cy.*.{js,ts}"
 

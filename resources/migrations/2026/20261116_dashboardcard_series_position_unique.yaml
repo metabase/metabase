@@ -1,6 +1,5 @@
-## A dashcard's series were ordered by a position that only the code replacing them wholesale kept distinct. The first
-## changeset renumbers the series of a dashcard that share a position, keeping their order. The second one makes the
-## database enforce the rule.
+## Renumber duplicate series positions before the worktree migration creates the final unique index. The former
+## global index remains as a no-op, with its rollback, for databases that ran an earlier v66 build.
 
 databaseChangeLog:
   - changeSet:
@@ -14,15 +13,12 @@ databaseChangeLog:
 
   - changeSet:
       id: dcs5n7
+      validCheckSum: ANY
       author: ranquild
-      comment: Add a unique index on dashboardcard_series.position and dashboardcard_id
+      comment: Retired global series position index; the worktree migration creates the final index
       changes:
-        - createIndex:
+        - empty: {}
+      rollback:
+        - dropIndex:
             tableName: dashboardcard_series
             indexName: idx_dashboardcard_series_position_dashboardcard_id
-            unique: true
-            columns:
-              - column:
-                  name: position
-              - column:
-                  name: dashboardcard_id
