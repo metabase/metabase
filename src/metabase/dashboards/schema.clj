@@ -1,6 +1,5 @@
 (ns metabase.dashboards.schema
   (:require
-   [malli.util :as mut]
    [metabase.actions.schema]
    [metabase.collections.schema]
    [metabase.content-verification.schema]
@@ -49,11 +48,44 @@
   "One entry of the `:parameters` column of a Dashboard, decoded."
   ::parameters.schema/parameter)
 
+(mr/def ::dashboard.row
+  "Every column of a Dashboard, with its default if it has one. The schemas of a Dashboard select theirs from it and
+  say which they require."
+  [:map {:closed true}
+   [:id                      ::lib.schema.id/dashboard]
+   [:created_at              [:maybe ms/TemporalInstant]]
+   [:updated_at              [:maybe ms/TemporalInstant]]
+   [:name                    ::dashboard.name]
+   [:description             [:maybe :string]]
+   [:creator_id              ::lib.schema.id/user]
+   [:parameters              [:and {:default []} [:sequential ::dashboard.parameter]]]
+   [:points_of_interest      [:maybe :string]]
+   [:caveats                 [:maybe :string]]
+   [:show_in_getting_started [:boolean {:default false}]]
+   [:public_uuid             [:maybe :string]]
+   [:made_public_by_id       [:maybe ::lib.schema.id/user]]
+   [:enable_embedding        [:boolean {:default false}]]
+   [:embedding_params        [:maybe ms/EmbeddingParams]]
+   [:archived                [:boolean {:default false}]]
+   [:position                [:maybe :int]]
+   [:collection_id           [:maybe ::lib.schema.id/collection]]
+   [:collection_position     [:maybe :int]]
+   [:cache_ttl               [:maybe :int]]
+   [:entity_id               :string]
+   [:auto_apply_filters      [:boolean {:default true}]]
+   [:width                   [:and {:default "fixed"} ::dashboard.width]]
+   [:initially_published_at  [:maybe ms/TemporalInstant]]
+   [:view_count              [:maybe :int]]
+   [:archived_directly       [:boolean {:default false}]]
+   [:last_viewed_at          [:maybe ms/TemporalInstant]]
+   [:embedding_type          [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
+   [:public_uuid_prefix      [:maybe :string]]])
+
 (mr/def ::dashboard
-  "A Dashboard as selected from the app DB: every column of `:report_dashboard` (see `::dashboard.update`) plus
-  `:id` and the keys some callers hydrate onto it."
+  "A Dashboard as selected from the app DB: every column of `:report_dashboard`, plus the keys
+  some callers hydrate onto it."
   [:merge
-   ::dashboard.update
+   [:require-only ::dashboard.row [:id :collection_id]]
    [:map {:closed true}
     [:moderation_status          {:optional true} [:maybe [:or :keyword :string]]]
     [:resolved-params            {:optional true} [:maybe [:map-of ms/NonBlankString ::parameters.schema/resolved-parameter]]]
@@ -80,44 +112,25 @@
 
 (mr/def ::dashboard.update
   "What an update of a Dashboard takes: its `:id` and every other column of `:report_dashboard`, all optional."
-  [:map {:closed true}
-   [:id                      ::lib.schema.id/dashboard]
-   [:created_at              {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at              {:optional true} [:maybe ms/TemporalInstant]]
-   [:name                    {:optional true} ::dashboard.name]
-   [:description             {:optional true} [:maybe :string]]
-   [:creator_id              {:optional true} [:maybe ::lib.schema.id/user]]
-   [:parameters              {:optional true} [:maybe [:sequential ::dashboard.parameter]]]
-   [:points_of_interest      {:optional true} [:maybe :string]]
-   [:caveats                 {:optional true} [:maybe :string]]
-   [:show_in_getting_started {:optional true} [:maybe :boolean]]
-   [:public_uuid             {:optional true} [:maybe :string]]
-   [:made_public_by_id       {:optional true} [:maybe ::lib.schema.id/user]]
-   [:enable_embedding        {:optional true} [:maybe :boolean]]
-   [:embedding_params        {:optional true} [:maybe ms/EmbeddingParams]]
-   [:archived                {:optional true} [:maybe :boolean]]
-   [:position                {:optional true} [:maybe :int]]
-   [:collection_id           {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:collection_position     {:optional true} [:maybe :int]]
-   [:cache_ttl               {:optional true} [:maybe :int]]
-   [:entity_id               {:optional true} [:maybe :string]]
-   [:auto_apply_filters      {:optional true} :boolean]
-   [:width                   {:optional true} ::dashboard.width]
-   [:initially_published_at  {:optional true} [:maybe ms/TemporalInstant]]
-   [:view_count              {:optional true} [:maybe :int]]
-   [:archived_directly       {:optional true} [:maybe :boolean]]
-   [:last_viewed_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:embedding_type          {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
-   [:public_uuid_prefix      {:optional true} [:maybe :string]]])
+  [:partial
+   [:select-keys ::dashboard.row
+    [:id :created_at :updated_at :name :description :creator_id :parameters :points_of_interest :caveats
+     :show_in_getting_started :public_uuid :made_public_by_id :enable_embedding :embedding_params :archived
+     :position :collection_id :collection_position :cache_ttl :entity_id :auto_apply_filters :width
+     :initially_published_at :view_count :archived_directly :last_viewed_at :embedding_type :public_uuid_prefix]]
+   [:id]
+   [:name :width :auto_apply_filters]])
 
 (mr/def ::dashboard.create
   "What creating a Dashboard takes: the columns of an update without the `:id` and the columns that follow from the others,
   as the public uuid prefix, and the name."
-  [:merge
-   (reduce mut/dissoc ::dashboard.update [:id :created_at :updated_at :initially_published_at :view_count :last_viewed_at
-                                          :public_uuid_prefix])
-   [:map {:closed true}
-    [:name ::dashboard.name]]])
+  [:partial
+   [:select-keys ::dashboard.row
+    [:name :description :creator_id :parameters :points_of_interest :caveats :show_in_getting_started :public_uuid
+     :made_public_by_id :enable_embedding :embedding_params :archived :position :collection_id
+     :collection_position :cache_ttl :entity_id :auto_apply_filters :width :archived_directly :embedding_type]]
+   [:name]
+   [:width :auto_apply_filters]])
 
 (mr/def ::dashboard-card.parameter-mapping
   "One entry of the `:parameter_mappings` column of a DashboardCard, decoded."
@@ -127,78 +140,102 @@
   "The `:visualization_settings` column of a DashboardCard, decoded."
   ::lib.schema.visualization/visualization-settings)
 
+(mr/def ::dashboard-card.row
+  "Every column of a DashboardCard, with its default if it has one. The schemas of a DashboardCard select theirs
+  from it and say which they require."
+  [:map {:closed true}
+   [:id                     ::lib.schema.id/dashcard]
+   [:created_at             [:maybe ms/TemporalInstant]]
+   [:updated_at             [:maybe ms/TemporalInstant]]
+   [:size_x                 ::dashboard-card.size]
+   [:size_y                 ::dashboard-card.size]
+   [:row                    ::dashboard-card.position]
+   [:col                    ::dashboard-card.position]
+   [:card_id                [:maybe ::lib.schema.id/card]]
+   [:dashboard_id           [:maybe ::lib.schema.id/dashboard]]
+   [:parameter_mappings     [:and {:default []} [:sequential ::dashboard-card.parameter-mapping]]]
+   [:visualization_settings [:and {:default {}} ::dashboard-card.visualization-settings]]
+   [:entity_id              [:maybe :string]]
+   [:action_id              [:maybe ::lib.schema.id/action]]
+   [:dashboard_tab_id       [:maybe ::lib.schema.id/dashboard-tab]]
+   [:inline_parameters      [:maybe {:default []} [:sequential :string]]]])
+
 (mr/def ::dashboard-card
   "A DashboardCard as selected from the app DB: every column of `:report_dashboardcard`, plus the keys some callers
-  hydrate onto it."
+  hydrate onto it. Endpoints trim the Cards they hydrate, e.g. to the `:id` of one the user can't read."
   [:merge
-   ::dashboard-card.update
+   [:require-only ::dashboard-card.row [:id :card_id]]
    [:map {:closed true}
-    [:id                     ::lib.schema.id/dashcard]
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
-    [:card                   {:optional true} [:maybe [:ref ::queries.schema/card]]]
-    [:series                 {:optional true} [:maybe [:sequential [:ref ::queries.schema/card]]]]
+    [:card                       {:optional true} [:maybe [:ref ::queries.schema/card.partial]]]
+    [:series                     {:optional true} [:maybe [:sequential [:ref ::queries.schema/card.partial]]]]
     ;; hydrated onto public and embedded dashcards only
-    [:timeline_events        {:optional true} [:maybe [:sequential [:ref :metabase.timeline.schema/timeline-event]]]]
-    [:action                 {:optional true} [:maybe [:merge
-                                                       :metabase.actions.schema/action
-                                                       [:map {:closed true}
-                                                        [:database_enabled_actions {:optional true} :boolean]]]]]]])
+    [:timeline_events            {:optional true} [:maybe [:sequential [:ref :metabase.timeline.schema/timeline-event]]]]
+    [:action                     {:optional true} [:maybe [:merge
+                                                           [:require-only :metabase.actions.schema/action [:id]]
+                                                           [:map {:closed true}
+                                                            [:database_enabled_actions {:optional true} :boolean]]]]]]])
 
 (mr/def ::dashboard-card.update
   "What an update of a DashboardCard accepts: its `:id` and every other column of `:report_dashboardcard`, all optional."
+  [:partial
+   [:select-keys ::dashboard-card.row
+    [:id :created_at :updated_at :size_x :size_y :row :col :card_id :dashboard_id :parameter_mappings
+     :visualization_settings :entity_id :action_id :dashboard_tab_id :inline_parameters]]
+   [:id]])
+
+(mr/def ::dashboard-card-series.row
+  "Every column of a DashboardCardSeries, with its default if it has one. The schemas of a DashboardCardSeries
+  select theirs from it and say which they require."
   [:map {:closed true}
-   [:id                     ::lib.schema.id/dashcard]
-   [:created_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:size_x                 {:optional true} [:maybe ::dashboard-card.size]]
-   [:size_y                 {:optional true} [:maybe ::dashboard-card.size]]
-   [:row                    {:optional true} [:maybe ::dashboard-card.position]]
-   [:col                    {:optional true} [:maybe ::dashboard-card.position]]
-   [:card_id                {:optional true} [:maybe ::lib.schema.id/card]]
-   [:dashboard_id           {:optional true} [:maybe ::lib.schema.id/dashboard]]
-   [:parameter_mappings     {:optional true} [:maybe [:sequential ::dashboard-card.parameter-mapping]]]
-   [:visualization_settings {:optional true} [:maybe ::dashboard-card.visualization-settings]]
-   [:entity_id              {:optional true} [:maybe :string]]
-   [:action_id              {:optional true} [:maybe ::lib.schema.id/action]]
-   [:dashboard_tab_id       {:optional true} [:maybe ::lib.schema.id/dashboard-tab]]
-   [:inline_parameters      {:optional true} [:maybe [:sequential :string]]]])
+   [:id               ms/PositiveInt]
+   [:dashboardcard_id [:maybe ::lib.schema.id/dashcard]]
+   [:card_id          ::lib.schema.id/card]
+   [:position         ::dashboard-card-series.position]])
 
 (mr/def ::dashboard-card-series
   "A DashboardCardSeries as selected from the app DB: every column of `:dashboardcard_series`."
-  ::dashboard-card-series.update)
+  [:require-only ::dashboard-card-series.row [:id]])
 
 (mr/def ::dashboard-card-series.update
   "What an update of a DashboardCardSeries takes: its `:id` and every other column of `:dashboardcard_series`, all optional."
-  [:map {:closed true}
-   [:id               ms/PositiveInt]
-   [:dashboardcard_id {:optional true} [:maybe ::lib.schema.id/dashcard]]
-   [:card_id          {:optional true} [:maybe ::lib.schema.id/card]]
-   [:position         {:optional true} ::dashboard-card-series.position]])
+  [:partial
+   [:select-keys ::dashboard-card-series.row
+    [:id :dashboardcard_id :card_id :position]]
+   [:id]
+   [:position]])
 
 (mr/def ::dashboard-card-series.create
   "What creating a DashboardCardSeries takes: the columns of an update without the `:id`, and the DashboardCard, Card and
   position."
-  [:merge
-   (mut/dissoc ::dashboard-card-series.update :id)
-   [:map {:closed true}
-    [:dashboardcard_id ::lib.schema.id/dashcard]
-    [:card_id          ::lib.schema.id/card]
-    [:position         ::dashboard-card-series.position]]])
+  [:partial
+   [:select-keys ::dashboard-card-series.row
+    [:dashboardcard_id :card_id :position]]
+   [:dashboardcard_id :card_id :position]])
+
+(mr/def ::dashboard-tab.row
+  "Every column of a DashboardTab, with its default if it has one. The schemas of a DashboardTab select theirs from
+  it and say which they require."
+  [:map {:closed true}
+   [:id           ms/PositiveInt]
+   [:dashboard_id [:maybe ::lib.schema.id/dashboard]]
+   [:name         ::dashboard-tab.name]
+   [:position     ::dashboard-tab.position]
+   [:entity_id    :string]
+   [:created_at   [:maybe ms/TemporalInstant]]
+   [:updated_at   [:maybe ms/TemporalInstant]]])
 
 (mr/def ::dashboard-tab
   "A DashboardTab as selected from the app DB: every column of `:dashboard_tab`."
-  ::dashboard-tab.update)
+  [:require-only ::dashboard-tab.row [:id :dashboard_id]])
 
 (mr/def ::dashboard-tab.update
   "What an update of a DashboardTab takes: its `:id` and every other column of `:dashboard_tab`, all optional."
-  [:map {:closed true}
-   [:id           ms/PositiveInt]
-   [:dashboard_id {:optional true} [:maybe ::lib.schema.id/dashboard]]
-   [:name         {:optional true} ::dashboard-tab.name]
-   [:position     {:optional true} ::dashboard-tab.position]
-   [:entity_id    {:optional true} [:maybe :string]]
-   [:created_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at   {:optional true} [:maybe ms/TemporalInstant]]])
+  [:partial
+   [:select-keys ::dashboard-tab.row
+    [:id :dashboard_id :name :position :entity_id :created_at :updated_at]]
+   [:id]
+   [:name :position]])
 
 (mr/def ::dashcard.revision
   "A DashboardCard as a Revision stores it among the cards of a Dashboard: its tracked columns, its `:id` and the ids of
@@ -208,9 +245,11 @@
                         (cond-> dashcard
                           (map? dashcard) (update :series #(or % []))))}
    [:merge
-    [:select-keys ::dashboard-card.update
-     [:card_id :action_id :dashboard_id :dashboard_tab_id :row :col :size_x :size_y :parameter_mappings
-      :inline_parameters :visualization_settings]]
+    [:partial
+     [:select-keys ::dashboard-card.row
+      [:card_id :action_id :dashboard_id :dashboard_tab_id :row :col :size_x :size_y :parameter_mappings
+       :inline_parameters :visualization_settings]]
+     []]
     [:map {:closed true}
      [:id     {:optional true} ::lib.schema.id/dashcard]
      [:series {:optional true} [:sequential ::lib.schema.id/card]]]]])
@@ -218,7 +257,11 @@
 (mr/def ::dashboard-tab.revision
   "A DashboardTab as a Revision stores it among the tabs of a Dashboard: its tracked columns and its `:id`."
   [:merge
-   [:select-keys ::dashboard-tab.update [:name :position :dashboard_id]]
+   [:partial
+    [:select-keys ::dashboard-tab.row
+     [:name :position :dashboard_id]]
+    []
+    [:name :position]]
    [:map {:closed true}
     [:id {:optional true} ::lib.schema.id/dashboard-tab]]])
 
@@ -232,8 +275,12 @@
                                               (update :tabs #(or % []))
                                               (update :parameters #(or % [])))))}
    [:merge
-    [:select-keys ::dashboard.update
-     [:name :description :archived :archived_directly :auto_apply_filters :cache_ttl :collection_id :parameters :width]]
+    [:partial
+     [:select-keys ::dashboard.row
+      [:name :description :archived :archived_directly :auto_apply_filters :cache_ttl :collection_id :parameters
+       :width]]
+     []
+     [:name :width :auto_apply_filters]]
     [:map {:closed true}
      [:cards {:optional true} [:sequential [:ref ::dashcard.revision]]]
      [:tabs  {:optional true} [:sequential [:ref ::dashboard-tab.revision]]]]]])
@@ -242,10 +289,13 @@
   "A Dashboard as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    [:merge
-    [:select-keys ::dashboard [:archived :archived_directly :auto_apply_filters :caveats :collection_position
-                               :description :embedding_params :enable_embedding :embedding_type :entity_id :name
-                               :points_of_interest :position :public_uuid :show_in_getting_started :width
-                               :collection_id :creator_id :made_public_by_id :parameters]]
+    [:require-only
+     [:select-keys ::dashboard.row
+      [:archived :archived_directly :auto_apply_filters :caveats :collection_position :description
+       :embedding_params :enable_embedding :embedding_type :entity_id :name :points_of_interest :position
+       :public_uuid :show_in_getting_started :width :collection_id :creator_id :made_public_by_id :parameters]]
+     [:entity_id :name :creator_id :parameters :width :auto_apply_filters :archived :archived_directly
+      :enable_embedding :show_in_getting_started]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:tabs {:optional true} [:maybe [:sequential [:ref ::external-dashboard-tab]]]]
@@ -253,18 +303,18 @@
 
 (mr/def ::dashboard-tab.create
   "What creating a DashboardTab takes: the columns of an update without the `:id`, and the Dashboard, name and position."
-  [:merge
-   (reduce mut/dissoc ::dashboard-tab.update [:id :created_at :updated_at])
-   [:map {:closed true}
-    [:dashboard_id ::lib.schema.id/dashboard]
-    [:name         ::dashboard-tab.name]
-    [:position     ::dashboard-tab.position]]])
+  [:partial
+   [:select-keys ::dashboard-tab.row
+    [:dashboard_id :name :position :entity_id]]
+   [:dashboard_id :name :position]])
 
 (mr/def ::external-dashboard-tab
   "A DashboardTab as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    [:merge
-    [:select-keys ::dashboard-tab [:entity_id :name :position]]
+    [:require-only
+     [:select-keys ::dashboard-tab.row [:entity_id :name :position]]
+     [:entity_id :name :position]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 
@@ -272,8 +322,11 @@
   "A DashboardCard as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    [:merge
-    [:select-keys ::dashboard-card [:col :entity_id :inline_parameters :row :size_x :size_y :card_id :action_id
-                                    :dashboard_tab_id :parameter_mappings :visualization_settings]]
+    [:require-only
+     [:select-keys ::dashboard-card.row
+      [:col :entity_id :inline_parameters :row :size_x :size_y :card_id :action_id :dashboard_tab_id
+       :parameter_mappings :visualization_settings]]
+     [:row :col :size_x :size_y :parameter_mappings :visualization_settings :inline_parameters]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:series {:optional true} [:maybe [:sequential [:ref ::external-dashboard-card-series]]]]]]])
@@ -282,6 +335,8 @@
   "A DashboardCardSeries as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    [:merge
-    [:select-keys ::dashboard-card-series [:position :card_id]]
+    [:require-only
+     [:select-keys ::dashboard-card-series.row [:position :card_id]]
+     [:card_id :position]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])

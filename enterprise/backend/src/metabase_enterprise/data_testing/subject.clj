@@ -38,9 +38,8 @@
 (mr/def ::card
   "A saved Card a test can run, with its MBQL 5 query."
   [:merge
-   ::queries.schema/card
+   (mut/dissoc ::queries.schema/card :dataset_query)
    [:map {:closed true}
-    [:id            ::lib.schema.id/card]
     [:name          :string]
     [:dataset_query ::lib.schema/query]]])
 

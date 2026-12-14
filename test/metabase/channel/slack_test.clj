@@ -371,7 +371,7 @@
                                                   channel.render/png-from-render-info (fn [& _] (byte-array [1]))
                                                   slack/upload-file!                  (fn [_ _] {:id "F0CARD"})]
                         (mt/with-temporary-setting-values [site-url "a.com"]
-                          (#'channel.impl.slack/part->sections! {:type :card, :card {:id 1, :name "Card"}})))
+                          (#'channel.impl.slack/part->sections! {:type :card, :card {:id 1, :collection_id nil, :name "Card"}})))
           bug-blocks  (#'channel.api.slack/create-slack-message-blocks
                        {:url "https://test.com", :description "Broken", :bugReportDetails {}}
                        {:id "F0BUG", :url "https://files.slack.com/files-pri/123/diagnostic.json"})]

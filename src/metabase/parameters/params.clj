@@ -80,7 +80,7 @@
 (mu/defn- template-tag-name->field-id :- [:maybe ::lib.schema.id/field]
   "Fetch the Field ID of the template tag named `template-tag-name` in `card`."
   [template-tag-name :- :string
-   card              :- :metabase.queries.schema/card]
+   card              :- :metabase.queries.schema/card.partial]
   (or (some-> card
               :dataset_query
               not-empty
@@ -98,7 +98,7 @@
   [target :- ::lib.schema.common/possibly-unnormalized-clause
    ;; TODO (Cam 9/25/25) -- `card` should actually be required but I don't have all day to fix broken tests from
    ;; before I schematized this.
-   card   :- [:maybe :metabase.queries.schema/card]]
+   card   :- [:maybe :metabase.queries.schema/card.partial]]
   (let [target (lib/normalize ::lib.schema.parameter/target target)]
     (or
      (when card
@@ -471,7 +471,7 @@
 
   Mostly used for determining Fields referenced by Cards for purposes other than processing queries. Filters out
   `:field` clauses which use names."
-  [card :- [:maybe :metabase.queries.schema/card]]
+  [card :- [:maybe :metabase.queries.schema/card.partial]]
   (some-> card :dataset_query not-empty lib-be/normalize-query lib/all-template-tags-id->field-ids))
 
 (methodical/defmethod t2/simple-hydrate [:model/Card :param_fields]
@@ -486,7 +486,7 @@
   "Returns a set of all Field IDs referenced by template tags on this card.
 
   To get these IDs broken out by the Param ID that references them, use [[card->template-tag-param-id->field-ids]]."
-  [card :- [:maybe :metabase.queries.schema/card]]
+  [card :- [:maybe :metabase.queries.schema/card.partial]]
   (some-> card :dataset_query not-empty lib-be/normalize-query lib/all-template-tag-field-ids not-empty))
 
 (def ^:private ParamWithMapping

@@ -542,7 +542,7 @@
   (->> (embed/get-in-unsigned-token-or-throw unsigned-token [:resource :dashboard])
        (eid-translation/->id :model/Dashboard)))
 
-(mu/defn dashboard-for-unsigned-token :- ::dashboards.schema/dashboard
+(mu/defn dashboard-for-unsigned-token :- ::api.public/public-dashboard
   "Return the info needed for embedding about Dashboard specified in `token`."
   [unsigned-token :- UnsignedToken
    & {:keys [embedding-params enable-embedding?]} :- [:maybe [:map {:closed true}

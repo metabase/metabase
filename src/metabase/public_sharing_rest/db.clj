@@ -17,7 +17,7 @@
    & {:keys [enable-embedding?]} :- [:maybe [:map {:closed true} [:enable-embedding? {:optional true} [:maybe :boolean]]]]]
   (when-not (or (nil? card-id) (pos-int? card-id))
     (throw (ex-info "card-id must be a positive integer" {:card-id card-id})))
-  (t2/select-one [:model/Card :id :dataset_query :description :display :name :parameters :visualization_settings
+  (t2/select-one [:model/Card :id :collection_id :dataset_query :description :display :name :parameters :visualization_settings
                   :card_schema :type :entity_id :result_metadata :dimensions :dimension_mappings]
                  {:where [:and
                           [:= :id card-id]

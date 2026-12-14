@@ -171,7 +171,7 @@
   "Transforms native query's `template-tags` into `parameters`.
   An older style was to not include `:template-tags` onto cards as parameters. I think this is a mistake and they
   should always be there. Apparently lots of e2e tests are sloppy about this so this is included as a convenience."
-  [card :- [:maybe ::queries.schema/card]]
+  [card :- [:maybe ::queries.schema/card.partial]]
   (for [{tag-type :type, widget-type :widget-type, :as tag} (some-> card :dataset_query not-empty lib/all-template-tags)
         :when                         (parameter-template-tag? tag)]
     {:id       (:id tag)
@@ -317,7 +317,7 @@
   However, since card.parameters is a recently added feature, there may be instances where a template-tag
   is not present in the parameters.
   This function ensures that all template-tags are converted to parameters and added to card.parameters."
-  [{:keys [parameters] :as card} :- ::queries.schema/card]
+  [{:keys [parameters] :as card} :- ::queries.schema/card.partial]
   (let [tag-parameters              (template-tag-parameters card)
         id->template-tags-parameter (m/index-by :id tag-parameters)
         parameter-ids               (into #{} (map :id) parameters)

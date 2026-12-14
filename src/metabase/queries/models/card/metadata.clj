@@ -1,6 +1,7 @@
 (ns metabase.queries.models.card.metadata
   "Code related to Card metadata (re)calculation and saving updated metadata asynchronously."
   (:require
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.analyze.core :as analyze]
    [metabase.api.common :as api]
@@ -207,15 +208,21 @@ saved later when it is ready."
                  (->> (remove (comp old-names :name) new-metadata)
                       (map update-fn))))))
 
+(mr/def ::unsaved-card
+  "A new Card, or a stored one with the changes of an update applied, before the write fills in the columns given as nil."
+  [:merge
+   ::queries.schema/card
+   (mut/optional-keys ::queries.schema/card.update [:id])])
+
 (mu/defn populate-result-metadata :- [:map
                                       [:result_metadata {:optional true} [:maybe [:sequential ::lib.schema.metadata/lib-or-legacy-column]]]]
   "When inserting/updating a Card, populate the result metadata column if not already populated by inferring the
   metadata from the query."
-  ([card :- ::queries.schema/card]
+  ([card :- ::unsaved-card]
    (populate-result-metadata card nil))
 
-  ([{query :dataset_query metadata :result_metadata :as card} :- ::queries.schema/card
-    changes :- [:maybe ::queries.schema/card]]
+  ([{query :dataset_query metadata :result_metadata :as card} :- ::unsaved-card
+    changes :- [:maybe (mut/optional-keys ::queries.schema/card.update [:id])]]
    (-> (cond
          ;; not updating the query => no-op
          (and (not-empty changes)
