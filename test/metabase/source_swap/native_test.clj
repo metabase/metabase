@@ -386,7 +386,7 @@
                                                                    "SELECT * FROM ORDERS"
                                                                    {:table "ORDERS"}
                                                                    "{{#123-my-card}}")]
-      (is (= "SELECT * FROM {{#123-my-card}}" result)
+      (is (= "SELECT * FROM {{#123-my-card}} AS ORDERS" result)
           "Card reference should not be wrapped in double quotes"))))
 
 ;;; ------------------------------------------------ table→table for native queries ------------------------------------------------
@@ -437,8 +437,7 @@
           result (source-swap.native/swap-source-in-native-stages query
                                                                   [:table (meta/id :products)]
                                                                   [:card 1])]
-      (is (str/includes? (lib/raw-native-query result) "{{#1-card-1}}"))
-      (is (not (str/includes? (lib/raw-native-query result) "PRODUCTS")))
+      (is (= "SELECT * FROM {{#1-card-1}} AS PRODUCTS" (lib/raw-native-query result)))
       (is (=? [{:name "#1-card-1", :card-id 1}]
               (lib/template-tags result))))))
 
@@ -460,9 +459,7 @@
           result (source-swap.native/swap-source-in-native-stages query
                                                                   [:table (meta/id :products)]
                                                                   [:card 1])]
-      (is (str/includes? (lib/raw-native-query result) "{{#1-card-1}}"))
-      (is (not (str/includes? (lib/raw-native-query result) "PUBLIC.{{")))
-      (is (not (str/includes? (lib/raw-native-query result) "PRODUCTS"))))))
+      (is (= "SELECT * FROM {{#1-card-1}} AS PRODUCTS" (lib/raw-native-query result))))))
 
 ;;; ------------------------------------------------ card→table for native queries ------------------------------------------------
 
@@ -623,11 +620,26 @@
   (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
     (testing "A table-to-card swap writes the card reference without the dialect's identifier quotes"
       (doseq [driver [:postgres :mysql :bigquery-cloud-sdk :sqlserver :sparksql]]
-        (is (=? ["SELECT id FROM " {:k "#1-foo"} " WHERE id < 3"]
+        (is (=? ["SELECT id FROM " {:k "#1-foo"} " AS orders WHERE id < 3"]
                 (lib.params.parse/parse
                  (#'source-swap.native/replace-table-in-native-sql
                   driver "SELECT id FROM orders WHERE id < 3" "orders" "{{#1-foo}}")))
             driver)))))
+
+(deftest ^:parallel replace-table-with-card-keeps-column-qualifiers-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "A table-to-card swap aliases the card reference so column qualifiers naming the table still resolve"
+      (doseq [[driver sql expected]
+              [[:postgres "SELECT orders.id FROM orders" "SELECT orders.id FROM {{#1-foo}} AS orders"]
+               [:postgres "SELECT public.orders.id FROM public.orders" "SELECT orders.id FROM {{#1-foo}} AS orders"]
+               [:mysql "SELECT orders.id FROM orders" "SELECT orders.id FROM {{#1-foo}} AS orders"]
+               [:oracle "SELECT orders.id FROM orders" "SELECT orders.id FROM {{#1-foo}} orders"]
+               [:postgres "SELECT o.id FROM orders o" "SELECT o.id FROM {{#1-foo}} o"]]]
+        (is (= expected
+               (#'source-swap.native/replace-table-in-native-sql
+                driver sql (cond-> {:table "orders"} (str/includes? sql "public.") (assoc :schema "public"))
+                "{{#1-foo}}"))
+            [driver sql])))))
 
 (deftest replace-table-with-card-by-regenerating-leaves-card-reference-unquoted-test
   (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
