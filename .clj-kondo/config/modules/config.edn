@@ -251,6 +251,9 @@
                     :model/Document
                     :model/Field
                     :model/ModerationReview
+                    :model/Notification
+                    :model/NotificationCard
+                    :model/NotificationHandler
                     :model/PermissionsGroup
                     :model/Pulse
                     :model/PulseCard
