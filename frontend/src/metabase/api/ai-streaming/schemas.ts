@@ -100,6 +100,8 @@ export type GeneratedCard = {
   description?: string;
   query: GeneratedQuery;
   display?: CardDisplayType;
+  /** The tool call that generated the card. */
+  tool_call_id?: string;
 };
 
 export type GeneratedDashboard = {
@@ -107,6 +109,8 @@ export type GeneratedDashboard = {
   id?: number;
   title: string;
   url: string;
+  /** The tool call that generated the dashboard. */
+  tool_call_id?: string;
 };
 
 export type GeneratedEntity = GeneratedCard | GeneratedDashboard;

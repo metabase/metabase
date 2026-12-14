@@ -1137,6 +1137,34 @@ describe("ConversationDetailPage", () => {
         );
       });
 
+      it("shows the error of a failed LLM call on keyboard focus", async () => {
+        setup({
+          conversation: llmCallConversation([
+            {
+              iteration: 1,
+              status: "error",
+              error_class: "ExceptionInfo",
+              duration_ms: 1000,
+              retry_delay_ms: 500,
+            },
+            { iteration: 1, attempt: 2, duration_ms: 3000 },
+          ]),
+        });
+
+        const detail = `ExceptionInfo · Took ${formatDurationLong(1000)} · Retried after ${formatDurationLong(500)}`;
+        const [failed, succeeded] =
+          await screen.findAllByTestId("llm-call-row");
+        const button = within(failed).getByRole("button", {
+          name: `Failed: ${detail}`,
+        });
+        act(() => button.focus());
+
+        expect(button).toHaveFocus();
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(detail);
+        // a call with no details has nothing to focus
+        expect(within(succeeded).queryByRole("button")).not.toBeInTheDocument();
+      });
+
       it("shows no label for an LLM call that still runs", async () => {
         setup({
           conversation: llmCallConversation([

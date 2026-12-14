@@ -1,7 +1,9 @@
+import { c } from "ttag";
+
 import { dayjs } from "metabase/dayjs";
 import { ProviderTypeMark } from "metabase/metabot/components/AIProviderConfigurationForm";
 import { useSetting } from "metabase/settings";
-import { Flex, Icon, Text, Tooltip } from "metabase/ui";
+import { Flex, Icon, Text, Tooltip, UnstyledButton } from "metabase/ui";
 import {
   DEFAULT_DATE_STYLE,
   DEFAULT_TIME_STYLE,
@@ -159,18 +161,47 @@ export function LlmCallRow({ call }: { call: LlmCallTiming }) {
           </Text>
         )}
       </Flex>
-      {summary && (
-        <Tooltip label={detail} disabled={detail == null}>
-          <Text
-            size="sm"
-            c="text-secondary"
-            className={S.llmCallTiming}
-            data-testid="llm-call-row-timing"
-          >
-            {summary}
-          </Text>
-        </Tooltip>
-      )}
+      {summary && <LlmCallTimingLabel summary={summary} detail={detail} />}
     </Flex>
+  );
+}
+
+/**
+ * The time or status of an LLM call. With `detail`, the label is a button that
+ * shows `detail` in a tooltip on hover and on keyboard focus. The tooltip sets
+ * no `aria-describedby`, so the accessible name of the button holds `detail`.
+ */
+function LlmCallTimingLabel({
+  summary,
+  detail,
+}: {
+  summary: string;
+  detail: string | null;
+}) {
+  if (detail == null) {
+    return (
+      <Text
+        size="sm"
+        c="text-secondary"
+        className={S.llmCallTiming}
+        data-testid="llm-call-row-timing"
+      >
+        {summary}
+      </Text>
+    );
+  }
+
+  return (
+    <Tooltip label={detail}>
+      <UnstyledButton
+        className={S.llmCallTiming}
+        aria-label={c("{0} is the status of an LLM call, {1} its details")
+          .t`${summary}: ${detail}`}
+      >
+        <Text size="sm" c="text-secondary" data-testid="llm-call-row-timing">
+          {summary}
+        </Text>
+      </UnstyledButton>
+    </Tooltip>
   );
 }

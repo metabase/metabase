@@ -51,18 +51,34 @@ export function getLlmCallRowKey(messageId: string, llmCallId: number): string {
 type ReplyStep = {
   /** The key of the row of the first part of the step. */
   rowKey: string;
-  hasToolCall: boolean;
+  /** The ids of the tool calls of the step. */
+  toolCallIds: Set<string>;
   /** The LLM call attempts that asked for the tool calls of the step. */
   llmCallIds: Set<number>;
   /** The iteration of those attempts, or null when no tool call has one. */
   iteration: number | null;
 };
 
+/** The tool call that made a data part, as the stream stamps it on the data. */
+function getDataPartToolCallId(part: MetabotMessagePart): string | undefined {
+  if (part.type !== "data_part") {
+    return undefined;
+  }
+  const { data } = part.part;
+  const hasToolCallId =
+    typeof data === "object" &&
+    data != null &&
+    !Array.isArray(data) &&
+    "tool_call_id" in data &&
+    typeof data.tool_call_id === "string";
+  return hasToolCallId ? data.tool_call_id : undefined;
+}
+
 /**
  * The steps of a reply. An LLM call writes texts and then asks for tool calls,
- * so a step is a run of parts that ends with its tool calls. The next step
- * starts at the next part that is no tool call, or at a tool call that another
- * LLM call asked for.
+ * so a step is a run of parts that ends with its tool calls and the data parts
+ * those tool calls made. The next step starts at the next other part, or at a
+ * tool call that another LLM call asked for.
  */
 function getReplySteps(
   message: MetabotMessage,
@@ -80,9 +96,15 @@ function getReplySteps(
       part.type === "tool_call"
         ? toolCallById.get(part.id)?.llm_call_id
         : undefined;
+    const dataToolCallId = getDataPartToolCallId(part);
+    const isOfCurrentToolCalls =
+      part.type === "tool_call" ||
+      (dataToolCallId != null &&
+        current != null &&
+        current.toolCallIds.has(dataToolCallId));
     const isNewStep =
       current == null ||
-      (current.hasToolCall && part.type !== "tool_call") ||
+      (current.toolCallIds.size > 0 && !isOfCurrentToolCalls) ||
       // a tool call that another LLM call asked for, with no text before it
       (llmCallId != null &&
         current.llmCallIds.size > 0 &&
@@ -90,14 +112,14 @@ function getReplySteps(
     if (isNewStep) {
       steps.push({
         rowKey: getTimelineRowKey(message.id, part.id),
-        hasToolCall: false,
+        toolCallIds: new Set(),
         llmCallIds: new Set(),
         iteration: null,
       });
     }
     const step = steps[steps.length - 1];
     if (part.type === "tool_call") {
-      step.hasToolCall = true;
+      step.toolCallIds.add(part.id);
     }
     if (llmCallId != null) {
       step.llmCallIds.add(llmCallId);
@@ -109,15 +131,15 @@ function getReplySteps(
 
 /**
  * The key of the row before which the attempts with no step of their own go:
- * the first part after the last tool call, else the status row, else the end
- * slot.
+ * the first part after the last step with tool calls, else the status row,
+ * else the end slot.
  */
 function getReplyFinalRowKey(
   message: MetabotMessage,
   steps: ReplyStep[],
 ): string {
   const lastStep = steps.at(-1);
-  if (lastStep != null && !lastStep.hasToolCall) {
+  if (lastStep != null && lastStep.toolCallIds.size === 0) {
     return lastStep.rowKey;
   }
   return hasMessageStatusRow(message.status, message.parts.length)
@@ -130,7 +152,7 @@ function getReplyFinalRowKey(
  * attempt goes before the step whose tool calls it asked for. An attempt that
  * asked for none, as a failed one or the one that wrote the final text, goes
  * before the first step of the same or a later iteration, or else before the
- * first part after the last tool call, or else before the status row of the
+ * first part after the last step with tool calls, or else before the status row of the
  * reply, or else in the end slot. All parts count as shown, as in debug mode.
  */
 function getReplyLlmCallsByRowKey(

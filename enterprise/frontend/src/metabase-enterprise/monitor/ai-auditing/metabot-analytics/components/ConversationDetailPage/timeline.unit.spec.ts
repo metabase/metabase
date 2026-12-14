@@ -472,7 +472,65 @@ describe("LLM call rows", () => {
     expect(getCallIds(partKey("text-1"))).toEqual([3]);
   });
 
-  it("starts a step at a data part after a tool call, and puts the last attempt before it", () => {
+  it("keeps a data part of a tool call in the step of the tool call, and puts the next attempt after it", () => {
+    const chart = createMockMetabotGeneratedCardPart({
+      id: "chart-1",
+      toolCallId: "call-1",
+    });
+    const { keys, getCallIds } = setupReply({
+      parts: [toolCall("call-1"), chart, text("text-1")],
+      timing: {
+        llm_calls: [llmCallTiming(1, 1), llmCallTiming(2, 2)],
+        tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 1)],
+      },
+    });
+
+    expect(getCallIds(partKey("text-1"))).toEqual([2]);
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      partKey("chart-1"),
+      llmKey(2),
+      partKey("text-1"),
+      partKey(),
+    ]);
+  });
+
+  it("keeps a data part of a tool call in its step when a tool call of the next attempt follows", () => {
+    const chart = createMockMetabotGeneratedCardPart({
+      id: "chart-1",
+      toolCallId: "call-1",
+    });
+    const { keys } = setupReply({
+      parts: [toolCall("call-1"), chart, toolCall("call-2"), text("text-1")],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [
+          toolCallTiming("call-1", FIRST_CALL_TIME, 1),
+          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
+        ],
+      },
+    });
+
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      partKey("chart-1"),
+      llmKey(2),
+      partKey("call-2"),
+      llmKey(3),
+      partKey("text-1"),
+      partKey(),
+    ]);
+  });
+
+  it("starts a step at a data part that no tool call of the step made, and puts the last attempt before it", () => {
     const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
     const { keys, getCallIds } = setupReply({
       parts: [toolCall("call-1"), chart, text("text-1")],

@@ -169,10 +169,13 @@ export function createMockMetabotChainOfThoughtPart(
 export function createMockMetabotGeneratedCardPart({
   databaseId = 1,
   tableId = 2,
+  toolCallId,
   ...opts
 }: Partial<MetabotAgentDataPartMessage> & {
   databaseId?: number;
   tableId?: number;
+  /** The tool call that generated the card, stamped on the data. */
+  toolCallId?: string;
 } = {}): MetabotAgentDataPartMessage {
   return {
     id: `part-${++partCount}`,
@@ -205,6 +208,7 @@ export function createMockMetabotGeneratedCardPart({
             ),
           ),
         },
+        ...(toolCallId != null && { tool_call_id: toolCallId }),
       },
     },
     ...opts,
