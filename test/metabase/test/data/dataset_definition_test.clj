@@ -6,7 +6,7 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(deftest dataset-with-custom-pk-test
+(deftest ^:parallel dataset-with-custom-pk-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc
                                              :+features [:metadata/key-constraints]})
     (mt/dataset (mt/dataset-definition "custom-pk"
@@ -40,7 +40,7 @@
      {:field-name "song_id",   :base-type :type/Integer, :pk? true}]
     [[1 2]]]])
 
-(deftest dataset-with-custom-composite-pk-test
+(deftest ^:parallel dataset-with-custom-composite-pk-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc
                                              :+features [:metadata/key-constraints]})
     (mt/dataset composite-pk

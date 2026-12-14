@@ -17,7 +17,6 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
@@ -359,13 +358,22 @@
    :id
    {:default nil}))
 
+(defn- readable-transforms-by-target-table-id
+  [table-ids]
+  (->> (warehouse-schema.db/transforms-by-target-table-id table-ids)
+       vals
+       mi/readable
+       ;; the Transform `:can_read` hydration also puts its answer in the row, not only in the metadata
+       (map #(dissoc % :can_read))
+       (u/index-by :target_table_id)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
    #(if-let [table-ids (not-empty (into #{} (keep :id) tables))]
-      (warehouse-schema.db/transforms-by-target-table-id table-ids)
+      (readable-transforms-by-target-table-id table-ids)
       {})
    :id
    {:default nil}))
@@ -404,19 +412,14 @@
 
 (mi/define-batched-hydration-method with-metrics
   :metrics
-  "Efficiently hydrate the Metrics for a collection of `tables`.
-
-  Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's `:dimensions`, so the
-  `card_schema` 24 backfill is skipped. Without that the upgrade builds the whole implicitly-joined dimension set
-  for every pre-curation metric on these tables -- work proportional to (metrics x columns), then discarded --
-  which is minutes of CPU and enough garbage to exhaust the heap on a wide table with many old metrics (#83937).
-  Every other `card_schema` upgrade still runs."
+  "Efficiently hydrate the Metrics for a collection of `tables`. A metric that stores no `:dimensions` comes back
+  without any (see [[metabase.lib-metric.core/default-dimensions]])."
+  ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
+  ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]
   (with-objects :metrics
     (fn [table-ids]
-      (->> (binding [card-schema/*skip-dimension-backfill?* true]
-             (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids))
-           mi/readable))
+      (mi/readable (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids)))
     tables))
 
 (defn with-fields

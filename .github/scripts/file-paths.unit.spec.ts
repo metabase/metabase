@@ -201,6 +201,7 @@ describe("file-paths.yaml", () => {
 
   it.each([
     "enterprise/frontend/src/embedding-sdk-package/index.ts",
+    "enterprise/frontend/src/embedding-sdk-package/embedding-sdk-api-extractor.json",
     "docs/embedding/sdk/introduction.md",
     ".github/workflows/embedding-sdk.yml",
   ])("builds the SDK package for %s", (path) => {
@@ -419,5 +420,13 @@ describe("file-paths.yaml", () => {
     "bin/lint-migrations-file/deps.edn",
   ])("does not match backend_deps when %s changes", (file) => {
     expect(matches("backend_deps", file)).toBe(false);
+  });
+
+  it("runs host-app tests, required builds, and CI-script tests when run-host-app-e2e action changes", () => {
+    const file = ".github/actions/run-host-app-e2e/action.yml";
+    expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
+    expect(matches("build_uberjar", file)).toBe(true);
+    expect(matches("build_embedding_sdk_package", file)).toBe(true);
+    expect(matches("ci_scripts", file)).toBe(true);
   });
 });

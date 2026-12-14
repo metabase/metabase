@@ -383,9 +383,6 @@ jobs:
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
 
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-
       # No version bump here anymore: package.template.json's version is
       # already correct on this branch (bumped by sdk-version-bump-pr.yml
       # before merge), so we build with it as-is.
@@ -406,11 +403,12 @@ jobs:
 
   publish-npm:
     needs:
-      - runners
       - prepare-release
       - build-sdk
       - read-sdk-release-metadata
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - publish-npm'] }}
+    # npm trusted publishing accepts only GitHub-hosted runners, so this job
+    # is not routed through ci-conductor.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
