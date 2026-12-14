@@ -80,7 +80,7 @@
         transforms-base.u/massage-sql-query
         qp.preprocess/preprocess)))
 
-(deftest ^:mb/driver-tests make-join-step-query-mbql-single-condition-test
+(deftest ^:parallel ^:mb/driver-tests make-join-step-query-mbql-single-condition-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "single-condition left join produces two aggregations: COUNT(*) and COUNT(CASE ...)"
       (let [preprocessed (preprocess-query-with-join)
@@ -90,7 +90,7 @@
         (is (= 2 (count aggs))
             "should have COUNT(*) and COUNT(CASE WHEN condition THEN 1 END)")))))
 
-(deftest ^:mb/driver-tests make-join-step-query-mbql-multi-condition-test
+(deftest ^:parallel ^:mb/driver-tests make-join-step-query-mbql-multi-condition-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "multi-condition left join still produces two aggregations"
       (let [preprocessed (preprocess-query-with-multi-condition-join)

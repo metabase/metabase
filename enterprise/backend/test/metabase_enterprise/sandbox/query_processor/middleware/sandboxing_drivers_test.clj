@@ -290,7 +290,7 @@
                              (count (mt/rows
                                      (qp/process-query (mt/mbql-query venues {:limit 1})))))))))))))))))
 
-(deftest e2e-test-14
+(deftest ^:parallel e2e-test-14
   (mt/test-drivers (e2e-test-drivers)
     (testing (str "This test isn't covering a row level restrictions feature, but rather checking it it doesn't break "
                   "querying of a card as a nested query. Part of the row level perms check is looking at the table (or "

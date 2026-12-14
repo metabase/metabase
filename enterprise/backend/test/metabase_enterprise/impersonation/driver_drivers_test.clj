@@ -1217,7 +1217,7 @@
                            (qp/process-query)
                            (mt/rows)))))))))))))
 
-(deftest validate-impersonated-query-is-enforced-for-all-impersonation-drivers-test
+(deftest ^:parallel validate-impersonated-query-is-enforced-for-all-impersonation-drivers-test
   (testing "every driver that supports connection-impersonation enforces the single-statement guard (SEC-1189)"
     (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
       (let [query (fn [sql] {:lib/type :mbql/query :stages [{:lib/type :mbql.stage/native :native sql}]})]
@@ -1242,7 +1242,7 @@
           (is (= [[1]]
                  (mt/rows (qp/process-query (lib/native-query (mt/metadata-provider) "SELECT 1"))))))))))
 
-(deftest impersonated-native-single-statement-enforced-for-all-drivers-test
+(deftest ^:parallel impersonated-native-single-statement-enforced-for-all-drivers-test
   (testing "a multi-statement native query is rejected for every driver that advertises connection impersonation"
     (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
       (mt/with-premium-features #{:advanced-permissions}

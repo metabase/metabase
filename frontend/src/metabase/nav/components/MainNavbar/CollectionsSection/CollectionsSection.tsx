@@ -17,7 +17,11 @@ import {
 import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import { getIsRemoteSyncEnabled, useUserSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsSyncedContentOfficial,
+  useUserSetting,
+} from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection, CollectionItem } from "metabase-types/api";
@@ -56,6 +60,7 @@ export function CollectionsSection({
   const tenantCollectionId = useSelector(getUserTenantCollectionId);
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-collections-in-nav",
   );
@@ -72,6 +77,7 @@ export function CollectionsSection({
         tenantCollectionId,
         isTenantUser: isTenantsActive && isTenantUser,
         isRemoteSyncEnabled,
+        isSyncedContentOfficial,
       }),
     [
       rootCollection,
@@ -81,6 +87,7 @@ export function CollectionsSection({
       isTenantsActive,
       isTenantUser,
       isRemoteSyncEnabled,
+      isSyncedContentOfficial,
     ],
   );
 

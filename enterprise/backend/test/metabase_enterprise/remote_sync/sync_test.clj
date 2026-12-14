@@ -12,11 +12,39 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(deftest has-synced-content-filter-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/Card])]
+    (mt/with-temp [:model/Collection collection {:is_remote_synced false}
+                   :model/Card       card       {:collection_id (:id collection)}]
+      (testing "content outside the synced scope does not count"
+        (is (false? (sync/has-synced-content?))))
+      (t2/update! :model/Collection :id (:id collection) {:is_remote_synced true})
+      (testing "content in the synced scope counts, even before Git sync is enabled"
+        (is (true? (sync/has-synced-content?))))
+      (t2/update! :model/Card :id (:id card) {:archived true})
+      (testing "archived content outside the synced filter does not count"
+        (is (false? (sync/has-synced-content?)))))))
+
+(deftest has-synced-content-default-filter-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/TransformTag :model/Glossary])]
+    (mt/with-temp [:model/Glossary _ {:term "Birds" :definition "Feathered friends"}]
+      (testing "models that sync every row count, including those after an empty model"
+        (is (true? (sync/has-synced-content?)))))))
+
+(deftest has-synced-content-built-ins-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/TransformTag])]
+    (testing "built-in tags do not count"
+      (is (false? (sync/has-synced-content?))))
+    (mt/with-temp [:model/TransformTag _ {:name "Birds"}]
+      (testing "custom tags count"
+        (is (true? (sync/has-synced-content?)))))))
 
 (deftest push-test
   (remote-sync.tu/with-repository [url]

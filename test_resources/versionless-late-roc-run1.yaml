@@ -1,4 +1,4 @@
-# Test changelog for metabase.app-db.liquibase.rollback-drivers-test/rollback-reverses-version-less-reran-changesets-newer-than-the-target-test.
+# Test changelog for metabase.app-db.liquibase.rollback-app-db-test/rollback-reverses-version-less-reran-changesets-newer-than-the-target-test.
 # Simulates 65.0: a table, a column and a runOnChange view over that column, all version-less. `versionless-late-roc-run2.yaml`
 # is 65.1's changelog, where only the view's SQL was edited in place (same changeset identity, changed checksum).
 databaseChangeLog:

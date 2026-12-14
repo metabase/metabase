@@ -806,7 +806,9 @@ describe("PreviewAccessPage", () => {
       });
 
       expect(
-        await screen.findByText("This preview ended after 10 minutes."),
+        await screen.findByText(
+          "Your preview ended. A preview lasts 10 minutes from when it starts, however many questions or dashboards you open.",
+        ),
       ).toHaveStyle({ marginTop: "var(--mantine-spacing-xxs)" });
       expect(screen.getByRole("button", { name: "Preview again" })).toHaveStyle(
         { marginTop: "var(--mantine-spacing-lg)" },
@@ -825,7 +827,9 @@ describe("PreviewAccessPage", () => {
       });
 
       expect(
-        await screen.findByText("This preview ended after 10 minutes."),
+        await screen.findByText(
+          "Your preview ended. A preview lasts 10 minutes from when it starts, however many questions or dashboards you open.",
+        ),
       ).toBeInTheDocument();
       expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
       expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
@@ -843,7 +847,9 @@ describe("PreviewAccessPage", () => {
         JSON.stringify({ user_id: 2 }),
       ]);
       expect(
-        screen.queryByText("This preview ended after 10 minutes."),
+        screen.queryByText(
+          "Your preview ended. A preview lasts 10 minutes from when it starts, however many questions or dashboards you open.",
+        ),
       ).not.toBeInTheDocument();
     });
   });
