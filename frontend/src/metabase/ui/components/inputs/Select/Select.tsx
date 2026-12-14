@@ -25,8 +25,8 @@ export type SelectData<Value extends string | null> =
   | Value[];
 
 /**
- * Mantine v7 loosened up the value types for Select, removing the generics, which sucks
- * This re-introduces the value generics to keep the type safety
+ * Narrows Mantine's Select value type to string, plus null for a cleared select,
+ * so that callers get typed `value` and `onChange`.
  */
 export interface SelectProps<Value extends string | null = string> extends Omit<
   MantineSelectProps,
