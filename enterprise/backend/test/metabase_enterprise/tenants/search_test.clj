@@ -11,6 +11,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.users.models.user :as user]
    [toucan2.core :as t2]))
 
 (comment
@@ -65,3 +66,28 @@
                                                          :calculate_available_models true)]
                       (is (= #{card-id} (set (map :id (:data response)))))
                       (is (= #{"card"} (set (:available_models response)))))))))))))))
+
+(deftest archived-shared-tenant-collection-read-only-search-test
+  (mt/with-premium-features #{:tenants}
+    (mt/with-temporary-setting-values [use-tenants true]
+      (let [search-term (mt/random-name)]
+        (mt/with-temp [:model/Tenant {tenant-id :id} {}
+                       :model/Collection {shared-id :id} {:namespace collection/shared-tenant-ns}
+                       :model/Card {archived-id :id} {:name search-term, :collection_id shared-id}]
+          (mt/with-model-cleanup [:model/User]
+            (let [[{tenant-user-id :id}] (user/create-users! [{:email (mt/random-email) :tenant_id tenant-id}])]
+              (perms/revoke-collection-permissions! (perms/all-external-users-group) shared-id)
+              (perms/grant-collection-read-permissions! (perms/all-external-users-group) shared-id)
+              (is (false? (:can_write (mt/user-http-request tenant-user-id :get 200
+                                                           (str "collection/" shared-id)))))
+              (mt/user-http-request :crowberto :put 200 (str "card/" archived-id) {:archived true})
+              (doseq [engine (filter search.engine/supported-engine?
+                                     [:search.engine/in-place :search.engine/appdb])]
+                (testing (name engine)
+                  (let [params [:q search-term :search_engine (name engine) :archived true
+                                :calculate_available_models true]
+                        admin-response (apply mt/user-http-request :crowberto :get 200 "search" params)
+                        tenant-response (apply mt/user-http-request tenant-user-id :get 200 "search" params)]
+                    (is (= #{archived-id} (set (map :id (:data admin-response)))))
+                    (is (empty? (:data tenant-response)))
+                    (is (empty? (:available_models tenant-response)))))))))))))
