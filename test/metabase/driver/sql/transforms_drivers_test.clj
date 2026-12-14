@@ -14,7 +14,7 @@
    [metabase.transforms.test-util :as transforms.tu]
    [toucan2.core :as t2]))
 
-(deftest compile-transform-contract-test
+(deftest ^:parallel compile-transform-contract-test
   (testing "compile-transform should return [sql params] format"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "simple table name"
@@ -74,7 +74,7 @@
           (is (not (re-find #"test_data" sql)) "the dash must not be munged to an underscore")
           (is (re-find #"some_out_tbl" sql) "the bare output-table segment is still present"))))))
 
-(deftest compile-drop-table-contract-test
+(deftest ^:parallel compile-drop-table-contract-test
   (testing "compile-drop-table should return [sql params] format"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "simple table name"
@@ -104,7 +104,7 @@
               (is (re-find #"my_schema" sql) "Schema name should be present")
               (is (re-find #"my_table" sql) "Table name should be present"))))))))
 
-(deftest execute-transform-assembles-queries-test
+(deftest ^:parallel execute-transform-assembles-queries-test
   (testing "execute-transform! should pass correct format to execute-raw-queries!"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (let [compile-result (driver/compile-transform driver/*driver*
@@ -123,7 +123,7 @@
             (is (every? #(>= (count %) 1) queries))
             (is (every? #(string? (first %)) queries))))))))
 
-(deftest format-honeysql-returns-vector-test
+(deftest ^:parallel format-honeysql-returns-vector-test
   (testing "format-honeysql returns [sql & params] format"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (let [result (sql.qp/format-honeysql driver/*driver* {:select [:*]
@@ -135,7 +135,7 @@
         (testing "contains SELECT statement"
           (is (re-find #"(?i)SELECT" (first result))))))))
 
-(deftest table-identifier-formatting-test
+(deftest ^:parallel table-identifier-formatting-test
   (testing "Table identifiers are properly formatted"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "simple table name"
@@ -151,7 +151,7 @@
           (is (or (re-find #"schema.*my_table" (first result))
                   (re-find #"my_table" (first result)))))))))
 
-(deftest compile-insert-test
+(deftest ^:parallel compile-insert-test
   (testing "compile-insert generates INSERT INTO statements"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (testing "simple table name"
