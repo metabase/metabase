@@ -47,6 +47,7 @@
    [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
+   (java.sql Connection DatabaseMetaData ResultSet)
    (liquibase Scope)
    (liquibase.changelog ChangeLogHistoryServiceFactory)))
 
@@ -6268,3 +6269,31 @@
       (testing "rollback lets older builds recalculate rewritten checksums and preserves unrelated ones"
         (is (nil? (checksum "w3nb6y")))
         (is (= unchanged (checksum "k4zf7x")))))))
+
+(defn- worktree-views
+  "The lower-cased names of the `v_worktree_` views in the app DB."
+  []
+  (t2/with-connection [^Connection conn]
+    (let [^DatabaseMetaData md (.getMetaData conn)]
+      (with-open [^ResultSet rs (.getTables md (.getCatalog conn) nil "%" (into-array String ["VIEW"]))]
+        (into #{}
+              (comp (map u/lower-case-en) (filter #(str/starts-with? % "v_worktree_")))
+              (loop [acc []]
+                (if (.next rs) (recur (conj acc (.getString rs "TABLE_NAME"))) acc)))))))
+
+(deftest drop-worktree-views-test
+  (impl/test-migrations ["kfajl1" "q7wv2d"] [migrate!]
+    (let [boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (= #{"v_worktree_field" "v_worktree_table"} (worktree-views)))
+      (migrate!)
+      (testing "the migration drops the Table and Field views"
+        (is (= #{} (worktree-views))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "the rollback creates them again, the Field view with its lookup columns"
+        (is (= #{"v_worktree_field" "v_worktree_table"} (worktree-views)))
+        (is (empty? (t2/select-fn-vec :settings_fk_target_field_id :v_worktree_field :id -1)))
+        (is (empty? (t2/select-fn-vec :data_layer :v_worktree_table :id -1)))))))

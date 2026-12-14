@@ -1,6 +1,6 @@
 (ns metabase.funnysql.sandbox
-  "Rewrites Funny SQL queries to read some tables in place of others and to read, update, delete and insert only the rows
-  of some tables whose column holds one value, throwing for a query it cannot rewrite that way."
+  "Rewrites Funny SQL queries to read some tables or subqueries in place of tables and to read, update, delete and
+  insert only the rows of some tables whose column holds one value, throwing for a query it cannot rewrite that way."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -27,7 +27,7 @@
   (get row-filters (identifier-key x)))
 
 (defn- substitute
-  "The table `ctx` reads in place of the table `x`, or nil."
+  "The table or subquery `ctx` reads in place of the table `x`, or nil."
   [{:keys [table-substitutions]} x]
   (get table-substitutions (identifier-key x)))
 
@@ -113,7 +113,7 @@
 
 (defn- read-item
   "The table reference `item` with its subquery sandboxed and its table read through the substitution of `ctx`, under
-  the name the rest of the query uses."
+  the name the rest of the query uses, a substituted subquery written as it is."
   [ctx item]
   (let [[source alias] (item-parts item)]
     (cond
@@ -124,11 +124,12 @@
 
 (defn- read-condition
   "The condition that a row of the table reference `item`, as [[read-item]] reads it, passes the row filter of `ctx`, or
-  nil when it has none."
+  nil when it has none, as a substituted subquery has none."
   [ctx item]
-  (let [[source alias] (item-parts item)]
-    (when (keyword? source)
-      (when-let [f (row-filter ctx (or (substitute ctx source) source))]
+  (let [[source alias] (item-parts item)
+        substitution     (when (keyword? source) (substitute ctx source))]
+    (when (and (keyword? source) (not (map? substitution)))
+      (when-let [f (row-filter ctx (or substitution source))]
         (in-filter ctx f (relation-name source alias))))))
 
 (defn- target-condition
@@ -492,9 +493,10 @@
    :row-filters         (update-keys (or row-filters {}) identifier-key)})
 
 (mu/defn sandbox-query :- ::funnysql.schema/query
-  "`query` reading each table of `:table-substitutions` in place of its key, under the name the rest of the query uses,
-  and reading, updating, deleting and inserting only the rows of each table of `:row-filters` whose column holds its
-  value on the app DB `engine`, throwing for a query it cannot rewrite that way, even with no options."
+  "`query` reading each table or subquery of `:table-substitutions` in place of its key, under the name the rest of the
+  query uses, a subquery as it is with no row filter, and reading, updating, deleting and inserting only the rows of
+  each table of `:row-filters` whose column holds its value on the app DB `engine`, throwing for a query it cannot
+  rewrite that way, even with no options."
   [engine :- ::funnysql.schema/engine
    query  :- ::funnysql.schema/query
    opts   :- ::funnysql.schema/sandbox.options]

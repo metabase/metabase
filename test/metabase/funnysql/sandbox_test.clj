@@ -55,12 +55,14 @@
   (jdbc/execute! conn (funnysql.format/format query (mdb/db-type)) {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
 
 (defn- sandboxed
-  "`query` rewritten by the sandbox with [[options]], also reading `:sbx_v` in place of `:sbx_a` when `substitute?`."
+  "`query` rewritten by the sandbox with [[options]], also reading `:sbx_v` in place of `:sbx_a` when `substitute?` is
+  true, or through the substitutions `substitute?` maps when it is a map."
   ([query]
    (sandboxed query false))
   ([query substitute?]
    (sandbox/sandbox-query (mdb/db-type) query (cond-> options
-                                                substitute? (assoc :table-substitutions {:sbx_a :sbx_v})))))
+                                                (map? substitute?) (assoc :table-substitutions substitute?)
+                                                (true? substitute?) (assoc :table-substitutions {:sbx_a :sbx_v})))))
 
 (defn- do-with-tables!
   "Call `f` with a connection to the app DB holding the filled [[tables]], dropping them after."
@@ -205,6 +207,32 @@
        [{:id 1, :x 11}] {:select [:sbx_a.id :sbx_a.x], :from [:sbx_a]}
        [{:id 1, :x 11}] {:select [:t.id :t.x], :from [[:sbx_a :t]]}
        [{:id 1}]        {:select [:sbx_b.id], :from [:sbx_b], :join [:sbx_a [:= :sbx_a.id :sbx_b.a_id]]}))))
+
+(def ^:private subquery-substitution
+  "A substitution reading the rows of `sbx_a` whose `w` is not [[kept]], with `x` plus one, in place of `sbx_a`, through a
+  subquery over `sbx_a` that the sandbox must write as it is: rewritten, it would read `sbx_a` through itself or keep
+  only the rows of [[kept]]."
+  {:sbx_a (subquery {:select [:id [[:+ :x 1] :x]], :from [:sbx_a], :where [:<> :w kept]})})
+
+(deftest reads-through-subquery-substitution-test
+  (testing "a substituted subquery is read as it is, with no row filter, under the name the rest of the query uses"
+    (do-with-tables!
+     (fn [conn]
+       (are [expected query] (= expected (normalized (run-query conn (sandboxed query subquery-substitution))))
+         [{:id 3, :x 31} {:id 4, :x 41}] {:select [:sbx_a.id :sbx_a.x], :from [:sbx_a]}
+         [{:id 3, :x 31} {:id 4, :x 41}] {:select [:id :x], :from :sbx_a}
+         [{:id 3, :x 31} {:id 4, :x 41}] {:select [:t.id :t.x], :from [[:sbx_a :t]]}
+         [{:id 2}]                       {:select [:sbx_b.id], :from [:sbx_b], :join [:sbx_a [:= :sbx_a.id :sbx_b.a_id]]}
+         [{:id 2}]                       {:select [:sbx_b.id], :from [:sbx_b]
+                                          :where  [:in :a_id (subquery {:select [:id], :from [:sbx_a]})]}))))
+  (testing "an unfiltered table substituted by a subquery is refused as a CTE name and in DDL"
+    (are [message query] (thrown-with-msg? clojure.lang.ExceptionInfo message
+                                           (sandboxed query {:sbx_n (subquery {:select [:id :x], :from [:sbx_n]})}))
+      #"CTE named like a filtered table"
+      {:with [[:sbx_n (subquery {:select [:id], :from [:sbx_b]})]], :select [:id], :from [:sbx_n]}
+
+      #"DROP TABLE of a filtered or substituted table"
+      {:drop-table [:if-exists :sbx_n]})))
 
 (deftest writes-keep-to-filtered-rows-test
   (do-with-tables!

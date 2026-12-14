@@ -82,3 +82,23 @@
             (is (= {stored [nil nil] added [nil nil]}
                    (t2/select-fn->fn :field_id (juxt :semantic_type :fk_target_field_id)
                                      :model/FieldUserSettings :field_id [:in [stored added]])))))))))
+
+(deftest flags-a-worktree-can-set-read-as-stored-or-set-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id}       {}
+                     :model/Table    {hidden :id}      {:db_id db-id :name "HIDDEN" :show_in_getting_started false}
+                     :model/Table    {shown :id}       {:db_id db-id :name "SHOWN" :show_in_getting_started true}
+                     :model/Table    {set-shown :id}   {:db_id db-id :name "SET_SHOWN" :show_in_getting_started false}
+                     :model/Field    {folded :id}      {:table_id hidden :name "FOLDED" :json_unfolding false}
+                     :model/Field    {unfolded :id}    {:table_id hidden :name "UNFOLDED" :json_unfolding true}
+                     :model/Field    {set-folded :id}  {:table_id hidden :name "SET_FOLDED" :json_unfolding true}]
+        (mdb/with-worktree-scope worktree-id
+          (t2/insert! :model/TableUserSettings {:table_id set-shown :show_in_getting_started true})
+          (t2/insert! :model/FieldUserSettings {:field_id set-folded :json_unfolding false})
+          (testing "a worktree reads the flag of each Table as stored, or as the worktree set it"
+            (is (= {hidden false, shown true, set-shown true}
+                   (t2/select-pk->fn :show_in_getting_started :model/Table :id [:in [hidden shown set-shown]]))))
+          (testing "a worktree reads the flag of each Field as stored, or as the worktree set it"
+            (is (= {folded false, unfolded true, set-folded false}
+                   (t2/select-pk->fn :json_unfolding :model/Field :id [:in [folded unfolded set-folded]])))))))))

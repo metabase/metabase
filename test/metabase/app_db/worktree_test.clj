@@ -5,7 +5,9 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-worktrees-test :as schema-worktrees-test]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
+   [metabase.funnysql.core :as funnysql]
    [metabase.models.resolution :as models.resolution]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
@@ -323,3 +325,21 @@
             (testing "entity id names default worktree row in default worktree"
               (is (= main-card-id (mdb/with-default-worktree-scope
                                     (t2/select-one-pk :model/Card :entity_id entity-id)))))))))))
+
+(deftest worktree-reads-tables-and-fields-through-subqueries-test
+  (testing "a worktree other than the default one reads Tables and Fields through subqueries with its id as a literal"
+    (let [query {:select [:f.id :t.name]
+                 :from   [[:metabase_field :f]]
+                 :join   [[:metabase_table :t] [:= :t.id :f.table_id]]
+                 :where  [:= :f.id 1]}
+          sql   (fn [worktree-id]
+                  (mdb/with-worktree-scope worktree-id
+                    (funnysql/format (mdb.worktree/sandbox-worktree-query query) (mdb/db-type))))
+          [worktree-sql & worktree-params] (sql 2)]
+      (testing "with no view and no join to the worktree table"
+        (is (not (re-find #"(?i)v_worktree|remote_sync_worktree" worktree-sql))))
+      (testing "with the worktree id in the SQL and not among the parameters"
+        (is (re-find #"(?i)\bu[\"`]?\.[\"`]?worktree_id[\"`]? = 2\b" worktree-sql))
+        (is (not-any? #{2} worktree-params)))
+      (testing "the default worktree reads the tables"
+        (is (= (funnysql/format query (mdb/db-type)) (sql mdb/default-worktree-id)))))))

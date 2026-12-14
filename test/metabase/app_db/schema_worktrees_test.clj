@@ -1,16 +1,18 @@
 (ns metabase.app-db.schema-worktrees-test
-  "Tests of the remote sync worktree schema of the app DB: its keys, foreign keys, views and constraint names."
+  "Tests of the remote sync worktree schema of the app DB: its keys, foreign keys, Table and Field overlays and constraint
+  names."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.worktree :as mdb.worktree]
+   [metabase.funnysql.core :as funnysql]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection DatabaseMetaData ResultSet)))
+   (java.sql Connection DatabaseMetaData PreparedStatement ResultSet ResultSetMetaData)))
 
 (set! *warn-on-reflection* true)
 
@@ -127,16 +129,28 @@
                                    #(lower-name (.getString ^ResultSet % "COLUMN_NAME")))))
             [relation (u/upper-case-en relation)]))))
 
-(def ^:private view-lookup-columns
-  "The columns a view has beyond those of its table and `worktree_id`: the indexed columns from which it computes a
-  column, for lookups by that column through their indexes."
-  {:v_worktree_field #{"field_fk_target_field_id" "settings_fk_target_field_id"}})
+(def ^:private overlay-lookup-columns
+  "The columns an overlay subquery has beyond those of its table: the indexed columns from which it computes a column,
+  for lookups by that column through their indexes."
+  {:metabase_field #{"field_fk_target_field_id" "settings_fk_target_field_id"}})
 
-(deftest worktree-views-have-table-columns-test
-  (doseq [[table view] @#'mdb.worktree/view-substitutions]
-    (testing (str (name view) " has the columns of " (name table) ", worktree_id and the view's lookup columns, if any")
-      (is (= (into (conj (relation-columns (name table)) "worktree_id") (view-lookup-columns view))
-             (relation-columns (name view)))))))
+(defn- query-columns
+  "The lower-cased column names of the result of the Funny SQL `query`, as the app DB reports them."
+  [query]
+  (t2/with-connection [^Connection conn]
+    (let [[sql & params] (funnysql/format query (mdb/db-type))]
+      (with-open [^PreparedStatement stmt (.prepareStatement conn sql)]
+        (doseq [[i param] (map-indexed vector params)]
+          (.setObject stmt (int (inc i)) param))
+        (with-open [rs (.executeQuery stmt)]
+          (let [^ResultSetMetaData md (.getMetaData rs)]
+            (into #{} (map #(lower-name (.getColumnLabel md (int %)))) (range 1 (inc (.getColumnCount md))))))))))
+
+(deftest worktree-overlays-have-table-columns-test
+  (doseq [[table subquery] (#'mdb.worktree/overlay-subqueries 2)]
+    (testing (str "the overlay of " (name table) " has the columns of the table and its lookup columns, if any")
+      (is (= (into (relation-columns (name table)) (overlay-lookup-columns table))
+             (query-columns {:select [:*], :from [[subquery :o]], :limit 0}))))))
 
 (def ^:private unique-key-allowlist
   "The tables with `worktree_id` whose unique keys may leave it out; add one only when a row is unique across every
