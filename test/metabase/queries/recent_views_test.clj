@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.collections.test-utils :as collections.tu]
+   [metabase.config.core :as config]
    [metabase.queries.db :as queries.db]
    [metabase.queries.recent-views :as recent-views]
    [metabase.test :as mt]
@@ -37,29 +38,30 @@
                                models))))))))))))
 
 (deftest recent-remote-synced-model-curation-test
-  (mt/with-temp [:model/Collection {synced-id :id} {:is_remote_synced true}
-                 :model/Collection {official-id :id} {:authority_level "official"}
-                 :model/Card {synced-card-id :id} {:type :model, :collection_id synced-id}
-                 :model/Card {official-card-id :id} {:type :model, :collection_id official-id}
-                 :model/Card {verified-id :id} {:type :model}
-                 :model/Card {plain-id :id} {:type :model}]
-    (mt/with-test-user :crowberto
-      (mt/with-verified! {:card [verified-id]}
-        (mt/with-premium-features #{:remote-sync :official-collections :content-verification}
-          (let [ids [synced-card-id official-card-id verified-id plain-id]
-                curated-ids (fn []
-                              (into #{}
-                                    (comp (map #(recent-views/render-model % {:model_id (:id %)}))
-                                          (filter :curated)
-                                          (map :id))
-                                    (recent-views/load-cards ids)))]
-            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"
-                                               git-sync-mark-official true]
-              (is (= #{synced-card-id} (curated-ids)))
-              (mt/with-premium-features #{:official-collections :content-verification}
-                (is (= #{official-card-id verified-id} (curated-ids))))
-              (mt/with-temporary-setting-values [git-sync-mark-official false]
-                (is (= #{official-card-id verified-id} (curated-ids)))))))))))
+  (when config/ee-available?
+    (mt/with-temp [:model/Collection {synced-id :id} {:is_remote_synced true}
+                   :model/Collection {official-id :id} {:authority_level "official"}
+                   :model/Card {synced-card-id :id} {:type :model, :collection_id synced-id}
+                   :model/Card {official-card-id :id} {:type :model, :collection_id official-id}
+                   :model/Card {verified-id :id} {:type :model}
+                   :model/Card {plain-id :id} {:type :model}]
+      (mt/with-test-user :crowberto
+        (mt/with-verified! {:card [verified-id]}
+          (mt/with-premium-features #{:remote-sync :official-collections :content-verification}
+            (let [ids [synced-card-id official-card-id verified-id plain-id]
+                  curated-ids (fn []
+                                (into #{}
+                                      (comp (map #(recent-views/render-model % {:model_id (:id %)}))
+                                            (filter :curated)
+                                            (map :id))
+                                      (recent-views/load-cards ids)))]
+              (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"
+                                                 git-sync-mark-official true]
+                (is (= #{synced-card-id} (curated-ids)))
+                (mt/with-premium-features #{:official-collections :content-verification}
+                  (is (= #{official-card-id verified-id} (curated-ids))))
+                (mt/with-temporary-setting-values [git-sync-mark-official false]
+                  (is (= #{official-card-id verified-id} (curated-ids))))))))))))
 
 (deftest recent-personal-model-collection-test
   (mt/with-premium-features #{:content-verification}
