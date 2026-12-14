@@ -167,19 +167,43 @@ describe("draft", () => {
       expect(findDraft(editor)).toBeNull();
     });
 
-    it("selects the token before on ← at its start", () => {
-      const { editor } = createWithDraft([A, AND, B], 2, "x");
-      editor.commands.setTextSelection(4);
+    it.each([
+      { key: "ArrowLeft", modifiers: {}, caret: 4 },
+      { key: "ArrowLeft", modifiers: { shiftKey: true }, caret: 4 },
+      { key: "ArrowLeft", modifiers: { altKey: true }, caret: 4 },
+      { key: "ArrowRight", modifiers: {}, caret: 5 },
+      { key: "ArrowRight", modifiers: { shiftKey: true }, caret: 5 },
+      { key: "ArrowUp", modifiers: {}, caret: 5 },
+      { key: "ArrowDown", modifiers: {}, caret: 5 },
+    ])(
+      "keeps the caret in the draft on $key with $modifiers",
+      ({ key, modifiers, caret }) => {
+        const { editor } = createWithDraft([A, AND, B], 2, "x");
+        editor.commands.setTextSelection(caret);
+        expect(press(editor, key, modifiers)).toBe(true);
+        expect(findDraft(editor)).toMatchObject({ text: "x" });
+        expect(editor.state.selection.from).toBe(caret);
+      },
+    );
+
+    it("keeps a new filter on ← from the operator to the column", () => {
+      const { editor } = setup({ tokensByTree: [[]] });
+      insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
       press(editor, "ArrowLeft");
-      expect(findDraft(editor)).toBeNull();
-      expect(editor.state.selection).toMatchObject({ from: 1, to: 2 });
+      expect(readDraft(getCaretDraft(editor))).toMatchObject({
+        step: "column",
+        edited: COLUMN_PART,
+      });
+      press(editor, "ArrowLeft");
+      expect(readDraft(getCaretDraft(editor))).toMatchObject({
+        step: "column",
+      });
     });
 
-    it("selects the token after on → at its end", () => {
+    it("lets the browser move the caret within the text", () => {
       const { editor } = createWithDraft([A, AND, B], 2, "x");
-      press(editor, "ArrowRight");
-      expect(findDraft(editor)).toBeNull();
-      expect(editor.state.selection).toMatchObject({ from: 2, to: 3 });
+      expect(press(editor, "ArrowLeft", { shiftKey: true })).toBe(false);
+      expect(press(editor, "ArrowLeft", { altKey: true })).toBe(false);
     });
 
     it("removes the draft on Escape", () => {

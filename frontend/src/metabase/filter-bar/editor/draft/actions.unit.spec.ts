@@ -384,16 +384,20 @@ describe("draft actions", () => {
       });
     });
 
-    it.each(["ArrowRight", "Escape"])(
-      "puts the pill back on %s at the operator",
-      (key) => {
-        const { editor } = setupPill(filter);
-        editPill(editor, 0, "operator");
-        press(editor, key);
-        expect(findDraft(editor)).toBeNull();
-        expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
-      },
-    );
+    it("puts the pill back on Escape at the operator", () => {
+      const { editor } = setupPill(filter);
+      editPill(editor, 0, "operator");
+      press(editor, "Escape");
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+    });
+
+    it("stays at the operator on ArrowRight", () => {
+      const { editor, read } = setupPill(filter);
+      editPill(editor, 0, "operator");
+      press(editor, "ArrowRight");
+      expect(read()).toMatchObject({ step: "operator" });
+    });
   });
 
   describe("pick external editor", () => {

@@ -1,7 +1,8 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import type { ResolvedPos } from "@tiptap/pm/model";
+import { type EditorState, Plugin, TextSelection } from "@tiptap/pm/state";
+import { match } from "ts-pattern";
 
-import { moveCaretPast } from "../../commands";
 import { placeDraftInput } from "../layout";
 import {
   findDraftAt,
@@ -141,18 +142,36 @@ const moveByArrow = (editor: Editor, isBackward: boolean) => {
     );
   }
   const step = getNextStep(readDraft(draft), isBackward);
-  if (step && placeDraftInput(editor, draft, readDraft(draft), step)) {
-    return true;
-  }
-  const edge = isBackward ? draft.pos : draft.pos + draft.node.nodeSize;
-  return moveCaretPast(editor, edge, isBackward);
+  return (
+    step !== null && placeDraftInput(editor, draft, readDraft(draft), step)
+  );
+};
+
+/** Where the caret can go in the draft at `$pos`: the start of its first input and the end of its last */
+const getDraftCaretBounds = ($pos: ResolvedPos) => {
+  const draft = findDraftAt($pos);
+  const inputs = draft ? getInputs(draft) : [];
+  const first = inputs.at(0);
+  const last = inputs.at(-1);
+  return first && last ? { start: first.from, end: last.to } : null;
 };
 
 const moveCaretInDraft = (editor: Editor, edge: "start" | "end") => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  const inputs = draft ? getInputs(draft) : [];
-  const target = edge === "start" ? inputs.at(0)?.from : inputs.at(-1)?.to;
-  return target !== undefined && editor.commands.setTextSelection(target);
+  const bounds = getDraftCaretBounds(editor.state.selection.$head);
+  return bounds !== null && editor.commands.setTextSelection(bounds[edge]);
+};
+
+/** Consumes arrow presses that would move the caret out of the draft */
+const keepCaretInDraft = ({ selection }: EditorState, event: KeyboardEvent) => {
+  const bounds = getDraftCaretBounds(selection.$head);
+  if (!bounds) {
+    return false;
+  }
+  return match(event.key)
+    .with("ArrowUp", "ArrowDown", () => true)
+    .with("ArrowLeft", () => selection.head <= bounds.start)
+    .with("ArrowRight", () => selection.head >= bounds.end)
+    .otherwise(() => false);
 };
 
 // Keyboard shortcuts that apply *after* the suggestions extension
@@ -173,4 +192,11 @@ export const createDraftKeys = () =>
       "Meta-ArrowLeft": ({ editor }) => moveCaretInDraft(editor, "start"),
       "Meta-ArrowRight": ({ editor }) => moveCaretInDraft(editor, "end"),
     }),
+    addProseMirrorPlugins: () => [
+      new Plugin({
+        props: {
+          handleKeyDown: (view, event) => keepCaretInDraft(view.state, event),
+        },
+      }),
+    ],
   });

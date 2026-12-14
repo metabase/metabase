@@ -4,7 +4,7 @@ import { Plugin, type Transaction } from "@tiptap/pm/state";
 
 import { PAREN_TEXT } from "../../../model";
 import { insertBoolOp } from "../../commands";
-import { getEditedPill, pillContent } from "../../nodes/nodes";
+import { getDraftPart, getEditedPill, pillContent } from "../../nodes/nodes";
 import { type DraftNode, isDraftNode } from "../../nodes/types";
 import { insertDraftWithText } from "../layout";
 import { findDraftAt, getDraftRange, hasParts } from "../read";
@@ -56,8 +56,12 @@ const createTyping = (editor: Editor) =>
     },
   });
 
+// A draft with only the input of an edited part isn't empty: e.g. the column
+// of a new filter, edited after ← from the operator
 const isEmptyDraft = (draft: DraftNode) =>
-  !hasParts(draft) && draft.textContent === "";
+  !hasParts(draft) &&
+  draft.textContent === "" &&
+  getDraftPart(draft.child(0)) === null;
 
 const getAllDrafts = (doc: PmNode): DraftPos[] =>
   findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
