@@ -421,10 +421,9 @@ describe("TestFixturePage", () => {
       screen.getByRole("textbox", { name: "Row 1, note" }),
     ).toBeInTheDocument();
     await userEvent.tab();
-    await userEvent.click(within(screen.getByRole("grid")).getByText("5"));
-    expect(
-      screen.getByRole("textbox", { name: "Row 1, code" }),
-    ).toBeInTheDocument();
+    const code = screen.getByRole("textbox", { name: "Row 1, code" });
+    expect(code).toHaveFocus();
+    expect(code).toHaveValue("5");
     await userEvent.tab();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -665,11 +664,9 @@ describe("TestFixturePage", () => {
       within(dialog).getByRole("button", { name: "Delete" }),
     );
 
-    expect(
-      await within(dialog).findByText(
-        'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
-      ),
-    ).toBeInTheDocument();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
+    );
     expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({

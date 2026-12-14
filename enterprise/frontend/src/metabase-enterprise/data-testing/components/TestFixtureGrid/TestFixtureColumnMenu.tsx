@@ -67,7 +67,12 @@ export function TestFixtureColumnMenu({
   };
 
   return (
-    <Popover opened={isOpened} onChange={(opened) => !opened && close()}>
+    <Popover
+      returnFocus
+      trapFocus
+      opened={isOpened}
+      onChange={(opened) => !opened && close()}
+    >
       <Popover.Target>
         <UnstyledButton
           className={S.columnButton}
@@ -78,7 +83,10 @@ export function TestFixtureColumnMenu({
           aria-label={t`Edit column ${column.name}`}
           onClick={isOpened ? close : handleOpen}
         >
-          <TestFixtureColumnLabel column={column} />
+          <Group wrap="nowrap" gap="xs" justify="space-between">
+            <TestFixtureColumnLabel column={column} />
+            <Icon name="chevrondown" size={12} c="text-secondary" />
+          </Group>
         </UnstyledButton>
       </Popover.Target>
       <Popover.Dropdown className={S.columnMenu} p="md" w={280}>

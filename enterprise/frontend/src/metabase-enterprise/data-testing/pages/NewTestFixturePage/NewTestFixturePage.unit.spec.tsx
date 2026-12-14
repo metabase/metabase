@@ -115,6 +115,38 @@ describe("NewTestFixturePage", () => {
     jest.mocked(trackSimpleEvent).mockClear();
   });
 
+  it("edits adjacent cells with the keyboard and returns focus on Escape", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "Add column" }));
+    await userEvent.click(screen.getByLabelText("Select row 1"));
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("textbox", { name: "Row 1, id" })).toHaveFocus();
+    await userEvent.keyboard("7");
+    await userEvent.tab();
+    expect(within(screen.getByRole("grid")).getByText("7")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Row 1, column_2" }),
+    ).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole("textbox", { name: "Row 1, id" })).toHaveValue("7");
+    await userEvent.tab();
+    await userEvent.keyboard("Ada{Escape}");
+    expect(
+      screen.getByRole("button", { name: "Row 1, column_2, null" }),
+    ).toHaveFocus();
+  });
+
+  it("clears the selection without deleting rows", async () => {
+    setup();
+    await userEvent.click(screen.getByLabelText("Select row 1"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear selection" }),
+    );
+    expect(screen.getByLabelText("Select row 1")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Add row" })).toBeEnabled();
+  });
+
   it("creates a fixture edited in the grid and opens it", async () => {
     setupCreateTestFixtureEndpoint(
       {

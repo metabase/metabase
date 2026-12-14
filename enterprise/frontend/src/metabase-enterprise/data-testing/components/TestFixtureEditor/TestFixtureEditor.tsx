@@ -9,13 +9,9 @@ import {
 } from "react";
 import { msgid, ngettext, t } from "ttag";
 
-import {
-  BulkActionBar,
-  BulkActionButton,
-} from "metabase/common/components/BulkActionBar";
 import { UploadInput } from "metabase/common/components/upload";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { Button, Group, Icon, Stack } from "metabase/ui";
+import { ActionIcon, Button, Group, Icon, Text, Tooltip } from "metabase/ui";
 
 import {
   type TestFixtureImportFormat,
@@ -58,7 +54,6 @@ export function TestFixtureEditor({ draft, onChange }: TestFixtureEditorProps) {
         onChange((draft) => setColumn(draft, columnIndex, column)),
       onColumnRemove: (columnIndex) =>
         onChange((draft) => removeColumn(draft, columnIndex)),
-      onColumnAdd: () => onChange(addColumn),
     }),
     [onChange],
   );
@@ -74,37 +69,88 @@ export function TestFixtureEditor({ draft, onChange }: TestFixtureEditorProps) {
   };
 
   return (
-    <Stack gap="sm">
-      <Group justify="space-between">
-        <Button
-          leftSection={<Icon name="add" />}
-          onClick={() => onChange(addRow)}
-        >{t`Add row`}</Button>
-        <TestFixtureImportButton
-          knownColumns={draft.columns}
-          onImport={handleImport}
-        />
-      </Group>
-      <TestFixtureGrid
-        columns={draft.columns}
-        rows={draft.rows}
-        editing={editing}
-        rowSelection={rowSelection}
-        onRowSelectionChange={setRowSelection}
-      />
-      <BulkActionBar
-        opened={selectedRowIndexes.length > 0}
-        message={ngettext(
-          msgid`${selectedRowIndexes.length} row selected`,
-          `${selectedRowIndexes.length} rows selected`,
-          selectedRowIndexes.length,
-        )}
+    <TestFixtureGrid
+      columns={draft.columns}
+      rows={draft.rows}
+      editing={editing}
+      rowSelection={rowSelection}
+      onRowSelectionChange={setRowSelection}
+      footer={
+        <Group px="sm" py="xs" gap="xs">
+          {selectedRowIndexes.length > 0 ? (
+            <SelectedRowActions
+              count={selectedRowIndexes.length}
+              onClear={() => setRowSelection({})}
+              onDelete={handleDeleteRows}
+            />
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="subtle"
+                leftSection={<Icon aria-hidden name="add" />}
+                onClick={() => onChange(addRow)}
+              >
+                {t`Add row`}
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                leftSection={<Icon aria-hidden name="add" />}
+                onClick={() => onChange(addColumn)}
+              >
+                {t`Add column`}
+              </Button>
+            </>
+          )}
+          <TestFixtureImportButton
+            knownColumns={draft.columns}
+            onImport={handleImport}
+          />
+        </Group>
+      }
+    />
+  );
+}
+
+type SelectedRowActionsProps = {
+  count: number;
+  onClear: () => void;
+  onDelete: () => void;
+};
+
+function SelectedRowActions({
+  count,
+  onClear,
+  onDelete,
+}: SelectedRowActionsProps) {
+  return (
+    <>
+      <ActionIcon
+        size="sm"
+        aria-label={t`Clear selection`}
+        variant="subtle"
+        onClick={onClear}
       >
-        <BulkActionButton onClick={handleDeleteRows}>
-          {t`Delete`}
-        </BulkActionButton>
-      </BulkActionBar>
-    </Stack>
+        <Icon name="close" />
+      </ActionIcon>
+      <Text fw="bold" aria-live="polite">
+        {ngettext(
+          msgid`${count} row selected`,
+          `${count} rows selected`,
+          count,
+        )}
+      </Text>
+      <Button
+        size="sm"
+        variant="subtle"
+        c="feedback-negative"
+        leftSection={<Icon aria-hidden name="trash" />}
+        onClick={onDelete}
+      >
+        {t`Delete`}
+      </Button>
+    </>
   );
 }
 
@@ -142,10 +188,18 @@ function TestFixtureImportButton({
 
   return (
     <>
-      <Button
-        leftSection={<Icon name="upload" />}
-        onClick={() => inputRef.current?.click()}
-      >{t`Import`}</Button>
+      <Tooltip
+        label={t`Replace all columns and rows with the contents of a CSV or JSON file.`}
+        events={{ hover: true, focus: true, touch: false }}
+      >
+        <Button
+          ml="auto"
+          size="sm"
+          variant="subtle"
+          leftSection={<Icon aria-hidden name="upload" />}
+          onClick={() => inputRef.current?.click()}
+        >{t`Import CSV or JSON`}</Button>
+      </Tooltip>
       <UploadInput
         id={FIXTURE_FILE_INPUT_ID}
         ref={inputRef}

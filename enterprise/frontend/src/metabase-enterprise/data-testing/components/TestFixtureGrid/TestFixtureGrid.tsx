@@ -1,10 +1,16 @@
-import { useElementSize } from "@mantine/hooks";
+import { useDisclosure, useElementSize } from "@mantine/hooks";
 import type {
   CellContext,
   OnChangeFn,
   RowSelectionState,
 } from "@tanstack/react-table";
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { t } from "ttag";
 
 import {
@@ -14,7 +20,15 @@ import {
   HeaderCellWrapper,
   useDataGridInstance,
 } from "metabase/data-grid";
-import { Card, Checkbox, Flex, Text, TextInput } from "metabase/ui";
+import {
+  Box,
+  Card,
+  Checkbox,
+  Flex,
+  Text,
+  TextInput,
+  UnstyledButton,
+} from "metabase/ui";
 import type { DataTestColumn, DataTestRowValue } from "metabase-types/api";
 
 import { formatValue } from "../../utils";
@@ -29,25 +43,20 @@ export type TestFixtureGridEditing = {
   onCellChange: (rowIndex: number, columnIndex: number, text: string) => void;
   onColumnChange: (columnIndex: number, column: DataTestColumn) => void;
   onColumnRemove: (columnIndex: number) => void;
-  onColumnAdd: () => void;
 };
 
 type TestFixtureGridProps = {
   columns: DataTestColumn[];
   rows: TestFixtureCells[];
   editing?: TestFixtureGridEditing;
+  footer?: ReactNode;
   rowSelection?: RowSelectionState;
   onRowSelectionChange?: OnChangeFn<RowSelectionState>;
 };
 
-type EditingCell = {
-  rowIndex: number;
-  columnId: string;
-};
-
 const GRID_HEADER_HEIGHT = 56;
 const GRID_ROW_HEIGHT = 36;
-const GRID_MAX_HEIGHT = 560;
+const GRID_MAX_HEIGHT = 558;
 const ROW_SELECT_COLUMN_ID = "row-select";
 const ROW_SELECT_COLUMN_WIDTH = 48;
 const EDITING_COLUMN_SIZING = {
@@ -62,10 +71,10 @@ export function TestFixtureGrid({
   columns,
   rows,
   editing,
+  footer,
   rowSelection,
   onRowSelectionChange,
 }: TestFixtureGridProps) {
-  const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const { ref, width } = useElementSize();
 
   const columnsOptions = useMemo(
@@ -94,25 +103,21 @@ export function TestFixtureGrid({
                 <TestFixtureColumnLabel column={column} />
               </HeaderCellWrapper>
             ),
-          getIsEditing: (columnId, rowIndex) =>
-            editingCell?.columnId === columnId &&
-            editingCell.rowIndex === rowIndex,
-          editingCell: (
-            props: CellContext<TestFixtureCells, DataTestRowValue>,
-          ) => (
-            <TestFixtureCellInput
-              label={t`Row ${props.row.index + 1}, ${column.name}`}
-              value={props.getValue()}
-              onCommit={(text) => {
-                editing?.onCellChange(props.row.index, index, text);
-                setEditingCell(null);
-              }}
-              onCancel={() => setEditingCell(null)}
-            />
-          ),
+          cell:
+            editing === undefined
+              ? undefined
+              : (props: CellContext<TestFixtureCells, DataTestRowValue>) => (
+                  <EditableCell
+                    label={t`Row ${props.row.index + 1}, ${column.name}`}
+                    value={props.getValue()}
+                    onCommit={(text) =>
+                      editing.onCellChange(props.row.index, index, text)
+                    }
+                  />
+                ),
         }),
       ),
-    [columns, editing, editingCell],
+    [columns, editing],
   );
 
   const columnOrder = useMemo(
@@ -133,34 +138,26 @@ export function TestFixtureGrid({
   });
 
   const height = Math.min(
-    GRID_HEADER_HEIGHT + Math.max(rows.length, 1) * GRID_ROW_HEIGHT + 2,
+    GRID_HEADER_HEIGHT + Math.max(rows.length, 1) * GRID_ROW_HEIGHT,
     GRID_MAX_HEIGHT,
   );
 
-  const handleBodyCellClick = (
-    _event: React.MouseEvent<HTMLDivElement>,
-    rowIndex: number,
-    columnId: string,
-  ) => {
-    if (editing && columnId !== ROW_SELECT_COLUMN_ID) {
-      setEditingCell({ rowIndex, columnId });
-    }
-  };
-
   return (
-    <Card ref={ref} withBorder p={0} h={height}>
-      <DataGrid
-        {...instance}
-        styles={GRID_STYLES}
-        isColumnReorderingDisabled
-        onBodyCellClick={editing ? handleBodyCellClick : undefined}
-        onAddColumnClick={editing?.onColumnAdd}
-        emptyState={
-          <Text c="text-secondary" px="md" py="sm">
-            {t`This fixture has no rows.`}
-          </Text>
-        }
-      />
+    <Card ref={ref} withBorder p={0}>
+      <Box h={height}>
+        <DataGrid
+          {...instance}
+          styles={GRID_STYLES}
+          isColumnReorderingDisabled
+          classNames={editing ? { row: S.editableRow } : undefined}
+          emptyState={
+            <Text c="text-secondary" px="md" py="sm">
+              {t`This fixture has no rows.`}
+            </Text>
+          }
+        />
+      </Box>
+      {footer}
     </Card>
   );
 }
@@ -173,6 +170,7 @@ const ROW_SELECT_COLUMN: ColumnOptions<TestFixtureCells, DataTestRowValue> = {
     <HeaderCellWrapper>
       <Checkbox
         aria-label={t`Select all rows`}
+        disabled={table.getRowCount() === 0}
         checked={table.getIsAllRowsSelected()}
         indeterminate={table.getIsSomeRowsSelected()}
         onChange={table.getToggleAllRowsSelectedHandler()}
@@ -210,43 +208,93 @@ function TestFixtureCellValue({ value }: TestFixtureCellValueProps) {
   );
 }
 
-type TestFixtureCellInputProps = {
+function EditableCell({ label, value, onCommit }: EditableCellProps) {
+  const [isEditing, { open, close }] = useDisclosure();
+  const [returnFocus, setReturnFocus] = useState(false);
+  if (isEditing) {
+    return (
+      <TestFixtureCellInput
+        label={label}
+        value={value}
+        onCommit={onCommit}
+        onClose={(restoreFocus) => {
+          setReturnFocus(restoreFocus);
+          close();
+        }}
+      />
+    );
+  }
+  const displayValue = formatValue(value);
+  return (
+    <UnstyledButton
+      className={S.cellButton}
+      display="block"
+      w="100%"
+      h="100%"
+      px={12}
+      ta="start"
+      fz="inherit"
+      aria-label={t`${label}, ${displayValue}`}
+      autoFocus={returnFocus}
+      onFocus={(event) => {
+        if (
+          event.relatedTarget instanceof HTMLInputElement &&
+          event.relatedTarget.hasAttribute("data-fixture-cell")
+        ) {
+          open();
+        }
+      }}
+      onClick={open}
+    >
+      <TestFixtureCellValue value={value} />
+    </UnstyledButton>
+  );
+}
+
+type EditableCellProps = {
   label: string;
   value: DataTestRowValue;
   onCommit: (text: string) => void;
-  onCancel: () => void;
+};
+
+type TestFixtureCellInputProps = EditableCellProps & {
+  onClose: (restoreFocus: boolean) => void;
 };
 
 function TestFixtureCellInput({
   label,
   value,
   onCommit,
-  onCancel,
+  onClose,
 }: TestFixtureCellInputProps) {
   const [initialText] = useState(value === null ? "" : String(value));
   const [text, setText] = useState(initialText);
   const isDoneRef = useRef(false);
 
-  const finish = (action: () => void) => {
-    if (!isDoneRef.current) {
-      isDoneRef.current = true;
-      action();
+  const finish = (reason: "Enter" | "Escape" | "blur") => {
+    if (isDoneRef.current) {
+      return;
     }
+    isDoneRef.current = true;
+    if (reason !== "Escape" && text !== initialText) {
+      onCommit(text);
+    }
+    onClose(reason !== "blur");
   };
 
-  const commit = () =>
-    finish(text === initialText ? onCancel : () => onCommit(text));
-
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      commit();
-    } else if (event.key === "Escape") {
-      finish(onCancel);
+    if (
+      !event.nativeEvent.isComposing &&
+      (event.key === "Enter" || event.key === "Escape")
+    ) {
+      event.preventDefault();
+      finish(event.key);
     }
   };
 
   return (
     <TextInput
+      data-fixture-cell
       aria-label={label}
       value={text}
       placeholder="null"
@@ -262,7 +310,7 @@ function TestFixtureCellInput({
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => setText(event.target.value)}
       onKeyDown={handleKeyDown}
-      onBlur={commit}
+      onBlur={() => finish("blur")}
     />
   );
 }

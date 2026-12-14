@@ -10,8 +10,8 @@
   background-color: var(--mb-color-background_page-primary);
 }
 
-.columnButton:hover {
-  background-color: var(--mb-color-background_surface-hover);
+.columnButton {
+  border-inline-end: 1px solid var(--mb-color-border-neutral-subtle);
 }
 
 .castTypeInput {
@@ -20,4 +20,29 @@
 
 .columnMenu {
   overflow: visible;
+}
+
+.cellButton {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  cursor: text;
+  border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
+  border-inline-end: 1px solid var(--mb-color-border-neutral-subtle);
+}
+
+.cellButton:hover,
+.columnButton:hover,
+.columnButton[aria-expanded="true"] {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.cellButton:focus-visible,
+.columnButton:focus-visible {
+  outline: 2px solid var(--mb-color-core-brand);
+  outline-offset: -2px;
+}
+
+.editableRow[data-row-selected="true"] .cellButton {
+  background-color: var(--mb-color-background_surface-selected);
 }

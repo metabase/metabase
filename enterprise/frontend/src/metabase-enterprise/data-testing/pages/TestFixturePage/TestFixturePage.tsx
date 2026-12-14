@@ -17,7 +17,7 @@ import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/select
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useSelector } from "metabase/redux";
 import { useNavigate, useParams } from "metabase/router";
-import { Button, Center, Group, Icon, Menu } from "metabase/ui";
+import { Button, Center, Group, Icon, Menu, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
   useDeleteTestFixtureMutation,
@@ -245,9 +245,16 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
       <ConfirmModal
         opened={isDeleting}
         title={t`Delete ${fixture.name}?`}
-        message={t`You can't delete a test fixture while a test uses it.`}
+        message={
+          deleteError === undefined ? (
+            t`This will permanently delete the fixture and its rows.`
+          ) : (
+            <Text role="alert" c="feedback-negative">
+              {deleteError}
+            </Text>
+          )
+        }
         confirmButtonText={t`Delete`}
-        errorMessage={deleteError}
         onConfirm={handleDelete}
         onClose={handleCloseDeleteModal}
       />
