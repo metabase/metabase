@@ -332,14 +332,13 @@
 
 (defn- bare-card-run?
   "True when `query` is just asking to run a Card as published: it has one stage whose only operational key is
-  `:source-card`, no `:ctes`. `:limit` is tolerated because preprocessing (`add-default-userland-constraints`)
-  adds it to otherwise-bare card runs and it can only restrict output."
+  `:source-card`, no `:ctes`."
   [{:keys [stages ctes]}]
   (let [stage (first stages)]
     (and (= (count stages) 1)
          (empty? ctes)
          (:source-card stage)
-         (empty? (filter #(and (simple-keyword? %) (not (#{:source-card :limit} %))) (keys stage))))))
+         (empty? (filter #(and (simple-keyword? %) (not= % :source-card)) (keys stage))))))
 
 (defn- mbql-required-perms
   [query {:keys [throw-exceptions? already-preprocessed? resolved-source-ids id->card]}]
