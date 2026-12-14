@@ -226,6 +226,11 @@
                                                 :display-name card-tag-key})))]
         {:sql new-sql :template-tags new-tags}))))
 
+(defn- card-ref?
+  "Whether `table-name` is a card reference like `{{#123-slug}}`."
+  [table-name]
+  (boolean (re-matches #"\{\{#\d+(-[^}]*)?\}\}" table-name)))
+
 (defn- unquote-card-ref
   "Remove the identifier quotes that the SQL tools put around `table-name` when it is a card reference.
 
@@ -234,16 +239,17 @@
    does not recognize. Any other quoted brackets in `sql` are left alone."
   [sql table-name]
   (cond-> sql
-    (re-matches #"\{\{#\d+(-[^}]*)?\}\}" table-name)
+    (card-ref? table-name)
     (str/replace (let [q (Pattern/quote table-name)]
                    (re-pattern (str "\"" q "\"|`" q "`|\\[" q "\\]")))
                  (str/re-quote-replacement table-name))))
 
 (defn- rename-tables-in-place
-  "Rename tables in placeholder `sql` by replacing only their names in the text, or return nil if that fails."
-  [driver tables sql]
+  "Rename tables in placeholder `sql` by replacing only their names in the text, or return nil if that fails.
+   `opts` are passed to [[sql-tools/swap-tables]]."
+  [driver tables sql opts]
   (try
-    (let [{renamed :sql, :keys [reason detail]} (sql-tools/swap-tables driver sql tables {:alias? false})]
+    (let [{renamed :sql, :keys [reason detail]} (sql-tools/swap-tables driver sql tables opts)]
       (u/prog1 renamed
         (when-not renamed
           (log/debugf "Cannot rename tables in place (reason: %s, detail: %s), regenerating the SQL instead"
@@ -284,6 +290,9 @@
         new-spec   (if (string? new-table) {:table new-table} new-table)
         old-schema (:schema old-spec)
         new-schema (:schema new-spec)
+        ;; If the new table is a card reference, we pass `alias? true` to [[rename-tables-in-place]] to prevent
+        ;; renaming column qualifiers like `SELECT {{#123-some-card}}.id`.
+        alias?     (card-ref? (:table new-spec))
         ;; When old has a schema but new doesn't, actively clear the schema via {:schema nil}
         ;; so `FROM public.orders` becomes `FROM new_orders` (not `FROM public.new_orders`)
         new-spec   (if (and old-schema (not new-schema))
@@ -295,7 +304,7 @@
         schema-key    (cond-> base-key old-schema (assoc :schema old-schema))
         table-entries (cond-> {schema-key new-spec}
                         old-schema (assoc base-key new-spec))]
-    (-> (or (rename-tables-in-place driver table-entries placeholder-sql)
+    (-> (or (rename-tables-in-place driver table-entries placeholder-sql {:alias? alias?})
             (rename-tables-by-regenerating driver table-entries placeholder-sql))
         (unquote-card-ref (:table new-spec))
         (restore-placeholders placeholders))))
