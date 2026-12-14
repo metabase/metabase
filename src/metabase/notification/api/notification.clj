@@ -105,8 +105,9 @@
                     {:status-code 400
                      :errors      (me/humanize error)}))))
 
-(defn- fetch-notification
-  "Get a notification by id with every recipient, as the checks and the sends need it."
+(defn fetch-notification
+  "Get a notification by id with every recipient, as the checks, the sends and the update diff need it. Not for an API
+  response: use [[get-notification]]."
   [id]
   (-> (notification.db/notification id)
       api/check-404
@@ -374,10 +375,10 @@
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."
   [notification-id user-id]
-  (let [notification (get-notification notification-id)]
+  (let [notification (fetch-notification notification-id)]
     (api/check-403 (models.notification/current-user-is-recipient? notification))
     (models.notification/unsubscribe-user! notification-id user-id)
-    (u/prog1 (get-notification notification-id)
+    (u/prog1 (fetch-notification notification-id)
       (when (card-notification? <>)
         (u/ignore-exceptions
           (messages/send-you-unsubscribed-notification-card-email!

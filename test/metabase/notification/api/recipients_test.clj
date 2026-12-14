@@ -3,6 +3,7 @@
   an update does not delete the ones hidden from them."
   (:require
    [clojure.test :refer :all]
+   [metabase.channel.email.messages :as messages]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.util :as perms-util]
    [metabase.test :as mt]
@@ -230,3 +231,18 @@
       (doseq [fetched (fetched-by :rasta notification)]
         (is (some? (-> fetched :payload :card)))
         (is (seq (mapcat :recipients (:handlers fetched))))))))
+
+(deftest unsubscribe-works-on-every-recipient-test
+  (with-notification [notification group-id]
+    (let [id      (:id notification)
+          emailed (atom nil)]
+      (sandboxed
+       (mt/with-dynamic-fn-redefs [messages/send-you-unsubscribed-notification-card-email!
+                     (fn [notification _emails] (reset! emailed notification))]
+         (mt/user-http-request :rasta :post 204 (str "notification/" id "/unsubscribe"))))
+      (testing "the hidden recipients are still stored, and only the caller left"
+        (is (= {:users #{(mt/user->id :crowberto)} :groups #{group-id} :raw #{"outside@example.com"}}
+               (stored-recipients id))))
+      (testing "the unsubscribe email is built from the notification with every recipient"
+        (is (= {:users #{(mt/user->id :crowberto)} :groups #{group-id} :raw #{"outside@example.com"}}
+               (handler-recipients @emailed)))))))

@@ -11,6 +11,7 @@
 (p/import-vars
  [metabase.notification.api.notification
   create-notification!
+  fetch-notification
   get-notification
   publish-notification-updates!
   update-notification!])

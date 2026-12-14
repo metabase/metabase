@@ -2,6 +2,7 @@
   "Tenant isolation of the recipients of `/api/notification`."
   (:require
    [clojure.test :refer :all]
+   [metabase.channel.email.messages :as messages]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -124,3 +125,14 @@
           (testing "a superuser sees everyone"
             (mt/with-test-user :crowberto
               (is (= (set ids) (users/visible-user-ids ids))))))))))
+
+(deftest tenant-user-unsubscribing-keeps-hidden-recipients-test
+  (with-tenant-notification! [{:keys [alice-id dave-id jane-id notification-id]}]
+    (let [emailed (atom nil)]
+      (mt/with-dynamic-fn-redefs [messages/send-you-unsubscribed-notification-card-email!
+                    (fn [notification _emails] (reset! emailed notification))]
+        (mt/user-http-request alice-id :post 204 (str "notification/" notification-id "/unsubscribe")))
+      (testing "the recipients of the other tenant and the internal one are still stored"
+        (is (= #{dave-id jane-id} (stored-user-ids notification-id))))
+      (testing "the unsubscribe email is built from the notification with every recipient"
+        (is (= #{dave-id jane-id} (recipient-user-ids @emailed)))))))
