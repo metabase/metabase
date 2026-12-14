@@ -1,11 +1,20 @@
 import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
+import { visualizations } from "metabase/viz-core";
+import type { CustomVizPluginRuntime } from "metabase-types/api";
+import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
-import { useAutoLoadCustomVizPlugin } from "./custom-viz-plugins";
+import {
+  unregisterCustomVizDisplay,
+  useAutoLoadCustomVizPlugin,
+} from "./custom-viz-plugins";
+import { createPluginSandbox } from "./sandbox";
+
+jest.mock("./sandbox", () => ({ createPluginSandbox: jest.fn() }));
 
 const GUEST_LIST_ROUTE =
   "path:/api/ee/custom-viz-plugin/guest/signed-token/list";
@@ -15,6 +24,7 @@ interface SetupOpts {
   display: string;
   token?: string | null;
   uuid?: string | null;
+  guestListResponse?: CustomVizPluginRuntime[] | number;
 }
 
 function setup({
@@ -22,9 +32,10 @@ function setup({
   display,
   token = null,
   uuid = null,
+  guestListResponse = [],
 }: SetupOpts) {
   EMBEDDING_SDK_CONFIG.isEmbeddingSdk = isEmbeddingSdk;
-  fetchMock.get(GUEST_LIST_ROUTE, []);
+  fetchMock.get(GUEST_LIST_ROUTE, guestListResponse);
   fetchMock.get("path:/api/ee/custom-viz-plugin/list", []);
 
   renderWithProviders(
@@ -62,6 +73,20 @@ describe("useAutoLoadCustomVizPlugin in embeds without a user", () => {
     expect(fetchMock.callHistory.calls(GUEST_LIST_ROUTE)).toHaveLength(1);
   });
 
+  it("stops loading when the plugin list of a guest embed fails", async () => {
+    setup({
+      isEmbeddingSdk: true,
+      token: "signed-token",
+      display: "custom:demo-viz",
+      guestListResponse: 500,
+    });
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls(GUEST_LIST_ROUTE)).toHaveLength(1);
+    });
+    expect(await screen.findByText("ready")).toBeInTheDocument();
+  });
+
   it.each([
     {
       name: "a guest embed that shows a built-in visualization",
@@ -88,5 +113,105 @@ describe("useAutoLoadCustomVizPlugin in embeds without a user", () => {
 
     expect(await screen.findByText("ready")).toBeInTheDocument();
     expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  });
+});
+
+describe("useAutoLoadCustomVizPlugin when the plugin list lacks a registered display", () => {
+  const DISPLAY = "custom:shared-viz";
+  const USER_LIST_ROUTE = "path:/api/ee/custom-viz-plugin/list";
+  const USER_BUNDLE_URL = "/api/ee/custom-viz-plugin/911/bundle";
+  const GUEST_BUNDLE_URL =
+    "/api/ee/custom-viz-plugin/guest/signed-token/911/bundle";
+  const OTHER_GUEST_LIST_ROUTE =
+    "path:/api/ee/custom-viz-plugin/guest/other-token/list";
+
+  function createPlugin(bundleUrl: string) {
+    return createMockCustomVizPluginRuntime({
+      id: 911,
+      identifier: "shared-viz",
+      icon: null,
+      bundle_url: bundleUrl,
+    });
+  }
+
+  function Embed({
+    name,
+    token,
+    display,
+  }: {
+    name: string;
+    token: string | null;
+    display: string;
+  }) {
+    return (
+      <EmbeddingEntityContextProvider token={token} uuid={null}>
+        <section aria-label={name}>
+          <LoadingState display={display} />
+        </section>
+      </EmbeddingEntityContextProvider>
+    );
+  }
+
+  function findReadyEmbed(name: string) {
+    return within(screen.getByRole("region", { name })).findByText("ready");
+  }
+
+  beforeEach(() => {
+    setupEnterprisePlugins();
+    EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
+    jest.mocked(createPluginSandbox).mockResolvedValue({
+      evaluate: () => () => ({ mount: () => undefined }),
+    });
+  });
+
+  afterEach(() => {
+    unregisterCustomVizDisplay(DISPLAY);
+    EMBEDDING_SDK_CONFIG.isEmbeddingSdk = false;
+  });
+
+  it("keeps the display that another guest embed on the page shows", async () => {
+    fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+    fetchMock.get(
+      `path:${GUEST_BUNDLE_URL}`,
+      { source: "bundle source" },
+      { delay: 40 },
+    );
+    fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
+    const renderEmbeds = (otherDisplay: string) => (
+      <>
+        <Embed name="first" token="signed-token" display={DISPLAY} />
+        <Embed name="second" token="other-token" display={otherDisplay} />
+      </>
+    );
+    const { rerender } = renderWithProviders(renderEmbeds("table"));
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+    expect(visualizations.has(DISPLAY)).toBe(true);
+
+    rerender(renderEmbeds(DISPLAY));
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls(OTHER_GUEST_LIST_ROUTE)).toHaveLength(
+        1,
+      );
+    });
+    expect(await findReadyEmbed("second")).toBeInTheDocument();
+    expect(visualizations.has(DISPLAY)).toBe(true);
+  });
+
+  it("removes the display when the plugin is gone from the list of a signed-in user", async () => {
+    let installedPlugins = [createPlugin(USER_BUNDLE_URL)];
+    fetchMock.get(USER_LIST_ROUTE, () => installedPlugins);
+    fetchMock.get(`path:${USER_BUNDLE_URL}`, "bundle source", { delay: 40 });
+    const embed = <Embed name="embed" token={null} display={DISPLAY} />;
+    const { unmount } = renderWithProviders(embed);
+    expect(await findReadyEmbed("embed")).toBeInTheDocument();
+    expect(visualizations.has(DISPLAY)).toBe(true);
+    unmount();
+
+    installedPlugins = [];
+    renderWithProviders(embed);
+
+    expect(await findReadyEmbed("embed")).toBeInTheDocument();
+    expect(visualizations.has(DISPLAY)).toBe(false);
   });
 });

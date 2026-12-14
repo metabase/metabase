@@ -13,7 +13,7 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.api.routes.common :refer [+auth]]
+   [metabase.api.routes.common :refer [+auth +message-only-exceptions]]
    [metabase.api.util.handlers :as handlers]
    [metabase.server.streaming-response :as sr]
    [metabase.util.http :as u.http]
@@ -412,5 +412,5 @@
   "`/api/ee/custom-viz-plugin` routes."
   (handlers/routes
    ;; first, because the routes after it refuse a request without a session
-   (handlers/route-map-handler {"/guest" api.guest/routes})
+   (handlers/route-map-handler {"/guest" (+message-only-exceptions api.guest/routes)})
    (api.macros/ns-handler *ns* +auth)))

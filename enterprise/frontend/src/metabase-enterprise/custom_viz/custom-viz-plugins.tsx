@@ -97,7 +97,8 @@ export function unregisterCustomVizDisplay(display: VisualizationDisplay) {
 }
 
 /**
- * Hook that fetches the list of active custom visualization plugins.
+ * Hook that fetches the list of active custom visualization plugins. In a
+ * guest embed, only those of its signed question or dashboard.
  */
 export function useCustomVizPlugins({
   enabled = true,
@@ -106,12 +107,13 @@ export function useCustomVizPlugins({
   // A token outside the SDK belongs to a legacy static embed
   const isPublicOrStaticEmbed = Boolean(uuid || (token && !isEmbeddingSdk()));
   const shouldLoad = enabled && !isPublicOrStaticEmbed;
-  const { data: plugins, isLoading } = useListCustomVizPluginsQuery(
-    token ?? undefined,
-    { skip: !shouldLoad },
-  );
+  const {
+    data: plugins,
+    isLoading,
+    isError,
+  } = useListCustomVizPluginsQuery(token ?? undefined, { skip: !shouldLoad });
 
-  return { plugins, isLoading, disabled: isPublicOrStaticEmbed };
+  return { plugins, isLoading, isError, disabled: isPublicOrStaticEmbed };
 }
 
 /**
@@ -192,8 +194,8 @@ export function useAutoLoadCustomVizPlugin(
 } {
   const { sandboxMode = "hosted" } = options;
   const { token } = useEmbeddingEntityContext();
-  const { plugins, disabled } = useCustomVizPlugins({
-    // most guest embeds have no custom viz: don't make them pay for a request
+  const { plugins, isError, disabled } = useCustomVizPlugins({
+    // a guest embed that shows no custom viz must not request the list
     enabled: !token || isCustomVizDisplay(display),
   });
   const [sendToast] = useToast();
@@ -263,9 +265,10 @@ export function useAutoLoadCustomVizPlugin(
   const needsCustomViz = isCustomVizDisplay(display);
 
   /**
-   * Short-circuit if custom-viz plugins are disabled (e.g., public or embedded questions/dashboards).
+   * Short-circuit if custom-viz plugins are disabled (public links and legacy
+   * static embeds), or if their list can't be loaded.
    */
-  if (disabled) {
+  if (disabled || (isError && !plugins)) {
     return { loading: false };
   }
 
@@ -278,7 +281,11 @@ export function useAutoLoadCustomVizPlugin(
     plugins &&
     !plugins.find((p) => `custom:${p.identifier}` === display)
   ) {
-    unregisterCustomVizDisplay(display);
+    // A guest's list holds only its own plugins: another embed on the page may
+    // still be showing this one.
+    if (!token) {
+      unregisterCustomVizDisplay(display);
+    }
     return { loading: false };
   }
 
@@ -561,7 +568,9 @@ export async function loadCustomVizPluginForDisplay(
     if (!plugin) {
       onMessage?.({
         variant: "warning",
-        message: t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
+        message: guestToken
+          ? t`Custom visualization "${display}" was requested but the embedded question or dashboard doesn't use it.`
+          : t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
       });
       return { status: "unavailable" };
     }

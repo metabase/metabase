@@ -156,7 +156,7 @@ describe(
           );
         });
 
-        cy.log("The bundle is never served to a guest as a script");
+        cy.log("The plugin list and bundle are served as JSON");
         cy.get("@pluginRequest.all").each(
           (interception: { response?: { headers: object } }) => {
             expect(interception.response?.headers)

@@ -271,7 +271,9 @@ export function initializeSdkCustomVizPlugin() {
       const [blobs, setBlobs] = useState(new Map<CustomVizPluginId, string>());
       const allowlist = useAllowlist();
 
-      const { plugins, isLoading } = useCustomVizPlugins();
+      const { token } = useEmbeddingEntityContext();
+      // guests don't get plugin icons
+      const { plugins, isLoading } = useCustomVizPlugins({ enabled: !token });
 
       const allowlistKey = JSON.stringify(allowlist); // stable reference as the array can be a new one on every render
 

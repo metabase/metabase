@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import { Api } from "metabase/api";
+import type { ToastArgs } from "metabase/common/hooks";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
 import { loadCustomVizPluginForDisplay } from "./custom-viz-plugins";
@@ -126,6 +127,27 @@ describe("loadCustomVizPluginForDisplay", () => {
     });
     expect(evaluate).toHaveBeenCalledWith("bundle source");
     expect(listCalls()).toHaveLength(0);
+  });
+
+  it("does not tell a guest embed that a plugin missing from its token's list is not installed", async () => {
+    const guestListRoute =
+      "path:/api/ee/custom-viz-plugin/guest/signed-token/list";
+    fetchMock.get(guestListRoute, []);
+    const { dispatch } = setup();
+    const onMessage = jest.fn((_toast: ToastArgs) => undefined);
+
+    const result = await loadCustomVizPluginForDisplay(dispatch, DISPLAY, {
+      guestToken: "signed-token",
+      onMessage,
+    });
+
+    expect(result).toEqual({ status: "unavailable" });
+    expect(fetchMock.callHistory.calls(guestListRoute)).toHaveLength(1);
+    expect(onMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("no matching installed plugin"),
+      }),
+    );
   });
 
   it("shares a single in-flight load between concurrent callers", async () => {
