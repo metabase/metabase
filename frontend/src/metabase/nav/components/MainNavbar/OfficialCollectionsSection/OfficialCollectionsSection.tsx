@@ -8,7 +8,7 @@ import {
   SidebarSection,
 } from "metabase/nav/components/Sidebar";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsRemoteSyncEnabled, useUserSetting } from "metabase/settings";
 import type { CollectionItem } from "metabase-types/api";
 
 import {
@@ -28,6 +28,9 @@ export function OfficialCollectionsSection({
   treeSelection,
 }: OfficialCollectionsSectionProps) {
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const [isExpanded = true, setIsExpanded] = useUserSetting(
+    "expand-official-collections-in-nav",
+  );
   const collections = useMemo(
     () => getOfficialCollections({ rootCollections, isRemoteSyncEnabled }),
     [rootCollections, isRemoteSyncEnabled],
@@ -42,11 +45,12 @@ export function OfficialCollectionsSection({
       <ErrorBoundary>
         <CollapseSection
           header={<SidebarHeading>{t`Official collections`}</SidebarHeading>}
-          initialState="expanded"
+          initialState={isExpanded ? "expanded" : "collapsed"}
           iconPosition="right"
           iconSize={8}
           role="section"
           aria-label={t`Official collections`}
+          onToggle={setIsExpanded}
         >
           <CollectionTree
             collections={collections}
