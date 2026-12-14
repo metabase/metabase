@@ -11,9 +11,7 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.
 - `POST /api/pulse/test` ignores the alert fields `alert_condition`, `alert_first_only` and `alert_above_goal`, which have no effect, and it requires `dashboard_id`: it only sends a test of a dashboard subscription, and returns `400 Bad Request` without `dashboard_id`. To test an alert, use `POST /api/notification/send`.
 - Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
-  or `null`, with the keys `subject`, `attachment_only` and `include_pdf`. `attachment_only` and `include_pdf` default
-  to `false`. `subject` is optional or `null`; when given, it is a single line of at most 255 characters, not blank.
-  Other keys are ignored. An update replaces `details` as a whole, so send all the keys you want to keep.
+  or `null`, of options that depend on the handler's channel. Other keys are ignored, and an update replaces it whole.
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
