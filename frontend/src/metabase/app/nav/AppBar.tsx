@@ -107,7 +107,7 @@ export function AppBarContainer() {
   // Unjustified type cast. FIXME
   const locationState = location.state as { cardId?: number } | undefined;
 
-  const onSearchItemSelect = async (result: SearchResult) => {
+  const handleSearchItemSelect = async (result: SearchResult) => {
     const selection = getSearchResultSelection(result, locationState?.cardId);
     if (selection.type === "zoom") {
       // Reached through an import so the app bar, which every page mounts, does
@@ -151,7 +151,7 @@ export function AppBarContainer() {
       isQuestionLineageVisible={isQuestionLineageVisible}
       isMetricsViewer={isMetricsViewer}
       isGitSyncVisible={isGitSyncVisible}
-      onSearchItemSelect={onSearchItemSelect}
+      onSearchItemSelect={handleSearchItemSelect}
       onToggleNavbar={() => dispatch(toggleNavbar())}
       onOpenNavbar={() => dispatch(openNavbar())}
       onCloseNavbar={() => dispatch(closeNavbar())}

@@ -9,7 +9,7 @@ import type { SearchResult } from "metabase-types/api";
 import { APP_BAR_HEIGHT, APP_SUBHEADER_HEIGHT } from "../../../constants";
 import { AppSwitcher } from "../../AppSwitcher";
 import { SearchBar } from "../../search/SearchBar";
-import { SearchButton } from "../../search/SearchButton/SearchButton";
+import { SearchButton } from "../../search/SearchButton";
 import S from "../AppBar.module.css";
 import { AppBarInfo } from "../AppBarInfo";
 import { AppBarLogo } from "../AppBarLogo";
