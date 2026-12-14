@@ -18,14 +18,11 @@ export type FilterChangeOpts = {
   run?: boolean;
 };
 
-export type ColumnListItem = {
-  name: string;
-  displayName: string;
+export type ColumnListItem = Lib.ColumnDisplayInfo & {
   column: Lib.ColumnMetadata;
   stageIndex: number;
-  filterPositions?: number[];
+  /** table display name + column display name (for search) */
   combinedDisplayName: string;
-  longDisplayName: string;
 };
 
 export type SegmentListItem = Lib.SegmentDisplayInfo & {
