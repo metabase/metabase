@@ -31,9 +31,9 @@ See [Limitations of linking filters](../dashboards/linked-filters.md#limitations
 
 1. A filter isn't part of a specific question. Instead, a filter is added to a dashboard and its value is used to fill in variables in questions.
 
-2. In order for Metabase to display a dropdown list of possible filter values, it must know that the column corresponds to a category. This happens automatically if the question is created from tables via the Notebook Editor, since Metabase has knowledge about the table and columns from synchronization.
+2. In order for Metabase to display a dropdown list of possible filter values, every column connected to the filter must have **Filtering** set to **A list of all values** in Table Metadata. Metabase often sets this automatically during synchronization, but you can check it in [the column's metadata settings](../data-modeling/metadata/metadata-editing.md#filtering).
 
-3. If the question that contains the variable is written in SQL, on the other hand, the author of the question must have selected "Field Filter". Also, the field referenced must be set as a category in the Table Metadata in order for Metabase to show a dropdown list of values.
+3. If the question that contains the variable is written in SQL, on the other hand, the author of the question must have selected "Field Filter". The field referenced by the variable must also have **Filtering** set to **A list of all values** in Table Metadata.
 
 ## Are the filters linked in the correct direction?
 
