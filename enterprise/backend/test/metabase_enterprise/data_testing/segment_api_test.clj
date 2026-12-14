@@ -63,7 +63,8 @@
                       :error-code "segment-test.duplicate-name"}
                      (mt/user-http-request :crowberto :post 400 "ee/segment-test" (body segment-id)))))
             (testing "GET returns the test with its newest run and whether the user may run it"
-              (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
+              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                     (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by segment"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id segment-id))))
@@ -375,7 +376,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Segment     {one-test-segment-id :id}    (data-testing.test-util/from-google-segment)
                      :model/Segment     {three-tests-segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/TestFixture {eid-1 :entity_id}           (people-fixture "people 1")

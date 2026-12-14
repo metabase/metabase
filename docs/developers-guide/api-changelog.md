@@ -86,6 +86,13 @@ summary: Breaking changes to the Metabase API, listed by release.
   database routing, with `422` and `<type>-test.routing-database`. `POST /api/ee/test-suite/:id/run` reports a member
   that one of these refuses with the status `refused` and an `error` that holds its `error_code`.
 
+- The tests that `GET /api/ee/card-test`, `GET /api/ee/segment-test` and `GET /api/ee/measure-test`, and their
+  `GET /:id` endpoints, return carry a new key, `database_refusal`. Its value is `null`, or the `message` and
+  `error-code` that every run of the test gets because of how its subject's database is configured: no writable
+  connection of its own, database routing, or a driver that does not run data tests. `can_run` is `false` whenever
+  `database_refusal` is not `null`. Neither reads the default login's table privileges, so a run can still be refused
+  with `<type>-test.writable-default-login`.
+
 - `POST /api/ee/transform-test`, `POST /api/ee/card-test`, `POST /api/ee/segment-test`, `POST /api/ee/measure-test`
   and `POST /api/ee/action-test` return `400 Bad Request` when another test of the same transform, card, segment,
   measure or action has the same name. The response has the error code `<type>-test.duplicate-name`, for example

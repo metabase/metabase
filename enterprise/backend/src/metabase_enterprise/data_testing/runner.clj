@@ -536,6 +536,21 @@
     {:message    (ex-message e)
      :error-code (data-testing.errors/code (str (name subject-type) "-test") error-type)}))
 
+(mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]
+  "The refusal that every run of a test of `subject-type` on the Database with `db-id` gets from the checks of the
+  Database that read only the app DB, or nil when it passes them: a driver that runs tests, no database routing, and a
+  writable connection of its own or a workspace schema. The default login's table privileges are not read."
+  [subject-type :- ::data-testing.subject/subject-type
+   db-id        :- ::lib.schema.id/database]
+  (try
+    (let [database (data-testing.subject/testable-database db-id)]
+      (when-not (data-testing.subject/workspace-database? db-id)
+        (check-own-write-connection database))
+      nil)
+    (catch clojure.lang.ExceptionInfo e
+      (or (run-refusal subject-type e)
+          (throw e)))))
+
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and
   sends the `data_test_run_completed` Snowplow event. Options: `:on-start`, called with the run's id once the run is

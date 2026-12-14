@@ -269,20 +269,41 @@
                            :subjects       (subjects-of model saved-tests)
                            :subject->db-id database-id}))))
 
+(defn- database-refusal-fn
+  "A function from a subject of a test of `model` to the [[data-testing.runner/database-refusal]] of its Database, or
+  nil when it has none, which checks each Database once."
+  [model]
+  (let [{:keys [test-type database-id]} (saved-test-spec model)
+        refusal                         (memoize #(data-testing.runner/database-refusal test-type %))]
+    #(some-> % database-id refusal)))
+
+(methodical/defmethod t2/batched-hydrate [::saved-test :database_refusal]
+  "Add to each saved test the [[data-testing.runner/database-refusal]] of its subject's Database, or nil."
+  [model k saved-tests]
+  (let [{:keys [subject-key]} (saved-test-spec model)
+        id->subject           (u/index-by :id (subjects-of model saved-tests))
+        refusal               (database-refusal-fn model)]
+    (into []
+          (map #(some-> % (assoc k (some-> (id->subject (subject-key %)) refusal))))
+          saved-tests)))
+
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
   "Add whether the current user passes these checks of a run of each saved test: the test's own model answers
-  `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-flags]] accepts its
-  inputs. A `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A
-  run of a test that passes these checks can still be refused for other reasons, such as an input that lacks a column
-  the subject reads, or a subject whose query cannot be compiled for a test."
+  `:can_query` true for it, its subject is not archived, its subject's Database has no
+  [[data-testing.runner/database-refusal]], and [[data-testing.fixture/runnable-flags]] accepts its inputs. A
+  `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A run of a
+  test that passes these checks can still be refused for other reasons, such as a default login that may change a
+  table, an input that lacks a column the subject reads, or a subject whose query cannot be compiled for a test."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
         queried               (vec (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query))
         queryable?            #(and (:can_query %) (contains? % :inputs))
-        archived-subject?     (into #{}
-                                    (comp (filter :archived) (map :id))
-                                    (subjects-of model (filter queryable? queried)))
-        eligible?             #(and (queryable? %) (not (archived-subject? (subject-key %))))
+        id->subject           (u/index-by :id (subjects-of model (filter queryable? queried)))
+        refusal               (database-refusal-fn model)
+        eligible?             #(and (queryable? %)
+                                    (when-let [subject (id->subject (subject-key %))]
+                                      (and (not (:archived subject))
+                                           (nil? (refusal subject)))))
         eligible-indexes      (into [] (keep-indexed (fn [i queried-test] (when (eligible? queried-test) i))) queried)
         index->runnable?      (zipmap eligible-indexes
                                       (data-testing.fixture/runnable-flags

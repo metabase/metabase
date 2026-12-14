@@ -344,3 +344,46 @@
                           (mt/user-http-request :crowberto :post 422 "ee/card-test"
                                                 {:card_id card-id :name "My test"
                                                  :inputs inputs :expectations expectations}))))))))))))
+
+(deftest ^:synchronized can-run-is-false-and-the-refusal-given-on-a-database-that-refuses-tests-test
+  (testing "the read endpoints give the database's refusal, and `can_run` false, where it refuses every test"
+    (mt/test-driver :postgres
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}]
+                (select-keys (subjects) ["card" "segment" "measure"])]
+          (testing test-type
+            (mt/with-temp [subject-model {subject-id :id} subject
+                           test-model    {test-id :id}    {subject-key   subject-id
+                                                           :name         "Saved earlier"
+                                                           :inputs       inputs
+                                                           :expectations expectations}]
+              (let [path   (str "ee/" test-type "-test")
+                    answer (fn []
+                             (let [one    (mt/user-http-request :crowberto :get 200 (str path "/" test-id))
+                                   listed (first (mt/user-http-request :crowberto :get 200 path
+                                                                       (keyword (str test-type "-id")) subject-id))]
+                               {:can-run  [(:can_run one) (:can_run listed)]
+                                :refusals [(:error-code (:database_refusal one))
+                                           (:error-code (:database_refusal listed))]}))
+                    refused (fn [error-type]
+                              (let [code (str test-type "-test." error-type)]
+                                {:can-run [false false] :refusals [code code]}))]
+                (mt/with-premium-features (conj features :writable-connection)
+                  (testing "no writable connection"
+                    (is (= (refused "shared-write-login") (answer))))
+                  (testing "a writable connection that copies the default one"
+                    (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details
+                                                                      (assoc (:details (mt/db))
+                                                                             :write-data-connection true)}
+                      (is (= (refused "shared-write-login") (answer)))))
+                  (testing "a workspace schema stands in for the writable connection"
+                    (ws.tu/with-workspace-db!
+                      (mt/id) "ws_data_test"
+                      (fn []
+                        (is (= {:can-run [true true] :refusals [nil nil]} (answer)))))))
+                (data-testing.test-util/with-test-features (conj features :database-routing)
+                  (testing "control: a writable connection of its own"
+                    (is (= {:can-run [true true] :refusals [nil nil]} (answer))))
+                  (testing "database routing"
+                    (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+                      (is (= (refused "routing-database") (answer))))))))))))))

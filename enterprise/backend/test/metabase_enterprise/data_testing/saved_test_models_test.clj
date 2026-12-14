@@ -293,18 +293,19 @@
                  (t2/delete! model :id test-id))))))))))
 
 (deftest a-batch-keeps-its-order-and-its-gaps-test
-  (do-with-each-test-type!
-   (fn [{:keys [model subject-key test-id]}]
-     (let [saved-test (t2/select-one model :id test-id)
-           orphan     (t2/instance model {:id Integer/MAX_VALUE subject-key Integer/MAX_VALUE})
-           answers    (fn [k check]
-                        (mt/with-test-user :crowberto
-                          (mapv #(some-> % check boolean) (t2/hydrate [saved-test nil orphan] k))))]
-       (testing "an admin's answer for a test, for no test, and for a test whose subject no longer exists"
-         (is (= [true nil false] (answers :can_read mi/can-read?)))
-         (is (= [true nil false] (answers :can_write mi/can-write?)))
-         (is (= [true nil false] (answers :can_query mi/can-query?)))
-         (is (= [true nil false] (answers :can_run :can_run))))))))
+  (mt/test-driver :postgres
+    (do-with-each-test-type!
+     (fn [{:keys [model subject-key test-id]}]
+       (let [saved-test (t2/select-one model :id test-id)
+             orphan     (t2/instance model {:id Integer/MAX_VALUE subject-key Integer/MAX_VALUE})
+             answers    (fn [k check]
+                          (mt/with-test-user :crowberto
+                            (mapv #(some-> % check boolean) (t2/hydrate [saved-test nil orphan] k))))]
+         (testing "an admin's answer for a test, for no test, and for a test whose subject no longer exists"
+           (is (= [true nil false] (answers :can_read mi/can-read?)))
+           (is (= [true nil false] (answers :can_write mi/can-write?)))
+           (is (= [true nil false] (answers :can_query mi/can-query?)))
+           (is (= [true nil false] (answers :can_run :can_run)))))))))
 
 (deftest hydration-statements-do-not-grow-with-tests-test
   (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
@@ -380,30 +381,32 @@
                    (is (= 2 (loads-of :can_run 6)))))))))))))
 
 (deftest can-run-is-false-for-a-row-loaded-without-its-inputs-column-test
-  (do-with-each-test-type!
-   (fn [{:keys [model test-id]}]
-     (let [saved-test (t2/select-one model :id test-id)
-           can-run    (fn [saved-test]
-                        (mt/with-test-user :crowberto
-                          (:can_run (t2/hydrate saved-test :can_run))))]
-       (testing "control: the whole row"
-         (is (true? (can-run saved-test))))
-       (testing "the row without its `:inputs` column"
-         (is (false? (can-run (dissoc saved-test :inputs)))))))))
+  (mt/test-driver :postgres
+    (do-with-each-test-type!
+     (fn [{:keys [model test-id]}]
+       (let [saved-test (t2/select-one model :id test-id)
+             can-run    (fn [saved-test]
+                          (mt/with-test-user :crowberto
+                            (:can_run (t2/hydrate saved-test :can_run))))]
+         (testing "control: the whole row"
+           (is (true? (can-run saved-test))))
+         (testing "the row without its `:inputs` column"
+           (is (false? (can-run (dissoc saved-test :inputs))))))))))
 
 (deftest can-run-ignores-a-can-query-already-on-the-row-test
-  (do-with-each-test-type!
-   (fn [{:keys [model test-id]}]
-     (let [saved-test (t2/select-one model :id test-id)
-           can-run    (fn [user preset]
-                        (mt/with-test-user user
-                          (:can_run (t2/hydrate (assoc saved-test :can_query preset) :can_run))))]
-       (testing "a user who may run the test, whatever the row says"
-         (is (true? (can-run :crowberto true)))
-         (is (true? (can-run :crowberto false))))
-       (testing "a user who may not, whatever the row says"
-         (is (false? (can-run :rasta true)))
-         (is (false? (can-run :rasta false))))))))
+  (mt/test-driver :postgres
+    (do-with-each-test-type!
+     (fn [{:keys [model test-id]}]
+       (let [saved-test (t2/select-one model :id test-id)
+             can-run    (fn [user preset]
+                          (mt/with-test-user user
+                            (:can_run (t2/hydrate (assoc saved-test :can_query preset) :can_run))))]
+         (testing "a user who may run the test, whatever the row says"
+           (is (true? (can-run :crowberto true)))
+           (is (true? (can-run :crowberto false))))
+         (testing "a user who may not, whatever the row says"
+           (is (false? (can-run :rasta true)))
+           (is (false? (can-run :rasta false)))))))))
 
 (defn- other-inputs
   "Inputs that differ from those of a test made with no inputs."

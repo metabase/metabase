@@ -62,7 +62,8 @@
                       :error-code "measure-test.duplicate-name"}
                      (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body measure-id)))))
             (testing "GET returns the test with its newest run"
-              (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
+              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                     (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by measure"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id))))
@@ -417,7 +418,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {one-test-id :id}       (data-testing.test-util/from-google-measure)
                      :model/Measure     {three-tests-id :id}    (data-testing.test-util/from-google-measure)
                      :model/TestFixture {entity-id-1 :entity_id} (people-fixture "people 1")
