@@ -12,6 +12,7 @@
    concrete field refs when the definition is converted to an executable MBQL query."
   (:require
    #?@(:clj [[metabase.lib-metric.ast.plan :as ast.plan]
+             [metabase.lib-metric.dimension.curated :as lib-metric.dimension.curated]
              [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
              [metabase.lib-metric.metadata.jvm :as lib-metric.metadata.jvm]
              [potemkin :as p]]
@@ -57,8 +58,6 @@
      unprojected-sources
      ->query-plan]
     [lib-metric.dimension
-     add-dimensions
-     addable-pairs
      dimension
      dimension-target->field-id
      dimensionable-query
@@ -73,16 +72,26 @@
      group-by-source
      mappings-changed?
      reconcile-dimensions-and-mappings
-     reconcile-existing-dimensions
-     remove-dimensions
-     reorder-dimensions
      same-source?
-     set-default-dimension
-     update-dimension
      resolve-dimension-to-field-id]
+    [lib-metric.dimension.curated
+     add-curated-dimensions
+     curated-dimension-key
+     pair->curated-dimension
+     remove-curated-dimensions
+     reorder-curated-dimensions
+     resolve-curated-dimensions
+     set-default-curated-dimension
+     stored-dimensions->curated-dimensions
+     update-curated-dimension]
     [lib-metric.dimension.jvm
      compute-dimension-pairs
-     default-dimensions]
+     curated-dimension-list
+     default-curated-dimensions
+     default-dimension
+     default-dimensions
+     metric-dimensions
+     stored-curated-dimensions]
     [lib-metric.metadata.provider
      database-provider-for-table
      metric-context-metadata-provider]

@@ -15,6 +15,11 @@
   [field-ids :- [:set ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Field :id [:in %]) field-ids))
 
+(mu/defn field-names :- [:map-of ::lib.schema.id/field :string]
+  "The names of the Fields with `field-ids`, by id."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (app-db/select-batched-map #(t2/select-pk->fn :name :model/Field :id [:in %]) field-ids))
+
 (mu/defn card-table-and-database-id
   "The `:table_id` and `:database_id` of the Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]

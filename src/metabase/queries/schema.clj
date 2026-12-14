@@ -102,6 +102,7 @@
    :public_uuid_prefix                        :string
    :dimensions                                [:sequential ::card.dimension]
    :dimension_mappings                        [:sequential ::card.dimension-mapping]
+   :curated_dimensions                        [:sequential ::card.curated-dimension]
    :metabot_conversation_id                   :string
    :metabot_chart_id                          :string
    :verified-result-metadata?                 :boolean
@@ -171,7 +172,7 @@
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                        :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-                       :card_schema :metabot_conversation_id :metabot_chart_id :persisted/active
+                       :curated_dimensions :card_schema :metabot_conversation_id :metabot_chart_id :persisted/active
                        :persisted/definition :persisted/query_hash :persisted/state :persisted/table_name
                        :dashboardcard_id :collection :creator :dashboard :document :last-edit-info :query_description
                        :average_query_time :last_query_start :based_on_upload :param_fields :authority_level
@@ -239,6 +240,10 @@
   "One entry of the `:dimension_mappings` column of a Card, decoded."
   ::lib-metric.schema/dimension-mapping)
 
+(mr/def ::card.curated-dimension
+  "One entry of the `:curated_dimensions` column of a Card, decoded."
+  ::lib-metric.schema/curated-dimension)
+
 (mr/def ::card.name
   ms/NonBlankString)
 
@@ -255,7 +260,7 @@
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                        :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-                       :card_schema :metabot_conversation_id :metabot_chart_id]
+                       :curated_dimensions :card_schema :metabot_conversation_id :metabot_chart_id]
     :optional-not-nil [:verified-result-metadata?]}))
 
 (mr/def ::card.create
@@ -269,7 +274,7 @@
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                        :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-                       :card_schema :metabot_conversation_id :metabot_chart_id]
+                       :curated_dimensions :card_schema :metabot_conversation_id :metabot_chart_id]
     :optional-not-nil [:id :verified-result-metadata?]}))
 
 (mr/def ::card.revision
@@ -518,4 +523,4 @@
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
                 :result_metadata :collection_position :dashboard_id :document_id :embedding_type
-                :card_schema :dimensions :dimension_mappings :serdes/meta]})])
+                :card_schema :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])
