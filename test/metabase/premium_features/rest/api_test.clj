@@ -3,10 +3,12 @@
    [clj-http.client :as http]
    [clj-http.cookies :as cookies]
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.test-util :as premium-features.tu]
    [metabase.premium-features.token-check :as token-check]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.retry :as retry])
@@ -54,6 +56,20 @@
                                 premium-features/premium-embedding-token (constantly nil)]
       (is (= "Not found."
              (mt/user-http-request :crowberto :post 404 "premium-features/token/refresh"))))))
+
+(deftest worktree-refuses-token-refresh-test
+  (testing "a worktree other than the default one can't refresh the token status, which every worktree shares"
+    (when config/ee-available?
+      (worktree.tu/with-worktree [worktree-id]
+        (let [refreshed? (atom false)]
+          (mt/with-dynamic-fn-redefs [premium-features/premium-embedding-token (constantly nil)
+                                      token-check/refresh-now!                (fn []
+                                                                                (reset! refreshed? true)
+                                                                                fake-token-status)]
+            (is (= "This can only be done in the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "premium-features/token/refresh"
+                                         (worktree.tu/worktree-request-options worktree-id))))
+            (is (false? @refreshed?))))))))
 
 ;; The mock HTTP client handles each request on the test's own thread, so a binding of fresh state isolates a test, and
 ;; brings a fresh circuit breaker that a failure in one test cannot trip for the next.

@@ -2,7 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.config.core :as config]
    [metabase.logger.core :as logger]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.log :as log]))
@@ -184,3 +186,24 @@
                {:data {"event" "log_adjustments_set", "event_detail" "3600"}}
                {:data {"event" "log_adjustments_reset"}}]
               (take-last 4 (snowplow-test/pop-event-data-and-user-id!)))))))
+
+(deftest ^:synchronized worktree-refuses-log-level-changes-test
+  (testing "a worktree other than the default one can't change the log levels of the process, which every worktree shares"
+    (when config/ee-available?
+      (worktree.tu/with-worktree [worktree-id]
+        (let [trace-ns   (str (random-uuid))
+              adjustment {:duration 2, :duration_unit :hours, :log_levels {trace-ns :trace}}
+              opts       (worktree.tu/worktree-request-options worktree-id)
+              refused    "This can only be done in the default worktree."]
+          (logger/set-ns-log-level! trace-ns :info)
+          (try
+            (testing "POST /api/logger/adjustment"
+              (is (= refused (mt/user-http-request :crowberto :post 400 "logger/adjustment" opts adjustment)))
+              (is (= :info (logger/ns-log-level trace-ns))))
+            (testing "DELETE /api/logger/adjustment"
+              (mt/user-http-request :crowberto :post 204 "logger/adjustment" adjustment)
+              (is (= refused (mt/user-http-request :crowberto :delete 400 "logger/adjustment" opts)))
+              (is (= :trace (logger/ns-log-level trace-ns))))
+            (finally
+              (mt/user-http-request :crowberto :delete 204 "logger/adjustment")
+              (logger/remove-ns-logger! trace-ns))))))))

@@ -56,6 +56,7 @@
 
   When the check fails, returns an unvalidated status whose `:error-details` says why, so the caller knows the check
   failed. The status this instance holds is left as it was, so feature checks keep using it."
+  {:default-worktree-only true}
   []
   (let [status (try
                  (token-check/refresh-now!)
