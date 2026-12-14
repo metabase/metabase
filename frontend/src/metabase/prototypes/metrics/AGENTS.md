@@ -29,7 +29,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 
 | Choice | Hook | Default | Values |
 |---|---|---|---|
-| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `popover-b` `popover-c` `popover-e` (Bar below) `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
+| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `popover-b` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
 | Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` |
@@ -41,7 +41,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   `EE/components/PrototypeMetricDefinition` and `EE/pages/NewMetricPage`.
 - Popover B and C (iteration 7) are V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
   `measureCreateStyleOf`): `field` or `drill` in place of V7's `inline` New measure.
-- Bar below (`popover-e`, `formula`) is V7 with New measure in a bar under the metric's bar, like
+- Bar below (`bar-below`, style `formula`) is V7 with New measure in a bar under the metric's bar, like
   Excel mode: a table typed in its chip, then a column of it, saved at once as Sum or Distinct, and
   its pill switches the function or renames it. `=` typed first, or Custom expression, opens Excel
   mode's formula editor (`metabase/querying/components/FormulaEditor`), and the measure is that

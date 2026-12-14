@@ -42,38 +42,6 @@ export function suggestedName(definition: MeasureDefinition): string {
   return func?.needsColumn ? func.displayName("…") : "";
 }
 
-/** The definition on another table: a column that table lacks is dropped. */
-export function withTable(
-  definition: MeasureDefinition,
-  table: string,
-): MeasureDefinition {
-  const keepsColumn =
-    definition.fn != null &&
-    definition.column != null &&
-    columnsFor(definition.fn, table).includes(definition.column);
-  return {
-    table,
-    fn: definition.fn,
-    column: keepsColumn ? definition.column : undefined,
-  };
-}
-
-/** The definition with another function: a column it can't take is dropped. */
-export function withFunction(
-  definition: MeasureDefinition,
-  fn: string,
-): MeasureDefinition {
-  const keepsColumn =
-    definition.table != null &&
-    definition.column != null &&
-    columnsFor(fn, definition.table).includes(definition.column);
-  return {
-    table: definition.table,
-    fn,
-    column: keepsColumn ? definition.column : undefined,
-  };
-}
-
 /** Whether the definition's function aggregates a column (Count doesn't). */
 export const needsColumn = (definition: MeasureDefinition) =>
   definition.fn != null && (findFunction(definition.fn)?.needsColumn ?? false);

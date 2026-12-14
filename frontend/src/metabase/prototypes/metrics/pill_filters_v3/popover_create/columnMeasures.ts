@@ -59,7 +59,7 @@ export const functionsFor = ({ table, column }: ColumnMeasure) =>
     (fn) => fn.needsColumn && columnsFor(fn.short, table).includes(column),
   );
 
-export const functionLabel = (fn: string) => findFunction(fn)?.label ?? fn;
+const functionLabel = (fn: string) => findFunction(fn)?.label ?? fn;
 
 /** A measure that already is this definition on the table, by its description. */
 const findExisting = (

@@ -30,7 +30,7 @@ export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   v7: V3_EXAMPLES,
   "popover-b": V3_EXAMPLES,
   "popover-c": V3_EXAMPLES,
-  "popover-e": V3_EXAMPLES,
+  "bar-below": V3_EXAMPLES,
   "v5-dimensions": V5_SIDE_BY_SIDE_EXAMPLES,
   current: [],
   "v3-side-by-side": SIDE_BY_SIDE_EXAMPLES,
