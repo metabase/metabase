@@ -13,8 +13,6 @@ import {
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
-  type NavigateOptions,
-  type To,
   createMemoryAppRouter,
   getPendingNavigationPath,
   navigate,
@@ -64,15 +62,6 @@ function createRouterWithPendingQuestionRoute(basename: string) {
   return router;
 }
 
-function getLastNavigation() {
-  // jest types the calls of overloaded `navigate` by its `(delta)` overload;
-  // updateUrl only calls the `(to, options)` one.
-  const calls = jest.mocked(navigate).mock.calls as unknown as Array<
-    [To, NavigateOptions | undefined]
-  >;
-  return calls.at(-1) ?? null;
-}
-
 async function runUpdateUrl(
   question: Question,
   currentState: { card: Card; serializedCard: string } | null,
@@ -115,9 +104,10 @@ describe.each(["", "/metabase"])("updateUrl with basename %j", (basename) => {
 
     await runUpdateUrl(buildSavedQuestion(), null);
 
-    const navigation = getLastNavigation();
-    expect(navigation).not.toBeNull();
-    expect(navigation?.[0]).toMatchObject({ pathname: CARD_PATH });
+    expect(navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pathname: CARD_PATH }),
+      expect.anything(),
+    );
   });
 
   it("does not navigate when the URL already shows the unchanged card", async () => {
