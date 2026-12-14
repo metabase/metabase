@@ -1724,9 +1724,10 @@
               (is (=? {:type :tool-output :function "search" :duration-ms number?}
                       (first (filter #(= :tool-output (:type %)) result))))
               (is (= 2 (count @requests)))
+              ;; `test-provider` is a Claude model on OpenRouter, which sends each message as text blocks.
               (is (=? [{:role       "assistant"
                         :tool_calls [{:id "call-search-1" :function {:name "search"}}]}
-                       {:role "tool" :tool_call_id "call-search-1" :content string?}]
+                       {:role "tool" :tool_call_id "call-search-1" :content [{:type "text" :text string?}]}]
                       (filterv #(or (:tool_calls %) (= "tool" (:role %))) (:messages replay-body))))
               (is (=? {:type :text :text "The orders table has what you need."}
                       (last (filter #(= :text (:type %)) result)))))))))))
