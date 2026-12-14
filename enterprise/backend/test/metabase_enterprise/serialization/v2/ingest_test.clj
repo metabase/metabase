@@ -5,7 +5,11 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.models.card-test]
    [metabase-enterprise.serialization.test-util :as ts]
+   [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase-enterprise.serialization.v2.ingest :as ingest]
+   [metabase-enterprise.serialization.v2.load :as load]
+   [metabase-enterprise.serialization.v2.storage :as storage]
+   [metabase-enterprise.serialization.v2.storage.files :as storage.files]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.yaml :as yaml]))
@@ -128,6 +132,36 @@
         (is (= "test.yaml changed during the import to a schema version newer than this Metabase reads"
                (try (ingest/ingest-many ingestable ks)
                     (catch Exception e (ex-message (ex-cause e))))))))))
+
+(deftest import-refuses-invalid-schema-version-naming-file-test
+  (mt/with-premium-features #{:serialization}
+    (mt/with-temp [:model/Collection coll {:name "Versions"}
+                   :model/Card       card {:name "Versioned card" :collection_id (:id coll)}
+                   :model/CardTest   _    {:card_id (:id card) :name "Versioned test"}]
+      (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+        (storage/store! (serialization/with-export-transaction
+                          (into [] (extract/extract {:targets       [["Collection" (:id coll)]]
+                                                     :no-settings   true
+                                                     :no-data-model true})))
+                        (storage.files/file-writer dump-dir))
+        (let [file     (first (filter #(= "versioned_test.yaml" (.getName ^java.io.File %)) (file-seq (io/file dump-dir))))
+              original (slurp file)
+              failure  (fn [version]
+                         (spit file (cond-> original
+                                      version (str/replace "- model: CardTest\n"
+                                                           (str "- model: CardTest\n  schema_version: " version "\n"))))
+                         (try
+                           (load/load-metabase! (ingest/ingest-yaml dump-dir) :reindex? false)
+                           nil
+                           (catch Exception e
+                             (str/join "\n" (keep ex-message (take-while some? (iterate ex-cause e)))))))]
+          (testing "a file with no schema version loads"
+            (is (nil? (failure nil))))
+          (testing "a file whose schema version is not a positive integer fails the import, naming the file"
+            (are [version] (str/includes? (str (failure version)) "versioned_test.yaml")
+              "\"1\""
+              "0"
+              "null")))))))
 
 (def ^:private plugin-files
   "The resource files a custom viz plugin's YAML lists."

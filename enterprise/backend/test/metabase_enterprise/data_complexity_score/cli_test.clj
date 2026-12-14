@@ -250,6 +250,17 @@
       (is (= [] library))
       (is (= [] universe)))))
 
+(deftest ^:parallel representation-skips-too-new-entities-test
+  (testing "a Card whose schema version is newer than this Metabase reads is left out of the score"
+    (let [dir  (empty-tmp-dir "too-new-rep-")
+          card (fn [entity-id card-name version]
+                 (str "entity_id: " entity-id "\nname: " card-name "\ntype: model\nserdes/meta:\n- model: Card\n"
+                      (when version (str "  schema_version: " version "\n"))))]
+      (io/make-parents (io/file dir "collections" "main" "cards" "current.yaml"))
+      (spit (io/file dir "collections" "main" "cards" "current.yaml") (card "currentcurrentcurrent" "Current" nil))
+      (spit (io/file dir "collections" "main" "cards" "newer.yaml") (card "newernewernewernewer0" "Newer" 1))
+      (is (= ["Current"] (mapv :name (:universe (representation/load-dir (.getAbsolutePath dir)))))))))
+
 ;;; ----------------------------------- CLI validation + -main integration -----------------------------------
 
 (deftest ^:parallel run-cli-validation-errors-throw-not-exit-test

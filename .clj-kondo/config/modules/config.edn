@@ -4686,6 +4686,7 @@
            models
            premium-features
            search.embeddings
+           serialization
            settings
            startup
            task

@@ -58,6 +58,7 @@
   external-entity
   key-of
   log-str
+  meta-of
   model-of
   restore-identity
   too-new?

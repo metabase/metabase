@@ -14,17 +14,17 @@
   doing `kind` on the table with the reference `table-ref`, created by the user with `creator-email`, as an export
   extracts it."
   [action-name entity-id collection-entity-id kind table-ref creator-email]
-  {:serdes/meta            [{:model "Action"}]
-   :entity_id              entity-id
-   :name                   action-name
-   :type                   "implicit"
-   :collection_id          collection-entity-id
-   :creator_id             creator-email
-   :implicit               [{:kind kind :table_id table-ref}]
-   :parameters             []
-   :parameter_mappings     []
-   :query                  []
-   :visualization_settings {}})
+  (let [entity {:entity_id              entity-id
+                :name                   action-name
+                :type                   "implicit"
+                :collection_id          collection-entity-id
+                :creator_id             creator-email
+                :implicit               [{:kind kind :table_id table-ref}]
+                :parameters             []
+                :parameter_mappings     []
+                :query                  []
+                :visualization_settings {}}]
+    (assoc entity :serdes/meta (serialization/meta-of :model/Action entity))))
 
 (defn generate
   "The files of the implicit actions in `definitions`, a map of export name to `{:entityId .. :kind .. :table {:id ..}}`,

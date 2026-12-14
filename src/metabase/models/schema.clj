@@ -5,15 +5,14 @@
    [metabase.util.malli.schema :as ms]))
 
 (defn- normalize-external-meta
-  "The `:serdes/meta` of a serialized entity, `[{:model :schema_version}]`, from that meta or from the full path of an
-  older export: its containers, outermost first, then the entity itself, each with its id."
+  "The `:serdes/meta` of a serialized entity, a vector of one map of `:model` and `:schema_version`, from that meta or
+  from the full path of an older export: its containers, outermost first, then the entity itself, each with its id."
   [path]
   (cond-> path
     (sequential? path) (-> peek (select-keys [:model :schema_version]) vector)))
 
 (mr/def ::external-meta
-  "The `:serdes/meta` of a serialized entity, which names its model and, when the model's spec declares one, its
-  schema version."
+  "The `:serdes/meta` of a serialized entity: its model, and the schema version it was written at, absent for 0."
   [:tuple {:decode/normalize normalize-external-meta}
    [:map {:closed true}
     [:model :string]

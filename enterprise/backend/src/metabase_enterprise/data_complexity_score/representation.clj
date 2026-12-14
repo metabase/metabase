@@ -25,6 +25,7 @@
    [clojure.string :as str]
    [metabase-enterprise.data-complexity-score.complexity-embedders :as embedders]
    [metabase.collections.core :as collections]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.yaml :as yaml])
@@ -53,8 +54,13 @@
   [yaml-map]
   (some-> yaml-map (get :serdes/meta) last :model))
 
-(defn- load-yaml [^File f]
-  (yaml/parse-string (slurp f)))
+(defn- load-yaml
+  "The parsed YAML of `f`, or nil when it holds an entity too new for this Metabase (see
+  [[serialization/too-new?]])."
+  [^File f]
+  (let [parsed (yaml/parse-string (slurp f))]
+    (when-not (and (map? parsed) (serialization/too-new? parsed))
+      parsed)))
 
 ;;; ------------------------------------- collections + cards -------------------------------------
 
@@ -149,10 +155,10 @@
       (select-keys (load-yaml f) [:is_published :collection_id]))))
 
 (defn- load-table
-  "Load one Table directory into `{:table :fields :measures}`, or nil if its self-yaml is missing."
+  "Load one Table directory into `{:table :fields :measures}`, or nil if its self-yaml is missing or too new."
   [^File table-dir]
-  (when-let [self (table-self-yaml table-dir)]
-    {:table    (merge (load-yaml self) (table-publication table-dir))
+  (when-let [table (some-> (table-self-yaml table-dir) load-yaml)]
+    {:table    (merge table (table-publication table-dir))
      :fields   (load-yamls-of-model (io/file table-dir "fields")   "Field")
      :measures (load-yamls-of-model (io/file table-dir "measures") "Measure")}))
 

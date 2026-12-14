@@ -45,12 +45,17 @@
                       {:file (.getName file)})))
     entity))
 
+(defn- relative-path
+  "The `/`-separated path of `file` relative to `root-dir`."
+  [^File root-dir ^File file]
+  (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))
+
 (defn- ingestible-file?
   "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
   #41567)."
   [^File root-dir ^File file]
   (and (.isFile file)
-       (serialization/entity-file-path? (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))))
+       (serialization/entity-file-path? (relative-path root-dir file))))
 
 (defn- file-key!
   "Parses `file`, in the directory `root-dir`, and returns the `[model ref]` key of its entity; nil when the entity is
@@ -60,7 +65,7 @@
   (try
     (let [entity (ingest-file file)]
       (if (serialization/too-new? entity)
-        (log/warn (serialization/too-new-message (str (.relativize (.toPath root-dir) (.toPath file))) entity))
+        (log/warn (serialization/too-new-message (relative-path root-dir file) entity))
         (serialization/key-of entity)))
     (catch Exception e
       (log/warn (u/strip-error e "Error reading file during ingestion"))
