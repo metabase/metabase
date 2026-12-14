@@ -122,7 +122,7 @@
          currently-unaffected (#{:resolved :not_affected} (:match_status advisory))]
      (when (or in-range? (not currently-unaffected))
        (let [match-status (evaluate-advisory in-range? (execute-matching-query! (:matching_query advisory)))
-             reactivated? (and (#{:active :error} match-status)
+             reactivated? (and (version/impacting-statuses match-status)
                                currently-unaffected
                                (some? (:acknowledged_at advisory)))]
          (security-advisory/record-advisory-evaluation! (:id advisory)

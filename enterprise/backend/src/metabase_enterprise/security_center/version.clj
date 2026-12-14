@@ -42,6 +42,10 @@
   [version ranges]
   (boolean (some #(version-in-range? version %) ranges)))
 
+(def impacting-statuses
+  "The match statuses of an advisory that impacts the instance."
+  #{:active :error})
+
 (mu/defn effective-match-status :- ::schema/match-status
   "The stored match status of `advisory` as it reads for `version`. Out of range, `:active` reads as `:resolved` and
   `:error` or `:unknown` as `:not_affected`; a nil `version` keeps the stored status."
@@ -63,10 +67,10 @@
     (map #(assoc % :match_status (effective-match-status % version)))))
 
 (defn impacting-advisories-xf
-  "Transducer keeping the advisories whose effective match status for the running version is `:active` or `:error`,
-  with that status."
+  "Transducer keeping the advisories whose effective match status for the running version is one of
+  [[impacting-statuses]], with that status."
   []
-  (comp (effective-match-statuses-xf) (filter (comp #{:active :error} :match_status))))
+  (comp (effective-match-statuses-xf) (filter (comp impacting-statuses :match_status))))
 
 (defn assoc-effective-match-statuses
   "`advisories` with each `:match_status` replaced by [[effective-match-status]] for the running version."
@@ -74,7 +78,7 @@
   (into [] (effective-match-statuses-xf) advisories))
 
 (defn impacting-advisories
-  "Those of `advisories` whose effective match status for the running version is `:active` or `:error`, with that
-  status."
+  "Those of `advisories` whose effective match status for the running version is one of [[impacting-statuses]], with
+  that status."
   [advisories]
   (into [] (impacting-advisories-xf) advisories))

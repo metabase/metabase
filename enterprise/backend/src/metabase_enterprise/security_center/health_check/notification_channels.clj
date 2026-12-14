@@ -177,7 +177,7 @@
 (defn- undelivered-counts
   "Per channel name, how many open advisories' last notification through it failed."
   []
-  (->> (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"])
+  (->> (security-center.db/unacknowledged-advisories-with-statuses version/impacting-statuses)
        version/impacting-advisories
        (mapcat (let [fingerprints (notification/channel-fingerprints)]
                  #(notification/failed-channel-types % fingerprints)))

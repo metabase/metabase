@@ -20,8 +20,6 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private vulnerable-statuses #{:active :error})
-
 (defn- label-of [severity ack?]
   {:severity     (name severity)
    :acknowledged (str ack?)})
@@ -50,7 +48,7 @@
              (completing (fn [acc {:keys [severity acknowledged_at]}]
                            (update acc (label-of severity (some? acknowledged_at)) (fnil inc 0))))
              {}
-             (security-center.db/advisories-with-statuses-reducible vulnerable-statuses)))
+             (security-center.db/advisories-with-statuses-reducible version/impacting-statuses)))
 
 (defn refresh-metrics!
   "Recompute and set Security Center Prometheus gauges from the appdb."

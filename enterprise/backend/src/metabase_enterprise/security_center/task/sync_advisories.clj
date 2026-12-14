@@ -38,9 +38,11 @@
       (t/before? (t/offset-date-time last_notified_at) cutoff))))
 
 (defn- unacknowledged-active-advisories
-  "Return all unacknowledged advisories whose match status for the running version is :active or :error."
+  "Return all unacknowledged advisories whose match status for the running version is one of
+  [[version/impacting-statuses]]."
   []
-  (version/impacting-advisories (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"])))
+  (version/impacting-advisories
+   (security-center.db/unacknowledged-advisories-with-statuses version/impacting-statuses)))
 
 (defn send-repeat-notifications!
   "Check all unacknowledged active/error advisories and send repeat notifications

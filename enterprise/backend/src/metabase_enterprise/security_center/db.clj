@@ -47,7 +47,7 @@
 
 (mu/defn unacknowledged-advisories-with-statuses
   "The unacknowledged SecurityAdvisories whose match status is one of `statuses`."
-  [statuses :- [:sequential [:or :keyword :string]]]
+  [statuses :- [:set [:or :keyword :string]]]
   (t2/select :model/SecurityAdvisory :acknowledged_at nil :match_status [:in statuses]))
 
 (mu/defn unacknowledged-advisories-by-advisory-ids
