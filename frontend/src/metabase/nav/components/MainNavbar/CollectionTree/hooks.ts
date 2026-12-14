@@ -3,9 +3,9 @@ import { useCallback, useMemo, useState } from "react";
 import { useDeepCompareEffect } from "react-use";
 
 import { collectionApi } from "metabase/api";
-import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionId } from "metabase-types/api";
 
+import type { NavbarCollection } from "../types";
 import { getChildCollectionsRequest } from "../utils";
 
 import { PREFETCH_DELAY_MS, PREFETCH_MAX_AGE_SECONDS } from "./constants";

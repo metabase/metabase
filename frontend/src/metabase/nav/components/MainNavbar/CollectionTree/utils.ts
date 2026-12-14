@@ -1,7 +1,7 @@
 import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
-import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionId } from "metabase-types/api";
 
+import type { NavbarCollection } from "../types";
 import { hasContentModel } from "../utils";
 
 import type { CollectionTreeSelection } from "./types";

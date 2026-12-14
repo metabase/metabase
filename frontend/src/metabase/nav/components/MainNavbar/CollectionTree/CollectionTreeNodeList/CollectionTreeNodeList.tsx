@@ -3,9 +3,9 @@ import { useCallback } from "react";
 import { useListCollectionItemsQuery } from "metabase/api";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
-import type { NavbarCollection } from "metabase/nav/types";
 import { Box, Flex, Skeleton } from "metabase/ui";
 
+import type { NavbarCollection } from "../../types";
 import { getChildCollectionsRequest } from "../../utils";
 import { CollectionTreeError } from "../CollectionTreeError";
 import { useChildCollectionsPrefetch } from "../hooks";

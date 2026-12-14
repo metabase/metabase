@@ -6,7 +6,6 @@ import {
   isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
-import type { NavbarCollection } from "metabase/nav/types";
 import {
   isCollectionPath,
   isDashboardPath,
@@ -23,7 +22,12 @@ import type {
   ListCollectionItemsRequest,
 } from "metabase-types/api";
 
-import type { DataLinks, NavbarSelection, SelectedEntity } from "./types";
+import type {
+  DataLinks,
+  NavbarCollection,
+  NavbarSelection,
+  SelectedEntity,
+} from "./types";
 
 type NavbarParams = {
   slug?: string;

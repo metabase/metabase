@@ -15,9 +15,9 @@ import { Flex, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import S from "../../../../../sidebar-links.module.css";
-import type { NavbarCollection } from "../../../../../types";
 import { SidebarItemName } from "../../../../SidebarItemName";
 import { SidebarItemNameTooltip } from "../../../../SidebarItemNameTooltip";
+import type { NavbarCollection } from "../../../types";
 
 import { useExpandOnHover } from "./hooks";
 
