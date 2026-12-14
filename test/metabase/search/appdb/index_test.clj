@@ -744,7 +744,8 @@
             version       (search.index/index-version)]
         (search-index-metadata/create-pending! :appdb version active-after)
         (search.index/create-table! active-after)
-        (search-index-metadata/active-pending! :appdb version)
+        (t2/with-transaction [conn]
+          (search-index-metadata/activate-named-pending! conn :appdb version active-after))
         (search-index-metadata/create-pending! :appdb version pending-after)
         (search.index/create-table! pending-after)
         (testing "We continue using our cached references for some time"
@@ -1028,7 +1029,8 @@
           (let [update-time (t/truncate-to (t/minus (t/offset-date-time) (t/days 2)) :millis)]
             (search.index/create-table! table-name)
             (search-index-metadata/create-pending! :appdb version table-name)
-            (search-index-metadata/active-pending! :appdb version)
+            (t2/with-transaction [conn]
+              (search-index-metadata/activate-named-pending! conn :appdb version table-name))
             (t2/update! :model/SearchIndexMetadata
                         :index_name  (name table-name)
                         {:created_at  update-time})

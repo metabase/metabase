@@ -24,7 +24,7 @@
    [toucan2.core :as t2])
   (:import
    (com.mchange.v2.c3p0 DataSources PoolBackedDataSource)
-   (java.sql Connection SQLException)
+   (java.sql Connection)
    (java.util.concurrent TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
@@ -130,30 +130,13 @@
 (defn- lease-duration-millis [claim]
   (.toMillis ^java.time.Duration (:lease-duration claim)))
 
-(defn- duplicate-key-violation?
-  [error]
-  (loop [error error]
-    (cond
-      (nil? error)
-      false
-
-      (instance? SQLException error)
-      (let [^SQLException sql-error error]
-        (or (= (sql-errors/sql-states :unique-violation) (.getSQLState sql-error))
-            (and (= (sql-errors/sql-states :integrity-constraint-violation) (.getSQLState sql-error))
-                 (= (sql-errors/error-codes :mysql/duplicate-entry) (.getErrorCode sql-error)))
-            (recur (ex-cause error))))
-
-      :else
-      (recur (ex-cause error)))))
-
 (defn- try-insert-claim!
   [conn claim]
   (try
     (search.db/insert-lease! conn (select-keys claim [:engine :version :lang_code :owner
                                                       :acquired_at :last_renewed_at :expires_at]))
     (catch Exception e
-      (if (duplicate-key-violation? e)
+      (if (sql-errors/duplicate-key? e)
         false
         (throw e)))))
 
@@ -327,12 +310,9 @@
                (.addSuppressed e cleanup-error)))
            (throw e)))))))
 
-(defn- labels [claim event]
-  {:engine (:engine claim), :event event})
-
 (defn- record-event! [claim event]
   (try
-    (analytics/inc! :metabase-search/reindex-lease-events (labels claim event))
+    (analytics/inc! :metabase-search/reindex-lease-events {:engine (:engine claim), :event event})
     (catch Throwable e
       (log/warnf "Failed to record search lease event %s: %s" event (ex-message e)))))
 
@@ -349,14 +329,10 @@
   (when (compare-and-set! lost? false true)
     (record-event! claim :lost)))
 
-(defn- lost-ex
-  ([claim]
-   (lost-ex claim nil))
-  ([claim cause]
-   (ex-info "Search reindex lease was lost; refusing to continue"
-            {:type ::lease-lost
-             :lease (select-keys claim [:engine :version :lang_code :owner])}
-            cause)))
+(defn- lost-ex [claim]
+  (ex-info "Search reindex lease was lost; refusing to continue"
+           {:type  ::lease-lost
+            :lease (select-keys claim [:engine :version :lang_code :owner])}))
 
 (defn expected-abort?
   "Whether `error` represents an expected lease safety abort rather than an index implementation failure."
@@ -379,8 +355,7 @@
         (throw (ex-info "Search reindex coordinate became obsolete after the site locale changed"
                         {:type ::coordinate-obsolete
                          :lease-site-locale (:site-locale claim)
-                         :site-locale current-locale})))))
-  true)
+                         :site-locale current-locale}))))))
 
 (defn- assert-current-in-transaction!
   "Fence the caller's current mutation transaction by renewing and locking its lease row."
@@ -398,8 +373,7 @@
         (some-> last-renewal-start-ns (swap! max attempt-start-ns))
         (do
           (mark-lost! context)
-          (throw (lost-ex claim))))))
-  true)
+          (throw (lost-ex claim)))))))
 
 (defn do-in-fenced-transaction!
   "Run `thunk` in a short transaction on the explicit mutation `conn`, fencing lease ownership first.
@@ -459,18 +433,14 @@
   "Prove current ownership with a short lifecycle operation.
   Used only where no protected DB mutation follows."
   []
-  (if *lease-context*
-    (do-with-lifecycle-connection (fn [conn] (assert-current-in-transaction! conn)))
-    true))
-
-(defn- lease-duration-nanos [claim]
-  (.toNanos ^java.time.Duration (:lease-duration claim)))
+  (when *lease-context*
+    (do-with-lifecycle-connection assert-current-in-transaction!)))
 
 (defn- handle-heartbeat-error!
   "Record a failed renewal, and return whether the heartbeat should keep going."
   [{:keys [claim last-renewal-start-ns] :as context} error]
   (record-event! claim :heartbeat-error)
-  (if (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
+  (if (>= (- (System/nanoTime) @last-renewal-start-ns) (.toNanos ^java.time.Duration (:lease-duration claim)))
     (do
       ;; Database time remains authoritative. This monotonic deadline only stops local work once we can
       ;; no longer prove that the last successful database renewal could still be live.

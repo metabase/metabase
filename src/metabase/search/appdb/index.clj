@@ -89,20 +89,18 @@
 
 (defn- sync-tracking-atoms!
   "Sync the tracked index tables with the current database metadata state."
-  ([]
-   (sync-tracking-atoms! nil))
-  ([conn]
-   ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
-   (mc/with-slot-lock indexes-component
-     (let [tracked (search-index-metadata/indexes conn :appdb (index-version))
-           indexes (into {}
-                         (for [[status table-name] tracked]
-                           (if (exists? conn table-name)
-                             [status (keyword table-name)]
-                             ;; For debugging, make it clear why we are not tracking the given metadata.
-                             [(keyword (name status) "not-found") (keyword table-name)])))]
-       (log/debugf "Sync tracking atoms: %s" indexes)
-       (track-tables! indexes)))))
+  []
+  ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
+  (mc/with-slot-lock indexes-component
+    (let [tracked (search-index-metadata/indexes nil :appdb (index-version))
+          indexes (into {}
+                        (for [[status table-name] tracked]
+                          (if (exists? nil table-name)
+                            [status (keyword table-name)]
+                            ;; For debugging, make it clear why we are not tracking the given metadata.
+                            [(keyword (name status) "not-found") (keyword table-name)])))]
+      (log/debugf "Sync tracking atoms: %s" indexes)
+      (track-tables! indexes))))
 
 (defn sync-from-restored-db!
   "Re-sync the tracked index tables with the current database state.

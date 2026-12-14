@@ -29,13 +29,13 @@
       (testing "You cannot make a new index while there is already one pending."
         (is (false? (search-index-metadata/create-pending! engine version index-2))))
       (testing "You can activate an index"
-        (is (= index-1 (search-index-metadata/active-pending! engine version)))
+        (is (= index-1 (search-index-metadata/activate-named-pending! conn engine version index-1)))
         (is (= {:active index-1} (indexes)))
         (testing "Deleting an active index is a no-op"
           (is (zero? (search-index-metadata/delete-non-active-index! engine version index-1)))
           (is (= {:active index-1} (indexes)))))
-      (testing "If there is no pending index, it will return the current index"
-        (is (= index-1 (search-index-metadata/active-pending! engine version))))
+      (testing "If the named index is not pending, it returns the current index"
+        (is (= index-1 (search-index-metadata/activate-named-pending! conn engine version index-2))))
       (testing "You can retire an index"
         (is (search-index-metadata/create-pending! engine version index-2))
         (testing "Deleting a pending index removes it"
@@ -43,12 +43,12 @@
           (is (= {:active index-1} (indexes)))
           (is (search-index-metadata/create-pending! engine version index-2)))
         (is (= {:active index-1 :pending index-2} (indexes)))
-        (is (= index-2 (search-index-metadata/active-pending! engine version)))
+        (is (= index-2 (search-index-metadata/activate-named-pending! conn engine version index-2)))
         (is (= {:retired index-1 :active index-2} (indexes))))
       (testing "You can continue the cycle indefinitely"
         (is (search-index-metadata/create-pending! engine version index-3))
         (is (= {:retired index-1 :active index-2 :pending index-3} (indexes)))
-        (is (= index-3 (search-index-metadata/active-pending! engine version)))
+        (is (= index-3 (search-index-metadata/activate-named-pending! conn engine version index-3)))
         (is (= {:retired index-2 :active index-3} (indexes)))
         (is (search-index-metadata/create-pending! engine version index-4))
         (is (= {:retired index-2 :active index-3 :pending index-4} (indexes))))
@@ -69,7 +69,8 @@
         original-prune (mt/original-fn #'search.db/delete-retired-index-metadata!)]
     (try
       (is (search-index-metadata/create-pending! engine version active-index))
-      (is (= active-index (search-index-metadata/active-pending! engine version)))
+      (is (= active-index (t2/with-transaction [conn]
+                            (search-index-metadata/activate-named-pending! conn engine version active-index))))
       (is (search-index-metadata/create-pending! engine version pending-index))
       (mt/with-dynamic-fn-redefs
         [search.db/delete-retired-index-metadata!
@@ -77,7 +78,8 @@
            (deliver lock-acquired true)
            @release-lock
            (apply original-prune args))]
-        (let [promotion (future (search-index-metadata/active-pending! engine version))]
+        (let [promotion (future (t2/with-transaction [conn]
+                                  (search-index-metadata/activate-named-pending! conn engine version pending-index)))]
           (is (true? (deref lock-acquired 5000 false)))
           (let [deletion (future
                            (deliver deleting true)

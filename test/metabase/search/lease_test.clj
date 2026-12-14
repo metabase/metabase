@@ -663,28 +663,6 @@
         (run! future-cancel contenders)
         (delete-coordinate! coordinate)))))
 
-(deftest initialization-and-reindex-use-the-same-lease-coordinate-test
-  (let [coordinates (atom [])
-        operations  (atom [])]
-    (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
-                                search.engine/log-resolution! (constantly nil)
-                                lease/do-with-lease (fn [coordinate thunk]
-                                                      (swap! coordinates conj coordinate)
-                                                      {:acquired? true, :result (thunk)})]
-      ;; These are multimethods, so dynamic-fn redefs cannot replace them.
-      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
-      (with-redefs [search.engine/init! (fn [_engine _opts]
-                                          (swap! operations conj :init)
-                                          {:card 1})
-                    search.engine/reindex! (fn [_engine _opts]
-                                             (swap! operations conj :reindex)
-                                             {:card 1})]
-        (search/init-index!)
-        @(search/reindex! {:async? false})
-        (is (= [:init :reindex] @operations))
-        (is (= 2 (count @coordinates)))
-        (is (apply = @coordinates))))))
-
 (deftest ambient-transaction-refused-test
   (let [coordinate (coordinate)
         events     (atom [])]

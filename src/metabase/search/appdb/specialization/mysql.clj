@@ -120,9 +120,7 @@
    (when (seq entries)
      (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
        (try
-         (if conn
-           (search.db/mysql-batch-upsert! conn table batch)
-           (search.db/mysql-batch-upsert! table batch))
+         (search.db/mysql-batch-upsert! conn table batch)
          (catch Exception e
            ;; Population that may skip writes can leave out an oversized row and continue with subsequent documents.
            (if (and (not (true? search.ingestion/*fail-on-error*)) (= 1 (count batch)) (packet-too-large? e))

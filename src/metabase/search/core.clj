@@ -247,9 +247,10 @@
         (try
           (log/info "Reindexing searchable entities")
           (let [timer     (u/start-timer)
-                outcomes  (for [engine engines]
-                            (with-engine-lease engine "reindex"
-                              #(search.engine/reindex! engine opts)))
+                outcomes  (mapv (fn [engine]
+                                  (with-engine-lease engine "reindex"
+                                    #(search.engine/reindex! engine opts)))
+                                engines)
                 acquired? (some :acquired? outcomes)
                 report    (reduce (partial merge-with max)
                                   nil

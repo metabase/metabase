@@ -257,18 +257,15 @@
 
 (mu/defn mysql-batch-upsert!
   "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
-  ([table   :- [:or :keyword :string]
-    entries :- [:sequential SearchIndexRow]]
-   (mysql-batch-upsert! nil table entries))
-  ([conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-    table   :- [:or :keyword :string]
-    entries :- [:sequential SearchIndexRow]]
-   (when (seq entries)
-     (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
-       (t2/query conn {:insert-into             table
-                       :values                  entries
-                       :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
-                                                           {:allow-subquery true})})))))
+  [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table   :- [:or :keyword :string]
+   entries :- [:sequential SearchIndexRow]]
+  (when (seq entries)
+    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
+      (t2/query conn {:insert-into             table
+                      :values                  entries
+                      :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
+                                                          {:allow-subquery true})}))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
@@ -508,20 +505,6 @@
   (t2/exists? :conn conn :model/SearchIndexMetadata
               :engine engine :version version :lang_code lang-code :status :pending))
 
-(mu/defn lock-pending-index-metadata!
-  "Lock and return the pending SearchIndexMetadata row of `engine`, `version`, and `lang-code`, if one exists.
-  Must be called inside the transaction that will promote the row."
-  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-   engine    :- :keyword
-   version   :- :string
-   lang-code :- :string]
-  (t2/select-one :conn conn [:model/SearchIndexMetadata :id]
-                 :engine engine
-                 :version version
-                 :lang_code lang-code
-                 :status :pending
-                 {:for :update}))
-
 (mu/defn lock-named-pending-index-metadata!
   "Lock and return the pending SearchIndexMetadata row of `engine`, `version`, `lang-code`, and
   `index-name`, if one exists. Must be called inside the transaction that will promote the row."
@@ -605,19 +588,6 @@
   (t2/update! :conn conn :model/SearchIndexMetadata
               {:engine engine :version version :lang_code lang-code :status :active}
               {:status :retired}))
-
-(mu/defn activate-pending-index-metadata!
-  "Activate the pending SearchIndexMetadata row of `engine`, `version`, and `lang-code`, on `conn`.
-  The caller must have cleared the retired row and retired the active one first."
-  [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-   engine    :- :keyword
-   version   :- :string
-   lang-code :- :string]
-  ;; `idx_search_index_metadata_unique_status` is unique on `(engine, version, lang_code, status)`, so there is at
-  ;; most one pending row to promote -- and retiring before clearing would collide with the row already retired.
-  (t2/update! :conn conn :model/SearchIndexMetadata
-              {:engine engine, :version version, :lang_code lang-code, :status :pending}
-              {:status :active}))
 
 (mu/defn activate-named-pending-index-metadata!
   "Activate the pending SearchIndexMetadata row of `engine`, `version`, `lang-code`, and `index-name`, on
