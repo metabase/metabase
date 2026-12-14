@@ -172,6 +172,8 @@
    :model/NativeQuerySnippet         :native_query_snippet
    :model/Notification               :notification
    :model/NotificationCard           :notification_card
+   :model/NotificationDashboard      :notification_dashboard
+   :model/NotificationDashboardCard  :notification_dashboard_card
    :model/NotificationHandler        :notification_handler
    :model/NotificationRecipient      :notification_recipient
    :model/NotificationSubscription   :notification_subscription

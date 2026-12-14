@@ -103,6 +103,8 @@
     :model/ModerationReview
     :model/Notification
     :model/NotificationCard
+    :model/NotificationDashboard
+    :model/NotificationDashboardCard
     :model/NotificationSubscription
     :model/NotificationHandler
     :model/NotificationRecipient

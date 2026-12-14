@@ -298,6 +298,11 @@
             {:send_once false
              :send_condition :has_result}))
 
+   :model/NotificationDashboard
+   (fn [_] (default-timestamped
+            {:parameters []
+             :skip_if_empty false}))
+
    :model/NotificationSubscription
    (fn [_] (default-created-at-timestamped
             {}))
