@@ -10,7 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -217,7 +217,7 @@
   ;; through the metadata provider, so that a metadata-provider cache reads each Database once
   (let [database (api/check-404 (some-> database-id
                                         lib-be/application-database-metadata-provider
-                                        lib.metadata.protocols/database))
+                                        lib.metadata/database-or-nil))
         driver   (keyword (:engine database))]
     (when-not (driver.u/supports? driver :transforms/testing database)
       (throw (data-testing.errors/ex
