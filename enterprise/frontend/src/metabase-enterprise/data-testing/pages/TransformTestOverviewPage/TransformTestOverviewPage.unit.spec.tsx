@@ -240,8 +240,8 @@ describe("TransformTestOverviewPage", () => {
         can_run: false,
         database_refusal: {
           message: "Data tests on this database require a writable connection.",
-          "error-code": "transform-test.shared-write-login",
-          "database-id": 1,
+          error_code: "transform-test.shared-write-login",
+          database_id: 1,
         },
       }),
     });

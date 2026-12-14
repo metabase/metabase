@@ -15,14 +15,14 @@ const DATABASE_ID = 7;
 
 const NO_WRITABLE_CONNECTION: DataTestDatabaseRefusal = {
   message: "Data tests on this database require a writable connection.",
-  "error-code": "transform-test.shared-write-login",
-  "database-id": DATABASE_ID,
+  error_code: "transform-test.shared-write-login",
+  database_id: DATABASE_ID,
 };
 
 const ROUTING: DataTestDatabaseRefusal = {
   message: "Data tests can't run on a database that uses database routing.",
-  "error-code": "transform-test.routing-database",
-  "database-id": DATABASE_ID,
+  error_code: "transform-test.routing-database",
+  database_id: DATABASE_ID,
 };
 
 type SetupOpts = {

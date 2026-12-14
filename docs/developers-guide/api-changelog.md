@@ -107,7 +107,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   they change its `inputs` or `expectations`.
 
 - The tests that `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` return, for every type, carry a new key,
-  `database_refusal`. Its value is `null`, or the `message`, `error-code` and `database-id` that every run of the test
+  `database_refusal`. Its value is `null`, or the `message`, `error_code` and `database_id` that every run of the test
   gets because of how its subject's database is configured: no writable connection of its own, database routing, a
   driver that does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
   `database_refusal` is not `null`. Neither key accounts for the default login's table privileges, so a run can still

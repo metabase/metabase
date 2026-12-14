@@ -19,8 +19,8 @@ export type DataTestColumn = {
 
 export type DataTestDatabaseRefusal = {
   message: string;
-  "error-code": string;
-  "database-id": DatabaseId;
+  error_code: string;
+  database_id: DatabaseId;
 };
 
 export type DataTestRowValue = string | number | boolean | null;

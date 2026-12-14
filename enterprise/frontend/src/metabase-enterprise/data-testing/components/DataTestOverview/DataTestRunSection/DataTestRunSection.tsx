@@ -23,7 +23,7 @@ function isWritableConnectionRefusal(
   testType: DataTestType,
   refusal: DataTestDatabaseRefusal,
 ) {
-  return refusal["error-code"] === `${testType}-test.shared-write-login`;
+  return refusal.error_code === `${testType}-test.shared-write-login`;
 }
 
 function WritableConnectionLink({ databaseId }: { databaseId: DatabaseId }) {
@@ -81,7 +81,7 @@ export function DataTestRunSection({
             <>
               {" "}
               <WritableConnectionLink
-                databaseId={databaseRefusal["database-id"]}
+                databaseId={databaseRefusal.database_id}
               />
             </>
           )}

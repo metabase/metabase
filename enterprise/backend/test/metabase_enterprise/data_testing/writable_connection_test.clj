@@ -412,10 +412,10 @@
                                    listed (first (mt/user-http-request :crowberto :get 200 path
                                                                        (keyword (str test-type "-id")) subject-id))]
                                {:can-run  [(:can_run one) (:can_run listed)]
-                                :refusals (mapv #(some-> % :database_refusal (select-keys [:error-code :database-id]))
+                                :refusals (mapv #(some-> % :database_refusal (select-keys [:error_code :database_id]))
                                                 [one listed])}))
                     refused (fn [error-type]
-                              (let [refusal {:error-code (str test-type "-test." error-type) :database-id (mt/id)}]
+                              (let [refusal {:error_code (str test-type "-test." error-type) :database_id (mt/id)}]
                                 {:can-run [false false] :refusals [refusal refusal]}))]
                 (mt/with-premium-features (conj features :writable-connection)
                   (testing "no writable connection"

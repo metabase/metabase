@@ -164,8 +164,8 @@ describe("ActionTestOverviewPage", () => {
         can_run: false,
         database_refusal: {
           message: "Data tests on this database require a writable connection.",
-          "error-code": "action-test.shared-write-login",
-          "database-id": 1,
+          error_code: "action-test.shared-write-login",
+          database_id: 1,
         },
       }),
     });
