@@ -569,7 +569,7 @@ export async function loadCustomVizPluginForDisplay(
       onMessage?.({
         variant: "warning",
         message: guestToken
-          ? t`Custom visualization "${display}" was requested but the embedded question or dashboard doesn't use it.`
+          ? t`Custom visualization "${display}" isn't available in this guest embed.`
           : t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
       });
       return { status: "unavailable" };

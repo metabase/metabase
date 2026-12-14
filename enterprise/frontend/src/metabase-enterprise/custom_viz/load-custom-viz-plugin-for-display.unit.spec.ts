@@ -129,7 +129,7 @@ describe("loadCustomVizPluginForDisplay", () => {
     expect(listCalls()).toHaveLength(0);
   });
 
-  it("does not tell a guest embed that a plugin missing from its token's list is not installed", async () => {
+  it("tells a guest embed only that a plugin missing from its token's list isn't available, as the reason is unknown", async () => {
     const guestListRoute =
       "path:/api/ee/custom-viz-plugin/guest/signed-token/list";
     fetchMock.get(guestListRoute, []);
@@ -143,11 +143,11 @@ describe("loadCustomVizPluginForDisplay", () => {
 
     expect(result).toEqual({ status: "unavailable" });
     expect(fetchMock.callHistory.calls(guestListRoute)).toHaveLength(1);
-    expect(onMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining("no matching installed plugin"),
-      }),
-    );
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith({
+      variant: "warning",
+      message: `Custom visualization "${DISPLAY}" isn't available in this guest embed.`,
+    });
   });
 
   it("shares a single in-flight load between concurrent callers", async () => {
