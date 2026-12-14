@@ -15,7 +15,6 @@ import {
   getUserCanWriteToCollections,
   getUserIsAdmin,
 } from "metabase/current-user";
-import { getCanUploadToDatabase } from "metabase/nav/utils";
 import { PLUGIN_DATA_APPS, PLUGIN_TENANTS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar, openNavbar } from "metabase/redux/app";
@@ -32,6 +31,8 @@ import type {
   DataApp,
   ListCollectionItemsRequest,
 } from "metabase-types/api";
+
+import { getCanUploadToDatabase } from "../../utils";
 
 import type { CollectionTreeSelection } from "./CollectionTree/types";
 import { getAncestorIds } from "./CollectionTree/utils";

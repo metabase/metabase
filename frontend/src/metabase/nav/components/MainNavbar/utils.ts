@@ -6,13 +6,6 @@ import {
   isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
-import {
-  isCollectionPath,
-  isDashboardPath,
-  isMetricPath,
-  isModelPath,
-  isQuestionPath,
-} from "metabase/nav/utils";
 import { PLUGIN_LIBRARY } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type {
@@ -22,12 +15,16 @@ import type {
   ListCollectionItemsRequest,
 } from "metabase-types/api";
 
-import type {
-  DataLinks,
-  NavbarCollection,
-  NavbarSelection,
-  SelectedEntity,
-} from "./types";
+import type { NavbarCollection } from "./types";
+import {
+  isCollectionPath,
+  isDashboardPath,
+  isMetricPath,
+  isModelPath,
+  isQuestionPath,
+} from "../../utils";
+
+import type { DataLinks, NavbarSelection, SelectedEntity } from "./types";
 
 type NavbarParams = {
   slug?: string;

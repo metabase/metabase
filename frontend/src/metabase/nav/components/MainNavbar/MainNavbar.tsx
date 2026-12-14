@@ -1,11 +1,11 @@
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsNavbarOpen } from "metabase/selectors/app";
 import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box, Flex } from "metabase/ui";
 
+import { useCloseNavbarOnSmallScreen } from "../../hooks";
 import { Sidebar } from "../Sidebar";
 
 import { BookmarksSection } from "./BookmarksSection";

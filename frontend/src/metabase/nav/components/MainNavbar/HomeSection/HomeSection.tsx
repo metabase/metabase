@@ -2,8 +2,8 @@ import type { MouseEvent } from "react";
 import { t } from "ttag";
 
 import { useIsAtHomepageDashboard } from "metabase/common/hooks/use-is-at-homepage-dashboard";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 
+import { useCloseNavbarOnSmallScreen } from "../../../hooks";
 import { SidebarLink } from "../../SidebarLink";
 import { SidebarSection } from "../../SidebarSection";
 import type { NavbarSelection } from "../types";

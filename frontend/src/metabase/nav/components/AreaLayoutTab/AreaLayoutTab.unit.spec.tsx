@@ -5,11 +5,11 @@ import { Route } from "metabase/router";
 
 import { AreaLayoutTab } from "./AreaLayoutTab";
 
-interface SetupOpts {
+type SetupOpts = {
   isGated?: boolean;
   isSelected?: boolean;
   rightSection?: ReactNode;
-}
+};
 
 const setup = ({
   isGated = false,
