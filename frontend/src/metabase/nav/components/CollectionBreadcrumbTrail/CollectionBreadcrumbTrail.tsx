@@ -11,13 +11,11 @@ import { ActionIcon, Box, Flex, Icon } from "metabase/ui";
 
 import type { BreadcrumbCrumb } from "./types";
 
-type BreadcrumbTrailItem = BreadcrumbCrumb;
-
 type ExpandTrailItem = {
   kind: "expand";
 };
 
-type TrailItem = BreadcrumbTrailItem | ExpandTrailItem;
+type TrailItem = BreadcrumbCrumb | ExpandTrailItem;
 
 type CollectionBreadcrumbTrailProps = {
   path: BreadcrumbCrumb[];

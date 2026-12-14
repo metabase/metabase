@@ -5,17 +5,17 @@ import type {
   CollectionId,
 } from "metabase-types/api";
 
-import type { BreadcrumbCrumb } from "../CollectionBreadcrumbTrail/types";
+import type { BreadcrumbCrumb } from "../CollectionBreadcrumbTrail";
 
 type GetCollectionListOpts = {
   collection: Collection;
   baseCollectionId?: CollectionId | null;
 };
 
-export const getCollectionList = ({
+export function getCollectionList({
   collection,
   baseCollectionId = null,
-}: GetCollectionListOpts) => {
+}: GetCollectionListOpts) {
   // baseCollectionId can be either a numeric or entity id
   if (
     baseCollectionId &&
@@ -38,21 +38,23 @@ export const getCollectionList = ({
   } else {
     return hasRoot ? crumbsWithoutRoot : ancestors;
   }
-};
+}
 
 type CollectionToCrumbsOpts = GetCollectionListOpts & {
   onClick?: (collection: CollectionEssentials) => void;
 };
 
-export const collectionToCrumbs = ({
+export function collectionToCrumbs({
   collection,
   baseCollectionId = null,
   onClick,
-}: CollectionToCrumbsOpts): BreadcrumbCrumb[] =>
-  [...getCollectionList({ collection, baseCollectionId }), collection].map(
-    (part) => ({
-      kind: "collection" as const,
-      collection: part,
-      onClick: onClick ? () => onClick(part) : undefined,
-    }),
-  );
+}: CollectionToCrumbsOpts): BreadcrumbCrumb[] {
+  return [
+    ...getCollectionList({ collection, baseCollectionId }),
+    collection,
+  ].map((part) => ({
+    kind: "collection" as const,
+    collection: part,
+    onClick: onClick ? () => onClick(part) : undefined,
+  }));
+}
