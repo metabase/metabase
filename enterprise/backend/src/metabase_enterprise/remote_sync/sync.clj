@@ -24,16 +24,20 @@
 (defn- tip-state
   "The map [[state]] returns for a branch of `repo` whose tip is the fetched version `tip`."
   [repo tip base-version]
-  (let [known?      (and base-version (protocol/has-version? repo base-version))
-        ours        (content/local-documents)
-        base-tree   (content/tree-documents repo (when known? base-version) ours)
-        theirs-tree (if (= tip base-version)
-                      base-tree
-                      (content/tree-documents repo tip (merge ours (:documents base-tree))))
-        skipped     (content/skipped-keys base-tree theirs-tree)
-        visible     #(apply dissoc % skipped)
-        base        (visible (:documents base-tree))
-        theirs      (visible (:documents theirs-tree))]
+  (let [known?       (and base-version (protocol/has-version? repo base-version))
+        ours         (content/local-documents)
+        base-tree    (content/tree-documents repo (when known? base-version) ours)
+        theirs-tree  (if (= tip base-version)
+                       base-tree
+                       (content/tree-documents repo tip (merge ours (:documents base-tree))))
+        skipped      (content/skipped-keys base-tree theirs-tree)
+        readable     (filterv #(contains? (:documents theirs-tree) %)
+                              (remove (content/skipped-keys theirs-tree) (content/skipped-keys base-tree)))
+        visible      #(apply dissoc % (remove (set readable) skipped))
+        ;; This instance cannot read the base of an entity whose file it skipped in the base tree and reads at the tip.
+        ;; Its row stands in for that base, so that a pull loads the tip's file and a push does not overwrite it.
+        base         (merge (visible (:documents base-tree)) (select-keys ours readable))
+        theirs       (visible (:documents theirs-tree))]
     {:tip                tip
      :base               base
      :ours               (visible ours)
@@ -46,10 +50,10 @@
 (defn state
   "What a push or pull of `branch` of `repo` compares, with `base-version` the version of the tree the app DB last
   synced with: the `:tip` version, the `:base`, `:ours` and `:theirs` documents, and whether the remote changed or its
-  history was rewritten. The documents leave out every entity whose file in the base tree or at the tip is
-  [[serialization/too-new?]] for this instance, which a pull leaves as they are, and a push too, unless what they
-  depend on is gone: `:skipped-keys` holds their keys, and `:skipped` the `{:path :key :entity}` of each file at the tip
-  that this instance skips."
+  history was rewritten. The documents leave out each entity whose file at the tip is [[serialization/too-new?]] for
+  this instance, and each whose file in the base tree is when the tip holds no file of it that this instance reads.
+  `:skipped-keys` holds the keys of the entities whose files either tree skips, and `:skipped` the skipped files at the
+  tip (see [[content/tree-documents]])."
   [repo branch base-version]
   (tip-state repo (fetch-tip! repo branch) base-version))
 
@@ -138,8 +142,7 @@
   [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
   (let [{:keys [tip base ours theirs remote-changed?
                 skipped-keys skipped]}  (state repo branch base-version)
-        ours                       (content/assoc-paths (content/load-documents repo ours (keys ours))
-                                                        (mapv :path skipped))
+        ours                       (content/assoc-paths (content/load-documents repo ours (keys ours)) skipped)
         {:keys [merged conflicts]} (if (and merge? (not force?))
                                      (remote-sync.merge/merge-documents base ours theirs)
                                      {:merged ours})
@@ -166,7 +169,7 @@
                       (when merge?
                         (apply! repo ours merged))
                       (commit! repo branch tip theirs merged
-                               (remote-sync.dependencies/stranded-paths merged skipped)
+                               (remote-sync.dependencies/stranded-paths base merged skipped)
                                message))]
         {:status  :success
          :version (or version tip)

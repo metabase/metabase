@@ -24,6 +24,13 @@
                          (remote-sync.db/built-in-entity-ids model eids)))))
         (group-by first ks)))
 
+(defn- absent-keys
+  "Those of the `[model ref]` keys `ks` that are of a synced model, not `present?`, and not of rows every instance has."
+  [ks present?]
+  (let [synced? (set (remote-sync/synced-models))
+        absent  (into #{} (filter (fn [[model :as k]] (and (synced? model) (not (present? k))))) ks)]
+    (into #{} (remove (built-in-keys absent)) absent)))
+
 (defn missing-dependencies
   "For people, what the entities of `docs` depend on that is of a synced model but not among `docs` nor on every
   instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for, which must be
@@ -31,46 +38,41 @@
   ([docs]
    (missing-dependencies docs (constantly true) (constantly true)))
   ([docs referrer? dependency?]
-   (let [synced?   (set (remote-sync/synced-models))
-         by-model  (reduce-kv (fn [m [model :as k] doc]
-                                (cond-> m (referrer? k) (update model (fnil conj []) (content/entity doc))))
-                              {}
-                              docs)
-         escapes   (into {}
-                         (filter (fn [[k]] (and (synced? (first k)) (dependency? k) (not (contains? docs k)))))
-                         (serialization/import-escapes by-model))
-         built-in? (built-in-keys (keys escapes))]
+   (let [by-model (reduce-kv (fn [m [model :as k] doc]
+                               (cond-> m (referrer? k) (update model (fnil conj []) (content/entity doc))))
+                             {}
+                             docs)
+         escapes  (serialization/import-escapes by-model)
+         absent   (absent-keys (keys escapes) #(or (contains? docs %) (not (dependency? %))))]
      (for [[[model ref :as k] referrers] escapes
-           :when (not (built-in? k))]
+           :when (absent k)]
        (tru "{0} uses {1} {2}, which isn''t synced. Sync it too, or remove the reference."
             (str/join ", " (map #(remote-sync.merge/label % (get docs %)) referrers))
             (name model)
             (if (sequential? ref) (str/join "." ref) ref))))))
 
+(defn- file-dependencies
+  "The `[model ref]` keys of what the entity of the skipped `file` depends on; none when this instance cannot read
+  them."
+  [{:keys [path key entity]}]
+  (try
+    (keys (serialization/import-escapes {(first key) [entity]}))
+    (catch Exception e
+      (log/warnf e "Keeping %s, whose dependencies this Metabase cannot read" (pr-str path))
+      nil)))
+
 (defn stranded-paths
-  "The paths of those of the `skipped` files, the `{:path :key :entity}` that [[content/tree-documents]] gives, whose
-  entities depend on an entity of a synced model that neither the documents `docs` nor the `skipped` files hold and not
-  every instance has, such as a test whose card is deleted. A file whose model this instance does not know, or whose
-  dependencies it cannot read, is never stranded."
-  [docs skipped]
-  (let [synced?  (set (remote-sync/synced-models))
-        known    (filterv :key skipped)
-        present? (into (set (keys docs)) (map :key) known)
-        escapes  (transduce (map (fn [[model files]]
-                                   (try
-                                     (serialization/import-escapes {model (mapv :entity files)})
-                                     (catch Exception e
-                                       (log/warn e "Keeping skipped files whose dependencies this Metabase cannot read")
-                                       {}))))
-                            (completing #(merge-with into %1 %2))
-                            {}
-                            (group-by (comp first :key) known))
-        missing  (into {}
-                       (filter (fn [[[model ref :as k]]] (and (some? ref) (synced? model) (not (present? k)))))
-                       escapes)
-        built-in (built-in-keys (keys missing))
-        gone     (into #{} (comp (remove (comp built-in key)) (mapcat val)) missing)]
-    (into [] (comp (filter (comp gone :key)) (map :path)) known)))
+  "The paths of those of the `skipped` files (see [[content/tree-documents]]), and of their resource files, whose
+  entities depend on an entity of a synced model that the `base` documents hold, the `merged` documents do not, and
+  not every instance has. A file whose model this instance does not know is never stranded."
+  [base merged skipped]
+  (let [files (into [] (keep #(when (:key %) [% (file-dependencies %)])) skipped)
+        gone  (absent-keys (into #{} (mapcat second) files)
+                           #(or (contains? merged %) (not (contains? base %))))]
+    (into []
+          (comp (filter #(some gone (second %)))
+                (mapcat (fn [[{:keys [path resource-paths]}]] (cons path resource-paths))))
+          files)))
 
 (defn- unsynced-rows
   "The rows of `model` with the primary keys `pks` that not every instance has, by primary key."

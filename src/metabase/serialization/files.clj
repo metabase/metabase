@@ -81,9 +81,7 @@
         (u.str/limit-bytes max-label-bytes)
         (u.str/limit-chars max-label-length))))
 
-(defn- name-generator
-  "The generator of the unique names of the files and folders in the folder `resolved`, a vector of the names of its
-  folders, of the namer `unique-name-fns`."
+(defn- name-generator!
   [unique-name-fns resolved]
   (or (get @unique-name-fns resolved)
       (let [g (lib/non-truncating-unique-name-generator)]
@@ -103,7 +101,7 @@
                         :name (slugify-name label)
                         :slug label)
                       suffix)
-            unique-name ((name-generator unique-name-fns resolved) key slug)]
+            unique-name ((name-generator! unique-name-fns resolved) key slug)]
         (recur (rest remaining)
                (conj resolved unique-name))))))
 
@@ -114,12 +112,15 @@
   (atom {}))
 
 (defn reserve-file-paths!
-  "Keeps `namer` (see [[file-namer]]) from giving out the YAML file paths `paths`, so that no entity it names takes the
-  file of another."
+  "Keeps `namer` (see [[file-namer]]) from giving any other entity the YAML file paths of `paths`, a map from each path
+  to the entity id of the entity it holds, or nil. A path given with an entity id stays open to the folder of that
+  entity with the same name."
   [namer paths]
-  (doseq [path paths
+  (doseq [[path entity-id] paths
           :let [segments (str/split path #"/")]]
-    ((name-generator namer (vec (butlast segments))) [::reserved path] (str/replace (last segments) #"\.yaml$" ""))))
+    ((name-generator! namer (vec (butlast segments)))
+     (or entity-id [::reserved path])
+     (str/replace (last segments) #"\.yaml$" ""))))
 
 (defn resolve-storage-paths
   "The resolved (slugified, deduplicated) storage path of each of `entities`, as a vector of strings whose last element

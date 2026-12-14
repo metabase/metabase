@@ -13,6 +13,7 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -127,69 +128,113 @@
                               :else       (merge doc (by-blob doc))))]))
           pending)))
 
-(defn assoc-paths
-  "The loaded documents of the app DB `docs` with the paths of their YAML files, named as an export of all of them names
-  them, a model at a time and by key, the entity id for models that have one, so that same-named entities get the
-  same file names on every instance, and none of them gets one of the paths `taken`."
-  [docs taken]
+(defn- name-files
+  "The path of the YAML file of each of `entries`, `{:id :key :entity}` maps, by `:id`, named by a new namer that first
+  reserves the paths `taken` (see [[serialization/reserve-file-paths!]]), a model at a time, and in a model by key."
+  [entries taken]
   (let [namer    (doto (serialization/file-namer) (serialization/reserve-file-paths! taken))
-        by-model (group-by (comp first :row val) docs)]
-    (serialization/with-export-transaction
-      (into {}
-            (mapcat (fn [model]
-                      (let [model-docs (sort-by (comp str key) (by-model model))
-                            paths      (serialization/entity-file-paths namer (mapv (comp entity val) model-docs))]
-                        (map (fn [[k doc] path] [k (assoc doc :path path)]) model-docs paths))))
-            (remote-sync/exported-models)))))
+        by-model (group-by (comp first :key) entries)]
+    (into {}
+          (mapcat (fn [model]
+                    (let [sorted (sort-by (comp str :key) (by-model model))]
+                      (map (fn [entry path] [(:id entry) path])
+                           sorted
+                           (serialization/entity-file-paths namer (mapv :entity sorted))))))
+          (remote-sync/exported-models))))
+
+(defn- taken-paths
+  "The map from the path of each of the `skipped` files to the entity id of its entity."
+  [skipped]
+  (into {} (map (fn [{:keys [path entity]}] [path (:entity_id entity)])) skipped))
+
+(defn- paths-with-skipped
+  "The paths [[name-files]] gives the `entries` when it names them with the `skipped` files whose models this instance
+  knows, or nil when it gives one of those files another path, or an entry the path of a skipped file."
+  [entries skipped]
+  (let [held  (into [] (keep-indexed (fn [i file] (when (:key file) (assoc file :id [::skipped i])))) skipped)
+        paths (name-files (into entries held) (taken-paths (remove :key skipped)))]
+    (when (and (every? #(= (:path %) (get paths (:id %))) held)
+               (not-any? (comp (set (map :path skipped)) paths :id) entries))
+      paths)))
+
+(defn assoc-paths
+  "The loaded documents of the app DB `docs` with the paths of their YAML files, named as an export of all of them and
+  of the entities of the `skipped` files (see [[tree-documents]]) names them, so that same-named entities get the same
+  file names on every instance. None gets the path of a skipped file."
+  [docs skipped]
+  (let [entries (mapv (fn [[k doc]] {:id k :key k :entity (entity doc)}) docs)
+        paths   (serialization/with-export-transaction
+                  (or (try
+                        (paths-with-skipped entries skipped)
+                        (catch Exception e
+                          (log/warn e "Naming the files around the skipped files, which this Metabase cannot name")
+                          nil))
+                      (name-files entries (taken-paths skipped))))]
+    (into {} (keep (fn [[k doc]] (some->> (get paths k) (assoc doc :path) (vector k)))) docs)))
 
 (defn- read-entity
-  "The entity of the YAML `yaml` of the file at `path`, and whether it is [[serialization/too-new?]] for this instance,
-  throwing an error that names `path` when either fails."
   [path yaml]
   (try
     (let [entity (serialization/parse-entity-yaml yaml)]
       [entity (serialization/too-new? entity)])
     (catch Exception e
-      (throw (ex-info (format "Failed to read %s: %s" path (ex-message e)) {:path path} e)))))
+      (throw (ex-info (tru "Failed to read {0}: {1}" path (ex-message e)) {:path path} e)))))
 
 (defn- skipped-key
-  "The `[model ref]` key of the too-new `entity`, nil when this instance does not know its model."
   [entity]
   (when (serialization/spec (serialization/model-of entity))
     (serialization/key-of entity)))
 
+(defn- skipped-resource-paths
+  "The paths of the resource files of the too-new `entity` of the file at `path` that the tree whose file ids are `ids`
+  holds; none when this instance cannot read them."
+  [ids path entity]
+  (try
+    (into []
+          (comp (map #(resource-file-path path (key %))) (filter ids))
+          (:serdes/resources (serialization/read-resources entity (constantly nil))))
+    (catch Exception e
+      (log/warnf e "Cannot read the resource paths of %s" (pr-str path))
+      [])))
+
+(defn- skipped-file
+  [ids path entity]
+  (log/warn (serialization/too-new-message path entity))
+  {:path           path
+   :key            (skipped-key entity)
+   :entity         entity
+   :resource-paths (skipped-resource-paths ids path entity)})
+
+(defn- readable-documents
+  "The loaded `[key document]` of each `[path entity]` of `files`, files of the tree whose file ids are `ids` and whose
+  YAML by id is `yamls`, reading their resource files from `repo`."
+  [repo ids yamls files]
+  (let [resource-ids (mapv (fn [[path entity]]
+                             (let [resource-id #(get ids (resource-file-path path %))]
+                               (:serdes/resources (serialization/read-resources entity resource-id) {})))
+                           files)
+        contents     (protocol/read-blobs repo (into [] (comp (mapcat vals) (remove nil?)) resource-ids))]
+    (mapv (fn [[path entity] resource-blob-ids]
+            (let [entity (serialization/read-resources entity #(some->> (get resource-blob-ids %) (get contents)))]
+              [(serialization/key-of entity)
+               {:path              path
+                :blob-id           (get ids path)
+                :resource-blob-ids resource-blob-ids
+                :yaml              (get yamls (get ids path))
+                :resources         (or (:serdes/resources entity) {})
+                :entity            entity}]))
+          files
+          resource-ids)))
+
 (defn- read-documents
-  "Of the entity YAML files at `paths` of the tree whose file ids are `ids`, read from `repo`: `:documents`, the loaded
-  `[key document]` of each, and `:skipped`, the `{:path :key :entity}` of each that is [[serialization/too-new?]] for
-  this instance, its key nil when this instance does not know its model."
+  "The `:documents` and `:skipped` (see [[tree-documents]]) of the entity YAML files at `paths` of the tree whose file
+  ids are `ids`, read from `repo`."
   [repo ids paths]
-  (let [yamls    (protocol/read-blobs repo (mapv ids paths))
-        read     (mapv (fn [path] (into [path] (read-entity path (get yamls (get ids path))))) paths)
-        parsed   (into []
-                       (keep (fn [[path entity too-new?]]
-                               (when-not too-new?
-                                 (let [resource-id #(get ids (resource-file-path path %))]
-                                   [path entity (:serdes/resources (serialization/read-resources entity resource-id)
-                                                                   {})]))))
-                       read)
-        contents (protocol/read-blobs repo (into [] (comp (mapcat (comp vals #(nth % 2))) (remove nil?)) parsed))]
-    {:documents (mapv (fn [[path entity resource-blob-ids]]
-                        (let [entity (serialization/read-resources entity #(some->> (get resource-blob-ids %)
-                                                                                    (get contents)))]
-                          [(serialization/key-of entity)
-                           {:path              path
-                            :blob-id           (get ids path)
-                            :resource-blob-ids resource-blob-ids
-                            :yaml              (get yamls (get ids path))
-                            :resources         (or (:serdes/resources entity) {})
-                            :entity            entity}]))
-                      parsed)
-     :skipped   (into []
-                      (keep (fn [[path entity too-new?]]
-                              (when too-new?
-                                (log/warn (serialization/too-new-message path entity))
-                                {:path path :key (skipped-key entity) :entity entity})))
-                      read)}))
+  (let [yamls                         (protocol/read-blobs repo (mapv ids paths))
+        {readable false too-new true} (group-by #(nth % 2)
+                                                (mapv #(into [%] (read-entity % (get yamls (get ids %)))) paths))]
+    {:documents (readable-documents repo ids yamls readable)
+     :skipped   (mapv (fn [[path entity]] (skipped-file ids path entity)) too-new)}))
 
 (defn- reused-document
   "The `[key document]` of `known`, a map from the id of the YAML file of a document to its `[key document]`, whose
@@ -204,9 +249,10 @@
 (defn tree-documents
   "Of the entity YAML files of the tree of `version` of `repo`, a [[protocol/Repository]]: `:documents`, their
   documents, reusing a document of `known`, documents of a tree or of the app DB, whose YAML file and resource files
-  have the same ids, and reading and parsing only the other files; and `:skipped`, the `{:path :key :entity}` of each
-  file whose entity is [[serialization/too-new?]] for this instance, its key nil when this instance does not know its
-  model. Both are empty for a nil `version`."
+  have the same ids, and reading and parsing only the other files; and `:skipped`, for each file whose entity is
+  [[serialization/too-new?]] for this instance, a map of its `:path`, the `:key` of its entity, nil when this instance
+  does not know its model, the `:entity`, and the `:resource-paths` of its resource files. Both are empty for a nil
+  `version`."
   [repo version known]
   (if version
     (let [exported?              (set (remote-sync/exported-models))
