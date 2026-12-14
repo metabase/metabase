@@ -4,11 +4,9 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
-   [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
    [toucan2.jdbc.options :as jdbc.options])
   (:import
    (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor TimeUnit)))
@@ -94,29 +92,22 @@
   (let [^ScheduledThreadPoolExecutor executor (system/ensure-started! scheduler start-scheduler stop-scheduler!)]
     (.schedule executor ^Runnable f (long delay-ms) TimeUnit/MILLISECONDS)))
 
-(mu/defn- run-context :- ::search.schema/deadline-context
-  [identity :- ::search.schema/deadline-identity, timeout-ms :- :int]
-  {:identity   identity
-   :run-id     (str (random-uuid))
-   :started-ns (System/nanoTime)
-   :state      (atom {:exited? false, :status :running})
-   :timeout-ns (* 1000000 timeout-ms)
-   :worker     (Thread/currentThread)})
-
 (defn- run-with-deadline [identity thunk]
   (let [timeout-ms (* 60000 (long (search.settings/search-reindex-timeout-minutes)))
-        context    (run-context identity timeout-ms)
+        context    {:identity   identity
+                    :run-id     (str (random-uuid))
+                    :started-ns (System/nanoTime)
+                    :state      (atom {:exited? false, :status :running})
+                    :timeout-ns (* 1000000 timeout-ms)
+                    :worker     (Thread/currentThread)}
         state      (:state context)
-        tasks      (volatile! [])
-        statement-timeout (:timeout jdbc.options/*options*)]
+        tasks      (volatile! [])]
     (binding [*run-context* context
               ;; The timer and guarded boundaries enforce the remaining run budget. JDBC gets a finite cap
               ;; derived from that budget, not an unrelated one-minute limit on a healthy source scan.
               jdbc.options/*options* (if (pos? timeout-ms)
-                                       (assoc jdbc.options/*options* :timeout
-                                              (if (and statement-timeout (pos? statement-timeout))
-                                                (min (quot timeout-ms 1000) statement-timeout)
-                                                (quot timeout-ms 1000)))
+                                       (update jdbc.options/*options* :timeout
+                                               #(cond-> (quot timeout-ms 1000) (pos-int? %) (min %)))
                                        jdbc.options/*options*)]
       (try
         (when (pos? timeout-ms)

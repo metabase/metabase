@@ -98,8 +98,8 @@
 
 (defn- do-with-lease-statement-timeout [thunk]
   (let [timeout (:timeout jdbc.options/*options*)]
-    (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout
-                                            (if (and timeout (pos? timeout)) (min 60 timeout) 60))]
+    (binding [jdbc.options/*options* (assoc jdbc.options/*options*
+                                            :timeout (cond-> 60 (pos-int? timeout) (min timeout)))]
       (thunk))))
 
 (defn- with-autocommit-connection
@@ -557,47 +557,45 @@
       (recur true))))
 
 (defn- do-with-lease-impl
-  ([coordinate thunk]
-   (do-with-lease-impl coordinate thunk {}))
-  ([coordinate thunk opts]
-   (let [{:keys [heartbeat-interval-ms] :as opts} (merge {:wait? true} default-timings opts)]
-     (if-let [claim (wait-for-claim coordinate opts)]
-       (let [stopped               (promise)
-             heartbeat             (volatile! nil)
-             last-renewal-start-ns (atom (:last-renewal-start-ns claim))
-             context               {:claim                 claim
-                                    :lost?                 (atom false)
-                                    :last-renewal-start-ns last-renewal-start-ns}
-             timer                 (u/start-timer)]
-         (try
-           (deadline/check!)
-           (record-event! claim (if (:taken-over? claim) :taken-over :acquired))
-           ;; Never convey a caller-owned connection to the heartbeat thread. Acquisition is refused inside a
-           ;; transaction, so the heartbeat never inherits transaction state either.
-           (vreset! heartbeat (binding [t2.conn/*current-connectable* nil]
-                                (future (heartbeat-loop! context stopped heartbeat-interval-ms))))
-           (collect-expired! coordinate)
-           (deadline/check!)
-           {:acquired? true
-            :result    (binding [*lease-context* context
-                                 i18n/*site-locale-override* (when (seq (:lang_code claim)) (:lang_code claim))]
-                         (thunk))}
-           (finally
-             (deliver stopped true)
-             (deadline/clear-timeout-interrupt!)
-             (when-let [heartbeat @heartbeat]
-               (await-heartbeat! heartbeat))
-             (deadline/clear-timeout-interrupt!)
-             (try
-               (release! claim)
-               (catch Throwable e
-                 (record-event! claim :release-error)
-                 (log/warnf "Failed to release search reindex lease for %s; it expires within %s of its last renewal: %s"
-                            (select-keys claim [:engine :version :lang_code])
-                            (:lease-duration claim)
-                            (ex-message e))))
-             (observe-held-duration! claim timer))))
-       {:acquired? false}))))
+  [coordinate thunk opts]
+  (let [{:keys [heartbeat-interval-ms] :as opts} (merge {:wait? true} default-timings opts)]
+    (if-let [claim (wait-for-claim coordinate opts)]
+      (let [stopped               (promise)
+            heartbeat             (volatile! nil)
+            last-renewal-start-ns (atom (:last-renewal-start-ns claim))
+            context               {:claim                 claim
+                                   :lost?                 (atom false)
+                                   :last-renewal-start-ns last-renewal-start-ns}
+            timer                 (u/start-timer)]
+        (try
+          (deadline/check!)
+          (record-event! claim (if (:taken-over? claim) :taken-over :acquired))
+          ;; Never convey a caller-owned connection to the heartbeat thread. Acquisition is refused inside a
+          ;; transaction, so the heartbeat never inherits transaction state either.
+          (vreset! heartbeat (binding [t2.conn/*current-connectable* nil]
+                               (future (heartbeat-loop! context stopped heartbeat-interval-ms))))
+          (collect-expired! coordinate)
+          (deadline/check!)
+          {:acquired? true
+           :result    (binding [*lease-context* context
+                                i18n/*site-locale-override* (when (seq (:lang_code claim)) (:lang_code claim))]
+                        (thunk))}
+          (finally
+            (deliver stopped true)
+            (deadline/clear-timeout-interrupt!)
+            (when-let [heartbeat @heartbeat]
+              (await-heartbeat! heartbeat))
+            (deadline/clear-timeout-interrupt!)
+            (try
+              (release! claim)
+              (catch Throwable e
+                (record-event! claim :release-error)
+                (log/warnf "Failed to release search reindex lease for %s; it expires within %s of its last renewal: %s"
+                           (select-keys claim [:engine :version :lang_code])
+                           (:lease-duration claim)
+                           (ex-message e))))
+            (observe-held-duration! claim timer))))
+      {:acquired? false})))
 
 (defn do-with-lease
   "Acquire the lease for `coordinate` and run `thunk` synchronously with a heartbeat and deadline.
