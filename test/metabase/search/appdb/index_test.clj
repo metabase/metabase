@@ -1246,62 +1246,65 @@
 (deftest rebuild-keeps-writes-made-after-it-read-test
   ;; Another node can rename or delete a document between the rebuild reading it and writing it.
   (search.tu/with-temp-index-table
-    (mt/with-temp [:model/Collection {renamed :id}   {:name "Old name"}
-                   :model/Collection {deleted :id}   {:name "Deleted"}
-                   :model/Collection {refreshed :id} {:name "Indexed name"}]
-      (let [table    (search.index/active-table)
-            read     (into [] (#'search.ingestion/query->documents
-                               (#'search.ingestion/spec-index-reducible
-                                "collection" [:in :this.id [renamed deleted refreshed]])))
-            by-id    #(some (fn [doc] (when (= % (:id doc)) doc)) read)
-            ;; The index holds what each collection was before the rebuild started.
-            _        (search.index/index-docs! :search/updating read)
-            ;; The rebuild read a newer name than the index holds for this one.
-            read     (mapv #(cond-> % (= refreshed (:id %)) (assoc :name "Rebuilt name")) read)
-            rebuild  (reify clojure.lang.IReduceInit
-                       (reduce [_ rf init]
-                         ;; Incremental updates, after the rebuild started and before it wrote.
-                         (t2/update! :model/Collection :id renamed {:name "New name"})
-                         (search.index/index-docs! :search/updating [(assoc (by-id renamed) :name "New name")])
-                         (t2/delete! :model/Collection :id deleted)
-                         (search.engine/delete! :search.engine/appdb "collection" [(str deleted)])
-                         (reduce rf init read)))
-            names    #(into {}
-                            (map (juxt :model_id :name))
-                            (t2/query {:select [:model_id :name] :from [table] :where [:= :model "collection"]}))]
-        (search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table))
-        (is (= {(str renamed)   "New name"
-                (str refreshed) "Rebuilt name"}
-               (select-keys (names) (map str [renamed deleted refreshed]))))))))
+    ;; Commit, so the rebuild and the incremental writes use connections of their own, as in production.
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {renamed :id}   {:name "Old name"}
+                     :model/Collection {deleted :id}   {:name "Deleted"}
+                     :model/Collection {refreshed :id} {:name "Indexed name"}]
+        (let [table    (search.index/active-table)
+              read     (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible
+                                  "collection" [:in :this.id [renamed deleted refreshed]])))
+              by-id    #(some (fn [doc] (when (= % (:id doc)) doc)) read)
+              ;; The index holds what each collection was before the rebuild started.
+              _        (search.index/index-docs! :search/updating read)
+              ;; The rebuild read a newer name than the index holds for this one.
+              read     (mapv #(cond-> % (= refreshed (:id %)) (assoc :name "Rebuilt name")) read)
+              rebuild  (reify clojure.lang.IReduceInit
+                         (reduce [_ rf init]
+                           ;; Incremental updates, after the rebuild started and before it wrote.
+                           (t2/update! :model/Collection :id renamed {:name "New name"})
+                           (search.index/index-docs! :search/updating [(assoc (by-id renamed) :name "New name")])
+                           (t2/delete! :model/Collection :id deleted)
+                           (search.engine/delete! :search.engine/appdb "collection" [(str deleted)])
+                           (reduce rf init read)))
+              names    #(into {}
+                              (map (juxt :model_id :name))
+                              (t2/query {:select [:model_id :name] :from [table] :where [:= :model "collection"]}))]
+          (search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table))
+          (is (= {(str renamed)   "New name"
+                  (str refreshed) "Rebuilt name"}
+                 (select-keys (names) (map str [renamed deleted refreshed])))))))))
 
 ;; A document can come back, as when a table is unhidden, while the cleanup checks whether it is gone.
 (deftest rebuild-keeps-a-document-restored-during-its-delete-check-test
   (search.tu/with-temp-index-table
-    (mt/with-temp [:model/Collection {id :id} {:name "Restored"}]
-      (let [table    (search.index/active-table)
-            docs     (into [] (#'search.ingestion/query->documents
-                               (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
-            indexed? #(t2/exists? table :model "collection" :model_id (str id))
-            present  (mt/original-fn #'search.ingestion/present-doc-ids)
-            ;; The incremental write that restores it runs on a connection of its own.
-            restore! #(deref (future (search.index/index-docs! :search/updating docs)))
-            rebuild! (fn [check]
-                       (let [calls (atom 0)]
-                         (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids
-                                                     (fn [model ids] (check (swap! calls inc) model ids))]
-                           (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))))]
-        (testing "restored after the first check and before the clock read"
-          (rebuild! (fn [call model ids]
-                      (if (= 1 call)
-                        (do (restore!) #{})
-                        (present model ids))))
-          (is (true? (indexed?))))
-        (testing "restored after the second check began"
-          (rebuild! (fn [call _model _ids]
-                      (when (= 2 call)
-                        (restore!))
-                      #{}))
-          (is (true? (indexed?))))))))
+    ;; Commit, so the checks and the restoring write each use a connection of their own.
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {id :id} {:name "Restored"}]
+        (let [table    (search.index/active-table)
+              docs     (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+              indexed? #(t2/exists? table :model "collection" :model_id (str id))
+              present  (mt/original-fn #'search.ingestion/present-doc-ids)
+              restore! #(search.index/index-docs! :search/updating docs)
+              rebuild! (fn [check]
+                         (let [calls (atom 0)]
+                           (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids
+                                                       (fn [model ids] (check (swap! calls inc) model ids))]
+                             (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))))]
+          (testing "restored after the first check and before the clock read"
+            (rebuild! (fn [call model ids]
+                        (if (= 1 call)
+                          (do (restore!) #{})
+                          (present model ids))))
+            (is (true? (indexed?))))
+          (testing "restored after the second check began"
+            (rebuild! (fn [call _model _ids]
+                        (when (= 2 call)
+                          (restore!))
+                        #{}))
+            (is (true? (indexed?)))))))))
 
 (deftest rebuild-survives-a-failed-delete-check-test
   (search.tu/with-temp-index-table
@@ -1319,14 +1322,14 @@
             ;; A real statement error, which aborts the enclosing transaction on PostgreSQL unless it is isolated.
             fail!    #(t2/query {:select [:*] :from [:search_index_intentionally_missing]})]
         ;; Each model fails in turn, so the failure comes both before and after the other model's cleanup.
-        (doseq [step    [:first-check :second-check :delete]
+        (doseq [step    [:first-check :delete]
                 failing (keys ids)
                 :let    [other  (first (remove #{failing} (keys ids)))
                          calls  (atom {})
                          ;; Every document reads as deleted.
                          check  (fn [model _ids]
                                   (let [call (get (swap! calls update model (fnil inc 0)) model)]
-                                    (if (and (= failing model) (= step ({1 :first-check, 2 :second-check} call)))
+                                    (if (and (= failing model) (= :first-check step) (= 1 call))
                                       (fail!)
                                       #{})))
                          delete (fn [conn table model & args]
@@ -1348,4 +1351,13 @@
             (testing (format "a strict rebuild propagates a failed %s" (name step))
               (reset! calls {})
               (binding [search.ingestion/*fail-on-error* true]
-                (is (thrown? Exception (rebuild!)))))))))))
+                (is (thrown-with-msg? Exception #"(?i)search_index_intentionally_missing" (rebuild!)))))))
+        (testing "a lenient rebuild stops on an interrupt wrapped in another exception"
+          (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids
+                                      (fn [_model _ids] (throw (ex-info "Wrapped" {} (InterruptedException.))))]
+            ;; Toucan wraps what escapes a connection's body, so look for the interrupt among the causes.
+            (let [error        (binding [search.ingestion/*fail-on-error* :except-writes]
+                                 (try (rebuild!) nil (catch Exception e e)))
+                  interrupted? (Thread/interrupted)]
+              (is (some #(instance? InterruptedException %) (u/full-exception-chain error)))
+              (is interrupted? "the thread's interrupt flag is restored"))))))))

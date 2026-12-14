@@ -660,47 +660,36 @@
   [model table f]
   (try
     (f)
-    (catch InterruptedException ie
-      (.interrupt (Thread/currentThread))
-      (throw ie))
     (catch Exception e
+      ;; A JDBC error that wraps an interrupt still stops the rebuild.
+      (when-let [interruption (some #(when (instance? InterruptedException %) %) (u/full-exception-chain e))]
+        (.interrupt (Thread/currentThread))
+        (throw interruption))
       (when (true? search.ingestion/*fail-on-error*)
         (throw e))
       (log/warnf "Could not remove deleted %s documents from search index table %s: %s" model table (ex-message e))
       nil)))
 
-(defn- deleted-document-candidates
-  "A map from search model to those of its `documents` ids it no longer produces, for each model with any.
-  Checked on the current connection, each query run through `isolate`."
-  [table documents isolate]
-  (u/for-map [[model ids] (u/group-by :model :id documents)
-              :let  [missing (attempt-cleanup model table #(not-empty (isolate (fn [] (missing-doc-ids model ids)))))]
-              :when missing]
-    [model missing]))
-
-(defn- remove-deleted-model-documents!
-  "Delete the rows of `table` for those of `model`'s `ids` that it no longer produces.
-  Leaves a row written after the check began, since that write saw the document exist again."
-  [conn table model ids]
-  ;; Read the clock before checking: a document restored after the clock read keeps its newer row, and one restored
-  ;; before it is found by the check.
-  (let [checked-at (search.db/current-timestamp conn)
-        deleted    (missing-doc-ids model ids)]
-    (when (seq deleted)
-      (search.db/delete-index-rows-written-before! conn table model (set (map str deleted)) checked-at))))
-
 (defn- remove-deleted-documents!
   "Delete the rows of `table` for those of the `candidates` ids, by search model, that a check on `conn` still finds
   gone.
-  Each model's cleanup runs in a savepoint of its own."
+  Each model's cleanup runs in a savepoint of its own, and leaves a row written after its check began, since that
+  write saw the document exist again."
   [conn table candidates]
   ;; Bind `conn` so the checks run on it rather than checking out another connection.
   (t2/with-connection [_ conn]
     (doseq [[model ids] candidates]
-      (attempt-cleanup model table
-                       (fn []
-                         (t2.conn/do-with-transaction conn {} (fn [_]
-                                                                (remove-deleted-model-documents! conn table model ids))))))))
+      (attempt-cleanup
+       model table
+       #(t2.conn/do-with-transaction
+         conn {}
+         (fn [_]
+           ;; Read the clock before checking: a document restored after the clock read keeps its newer row, and one
+           ;; restored before it is found by the check.
+           (let [checked-at (search.db/current-timestamp conn)
+                 deleted    (missing-doc-ids model ids)]
+             (when (seq deleted)
+               (search.db/delete-index-rows-written-before! conn table model (set (map str deleted)) checked-at)))))))))
 
 (defn- batch-update!
   "Create the given search index entries in bulk.
@@ -778,10 +767,15 @@
           ;; A document deleted after the rebuild read it may have had its row removed before this batch wrote it
           ;; back. Its delete committed before that removal, so a check after this batch commits sees it.
           ;; Deletions are rare, so check without a write transaction, and take one only to delete.
-          (search.lease/throw-if-lost!)
-          (when-let [candidates (not-empty (with-check-connection
-                                             #(deleted-document-candidates reindex-table documents %)))]
-            (with-write-connection #(remove-deleted-documents! % reindex-table candidates))))))))
+          (let [candidates (with-check-connection
+                             (fn [isolate]
+                               (u/for-map [[model ids] (u/group-by :model :id documents)
+                                           :let  [check   #(not-empty (isolate (fn [] (missing-doc-ids model ids))))
+                                                  missing (attempt-cleanup model reindex-table check)]
+                                           :when missing]
+                                 [model missing])))]
+            (when (seq candidates)
+              (with-write-connection #(remove-deleted-documents! % reindex-table candidates)))))))))
 
 (defn clear-active-table!
   "Delete the active table's contents on the lease's mutation connection."
