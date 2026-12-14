@@ -115,7 +115,7 @@ function SidebarLinkIcon({ icon }: SidebarLinkIconProps) {
           aria-hidden
         />
       ) : (
-        <Icon name={iconProps.name} color={iconProps.color} aria-hidden />
+        <Icon {...iconProps} aria-hidden />
       )}
     </TreeNode.IconContainer>
   );

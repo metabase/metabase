@@ -1,18 +1,21 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { getIcon, renderWithProviders, screen } from "__support__/ui";
+import type { IconData } from "metabase/common/utils/icon";
+import type { IconName } from "metabase-types/api";
 
 import { SidebarLink } from "./SidebarLink";
 
 type SetupOpts = {
   url?: string;
+  icon?: IconName | IconData;
   name?: string;
 };
 
-function setup({ url, name = "Reports" }: SetupOpts = {}) {
+function setup({ url, icon = "folder", name = "Reports" }: SetupOpts = {}) {
   const onClick = jest.fn<void, []>();
   renderWithProviders(
-    <SidebarLink url={url} icon="folder" onClick={onClick}>
+    <SidebarLink url={url} icon={icon} onClick={onClick}>
       {name}
     </SidebarLink>,
     { withRouter: true },
@@ -42,5 +45,16 @@ describe("SidebarLink", () => {
     setup({ url: "/collection/1", name });
     await userEvent.tab();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(name);
+  });
+
+  it("shows the icon tooltip on hover", async () => {
+    setup({
+      url: "/collection/1",
+      icon: { name: "official_collection", tooltip: "Official collection" },
+    });
+    await userEvent.hover(getIcon("official_collection"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Official collection",
+    );
   });
 });
