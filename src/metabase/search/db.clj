@@ -304,24 +304,20 @@
                       :on-duplicate-key-update (with-meta (apply array-map (mapcat (juxt identity assignment) columns))
                                                           {:allow-subquery true})}))))
 
-(mu/defn index-keys-updated-since :- [:set [:tuple :string :string]]
-  "The `[model model_id]` keys of `entries` whose row in the search index `table` has an `updated_at` at or after
-  `since`."
+(mu/defn index-keys :- [:set [:tuple :string :string]]
+  "The `[model model_id]` keys of `entries` that have a row in the search index `table`."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]
-   since   :- (ms/InstanceOfClass java.time.temporal.Temporal)]
+   entries :- [:sequential SearchIndexRow]]
   (into #{}
         (map (juxt :model :model_id))
         (t2/query conn {:select [:model :model_id]
                         :from   [(keyword table)]
-                        :where  [:and
-                                 [:>= :updated_at since]
-                                 (into [:or]
-                                       (for [[model model-entries] (group-by :model entries)]
-                                         [:and
-                                          [:= :model model]
-                                          [:in :model_id (mapv (comp str :model_id) model-entries)]]))]})))
+                        :where  (into [:or]
+                                      (for [[model model-entries] (group-by :model entries)]
+                                        [:and
+                                         [:= :model model]
+                                         [:in :model_id (mapv (comp str :model_id) model-entries)]]))})))
 
 (defn current-timestamp
   "The app DB's clock, on the same base as the `updated_at` of search index rows.

@@ -1276,6 +1276,39 @@
                   (str refreshed) "Rebuilt name"}
                  (select-keys (names) (map str [renamed deleted refreshed])))))))))
 
+(deftest rebuild-keeps-an-uncommitted-incremental-write-test
+  ;; The incremental write holds its row when the rebuild writes the same document, and commits afterwards.
+  (search.tu/with-temp-index-table
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {id :id} {:name "Old name"}]
+        (let [table   (search.index/active-table)
+              read    (into [] (#'search.ingestion/query->documents
+                                (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+              _       (search.index/index-docs! :search/updating read)
+              written (promise)
+              release (promise)
+              writer  (future
+                        (t2/with-transaction [conn]
+                          (specialization/batch-upsert! conn table
+                                                        [(#'search.index/document->entry
+                                                          (assoc (first read) :name "New name"))])
+                          (deliver written true)
+                          @release))
+              rebuild (reify clojure.lang.IReduceInit
+                        (reduce [_ rf init]
+                          @written
+                          ;; Commit once the rebuild's write is waiting for the row.
+                          (future (Thread/sleep 500) (deliver release true))
+                          (reduce rf init read)))]
+          (try
+            ;; Strict, so a write that fails on the held row fails the test instead of being skipped.
+            (binding [search.ingestion/*fail-on-error* true]
+              (search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table)))
+            @writer
+            (is (= "New name" (t2/select-one-fn :name table :model "collection" :model_id (str id))))
+            (finally
+              (deliver release true))))))))
+
 ;; A document can come back, as when a table is unhidden, while the cleanup checks whether it is gone.
 (deftest rebuild-keeps-a-document-restored-during-its-delete-check-test
   (search.tu/with-temp-index-table
@@ -1332,10 +1365,13 @@
                                     (if (and (= failing model) (= :first-check step) (= 1 call))
                                       (fail!)
                                       #{})))
+                         ;; On H2 the batch write deletes the model's stale rows first, through the same function.
+                         cleanup-call (if (= :h2 (mdb/db-type)) 2 1)
                          delete (fn [conn table model & args]
-                                  (if (and (= failing model) (= :delete step))
-                                    (fail!)
-                                    (apply delete! conn table model args)))]]
+                                  (let [call (get (swap! calls update [:delete model] (fnil inc 0)) [:delete model])]
+                                    (if (and (= failing model) (= :delete step) (= cleanup-call call))
+                                      (fail!)
+                                      (apply delete! conn table model args))))]]
           (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids             check
                                       search.db/delete-index-rows-written-before! delete]
             (testing (format "a lenient rebuild logs a failed %s for the %s and still cleans up the %s"

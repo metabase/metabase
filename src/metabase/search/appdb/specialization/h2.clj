@@ -37,10 +37,16 @@
 
 (defmethod specialization/batch-upsert-unless-newer! :h2
   [conn table entries since]
-  ;; The lock keeps an incremental write from landing between the read and the upsert.
+  ;; H2 makes the conditional delete wait for a row that an uncommitted incremental write holds, then re-checks it
+  ;; once committed, so a newer row survives. Every row left for these keys is newer, or arrived after the delete.
+  ;; The lock keeps an autocommitted incremental write from landing between the read and the insert.
   (locking upsert-lock
-    (let [newer (search.db/index-keys-updated-since conn table entries since)]
-      (specialization/batch-upsert! conn table (remove #(newer [(:model %) (str (:model_id %))]) entries)))))
+    (doseq [[model model-entries] (group-by :model entries)]
+      (search.db/delete-index-rows-written-before! conn table model (into #{} (map (comp str :model_id)) model-entries)
+                                                   since))
+    (let [kept (search.db/index-keys conn table entries)]
+      (when-let [missing (seq (remove #(kept [(:model %) (str (:model_id %))]) entries))]
+        (search.db/insert-rows! conn table missing)))))
 
 (defn- wildcard-tokens [search-term]
   (->> (str/split search-term #"\s+")
