@@ -279,6 +279,18 @@ function getDateRangeFilter(
   return getDateFilterClause(timestampColumn, parseDateRange(dateRange));
 }
 
+// The cljs planner, which takes the analysis as it's stored, with
+// `base_query` as a query. Lib's own planner takes an `Analysis`.
+function planQuery(analysis: Analysis): Lib.Query {
+  const { metadataProvider, json } = unwrap(analysis);
+  const analysisState = {
+    ...json,
+    base_query: Lib.fromJsQuery(metadataProvider, json.base_query),
+  };
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
+  return ML.analysis_state_to_mbql(analysisState) as Lib.Query;
+}
+
 /**
  * The query that the analysis runs, or, with a drill, the query of the actors
  * in the drill's cell. Throws when it can't build one.
@@ -286,24 +298,14 @@ function getDateRangeFilter(
 export function buildQuery(analysis: Analysis): Lib.Query {
   const info = displayInfo(analysis);
   const query = filterQuery(analysis);
-  const dateFilter = getDateRangeFilter(
+  const dateFilteredQuery = Lib.filter(
     query,
-    info["columns.timestamp"],
-    info.date_range,
+    STAGE_INDEX,
+    getDateRangeFilter(query, info["columns.timestamp"], info.date_range),
   );
-  // The planner takes the date range as a filter in `base_query`, and reads
-  // only the conditions of an event.
-  const analysisState = {
-    kind: info.kind,
-    base_query: Lib.filter(query, STAGE_INDEX, dateFilter),
-    "columns.person": info["columns.person"],
-    "columns.timestamp": info["columns.timestamp"],
-    granularity: info.granularity,
-    breakout: info.breakout,
-    drill: info.drill,
-    "habit.active": info["habit.active"],
-    "habit.values": info["habit.values"],
-  };
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
-  return ML.analysis_state_to_mbql(analysisState) as Lib.Query;
+  return planQuery(
+    updateAnalysis(analysis, {
+      filters: Lib.filters(dateFilteredQuery, STAGE_INDEX),
+    }),
+  );
 }
