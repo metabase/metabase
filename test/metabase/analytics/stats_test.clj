@@ -11,6 +11,7 @@
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
    [metabase.lib.core :as lib]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.premium-features.settings :as premium-features.settings]
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
@@ -263,93 +264,64 @@
 ;;; |                                                Pulses & Alerts                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-;; make sure we get some reasonable Pulses & Alert metrics, and they filter each other out as appropriate
-
-;;  alert_condition character varying(254), -- Condition (i.e. "rows" or "goal") used as a guard for alerts
-;;  alert_first_only boolean, -- True if the alert should be disabled after the first notification
-;;  alert_above_goal boolean, -- For a goal condition, alert when above the goal
+;; Pulses are subscriptions, counted from the pulse tables; alerts are card notifications, counted from the
+;; notification tables. A leftover alert row in pulse (from before alerts moved to notifications) counts as neither.
 (deftest pulses-and-alerts-test
-  (mt/with-temp [:model/Card         c {}
-                 ;; ---------- Pulses ----------
-                 :model/Pulse        p1 {}
-                 :model/Pulse        p2 {}
-                 :model/Pulse        p3 {}
-                 :model/PulseChannel _ {:pulse_id (u/the-id p1), :schedule_type "daily", :channel_type "email"}
-                 :model/PulseChannel _ {:pulse_id (u/the-id p1), :schedule_type "weekly" :schedule_day "sun", :channel_type "email"}
-                 :model/PulseChannel _ {:pulse_id (u/the-id p2), :schedule_type "daily", :channel_type "slack"}
-                 ;; Pulse 1 gets 2 Cards (1 CSV)
-                 :model/PulseCard    _ {:pulse_id (u/the-id p1), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p1), :card_id (u/the-id c), :include_csv true}
-                 ;; Pulse 2 gets 1 Card
-                 :model/PulseCard    _ {:pulse_id (u/the-id p1), :card_id (u/the-id c)}
-                 ;; Pulse 3 gets 7 Cards (1 CSV, 2 XLS, 2 BOTH)
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c), :include_csv true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c), :include_xls true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c), :include_xls true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c), :include_csv true, :include_xls true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id p3), :card_id (u/the-id c), :include_csv true, :include_xls true}
-                 ;; ---------- Alerts ----------
-                 :model/Pulse        a1 {:alert_condition "rows", :alert_first_only false}
-                 :model/Pulse        a2 {:alert_condition "rows", :alert_first_only true}
-                 :model/Pulse        a3 {:alert_condition "goal", :alert_first_only false}
-                 :model/Pulse        _  {:alert_condition "goal", :alert_first_only false, :alert_above_goal true}
-                 ;; Alert 1 is Email, Alert 2 is Email & Slack, Alert 3 is Slack-only
-                 :model/PulseChannel _ {:pulse_id (u/the-id a1), :channel_type "email"}
-                 :model/PulseChannel _ {:pulse_id (u/the-id a1), :channel_type "email"}
-                 :model/PulseChannel _ {:pulse_id (u/the-id a2), :channel_type "slack"}
-                 :model/PulseChannel _ {:pulse_id (u/the-id a3), :channel_type "slack"}
-                 ;; Alert 1 gets 2 Cards (1 CSV)
-                 :model/PulseCard    _ {:pulse_id (u/the-id a1), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a1), :card_id (u/the-id c), :include_csv true}
-                 ;; Alert 2 gets 1 Card
-                 :model/PulseCard    _ {:pulse_id (u/the-id a1), :card_id (u/the-id c)}
-                 ;; Alert 3 gets 7 Cards (1 CSV, 2 XLS, 2 BOTH)
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c), :include_csv true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c), :include_xls true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c), :include_xls true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c), :include_csv true, :include_xls true}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c), :include_csv true, :include_xls true}
-                 ;; Alert 4 gets 3 Cards
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c)}
-                 :model/PulseCard    _ {:pulse_id (u/the-id a3), :card_id (u/the-id c)}]
-    (is (malli= [:map
-                 [:pulses               [:int {:min 3}]]
-                 [:with_table_cards     [:int {:min 2}]]
-                 [:pulse_types          [:map
-                                         ["slack" [:int {:min 1}]]
-                                         ["email" [:int {:min 2}]]]]
-                 [:pulse_schedules      [:map
-                                         ["daily"  [:int {:min 2}]]
-                                         ["weekly" [:int {:min 1}]]]]
-                 [:num_pulses_per_user  [:map
-                                         ["1-5" [:int {:min 1}]]]]
-                 [:num_pulses_per_card  [:map
-                                         ["6-10" [:int {:min 1}]]]]
-                 [:num_cards_per_pulses [:map
-                                         ["1-5"  [:int {:min 1}]]
-                                         ["6-10" [:int {:min 1}]]]]]
-                (#'stats/pulse-metrics)))
-    (is (malli= [:map
-                 [:alerts               [:int {:min 4}]]
-                 [:with_table_cards     [:int {:min 2}]]
-                 [:first_time_only      [:int {:min 1}]]
-                 [:above_goal           [:int {:min 1}]]
-                 [:alert_types          [:map
-                                         ["slack" [:int {:min 2}]]
-                                         ["email" [:int {:min 2}]]]]
-                 [:num_alerts_per_user  [:map
-                                         ["1-5" [:int {:min 1}]]]]
-                 [:num_alerts_per_card  [:map
-                                         ["11-25" [:int {:min 1}]]]]
-                 [:num_cards_per_alerts [:map
-                                         ["1-5"  [:int {:min 1}]]
-                                         ["6-10" [:int {:min 1}]]]]]
-                (#'stats/alert-metrics)))))
+  (mt/with-empty-h2-app-db!
+    (mt/with-temp [:model/User         u1 {}
+                   :model/User         u2 {}
+                   :model/Card         c1 {:creator_id (u/the-id u1)}
+                   :model/Card         c2 {:creator_id (u/the-id u1)}
+                   ;; ---------- Pulses ----------
+                   :model/Pulse        p1 {:creator_id (u/the-id u1)}
+                   :model/Pulse        p2 {:creator_id (u/the-id u2)}
+                   :model/PulseChannel _  {:pulse_id (u/the-id p1), :schedule_type "daily", :channel_type "email"}
+                   :model/PulseChannel _  {:pulse_id (u/the-id p1), :schedule_type "weekly" :schedule_day "sun", :channel_type "email"}
+                   :model/PulseChannel _  {:pulse_id (u/the-id p2), :schedule_type "daily", :channel_type "slack"}
+                   :model/PulseCard    _  {:pulse_id (u/the-id p1), :card_id (u/the-id c1)}
+                   :model/PulseCard    _  {:pulse_id (u/the-id p1), :card_id (u/the-id c2), :include_csv true}
+                   :model/PulseCard    _  {:pulse_id (u/the-id p2), :card_id (u/the-id c1)}
+                   ;; ---------- A leftover alert row in pulse ----------
+                   :model/Pulse        a  {:creator_id (u/the-id u1), :alert_condition "goal", :alert_first_only true, :alert_above_goal true}
+                   :model/PulseChannel _  {:pulse_id (u/the-id a), :schedule_type "hourly", :channel_type "http"}
+                   :model/PulseCard    _  {:pulse_id (u/the-id a), :card_id (u/the-id c1), :include_xls true}]
+      (let [alert (fn [creator card notification-card channel-types & {:as notification}]
+                    {:notification (merge {:payload_type :notification/card
+                                           :payload      (assoc notification-card :card_id (u/the-id card))
+                                           :creator_id   (u/the-id creator)}
+                                          notification)
+                     :handlers     (for [channel-type channel-types]
+                                     {:channel_type channel-type, :recipients []})})]
+        (notification.tu/with-temp-notification
+          [_ (alert u1 c1 {:send_once true} [:channel/email])]
+          (notification.tu/with-temp-notification
+            [_ (alert u1 c1 {:send_condition :goal_above} [:channel/email :channel/slack])]
+            (notification.tu/with-temp-notification
+              [_ (alert u2 c2 {:send_condition :goal_below} [:channel/slack])]
+              ;; not counted: inactive
+              (notification.tu/with-temp-notification
+                [_ (alert u2 c2 {:send_once true, :send_condition :goal_above} [:channel/email :channel/http] :active false)]
+                ;; not counted: not a card alert
+                (notification.tu/with-temp-notification
+                  [_ {:notification {:payload_type :notification/system-event, :creator_id (u/the-id u1)}
+                      :handlers     [{:channel_type :channel/http, :recipients []}]}]
+                  (is (= {:pulses               2
+                          :with_table_cards     1
+                          :pulse_types          {"email" 2, "slack" 1}
+                          :pulse_schedules      {"daily" 2, "weekly" 1}
+                          :num_pulses_per_user  {"1-5" 2}
+                          :num_pulses_per_card  {"1-5" 2}
+                          :num_cards_per_pulses {"1-5" 2}}
+                         (#'stats/pulse-metrics)))
+                  (is (= {:alerts               3
+                          :with_table_cards     3
+                          :first_time_only      1
+                          :above_goal           1
+                          :alert_types          {"email" 2, "slack" 2}
+                          :num_alerts_per_user  {"1-5" 2}
+                          :num_alerts_per_card  {"1-5" 2}
+                          :num_cards_per_alerts {"1-5" 3}}
+                         (#'stats/alert-metrics))))))))))))
 
 (deftest question-metrics-test
   (testing "Returns metrics for cards using a single sql query"
