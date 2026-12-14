@@ -24,6 +24,7 @@
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [metabase.transforms.models.transform :as transform.model]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
@@ -1066,6 +1067,50 @@
             (measure/update-measures! [{:id measure-id :archived true}])
             (run-jobs!)
             (is (= {:result true :errors #{}} (finding :measure-test test-id)))))))))
+
+(defn- filtered-ids-query
+  "An MBQL query of `table` selecting `id`, filtered on each of its filterable columns, other than an `id`, of the
+  tables `table-keys`."
+  [table & table-keys]
+  (let [mp        (mt/metadata-provider)
+        query     (lib/with-fields (lib/query mp (lib.metadata/table mp (mt/id table)))
+                    [(lib.metadata/field mp (mt/id table :id))])
+        table-ids (into #{} (map mt/id) table-keys)]
+    (reduce (fn [query column] (lib/filter query (lib/not-null column)))
+            query
+            (filter #(and (table-ids (:table-id %)) (not= "id" (u/lower-case-en (:name %))))
+                    (lib/filterable-columns query)))))
+
+(deftest ^:synchronized long-refusal-test
+  (testing (str "a refusal naming more undeclared columns than the stored detail holds names as many as fit, the "
+                "count of the rest, and the advice")
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (let [query  (filtered-ids-query :orders :orders :people)
+                advice "Declare each in the input for its table, spelled as the table spells it."]
+            (mt/with-temp [:model/Card     {card-id :id} {:dataset_query query}
+                           :model/CardTest {test-id :id} {:card_id      card-id
+                                                          :inputs       [{:table   {:schema "public" :name "orders"}
+                                                                          :format  :rows
+                                                                          :columns [{:name "id" :cast_type "VARCHAR"}]
+                                                                          :rows    []}
+                                                                         (dt.tu/people-rows-input "id")]
+                                                          :expectations [no-negative-ids]}]
+              (run-jobs!)
+              (let [detail (t2/select-one-fn :error_detail :model/AnalysisFindingError
+                                             :analyzed_entity_type "card-test" :analyzed_entity_id test-id)
+                    [_ listed more] (re-find #"reads: (.*), and (\d+) more column\(s\)\. " (str detail))
+                    listed-count    (when listed
+                                      (count (mapcat #(str/split (second (str/split % #": " 2)) #", ")
+                                                     (str/split listed #"; "))))]
+                (testing "premise: the card filters on enough columns that their names alone pass the limit"
+                  (is (< 15 (count (lib/filters query)))))
+                (is (<= (count detail) 254))
+                (is (str/ends-with? (str detail) advice))
+                (testing "the columns named and the count of the rest add up to every undeclared column"
+                  (is (= (count (lib/filters query))
+                         (+ (or listed-count 0) (parse-long (or more "0"))))))))))))))
 
 (deftest ^:parallel unflagged-refusals-test
   (testing "a refusal about the subject's state, its database's setup or who runs the test does not make it broken"

@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
+   [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.api.common :as api]
    [metabase.app-db.core :as app-db]
    [metabase.database-routing.core :as database-routing]
@@ -49,6 +50,22 @@
   [e :- (ms/InstanceOfClass Exception)]
   (ex-info (or (ex-message e) (str (class e))) {:retry? true} e))
 
+(def ^:private max-message-length
+  "The length of the longest refusal message that a finding stores whole."
+  254)
+
+(mu/defn- stored-message :- :string
+  "The message of the refusal `e` as a finding stores it: whole when it fits in [[max-message-length]]; else, for
+  undeclared columns, naming as many as fit and the count of the rest; else cut, with an ellipsis."
+  [e :- [:fn #(instance? clojure.lang.ExceptionInfo %)]]
+  (let [message       (ex-message e)
+        column-labels (:column-labels (ex-data e))]
+    (cond
+      (<= (count message) max-message-length) message
+      column-labels                           (data-testing.validator/missing-input-columns-message
+                                               column-labels max-message-length)
+      :else                                   (str (subs message 0 (dec max-message-length)) "…"))))
+
 (mu/defn- refusal :- [:maybe ::lib.schema.validate/error-with-source]
   "The error, naming the subject as its cause, of a test whose validation threw `e`, the test's subject being
   `subject-id`, a `subject-type`; nil when `e` does not make the test broken. A bare 404 is an error. Throws any other
@@ -68,7 +85,7 @@
       (throw e))
     (cond
       (unflagged-refusals error-type) nil
-      error-type                      (error (ex-message e))
+      error-type                      (error (stored-message e))
       ;; Only a missing Database or Action is refused with a bare 404: a subject's tests are deleted with it.
       (= 404 status-code)             (error (tru "The subject of this test, or its database, no longer exists."))
       :else                           (throw (retry-exception e)))))
