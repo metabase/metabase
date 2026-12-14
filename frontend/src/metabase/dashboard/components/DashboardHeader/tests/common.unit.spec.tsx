@@ -8,13 +8,13 @@ import { setup } from "./setup";
 async function getFormInputRequests() {
   const gets = await findRequests("GET");
   return gets.filter((req) =>
-    req.url.match(new RegExp("/api/pulse/form_input$")),
+    req.url.match(new RegExp("/api/channel/form-input$")),
   );
 }
 
 describe("DashboardHeader", () => {
-  describe("pulse form_input request (EMB-967)", () => {
-    it("should fetch pulse form_input when user can manage subscriptions", async () => {
+  describe("channel form-input request (EMB-967)", () => {
+    it("should fetch channel form-input when user can manage subscriptions", async () => {
       await setup({ isAdmin: true, email: true });
 
       await waitFor(async () => {
@@ -22,7 +22,7 @@ describe("DashboardHeader", () => {
       });
     });
 
-    it("should not fetch pulse form_input when user cannot manage subscriptions", async () => {
+    it("should not fetch channel form-input when user cannot manage subscriptions", async () => {
       const original =
         PLUGIN_APPLICATION_PERMISSIONS_SELECTORS.canManageSubscriptions;
       PLUGIN_APPLICATION_PERMISSIONS_SELECTORS.canManageSubscriptions = () =>

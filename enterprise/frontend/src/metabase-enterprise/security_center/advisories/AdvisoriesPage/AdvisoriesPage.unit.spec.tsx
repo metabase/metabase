@@ -836,9 +836,9 @@ describe("AdvisoriesPage", () => {
         setup(advisories, { isAdmin: false, notificationsConfigured: false });
 
         await screen.findAllByTestId("advisory-card");
-        expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
-          false,
-        );
+        expect(
+          fetchMock.callHistory.called("path:/api/channel/form-input"),
+        ).toBe(false);
         expect(fetchMock.callHistory.called("path:/api/user/recipients")).toBe(
           false,
         );
@@ -869,9 +869,9 @@ describe("AdvisoriesPage", () => {
         });
 
         await screen.findAllByTestId("advisory-card");
-        expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
-          true,
-        );
+        expect(
+          fetchMock.callHistory.called("path:/api/channel/form-input"),
+        ).toBe(true);
         expect(fetchMock.callHistory.called("path:/api/user/recipients")).toBe(
           true,
         );
