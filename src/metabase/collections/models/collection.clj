@@ -1658,7 +1658,7 @@
   [_model {:keys [parent_id location is_remote_synced], collection-namespace :namespace, :as collection}]
   (and (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
                                       {:root-namespace collection-namespace})
-       (or (nil? is_remote_synced)
+       (or (not is_remote_synced)
            (can-set-remote-synced? collection))))
 
 (def ^:private archivable-item-models

@@ -83,6 +83,11 @@
           (testing "a collection that doesn't ask to be synced is not"
             (let [{:keys [id]} (create! :crowberto 200 {})]
               (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id id)))))
+          (testing "anyone who can write the parent repeats the default value, and null is stored as the default"
+            (doseq [user  [:crowberto :rasta]
+                    value [false nil]]
+              (let [{:keys [id]} (create! user 200 {:is_remote_synced value})]
+                (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id id))))))
           (testing "a synced collection can't be in a collection that isn't synced"
             (mt/with-temp [:model/Collection unsynced {:name "Unsynced" :location "/"}]
               (is (=? {:errors {:location string?}}

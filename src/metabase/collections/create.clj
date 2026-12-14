@@ -45,10 +45,12 @@
       (malli.util/closed-schema)))
 
 (mu/defn apply-defaults-to-collection :- NewCollectionArguments
-  "Converts `CreateCollectionArguments` into `NewCollectionArguments`, which locates the collection in its parent."
+  "Converts `CreateCollectionArguments` into `NewCollectionArguments`, which locates the collection in its parent and
+  leaves out a nil `is_remote_synced`, for the parent or the column default to decide."
   [coll-data :- CreateCollectionArguments]
-  (let [{:keys [parent_id]} coll-data]
-    (-> coll-data
+  (let [{:keys [parent_id is_remote_synced]} coll-data]
+    (-> (cond-> coll-data
+          (nil? is_remote_synced) (dissoc :is_remote_synced))
         (assoc :location (collection/children-location (collection/parent-or-root (:namespace coll-data) parent_id)))
         (select-keys (malli.util/keys NewCollectionArguments)))))
 
