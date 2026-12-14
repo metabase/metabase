@@ -2115,7 +2115,7 @@
                                      :dataset_query {:database (:id db)
                                                      :type   :native
                                                      :native {:query "select 1"}})
-                _action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+                _action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                                {:entity_id     eid
                                                                                 :name          "the action"
                                                                                 :model_id      (:id card)

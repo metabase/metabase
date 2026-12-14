@@ -581,7 +581,7 @@
           (enrich-implicit-action action (table-id->db-id table-id) (table-id->params table-id) field-id->viz))
         action))))
 
-(mu/defn adhoc-action :- ::actions.schema/action.for-insert
+(mu/defn adhoc-action :- ::actions.schema/action.create
   "The ad-hoc `action`, built without saving it: an implicit one with its parameters derived from its Table, and a query
   one writing to the database of its query. It has the `:collection_id` and `:model_id` its checks read, nil when not
   given."
@@ -1095,7 +1095,6 @@
                          :visualization_settings serialization/visualization-settings-transform}
    :children            {:query    :model/QueryAction
                          :implicit :model/ImplicitAction}
-   :defaults            {:archived false, :archived_directly false}
    :storage-paths       actions.serialization/storage-paths
    :import-dependencies actions.serialization/import-dependencies
    :export-dependencies actions.serialization/export-dependencies
