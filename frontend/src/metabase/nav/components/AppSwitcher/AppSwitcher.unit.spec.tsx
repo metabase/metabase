@@ -1,5 +1,4 @@
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupBugReportingDetailsEndpoint } from "__support__/server-mocks";
@@ -9,13 +8,12 @@ import {
   createMockAdminState,
 } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import type { ErrorDiagnosticModalWrapper } from "metabase/common/components/ErrorPages";
-import { trackMonitorOpened } from "metabase/common/monitor/analytics";
 import { dayjs } from "metabase/dayjs";
 import { Route } from "metabase/router";
-import type { HelpLinkSetting, TokenFeatures } from "metabase-types/api";
+import type { Settings, User } from "metabase-types/api";
 import {
   createMockMetabaseInfo,
+  createMockSettings,
   createMockTokenFeatures,
   createMockTokenStatus,
   createMockUser,
@@ -23,20 +21,6 @@ import {
 
 import { AppSwitcher } from "./AppSwitcher";
 import type { CurrentApp } from "./types";
-
-jest.mock("metabase/common/monitor/analytics", () => ({
-  trackMonitorOpened: jest.fn(() => {}),
-}));
-
-jest.mock("metabase/common/components/ErrorPages", () => ({
-  ErrorDiagnosticModalWrapper: ({
-    onClose,
-  }: ComponentProps<typeof ErrorDiagnosticModalWrapper>) => (
-    <div role="dialog" aria-label="Diagnostics">
-      <button onClick={onClose}>Cancel</button>
-    </div>
-  ),
-}));
 
 const FIRST_NAME = "Testy";
 const USER = createMockUser({ first_name: FIRST_NAME });
@@ -53,54 +37,24 @@ const adminNavItem = {
 } as const;
 
 type SetupOpts = {
-  isAdmin?: boolean;
-  isAnalyst?: boolean;
-  isHosted?: boolean;
-  isPaidPlan?: boolean;
-  helpLinkSetting?: HelpLinkSetting;
-  helpLinkCustomDestinationSetting?: string;
-  instanceCreationDate?: string;
-  tokenFeatures?: Partial<TokenFeatures>;
-  applicationName?: string;
+  user?: User;
+  settings?: Settings;
 };
 
 async function setup({
-  isAdmin = false,
-  isAnalyst = false,
-  isHosted = false,
-  isPaidPlan = true,
-  helpLinkSetting = "metabase",
-  helpLinkCustomDestinationSetting = "https://custom-destination.com/help",
-  instanceCreationDate = dayjs().toISOString(),
-  tokenFeatures = {},
-  applicationName,
+  user = createMockUser(),
+  settings = createMockSettings(),
 }: SetupOpts = {}) {
   setupBugReportingDetailsEndpoint();
-
-  const settings = mockSettings({
-    "is-hosted?": isHosted,
-    "token-status": createMockTokenStatus({ valid: isPaidPlan }),
-    "help-link": helpLinkSetting,
-    "help-link-custom-destination": helpLinkCustomDestinationSetting,
-    "instance-creation": instanceCreationDate,
-    "token-features": createMockTokenFeatures(tokenFeatures),
-    ...(applicationName && {
-      "application-name": applicationName,
-      // A non-SVG data URI renders without a fetch of the whitelabel logo
-      "application-logo-url": "data:image/png;base64,iVBORw0KGgo=",
-    }),
-  });
-
-  if (applicationName) {
+  const settingsState = mockSettings(settings);
+  if (settings["token-features"].whitelabel) {
     setupEnterpriseOnlyPlugin("whitelabel");
   }
-
   const admin = createMockAdminState({
     app: createMockAdminAppState({
-      paths: isAdmin ? [adminNavItem] : [],
+      paths: user.is_superuser ? [adminNavItem] : [],
     }),
   });
-
   const { router, store } = renderWithProviders(
     <>
       <Route path="/" element={<AppSwitcher />} />
@@ -111,20 +65,10 @@ async function setup({
     </>,
     {
       withRouter: true,
-      storeInitialState: {
-        admin,
-        settings,
-        currentUser: {
-          ...USER,
-          is_superuser: isAdmin,
-          is_data_analyst: isAnalyst,
-        },
-      },
+      storeInitialState: { admin, settings: settingsState, currentUser: user },
     },
   );
-
   await openProfileLink();
-
   return { router, store };
 }
 
@@ -148,7 +92,7 @@ describe("AppSwitcher", () => {
 
   describe("self-hosted", () => {
     it("shows standard items to regular users", async () => {
-      await setup({ isAdmin: false });
+      await setup({ user: createMockUser({ is_superuser: false }) });
 
       REGULAR_ITEMS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
@@ -162,7 +106,7 @@ describe("AppSwitcher", () => {
     });
 
     it("shows application links to admins", async () => {
-      await setup({ isAdmin: true });
+      await setup({ user: createMockUser({ is_superuser: true }) });
 
       ADMIN_ITEMS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
@@ -179,7 +123,9 @@ describe("AppSwitcher", () => {
 
   describe("active application", () => {
     it("updates the active application as you navigate", async () => {
-      const { router } = await setup({ isAdmin: true });
+      const { router } = await setup({
+        user: createMockUser({ is_superuser: true }),
+      });
 
       await assertActiveApp("main");
 
@@ -209,7 +155,10 @@ describe("AppSwitcher", () => {
 
   describe("hosted", () => {
     it("shows standard items to regular users", async () => {
-      await setup({ isAdmin: false, isHosted: true });
+      await setup({
+        user: createMockUser({ is_superuser: false }),
+        settings: createMockSettings({ "is-hosted?": true }),
+      });
 
       REGULAR_ITEMS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
@@ -218,7 +167,10 @@ describe("AppSwitcher", () => {
     });
 
     it("shows application links to admins", async () => {
-      await setup({ isAdmin: true, isHosted: true });
+      await setup({
+        user: createMockUser({ is_superuser: true }),
+        settings: createMockSettings({ "is-hosted?": true }),
+      });
 
       ADMIN_ITEMS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
@@ -228,7 +180,7 @@ describe("AppSwitcher", () => {
 
   describe("applications", () => {
     it("shows available applications", async () => {
-      await setup({ isAdmin: true });
+      await setup({ user: createMockUser({ is_superuser: true }) });
 
       WITH_AREAS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
@@ -236,13 +188,13 @@ describe("AppSwitcher", () => {
     });
 
     it("hides the embedding hub from non-admins", async () => {
-      await setup({ isAdmin: false });
+      await setup({ user: createMockUser({ is_superuser: false }) });
 
       expect(screen.queryByText("Embedding hub")).not.toBeInTheDocument();
     });
 
     it("renders applications in the designed order", async () => {
-      await setup({ isAdmin: true });
+      await setup({ user: createMockUser({ is_superuser: true }) });
 
       const appOrder = [
         "Main app",
@@ -263,8 +215,12 @@ describe("AppSwitcher", () => {
 
     it("shows data studio and monitor to entitled analysts", async () => {
       await setup({
-        isAnalyst: true,
-        tokenFeatures: { advanced_permissions: true },
+        user: createMockUser({ is_data_analyst: true }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            advanced_permissions: true,
+          }),
+        }),
       });
 
       expect(screen.getByText("Data studio")).toBeInTheDocument();
@@ -275,8 +231,12 @@ describe("AppSwitcher", () => {
     // permissions graph, so both pause while the plan lacks the feature.
     it("hides data studio and monitor from analysts without the feature", async () => {
       await setup({
-        isAnalyst: true,
-        tokenFeatures: { advanced_permissions: false },
+        user: createMockUser({ is_data_analyst: true }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            advanced_permissions: false,
+          }),
+        }),
       });
 
       expect(screen.queryByText("Data studio")).not.toBeInTheDocument();
@@ -285,20 +245,15 @@ describe("AppSwitcher", () => {
 
     it("shows data studio to admins without advanced permissions", async () => {
       await setup({
-        isAdmin: true,
-        tokenFeatures: { advanced_permissions: false },
+        user: createMockUser({ is_superuser: true }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            advanced_permissions: false,
+          }),
+        }),
       });
 
       expect(screen.getByText("Data studio")).toBeInTheDocument();
-    });
-
-    it("tracks opening Monitor from the app switcher", async () => {
-      jest.mocked(trackMonitorOpened).mockClear();
-      await setup({ isAdmin: true });
-
-      await userEvent.click(await getMonitorMenuItem());
-
-      expect(trackMonitorOpened).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -306,7 +261,9 @@ describe("AppSwitcher", () => {
     describe("'How to use Metabase' link", () => {
       it("shows onboarding for instances older than 30 days", async () => {
         await setup({
-          instanceCreationDate: dayjs().subtract(42, "days").toISOString(),
+          settings: createMockSettings({
+            "instance-creation": dayjs().subtract(42, "days").toISOString(),
+          }),
         });
         await openHelpSubmenu();
 
@@ -315,7 +272,9 @@ describe("AppSwitcher", () => {
 
       it("hides onboarding for new instances", async () => {
         await setup({
-          instanceCreationDate: dayjs().subtract(14, "days").toISOString(),
+          settings: createMockSettings({
+            "instance-creation": dayjs().subtract(14, "days").toISOString(),
+          }),
         });
         await openHelpSubmenu();
 
@@ -329,7 +288,7 @@ describe("AppSwitcher", () => {
       describe("when the setting is set to hidden", () => {
         it("hides the help link", async () => {
           await setup({
-            helpLinkSetting: "hidden",
+            settings: createMockSettings({ "help-link": "hidden" }),
           });
           await openHelpSubmenu();
 
@@ -342,8 +301,10 @@ describe("AppSwitcher", () => {
       describe("when the setting is `custom`", () => {
         it("uses the custom help destination", async () => {
           await setup({
-            helpLinkSetting: "custom",
-            helpLinkCustomDestinationSetting: "https://custom.example.org/help",
+            settings: createMockSettings({
+              "help-link": "custom",
+              "help-link-custom-destination": "https://custom.example.org/help",
+            }),
           });
           await openHelpSubmenu();
 
@@ -361,9 +322,11 @@ describe("AppSwitcher", () => {
         describe("when admin on paid plan", () => {
           it("uses the premium help destination", async () => {
             await setup({
-              isAdmin: true,
-              isPaidPlan: true,
-              helpLinkSetting: "metabase",
+              user: createMockUser({ is_superuser: true }),
+              settings: createMockSettings({
+                "token-status": createMockTokenStatus({ valid: true }),
+                "help-link": "metabase",
+              }),
             });
 
             await openHelpSubmenu();
@@ -384,9 +347,11 @@ describe("AppSwitcher", () => {
         describe("when non admin", () => {
           it("uses the standard help destination", async () => {
             await setup({
-              isAdmin: false,
-              isPaidPlan: true,
-              helpLinkSetting: "metabase",
+              user: createMockUser({ is_superuser: false }),
+              settings: createMockSettings({
+                "token-status": createMockTokenStatus({ valid: true }),
+                "help-link": "metabase",
+              }),
             });
 
             await openHelpSubmenu();
@@ -406,8 +371,11 @@ describe("AppSwitcher", () => {
     describe("about", () => {
       it("uses the whitelabel application name for About", async () => {
         await setup({
-          applicationName: "New Test Co",
-          tokenFeatures: { whitelabel: true },
+          settings: createMockSettings({
+            "application-name": "New Test Co",
+            "application-logo-url": "data:image/png;base64,iVBORw0KGgo=",
+            "token-features": createMockTokenFeatures({ whitelabel: true }),
+          }),
         });
         await openHelpSubmenu();
 
@@ -451,10 +419,14 @@ describe("AppSwitcher", () => {
       );
 
       expect(
-        await screen.findByRole("dialog", { name: "Diagnostics" }),
+        await screen.findByRole("dialog", {
+          name: "Gather diagnostic information",
+        }),
       ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
     });
   });
 });

@@ -1,8 +1,7 @@
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
 
 import {
-  setupCollectionByIdEndpoint,
+  setupDashboardCreationEndpoints,
   setupDatabasesEndpoints,
   setupSearchEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -10,41 +9,17 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
-import type { ErrorDiagnosticModalWrapper } from "metabase/common/components/ErrorPages";
 import { Route } from "metabase/router";
 import {
-  createMockCollection,
   createMockUser,
   createMockUserMetabotPermissions,
 } from "metabase-types/api/mocks";
 
 import { PaletteModals } from "./PaletteModals";
 
-jest.mock("metabase/common/CreateDashboard/NewDashboardModal", () => ({
-  NewDashboardModal: ({
-    onClose,
-  }: ComponentProps<typeof NewDashboardModal>) => (
-    <div role="dialog" aria-label="New dashboard">
-      <button onClick={onClose}>Cancel</button>
-    </div>
-  ),
-}));
-jest.mock("metabase/common/components/ErrorPages", () => ({
-  ErrorDiagnosticModalWrapper: ({
-    onClose,
-  }: ComponentProps<typeof ErrorDiagnosticModalWrapper>) => (
-    <div role="dialog" aria-label="Diagnostics">
-      <button onClick={onClose}>Cancel</button>
-    </div>
-  ),
-}));
-
 function setup() {
   setupDatabasesEndpoints([]);
-  setupCollectionByIdEndpoint({
-    collections: [createMockCollection({ id: "root", can_write: true })],
-  });
+  setupDashboardCreationEndpoints();
   setupSearchEndpoints([]);
   setupUserMetabotPermissionsEndpoint(createMockUserMetabotPermissions());
   return renderWithProviders(
@@ -82,8 +57,10 @@ describe("PaletteModals", () => {
       expect(
         await screen.findByRole("dialog", { name: "New dashboard" }),
       ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
     });
   });
 
@@ -92,10 +69,12 @@ describe("PaletteModals", () => {
       setup();
       await userEvent.keyboard("{Control>}{F1}{/Control}");
       expect(
-        await screen.findByRole("dialog", { name: "Diagnostics" }),
+        await screen.findByRole("dialog", { name: /diagnostic information/i }),
       ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
     });
   });
 });
