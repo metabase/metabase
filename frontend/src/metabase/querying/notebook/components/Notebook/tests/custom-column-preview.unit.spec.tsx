@@ -964,6 +964,74 @@ describe("Notebook > custom column preview > refresh", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("should dim the rows that a Run opened when its column is renamed, and load the renamed column on Refresh", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await screen.findByTestId("custom-expression-query-editor");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await responses.respond(0, createOrdersPreviewDataset(1));
+    expect(await getPreviewHeaders()).toContain("Double subtotal");
+
+    await userEvent.dblClick(
+      within(screen.getByRole("group", { name: "Double subtotal" })).getByText(
+        "Double subtotal",
+      ),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Double subtotal" }),
+      " v2{Enter}",
+    );
+
+    expect(
+      await screen.findByTestId("custom-column-preview-outdated"),
+    ).toBeInTheDocument();
+    expect(getShownIds()).toEqual(["1", "2", "3"]);
+    expect(await getPreviewHeaders()).toContain("Double subtotal");
+
+    await userEvent.click(getRefreshButton());
+    await responses.respond(
+      1,
+      createOrdersPreviewDataset(101, [
+        createFieldColumn(ORDERS.ID, "ID", "ID"),
+        createFieldColumn(ORDERS.TAX, "TAX", "Tax"),
+        createExpressionColumn("Tax plus one"),
+        createExpressionColumn("Double subtotal v2"),
+      ]),
+    );
+
+    await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
+    expect(await getPreviewHeaders()).toContain("Double subtotal v2");
+  });
+
+  it("should run an edited draft when the preview button opens the preview", async () => {
+    const responses = createPreviewResponses();
+    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    const input = await getFormulaInput();
+    await userEvent.clear(input);
+    await userEvent.click(input);
+    await userEvent.paste("50 + 3");
+    await userEvent.click(
+      within(screen.getByTestId("step-expression-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await responses.respond(0, createOrdersPreviewDataset(1));
+
+    await waitFor(() => expect(getShownIds()).toEqual(["1", "2", "3"]));
+    expect(
+      screen.queryByTestId("custom-column-preview-outdated"),
+    ).not.toBeInTheDocument();
+    expect(responses.getCount()).toBe(1);
+    expect(getLastDoubleSubtotalParts()).toMatchObject({
+      operator: "+",
+      args: [50, 3],
+    });
+  });
+
   it("should dim the rows after a column is renamed, and load the renamed column on Refresh", async () => {
     const responses = createPreviewResponses();
     setup({ query: createOrdersQuery(), getDataset: responses.getDataset });

@@ -9,7 +9,7 @@ import {
 } from "react";
 import { t } from "ttag";
 
-import { useGetAdhocQueryQuery } from "metabase/api";
+import { skipToken, useGetAdhocQueryQuery } from "metabase/api";
 import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
 import { Box, Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -47,8 +47,15 @@ export function CustomColumnPreview({
   onRefresh,
 }: CustomColumnPreviewProps) {
   const jsQuery = useMemo(() => Lib.toJsQuery(preview.query), [preview.query]);
-  const { currentData, error, isFetching, refetch } =
-    useGetAdhocQueryQuery(jsQuery);
+  // a preview that opens stale runs the draft first, so it doesn't load the applied
+  // formula; once current, it keeps its request while stale, so the same query reuses it
+  const [hasBeenCurrent, setHasBeenCurrent] = useState(!isStale);
+  if (!isStale && !hasBeenCurrent) {
+    setHasBeenCurrent(true);
+  }
+  const { currentData, error, isFetching, refetch } = useGetAdhocQueryQuery(
+    hasBeenCurrent ? jsQuery : skipToken,
+  );
   const loadedContent = useMemo(
     () => getLoadedContent(preview, question, currentData ?? null, error),
     [preview, question, currentData, error],

@@ -1,5 +1,6 @@
 import cx from "classnames";
 import { useId, useMemo, useState } from "react";
+import { useMount } from "react-use";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
@@ -113,6 +114,8 @@ export const NotebookStepPreview = ({
   );
   const isStale = onRefreshDraft !== undefined || isStepChanged;
   const refresh = onRefreshDraft ?? (() => setActiveRun(stepRun));
+  // a preview that opens with an edited draft shows that draft, not the applied formula
+  useMount(() => onRefreshDraft?.());
   // the preview stays mounted across runs to keep its rows, so a crash ends with its run
   const [crashedRun, setCrashedRun] = useState<StepPreviewRun | null>(null);
   const hasCrashed = crashedRun === activeRun;
