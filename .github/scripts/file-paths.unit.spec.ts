@@ -76,6 +76,48 @@ describe("file-paths.yaml", () => {
     },
   );
 
+  it.each([
+    "frontend/ui-package/package.json",
+    "frontend/fonts/Lato/lato-v16-latin-regular.woff2",
+    "LICENSE-AGPL.txt",
+    "frontend/src/metabase/ui/components/icons/Icon/icons/close.svg",
+  ])(
+    "selects the UI package check without other jobs in frontend.yml for %s",
+    (file) => {
+      expect(matches("ui_package", file)).toBe(true);
+      for (const filter of [
+        "frontend_all",
+        "e2e_all",
+        "custom_viz_all",
+        "ci_scripts",
+      ]) {
+        expect({ filter, matches: matches(filter, file) }).toEqual({
+          filter,
+          matches: false,
+        });
+      }
+    },
+  );
+
+  it("checks the package when only the Mantine core patch changes", () => {
+    const file = "patches/@mantine+core+8.3.18.patch";
+    expect(matches("ui_package", file)).toBe(true);
+    expect(matches("frontend_all", file)).toBe(false);
+  });
+
+  it("checks the package when an included app stylesheet changes", () => {
+    expect(
+      matches(
+        "frontend_all",
+        "frontend/src/metabase/css/core/layout.module.css",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps unrelated app files out of the UI package filter", () => {
+    expect(matches("ui_package", "frontend/src/metabase/App.tsx")).toBe(false);
+  });
+
   it("treats frontend/lint/OXLINT.md as a documentation-only change", () => {
     expect(matches("frontend_all", "frontend/lint/OXLINT.md")).toBe(false);
     expect(matches("documentation", "frontend/lint/OXLINT.md")).toBe(true);
@@ -159,6 +201,7 @@ describe("file-paths.yaml", () => {
 
   it.each([
     "enterprise/frontend/src/embedding-sdk-package/index.ts",
+    "enterprise/frontend/src/embedding-sdk-package/embedding-sdk-api-extractor.json",
     "docs/embedding/sdk/introduction.md",
     ".github/workflows/embedding-sdk.yml",
   ])("builds the SDK package for %s", (path) => {
@@ -360,6 +403,14 @@ describe("file-paths.yaml", () => {
     ".github/actions/create-backport/kondo-ratchets.sh",
     ".github/actions/create-backport/create-backport-test.sh",
   ])("lints and tests %s", (file) => {
+    expect(matches("ci_scripts", file)).toBe(true);
+  });
+
+  it("runs host-app tests, required builds, and CI-script tests when run-host-app-e2e action changes", () => {
+    const file = ".github/actions/run-host-app-e2e/action.yml";
+    expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
+    expect(matches("build_uberjar", file)).toBe(true);
+    expect(matches("build_embedding_sdk_package", file)).toBe(true);
     expect(matches("ci_scripts", file)).toBe(true);
   });
 });

@@ -42,6 +42,21 @@ function expressionMember(object: ts.ObjectLiteralExpression, name: string) {
   return undefined;
 }
 
+export function mayOverride(
+  { extraOptions }: RtkRequest,
+  ...names: string[]
+): boolean {
+  return (
+    extraOptions !== undefined &&
+    (!ts.isObjectLiteralExpression(extraOptions) ||
+      extraOptions.properties.some(
+        (property) =>
+          ts.isSpreadAssignment(property) || hasComputedName(property),
+      ) ||
+      names.some((name) => member(extraOptions, name) !== undefined))
+  );
+}
+
 /** baseQuery spreads extraOptions last, so they can override the query's response mode. */
 export function mayReturnRawResponse(
   checker: ts.TypeChecker,
@@ -50,13 +65,7 @@ export function mayReturnRawResponse(
   let flag = request.rawResponse;
   const options = request.extraOptions;
   if (options) {
-    if (
-      !ts.isObjectLiteralExpression(options) ||
-      options.properties.some(
-        (property) =>
-          ts.isSpreadAssignment(property) || hasComputedName(property),
-      )
-    ) {
+    if (!ts.isObjectLiteralExpression(options) || mayOverride(request)) {
       return true;
     }
     if (member(options, "rawResponse")) {

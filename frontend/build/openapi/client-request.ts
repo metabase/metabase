@@ -1,6 +1,11 @@
 import ts from "typescript";
 
-import type { RtkRequest, TagSlot, UrlSlot } from "./rtk-request";
+import {
+  type RtkRequest,
+  type TagSlot,
+  type UrlSlot,
+  mayOverride,
+} from "./rtk-request";
 import {
   type Shape,
   type ShapeField,
@@ -25,6 +30,7 @@ import {
 } from "./typescript-utils";
 import {
   type JsonWalk,
+  arrayLiteralShape,
   createJsonWalk,
   isAugmentedLibType,
   isLibDeclaration,
@@ -32,8 +38,11 @@ import {
   isPrototypeMember,
   jsonField,
   jsonView,
+  literalType,
+  numberInitializer,
   propertyInitializer,
   stringShapes,
+  unresolvedKeys,
 } from "./value-conversion";
 
 // `frontend/src/metabase/api/api.ts:22`
@@ -96,7 +105,7 @@ export function modelClientRequest(
   const foldsBody = method === "GET" && rtk.body !== undefined;
 
   const body = bodyPayloads(context, rtk.body, method);
-  if (body.failure) {
+  if (body.failure && !mayOverride(rtk, "body")) {
     return { kind: "failed", message: body.failure };
   }
   const params = paramsPayloads(context, rtk.params);
@@ -235,52 +244,19 @@ function describeValues(checker: ts.TypeChecker, values: Shape[]): string {
   return describeShape(checker, unionShape(values));
 }
 
-function emptyObjectRest(
+function urlValue(
   checker: ts.TypeChecker,
-  expression: ts.Expression,
-  seen = new Set<ts.Expression>(),
-): ts.Expression | undefined {
-  expression = unwrap(expression);
-  if (seen.has(expression)) {
-    return undefined;
-  }
-  seen.add(expression);
-  if (ts.isObjectLiteralExpression(expression)) {
-    for (const property of expression.properties) {
-      if (ts.isSpreadAssignment(property)) {
-        const rest = emptyObjectRest(checker, property.expression, seen);
-        if (rest) {
-          return rest;
-        }
-      }
+  type: ts.Type,
+  expression?: ts.Expression,
+): Shape {
+  const value = literalType(checker, type, expression);
+  if (expression && value.flags & ts.TypeFlags.NumberLike) {
+    const number = numberInitializer(checker, expression);
+    if (number !== undefined && !Number.isFinite(number)) {
+      return { kind: "text", text: String(number) };
     }
   }
-  if (!ts.isIdentifier(expression)) {
-    return undefined;
-  }
-  const symbol = ts.isShorthandPropertyAssignment(expression.parent)
-    ? checker.getShorthandAssignmentValueSymbol(expression.parent)
-    : checker.getSymbolAtLocation(expression);
-  const declaration = symbol?.valueDeclaration;
-  if (
-    declaration &&
-    ts.isVariableDeclaration(declaration) &&
-    declaration.initializer
-  ) {
-    return emptyObjectRest(checker, declaration.initializer, seen);
-  }
-  if (
-    declaration &&
-    ts.isBindingElement(declaration) &&
-    declaration.dotDotDotToken &&
-    ts.isObjectBindingPattern(declaration.parent)
-  ) {
-    const type = checker.getTypeAtLocation(declaration.name);
-    if (!properties(type).length && !checker.getIndexInfosOfType(type).length) {
-      return expression;
-    }
-  }
-  return undefined;
+  return typeShape(value);
 }
 
 interface CopiedPayload {
@@ -300,12 +276,13 @@ function typePayload(
   type: ts.Type,
   expression: ts.Expression,
   channel: "params" | "body",
+  asQuery: boolean,
 ): CopiedPayload {
   const exact = ts.isObjectLiteralExpression(expression);
   const unverified = (reason: string): CopiedPayload => ({
     payload: { kind: "type", type },
     notes: [],
-    unverified: `the ${channel} is copied with { ...value } before it is sent, and ${reason} (ApiClient._resolveOptions)`,
+    unverified: `the client copies ${channel} with { ...value } before sending it, and ${reason} (ApiClient._resolveOptions)`,
   });
   if (
     type.flags &
@@ -338,7 +315,7 @@ function typePayload(
       `a ${typeText(checker, type)} keeps its data behind prototype accessors`,
     );
   }
-  if (channel === "body" && checker.getPropertyOfType(type, "toJSON")) {
+  if (!asQuery && checker.getPropertyOfType(type, "toJSON")) {
     return unverified("a toJSON method may replace the whole body");
   }
   const own = properties(type).filter(
@@ -348,26 +325,33 @@ function typePayload(
     (property) => !own.includes(property),
   );
   const indexes = checker.getIndexInfosOfType(type);
-  const rest = emptyObjectRest(checker, expression);
-  if (rest || (!exact && !own.length && !indexes.length && !dropped.length)) {
+  const reason = unresolvedKeys(checker, expression);
+  if (reason) {
+    return unverified(reason);
+  }
+  if (!exact && !own.length && !indexes.length && !dropped.length) {
     return {
       payload: { kind: "type", type },
       notes: [],
-      unverified: rest
-        ? `${channel === "params" ? "the query parameters come" : "the body comes"} from the object rest ${rest.getText()}, which has no declared properties and carries whatever keys the caller passed beyond the destructured ones (${channel === "params" ? "appendQueryParameters" : "JSON.stringify"})`
-        : undefined,
+      unverified: undefined,
     };
   }
   return {
     payload: {
       kind: "object",
-      fields: own.map((property) => ({
-        name: property.name,
-        shape: typeShape(checker.getTypeOfSymbolAtLocation(property, at)),
-        optional: (property.flags & ts.SymbolFlags.Optional) !== 0,
-        declaration: symbolDeclaration(property),
-        initializer: propertyInitializer(property, expression),
-      })),
+      fields: own.map((property) => {
+        const initializer = propertyInitializer(property, expression);
+        const value = checker.getTypeOfSymbolAtLocation(property, at);
+        return {
+          name: property.name,
+          shape: asQuery
+            ? urlValue(checker, value, initializer)
+            : typeShape(value),
+          optional: (property.flags & ts.SymbolFlags.Optional) !== 0,
+          declaration: symbolDeclaration(property),
+          initializer,
+        };
+      }),
       indexes: indexes.map((index) => ({
         keyType: index.keyType,
         shape: typeShape(index.type),
@@ -410,7 +394,7 @@ function paramsPayloads(
   const dropped = members.filter((member) => member.flags & NULLISH);
   const copied = members
     .filter((member) => !(member.flags & NULLISH))
-    .map((member) => typePayload(context, member, expression, "params"));
+    .map((member) => typePayload(context, member, expression, "params", true));
   const notes = [
     ...dropped.map(
       (member) =>
@@ -503,7 +487,12 @@ function bodyPayloads(
         );
       }
     } else if (raw) {
-      if (method === "GET") {
+      // Structural compatibility cannot establish instanceof. In particular,
+      // stripping a cache key copies own fields into a plain object.
+      if (member !== raw.type) {
+        payloads.push(typeShape(member));
+        unverified = `the body is assignable to ${raw.name}, but its runtime prototype determines whether it is sent as a raw body (ApiClient._prepareRequest)`;
+      } else if (method === "GET") {
         payloads.push(typeShape(checker.getUndefinedType()));
         notes.push(
           `a ${raw.name} body is not sent with a GET request (ApiClient._prepareRequest)`,
@@ -516,7 +505,13 @@ function bodyPayloads(
       failure =
         "the client throws before sending an array body (ApiClient._prepareRequest)";
     } else {
-      const copied = typePayload(context, member, expression, "body");
+      const copied = typePayload(
+        context,
+        member,
+        expression,
+        "body",
+        method === "GET",
+      );
       payloads.push(copied.payload);
       notes.push(...copied.notes);
       unverified ??= copied.unverified;
@@ -680,8 +675,35 @@ function sendAsQuery(
       if (!type) {
         return field;
       }
+      const literal = arrayLiteralShape(type, field.initializer, (element) => {
+        const sent = stringifiedValues(
+          checker,
+          field.name,
+          [urlValue(checker, checker.getTypeAtLocation(element), element)],
+          "appendQueryParameters",
+          false,
+        );
+        if (sent.unverified) {
+          onUnverified(sent.unverified);
+        }
+        return unionShape(sent.values);
+      });
+      if (literal) {
+        return literal.elements.length
+          ? { ...field, shape: literal }
+          : undefined;
+      }
       const types = unionMembers(checker, type);
       const kept = types.filter((type) => !(type.flags & NULLISH));
+      if (
+        kept.length &&
+        kept.every(
+          (part) =>
+            checker.isTupleType(part) && !elementTypes(checker, part).length,
+        )
+      ) {
+        return undefined;
+      }
       const described = `${field.name} (${describeShape(checker, field.shape)})`;
       if (!kept.length) {
         notes.push(
@@ -834,17 +856,7 @@ function hasUnverifiedMediaType(headers: ts.Expression): boolean {
 }
 
 function extraOptionsUnverified(rtk: RtkRequest): string | undefined {
-  const extraOptions = rtk.extraOptions && unwrap(rtk.extraOptions);
-  const replacesRequest =
-    extraOptions !== undefined &&
-    (!ts.isObjectLiteralExpression(extraOptions) ||
-      extraOptions.properties.some(
-        (property) =>
-          !property.name ||
-          !ts.isIdentifier(property.name) ||
-          REQUEST_FIELDS.includes(property.name.text),
-      ));
-  return replacesRequest
+  return mayOverride(rtk, ...REQUEST_FIELDS)
     ? "extraOptions is spread over the request after url, method, params and body (baseQuery)"
     : undefined;
 }
@@ -885,16 +897,25 @@ function knownTexts(checker: ts.TypeChecker, values: Shape[]): string[] {
   });
 }
 
-export const UNENCODED_PATH_DELIMITER = /[/\\?#%\t\r\n]/;
+// Clout matches the raw path before decoding. URL parsing also strips tabs,
+// newlines and trailing spaces or C0 controls before resolving dot segments.
+export function rawPathChangesSegment(text: string): boolean {
+  return (
+    /[/\\?#,;\t\r\n]/.test(text) || text.charCodeAt(text.length - 1) <= 0x20
+  );
+}
+
+export function unsafePathFragment(text: string): boolean {
+  // substituteUrlTags runs after interpolation, so a span can introduce a new tag.
+  return rawPathChangesSegment(text) || /%|:\w/.test(text);
+}
 
 export function pathTextChangesSegment(
   text: string,
   encoded: boolean,
 ): boolean {
   return (
-    text === "." ||
-    text === ".." ||
-    (!encoded && UNENCODED_PATH_DELIMITER.test(text))
+    text === "." || text === ".." || (!encoded && unsafePathFragment(text))
   );
 }
 
@@ -909,7 +930,7 @@ function pathTextUnverified(
   );
   return text === undefined
     ? undefined
-    : `${source} may be ${JSON.stringify(text)}, which new URL does not keep as one path segment (ApiClient.buildUrl)`;
+    : `${source} may be ${JSON.stringify(text)}, which may change the route during URL construction or matching`;
 }
 
 function substituteTag(
@@ -1017,11 +1038,12 @@ function spanParameter(
 ): SentPathParameter {
   const argument = encodedArgument(checker, expression);
   const source = `\${${unwrap(expression).getText()}}`;
+  const value = argument ?? unwrap(expression);
   const conversion = argument ? "encodeURIComponent" : "the template literal";
   const { values, notes, unverified } = stringifiedValues(
     checker,
     source,
-    [typeShape(checker.getTypeAtLocation(argument ?? unwrap(expression)))],
+    [urlValue(checker, checker.getTypeAtLocation(value), value)],
     `${conversion} applies String`,
     false,
   );
@@ -1074,10 +1096,12 @@ function inlineQuery(query: UrlSlot[]): {
   const text = query
     .map((slot) => (slot.kind === "text" ? slot.text : ""))
     .join("");
-  const search = text.split("#")[0] ?? "";
+  // Parsing the query on its own strips a second "?" and keeps whitespace
+  // that the client's URL parser removes.
+  const { searchParams } = new URL(`/?${text}`, "https://example.org");
   const fields: ShapeField[] = [];
   const names = new Set<string>();
-  for (const [name, value] of new URLSearchParams(search)) {
+  for (const [name, value] of searchParams) {
     if (names.has(name)) {
       return {
         fields: [],

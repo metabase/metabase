@@ -923,3 +923,59 @@
                     ["American" 3 4]
                     ["Artisan" 2 2]]
                    (mt/rows (qp/process-query query))))))))))
+
+(deftest ^:parallel breakout-by-name-on-joined-column-of-card-test
+  (mt/test-driver :mongo
+    (testing (str "A breakout on a joined column of a saved question, referenced by the column's own name as questions "
+                  "saved before v56 do, returns the column's values (#60404)")
+      (mt/dataset (mt/dataset-definition "card-joined-column-breakout"
+                                         [["sales_units"
+                                           [{:field-name "name" :base-type :type/Text}]
+                                           [["Unit A"] ["Unit B"] ["Unit C"]]]
+                                          ["sales_volumes_monthly"
+                                           [{:field-name "sales_unit_id" :base-type :type/Integer}
+                                            {:field-name "country" :base-type :type/Text}
+                                            {:field-name "quantity" :base-type :type/Integer}]
+                                           [[1 "UK" 10] [2 "UK" 20] [3 "DE" 30]]]
+                                          ["sales_unit_cost_contribution_group_assignments"
+                                           [{:field-name "sales_unit_id" :base-type :type/Integer}
+                                            {:field-name "country" :base-type :type/Text}
+                                            {:field-name "contribution_group_title" :base-type :type/Text}
+                                            {:field-name "weight" :base-type :type/Integer}]
+                                           [[1 "UK" "Paper" 2] [2 "UK" "Paper" 3] [3 "DE" "Glass" 5]]]])
+        (let [mp           (mt/metadata-provider)
+              table        #(lib.metadata/table mp (mt/id %))
+              field        #(lib.metadata/field mp (mt/id %1 %2))
+              joined       (fn [query join-name column-name]
+                             (lib.tu.notebook/find-col-with-spec
+                              query (lib/visible-columns query) join-name column-name))
+              unit-id      (field :sales_units :_id)
+              volumes      :sales_volumes_monthly
+              assignments  :sales_unit_cost_contribution_group_assignments
+              with-volumes (lib/join (lib/query mp (table :sales_units))
+                                     (lib/join-clause (table volumes)
+                                                      [(lib/= unit-id (field volumes :sales_unit_id))]))
+              with-both    (lib/join with-volumes
+                                     (lib/join-clause (table assignments)
+                                                      [(lib/= unit-id (field assignments :sales_unit_id))
+                                                       (lib/= (joined with-volumes "Sales Volumes Monthly" "Country")
+                                                              (field assignments :country))]))
+              source       (lib/expression with-both "Assigned Tonnage"
+                                           (lib/* (joined with-both "Sales Volumes Monthly" "Quantity")
+                                                  (joined with-both
+                                                          "Sales Unit Cost Contribution Group Assignments"
+                                                          "Weight")))]
+          (mt/with-temp [:model/Card card {:dataset_query source}]
+            (let [query   (lib/query mp (lib.metadata/card mp (:id card)))
+                  column  (fn [column-name]
+                            (m/find-first #(= column-name (:name %)) (lib/breakoutable-columns query)))
+                  title   (column "contribution_group_title")
+                  tonnage (column "Assigned Tonnage")]
+              (is (= [["Glass" 150 150000]
+                      ["Paper" 80 80000]]
+                     (-> query
+                         (lib/breakout (assoc (lib/ref title) 2 (:name title)))
+                         (lib/aggregate (lib/sum tonnage))
+                         (lib/aggregate (lib/sum (lib/* tonnage 1000)))
+                         qp/process-query
+                         mt/rows))))))))))

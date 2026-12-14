@@ -2,6 +2,7 @@ import cx from "classnames";
 import type { JSX, ReactNode } from "react";
 import { t } from "ttag";
 
+import { getIsSyncUiVisible } from "metabase/common/remote-sync/selectors";
 import { Nav as DetailViewNav } from "metabase/detail-view/components";
 import { MetabotAppBarButton } from "metabase/metabot/components/MetabotAppBarButton";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
@@ -66,9 +67,7 @@ export const AppBarLarge = ({
 }: AppBarLargeProps): JSX.Element => {
   const isNavBarVisible = isNavBarOpen && isNavBarEnabled;
   const isInfoVisible = !isNavBarVisible || isQuestionLineageVisible;
-  const isGitSyncVisible = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncVisible,
-  );
+  const isGitSyncVisible = useSelector(getIsSyncUiVisible);
 
   const { hasMetabotAccess: isMetabotVisibleToUser } =
     useUserMetabotPermissions();

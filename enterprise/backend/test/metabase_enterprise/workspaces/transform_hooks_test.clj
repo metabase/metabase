@@ -326,8 +326,8 @@
         (with-pg-workspace-transform! "ws_post_success_iso" "ws_post_success"
           (fn [transform]
             (let [real-complete (mt/original-fn #'transforms-base.u/complete-execution!)]
-              (mt/with-dynamic-fn-redefs [transforms-base.u/complete-execution! (fn [& args]
-                                                                                  (apply real-complete args)
+              (mt/with-dynamic-fn-redefs [transforms-base.u/complete-execution! (fn [transform opts]
+                                                                                  (real-complete transform opts)
                                                                                   (throw (ex-info "post-run step failed" {})))]
                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"post-run step failed"
                                       (transforms.execute/execute! transform {:run-method :manual})))))

@@ -9,6 +9,7 @@
   structure of those views. Scope each query to `current_database()` because a connection can access multiple
   databases."
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [honey.sql :as sql]
    [metabase.driver :as driver]
@@ -16,6 +17,7 @@
    [metabase.driver.postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.driver.sql-jdbc.quoting :as sql-jdbc.quoting]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql-jdbc.sync.common :as sql-jdbc.sync.common]
    [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
@@ -24,6 +26,7 @@
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.sync :as driver.s]
+   [metabase.driver.util :as driver.u]
    [metabase.util.connection :as u.connection]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
@@ -34,7 +37,8 @@
    (com.mchange.v2.c3p0 ConnectionTester UnifiedConnectionTester)
    (com.mchange.v2.c3p0.impl DefaultConnectionTester)
    (java.sql Connection ResultSet ResultSetMetaData SQLException Statement Types)
-   (java.time LocalDateTime LocalTime OffsetDateTime OffsetTime ZoneOffset)))
+   (java.time LocalDateTime LocalTime OffsetDateTime OffsetTime ZoneOffset)
+   (org.postgresql.core BaseConnection TypeInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -138,6 +142,68 @@
     "testConnectionOnCheckout"  true
     "idleConnectionTestPeriod"  0}))
 
+;;; pgjdbc's type lookups
+;;;
+;;; To name a result column's type, pgjdbc looks up any type OID it doesn't know in `pg_catalog.pg_type`, once per
+;;; connection. From pgjdbc 42.7.15 those lookups compare with `OPERATOR(pg_catalog.=)`, which the endpoint can't bind
+;;; ("Referenced column \"pg_catalog\" not found"). So any result with such a column failed: INTERVAL, the DuckDB-only
+;;; types the endpoint sends as `duckdb_*` (TIMESTAMP_NS, STRUCT, MAP, nested lists and so on), and arrays of them.
+;;;
+;;; The endpoint's `pg_type` is fixed: DuckDB's own types, all in `pg_catalog`, with no user-defined ones (an ENUM column
+;;; is `duckdb_enum`). So register the ones pgjdbc doesn't know on every connection before use, with the answers the
+;;; lookup would have given, and pgjdbc never runs it. `pgjdbc-knows-every-endpoint-type-test` fails if the endpoint
+;;; gains a type that's missing here.
+
+(def ^:private endpoint-types
+  "The endpoint's types that pgjdbc doesn't know, as `[name oid array-oid jdbc-type]`. `array-oid` is 0 when the type
+  has no array type. `jdbc-type` is what pgjdbc's lookup reports: DISTINCT for the `duckdb_*` domains and OTHER for the
+  rest."
+  [["regproc"               24    1008  Types/OTHER]
+   ["interval"              1186  1187  Types/OTHER]
+   ["regclass"              2205  2210  Types/OTHER]
+   ["record"                2249  2287  Types/OTHER]
+   ["duckdb_nested_list"    17000 0     Types/DISTINCT]
+   ["duckdb_struct"         17001 17002 Types/DISTINCT]
+   ["duckdb_map"            17003 17004 Types/DISTINCT]
+   ["duckdb_enum"           17005 17006 Types/DISTINCT]
+   ["duckdb_union"          17007 17008 Types/DISTINCT]
+   ["duckdb_timestamp_ns"   17009 17010 Types/DISTINCT]
+   ["duckdb_variant"        17011 17012 Types/DISTINCT]
+   ["duckdb_time_ns"        17013 17014 Types/DISTINCT]
+   ["duckdb_geometry"       17015 17016 Types/DISTINCT]
+   ["duckdb_type"           17017 17018 Types/DISTINCT]
+   ["duckdb_timestamptz_ns" 17019 17020 Types/DISTINCT]])
+
+(defn- register-endpoint-types!
+  "Add [[endpoint-types]] to the type cache of `conn`'s pgjdbc connection. `addCoreType` is how pgjdbc registers the
+  types it adds at connection time, such as `uuid`, and it also registers the array type as `_<name>`, the endpoint's
+  name for it. The Java class is the one pgjdbc reports for the type without the lookup: the class it reads the type
+  into when it has one (`PGInterval` for `interval`), and otherwise a string. `addCoreType` also maps that class's Java
+  arrays to the type's array type, but pgjdbc only consults that map for arrays it has no encoder for, and `String[]`
+  has one. Registering is a few map writes, with no round trip, and repeating it changes nothing. A connection that
+  isn't pgjdbc's underneath, such as a test's stub, has no type cache and is left alone."
+  [^Connection conn]
+  (when (.isWrapperFor conn BaseConnection)
+    (let [^TypeInfo type-info (.getTypeInfo ^BaseConnection (.unwrap conn BaseConnection))]
+      (doseq [[^String type-name oid array-oid jdbc-type] endpoint-types]
+        (.addCoreType type-info
+                      type-name
+                      (int oid)
+                      (int jdbc-type)
+                      (or (some-> (.getPGobject type-info type-name) .getName)
+                          "java.lang.String")
+                      (int array-oid))))))
+
+(defmethod sql-jdbc.execute/do-with-connection-with-options :motherduck
+  [driver db-or-id-or-spec options f]
+  ((get-method sql-jdbc.execute/do-with-connection-with-options :postgres)
+   driver
+   db-or-id-or-spec
+   options
+   (fn [conn]
+     (register-endpoint-types! conn)
+     (f conn))))
+
 ;; The endpoint's messages for a bad token or database name don't match Postgres's, so map them here to highlight the
 ;; field in the connection form.
 (defmethod driver/humanize-connection-error-message :motherduck
@@ -179,9 +245,6 @@
                  ;; The endpoint's information_schema reports virtual generated columns as not
                  ;; generated. The field preprocessor below removes this unreliable value.
                  :describe-is-generated
-                 :uploads
-                 ;; Uploads only. DuckDB has no BIGSERIAL, and the endpoint doesn't implement `GENERATED ... AS IDENTITY`.
-                 :upload-with-auto-pk
                  :persist-models
                  ;; Before enabling: the inherited SET ROLE quotes role names on the server with Postgres's
                  ;; `quote_ident(?)`. Check that DuckDB's quote_ident escapes identically, or SET ROLE is injectable.
@@ -375,6 +438,23 @@
       (if (.next rs)
         (recur (conj! pks (.getString rs 1)))
         (persistent! pks)))))
+
+;; The inherited method reads pgjdbc's `getColumns()`. From pgjdbc 42.7.15 its query compares with
+;; `OPERATOR(pg_catalog.=)`, which the endpoint can't bind, so `describe-table` failed (transforms call it on their
+;; targets). Read the fields with the `describe-fields-sql` query above instead, for just this table. Primary keys are
+;; added afterwards from `get-table-pks`, as for the inherited method, so drop the query's `:pk?`.
+(defmethod sql-jdbc.describe-table/describe-table-fields :motherduck
+  [driver ^Connection conn table _db-name-or-nil]
+  (let [[sql & params] (sql-jdbc.sync/describe-fields-sql driver
+                                                          :schema-names (some-> (:schema table) vector)
+                                                          :table-names  [(:name table)])]
+    (with-open [stmt          (sql-jdbc.sync.common/prepare-statement driver conn sql params)
+                ^ResultSet rs (sql-jdbc.execute/execute-prepared-statement! driver stmt)]
+      (into #{}
+            (comp (map #(dissoc % :pk?))
+                  (sql-jdbc.describe-table/describe-table-fields-xf driver table)
+                  (map #(dissoc % :table-name)))
+            (jdbc/result-set-seq rs)))))
 
 ;; The inherited query reads pg_constraint, matching key columns with ANY(conkey). Read
 ;; duckdb_constraints() instead. Its column lists are ordered, and unnesting both in one SELECT
@@ -631,6 +711,10 @@
         table-name (first (sql.qp/format-honeysql driver (keyword output-table)))]
     [(str "CREATE OR REPLACE TABLE " table-name " AS " sql-query) sql-params]))
 
+(defmethod driver/supported-index-methods :motherduck
+  [_driver _database]
+  {})
+
 ;; Python transforms create their target table from Metabase types. Three of the inherited Postgres type names mean
 ;; something else on the endpoint, or don't exist there: Postgres's `float` is double precision, but DuckDB's FLOAT
 ;; is 4 bytes; `jsonb` doesn't exist; and `inet` needs an extension the endpoint doesn't load. Everything else maps
@@ -772,7 +856,161 @@
 ;;; |                                          Driver-managed table DDL                                              |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- connection-spec
+  "The pooled connection spec for `db-id`, as the inherited `:sql-jdbc` DDL methods use it."
+  [db-id]
+  (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id)))
+
+(defn- execute-ddl!
+  "Run `sqls` in order on `db-id`, in one transaction. DDL is transactional on MotherDuck's Postgres endpoint."
+  [db-id sqls]
+  (jdbc/with-db-transaction [conn (connection-spec db-id)]
+    (doseq [sql sqls]
+      (jdbc/execute! conn sql))))
+
+(defn- schema+table
+  "Split a `schema.table` string or a `:schema/table` keyword into `[schema table]`. `schema` is nil when absent."
+  [table-name]
+  (let [kw (keyword table-name)]
+    (if-let [schema (namespace kw)]
+      [schema (name kw)]
+      (let [[a b] (str/split (name kw) #"\." 2)]
+        (if b
+          [a b]
+          [nil a])))))
+
+(defn- pk-sequence-name
+  "The quoted, schema-qualified name of the sequence that feeds `column` of `table-name`: `schema.table_column_seq`.
+  The test data loader names its sequences the same way."
+  [driver table-name column]
+  (let [[schema table] (schema+table table-name)
+        sequence       (str table "_" (name column) "_seq")]
+    (if schema
+      (sql.u/quote-name driver :table schema sequence)
+      (sql.u/quote-name driver :table sequence))))
+
+(defn- owned-sequences
+  "The sequences `create-table!` made for `table-name`: those a column of the table defaults to, named as
+  [[pk-sequence-name]] names them. A sequence with another name belongs to someone else."
+  [driver conn table-name]
+  (let [[schema table] (schema+table table-name)
+        sql            (str "SELECT column_name, column_default FROM duckdb_columns()"
+                            " WHERE database_name = current_database()"
+                            " AND schema_name = " (if schema "?" "current_schema()")
+                            " AND table_name = ? AND column_default LIKE 'nextval(%'")
+        params         (if schema
+                         [schema table]
+                         [table])]
+    (into []
+          (keep (fn [{:keys [column_name column_default]}]
+                  (let [sequence (pk-sequence-name driver table-name column_name)]
+                    (when (str/includes? column_default sequence)
+                      sequence))))
+          (jdbc/query conn (into [sql] params)))))
+
+;; Drop the sequences the table's key columns were fed from as well, since DROP TABLE leaves them behind. They go
+;; after the table, not with CASCADE: a cascading DROP SEQUENCE drops the table that depends on it.
+(defmethod driver/drop-table! :motherduck
+  [driver db-id table-name]
+  (let [[drop-table-sql] (sql/format {:drop-table [:if-exists (sql-jdbc.quoting/dot-qualified table-name)]}
+                                     :quoted  true
+                                     :dialect (sql.qp/quote-style driver))]
+    (jdbc/with-db-transaction [conn (connection-spec db-id)]
+      (let [sequences (owned-sequences driver conn table-name)]
+        (jdbc/execute! conn drop-table-sql)
+        (doseq [sequence sequences]
+          (jdbc/execute! conn (str "DROP SEQUENCE IF EXISTS " sequence)))))))
+
 ;; The endpoint does not support Postgres COPY FROM STDIN. Use SQL-JDBC's batched INSERTs.
 (defmethod driver/insert-into! :motherduck
   [driver db-id table-name column-names values]
   ((get-method driver/insert-into! :sql-jdbc) driver db-id table-name column-names values))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                                    Uploads                                                     |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(def ^:private auto-incrementing-pk-type
+  "The column type an upload's auto-incrementing primary key gets from `upload-type->database-type`. DuckDB has no
+  `BIGSERIAL`, and MotherDuck's Postgres endpoint doesn't implement `GENERATED ... AS IDENTITY`, so `create-table!`
+  turns the column into a `BIGINT` that defaults to a sequence of its own, as MotherDuck recommends."
+  [::auto-incrementing-pk])
+
+(defmethod driver/upload-type->database-type :motherduck
+  [driver upload-type]
+  (case upload-type
+    :metabase.upload/auto-incrementing-int-pk auto-incrementing-pk-type
+    ;; Postgres's `float` is `double precision`; through MotherDuck's Postgres endpoint it's DuckDB's 4-byte FLOAT.
+    :metabase.upload/float                    [:double-precision]
+    ;; DuckDB's VARCHAR(255) is plain VARCHAR; the length isn't enforced. Say so, rather than promise a limit that
+    ;; an upload longer than 255 characters would show to be hollow.
+    :metabase.upload/varchar-255              [:text]
+    ((get-method driver/upload-type->database-type :postgres) driver upload-type)))
+
+(defn- with-pk-sequences
+  "Replace each [[auto-incrementing-pk-type]] column of `column-definitions` with a `BIGINT` that defaults to a
+  sequence named for it. Returns `[sequence-names column-definitions]`, the latter as ordered pairs."
+  [driver table-name column-definitions]
+  (let [*sequences  (volatile! (transient []))
+        coltype-for (fn [column]
+                      (let [seq-name (pk-sequence-name driver table-name column)]
+                        (vswap! *sequences conj! seq-name)
+                        (str "BIGINT DEFAULT nextval('" (str/replace seq-name "'" "''") "')")))
+        columns     (perf/mapv (fn [[column type]]
+                                 (if (= type auto-incrementing-pk-type)
+                                   [column (coltype-for column)]
+                                   [column type]))
+                               column-definitions)]
+    [(persistent! @*sequences)
+     columns]))
+
+(defn- drop-sequences!
+  "Drop `sequences` after `create-table!` failed to make the table that would use them. A failure to drop them is
+  added to `e` as suppressed, so `e` stays the error the caller sees."
+  [db-id sequences ^Throwable e]
+  (try
+    (execute-ddl! db-id (map #(str "DROP SEQUENCE IF EXISTS " %) sequences))
+    (catch Throwable drop-error
+      (.addSuppressed e drop-error))))
+
+;; The sequences are made in a transaction of their own, before the table, since the inherited method opens its own
+;; transaction for the table. If the table can't be made, drop them again rather than leave them behind: upload
+;; table names carry a timestamp, so nothing retries under the same name.
+(defmethod driver/create-table! :motherduck
+  [driver db-id table-name column-definitions & {:as opts}]
+  (let [[sequences column-definitions] (with-pk-sequences driver table-name column-definitions)
+        create-table!                  (get-method driver/create-table! :sql-jdbc)]
+    (when (seq sequences)
+      (execute-ddl! db-id (map #(str "CREATE SEQUENCE " %) sequences)))
+    (try
+      (apply create-table! driver db-id table-name column-definitions (mapcat identity opts))
+      (catch Throwable e
+        (when (seq sequences)
+          (drop-sequences! db-id sequences e))
+        (throw e)))))
+
+;; MotherDuck's Postgres endpoint takes one ALTER command per statement, so the inherited methods, which put every
+;; column in one statement, fail for two or more columns.
+(defmethod driver/add-columns! :motherduck
+  ;; No `:primary-key`: uploads only add a key column for drivers whose `create-auto-pk-with-append-csv?` is true,
+  ;; which is for tables made before 0.49. MotherDuck inherits `false`.
+  [driver db-id table-name column-definitions & _opts]
+  (->> column-definitions
+       (perf/mapv (fn [[column type]]
+                    (-> {:alter-table (sql-jdbc.quoting/dot-qualified table-name)
+                         :add-column  [(into [(sql-jdbc.quoting/quote-identifier column)]
+                                             (if (string? type)
+                                               [[:raw type]]
+                                               type))]}
+                        (sql/format :quoted  true
+                                    :dialect (sql.qp/quote-style driver))
+                        first)))
+       (sql-jdbc.quoting/with-quoting driver)
+       (execute-ddl! db-id)))
+
+(defmethod driver/alter-table-columns! :motherduck
+  [driver db-id table-name column-definitions & opts]
+  (->> column-definitions
+       (perf/mapv (fn [[column type]]
+                    (apply sql-jdbc.sync/alter-table-columns-sql driver table-name {column type} opts)))
+       (execute-ddl! db-id)))

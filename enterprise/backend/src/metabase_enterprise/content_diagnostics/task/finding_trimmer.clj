@@ -39,8 +39,9 @@
 
 (task/defjob ContentDiagnosticsFindingTrimmer
   "Content Diagnostics - delete invalidated findings past retention."
-  {:saved-class "metabase_enterprise.content_diagnostics.task.finding_trimmer.ContentDiagnosticsFindingTrimmer"
-   :concurrent? false}
+  {:saved-class    "metabase_enterprise.content_diagnostics.task.finding_trimmer.ContentDiagnosticsFindingTrimmer"
+   :concurrent?    false
+   :worktree-scope :main}
   [_ctx]
   (trim-with-history!))
 

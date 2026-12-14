@@ -36,7 +36,8 @@
   transform-source-database
   transform-source-type]
  [metabase.transforms.models.transform
-  assoc-permissions]
+  assoc-permissions
+  forget-checkpoints!]
  [metabase.transforms.util
   add-source-readable
   is-temp-transform-table?]
@@ -50,7 +51,8 @@
   delete-transform!
   delete-transforms-folder!]
  [metabase.transforms.canceling
-  cancel-run!]
+  cancel-run!
+  force-cancel-run!]
  [metabase.transforms.execute
   execute!]
  [metabase.transforms-base.ordering

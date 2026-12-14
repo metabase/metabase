@@ -865,6 +865,132 @@ describe("request comparison rules", () => {
       "mismatch",
     ],
     [
+      "a second question mark belonging to the key",
+      "void",
+      '{ url: "/api/user??q=yes" }',
+      "Get",
+      "query: { q: string }",
+      "request.query",
+      "mismatch",
+    ],
+    [
+      "a structural FormData substitute",
+      "Pick<FormData, keyof FormData> & { extra: string }",
+      '{ url: "/api/user", body: arg }',
+      "Get",
+      "query?: never",
+      "request.query",
+      "unverified",
+    ],
+    [
+      "a conditional spread that skips an empty string",
+      "string | null",
+      '{ url: "/api/user", params: { q: "kept", ...(arg && { arg }) } }',
+      "Get",
+      "query: { q: string; arg?: string }",
+      "request.query",
+      "compatible",
+    ],
+    [
+      "params with no information about own keys",
+      "{}",
+      '{ url: "/api/user", params: arg }',
+      "Get",
+      "query: { q?: string }",
+      "request.query",
+      "unverified",
+    ],
+    [
+      "an opaque nested JSON value",
+      "{ nested: {} }",
+      '{ url: "/api/user", method: "POST", body: arg }',
+      "Post",
+      "body: { nested: { key?: string } }",
+      "request.body",
+      "unverified",
+    ],
+    [
+      "a known empty nested JSON object",
+      "void",
+      '{ url: "/api/user", method: "POST", body: { nested: {} } }',
+      "Post",
+      "body: { nested: { key?: string } }",
+      "request.body",
+      "compatible",
+    ],
+    [
+      "runtime keys spread into params",
+      "object",
+      '{ url: "/api/user", params: { ...arg, q: "kept" } }',
+      "Get",
+      "query: { q: string }",
+      "request.query",
+      "unverified",
+    ],
+    [
+      "a dictionary spread into a nested JSON object",
+      "Record<string, string>",
+      '{ method: "POST", url: "/api/user", body: { data: { ...arg, q: "kept" } } }',
+      "Post",
+      "body: { data: { q: string } }",
+      "request.body",
+      "unverified",
+    ],
+    [
+      "a callable with custom JSON serialization",
+      "(() => void) & { toJSON(): string }",
+      '{ method: "POST", url: "/api/user", body: { data: arg } }',
+      "Post",
+      "body: { data?: string }",
+      "request.body",
+      "unverified",
+    ],
+    [
+      "literal values in a GET body",
+      "void",
+      '{ url: "/api/user", body: { flag: true, count: 5, enabled: "true" } }',
+      "Get",
+      'query: { flag: true; count: "5"; enabled: boolean }',
+      "request.query",
+      "compatible",
+    ],
+    [
+      "a nested JSON discriminator and a fresh Date",
+      "void",
+      '{ url: "/api/user", method: "POST", body: { items: [{ kind: "new", ok: true }], now: new Date() } }',
+      "Post",
+      'body: { items: { kind: "new"; ok: true }[]; now: string }',
+      "request.body",
+      "compatible",
+    ],
+    [
+      "non-finite query values",
+      "void",
+      '{ url: "/api/user", params: { x: NaN, y: [-Infinity] } }',
+      "Get",
+      'query: { x: "NaN"; y: "-Infinity"[] }',
+      "request.query",
+      "compatible",
+    ],
+    [
+      "a non-finite number against a numeric query",
+      "void",
+      '{ url: "/api/user", params: { x: Number.POSITIVE_INFINITY } }',
+      "Get",
+      "query: { x: number }",
+      "request.query",
+      "mismatch",
+    ],
+    [
+      "an empty query array",
+      "[]",
+      '{ url: "/api/user", params: { x: [], y: arg } }',
+      "Get",
+      "query?: never",
+      "request.query",
+      "compatible",
+    ],
+    [
       "duplicate inline query keys",
       "void",
       '{ url: "/api/user?flag=true&flag=oops" }',
@@ -1240,6 +1366,23 @@ describe("request comparison rules", () => {
     expect(resultFor(results, "request.path.1")?.status).toBe("compatible");
   });
 
+  it.each([
+    ["a,b", "unverified"],
+    ["a;b", "unverified"],
+    [".\\t", "unverified"],
+    ["a ", "unverified"],
+    ["%2e%2E", "unverified"],
+    ["a%2Cb%3Bc", "compatible"],
+    ["a%20", "compatible"],
+  ])("should check the raw literal path segment %s", (segment, status) => {
+    const results = check({
+      frontend,
+      backend: operation({ url: "/api/user/{id}", path: "path: {id: string}" }),
+      endpoint: request("void", `() => "/api/user/${segment}"`),
+    });
+    expect(resultFor(results, "request.path.0")?.status).toBe(status);
+  });
+
   it("should reject an empty path segment typed as a literal", () => {
     const results = check({
       frontend,
@@ -1271,6 +1414,20 @@ describe("request comparison rules", () => {
   );
 
   it.each([
+    ['"a,b"', "name", "unverified"],
+    ['"a;b"', "name", "unverified"],
+    ['" "', "name", "unverified"],
+    ['". "', "name", "unverified"],
+    ['"a\\u001f"', "name", "unverified"],
+    ['":name"', "name", "unverified"],
+    ['"a,b;c "', "encodeURIComponent(name)", "compatible"],
+    ['":name"', "encodeURIComponent(name)", "compatible"],
+    ["`${number}`", "name", "unverified"],
+    ["`.${number}`", "name", "unverified"],
+    ["`${number}`", "encodeURIComponent(name)", "compatible"],
+    ["`id:${number}`", "name", "unverified"],
+    ["`id,${number}`", "name", "unverified"],
+    ["`id-${number} `", "name", "unverified"],
     ["`id-${number}`", "name", "compatible"],
     ["`id/${number}`", "name", "unverified"],
     ["`id?${number}`", "name", "unverified"],
@@ -1314,6 +1471,34 @@ describe("request comparison rules", () => {
       ),
     });
     expect(resultFor(results, "request.path.0")?.status).toBe("compatible");
+  });
+
+  it.each(["url: '/api/other'", "method: 'POST'"])(
+    "should leave the response unverified when extraOptions changes the operation with %s",
+    (option) => {
+      const results = check({
+        frontend,
+        backend: operation(),
+        endpoint: `builder.query<ErdResponse, void>({query: () => "/api/user", extraOptions: { ${option} }})`,
+      });
+      expect(resultFor(results, "response")?.status).toBe("unverified");
+    },
+  );
+
+  it.each([
+    '() => ({url: "/api/user/:id", params: { id: NaN }})',
+    "() => `/api/user/${-Infinity}`",
+    "() => `/api/user/${encodeURIComponent(Number.POSITIVE_INFINITY)}`",
+  ])("should reject non-finite numeric path input in %s", (query) => {
+    const results = check({
+      frontend,
+      backend: operation({
+        url: "/api/user/{id}",
+        path: "path: { id: number }",
+      }),
+      endpoint: request("void", query),
+    });
+    expect(resultFor(results, "request.path.0")?.status).toBe("mismatch");
   });
 
   it("should model a module-local FormData namesake as a plain object", () => {

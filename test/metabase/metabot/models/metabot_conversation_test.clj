@@ -1,11 +1,16 @@
 (ns metabase.metabot.models.metabot-conversation-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.events.test-util :as events.tu]
    [metabase.metabot.models.metabot-conversation :as metabot-conversation]
    [metabase.models.interface :as mi]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [metabase.test.util.thread-local :as tu.thread-local]
+   [methodical.core :as methodical]
+   [next.jdbc]
+   [toucan2.core :as t2]
+   [toucan2.tools.before-update :as t2.before-update]))
 
 (deftest originator-is-frozen-test
   (mt/with-temp [:model/MetabotConversation {id :id} {:user_id (mt/user->id :rasta)}]
@@ -14,6 +19,34 @@
                  (catch clojure.lang.ExceptionInfo e (ex-data e)))))
     (is (= (mt/user->id :rasta) (t2/select-one-fn :user_id :model/MetabotConversation :id id)))
     (is (pos? (t2/update! :model/MetabotConversation :id id {:title "Renamed"})))))
+
+(deftest set-title-if-missing-keeps-a-concurrent-title-test
+  (testing "a title set by another writer after Toucan reads the row for the update is kept"
+    ;; Toucan selects the matching row, runs the before-update hook on it, then runs the UPDATE. Another writer sets a
+    ;; title from that hook, on its own connection as another node would, so only the UPDATE's own condition keeps
+    ;; the first title. That connection sees only committed rows, so `mt/with-temp` runs without its rollback-only
+    ;; transaction.
+    (binding [tu.thread-local/*thread-local* false]
+      (mt/with-temp [:model/MetabotConversation {id :id} {:user_id (mt/user->id :rasta)}]
+        (let [raced?  (atom false)
+              updated (atom nil)
+              race!   (fn [_model row]
+                        (when (compare-and-set! raced? false true)
+                          (next.jdbc/execute! (mdb/data-source)
+                                              ["UPDATE metabot_conversation SET title = 'First' WHERE id = ?" id]))
+                        row)]
+          (methodical/add-aux-method-with-unique-key! #'t2.before-update/before-update :before
+                                                      :model/MetabotConversation race! ::race)
+          (try
+            (is (= [] (events.tu/published-topics!
+                       #(reset! updated
+                                (metabot-conversation/set-metabot-conversation-title-if-missing! id "Second")))))
+            (is (= 0 @updated))
+            (is (true? @raced?))
+            (is (= "First" (t2/select-one-fn :title :model/MetabotConversation :id id)))
+            (finally
+              (methodical/remove-aux-method-with-unique-key! #'t2.before-update/before-update :before
+                                                             :model/MetabotConversation ::race))))))))
 
 (deftest can-read-and-can-write-test
   (let [rasta-id (mt/user->id :rasta)

@@ -94,7 +94,7 @@
                 (sync/update-field-values! (:id (data/db)))
                 (venues-price-field-values))]
         (is (= [1 2 3 4] (field-values-after-sync!)))
-        (mt/user-http-request :crowberto :put 200 (format "table/%d" (mt/id :venues)) {:visibility_type "hidden"})
+        (mt/user-http-request :crowberto :put 200 (format "table/%d" (mt/id :venues)) {:data_layer "hidden"})
         (is (= [10 20 30 40] (field-values-after-sync!)))))))
 
 (deftest sync-should-properly-handle-last-used-at
@@ -401,6 +401,40 @@
           (testing "Both nested-JSON children with the same name go to per-field, preserving each field's identity"
             (is (= [#{(:id nested-a) (:id nested-b)}] @calls-to-fetch-distinct-per-field))))))))
 
+(deftest ^:synchronized table-field-values-changes-routes-nfc-path-fields-to-per-field-test
+  (testing "Fields with an :nfc_path (unfolded JSON) go through the per-field path. They have no :parent_id, and the
+            batch query uses only the field name, which is not a column"
+    (let [calls-to-fetch-distinct-for-table (atom [])
+          calls-to-fetch-distinct-per-field (atom [])]
+      (mt/with-temp [:model/Database {db-id :id}            {:engine :h2}
+                     :model/Table    {tbl-id :id :as table} {:db_id                   db-id
+                                                             :name                    "t"
+                                                             :database_require_filter false}
+                     :model/Field    json-field             {:table_id         tbl-id
+                                                             :name             "payload → paid"
+                                                             :nfc_path         ["payload" "paid"]
+                                                             :base_type        :type/Text
+                                                             :has_field_values :list}
+                     :model/Field    plain                  {:table_id         tbl-id
+                                                             :name             "plain"
+                                                             :base_type        :type/Text
+                                                             :has_field_values :list}]
+        (mt/with-dynamic-fn-redefs [sync.field-values/fetch-distinct-for-table
+                                    (fn [_driver _table fields]
+                                      (swap! calls-to-fetch-distinct-for-table conj (set (map :id fields)))
+                                      {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
+                                       :queries 1
+                                       :failed-fields #{}})
+                                    sync.field-values/fetch-distinct-per-field
+                                    (fn [fields]
+                                      (swap! calls-to-fetch-distinct-per-field conj (set (map :id fields)))
+                                      {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
+                                       :queries (count fields)
+                                       :failed-fields #{}})]
+          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table [json-field plain] {})
+          (is (= [#{(:id plain)}] @calls-to-fetch-distinct-for-table))
+          (is (= [#{(:id json-field)}] @calls-to-fetch-distinct-per-field)))))))
+
 ;;; ---------------------------------- sync-fields-grouped-by-table! ----------------------------------
 
 (deftest ^:mb/driver-tests ^:synchronized sync-fields-grouped-by-table!-test
@@ -421,6 +455,28 @@
                   states (set (:values fv))]
               (is (contains? states "CA"))
               (is (not (contains? states "XX")) "Stale seeded values were replaced"))))))))
+
+(deftest ^:synchronized sync-fields-grouped-by-table!-too-large-count-test
+  (testing "The counts say how many of the scanned lists are too large"
+    (mt/dataset test-data
+      (mt/with-temp [:model/FieldValues _ {:field_id        (mt/id :people :state)
+                                           :type            :full
+                                           :values          ["XX" "YY"]
+                                           :has_more_values false}
+                     :model/FieldValues _ {:field_id        (mt/id :people :source)
+                                           :type            :full
+                                           :values          ["XX"]
+                                           :has_more_values false}]
+        (let [fields (t2/select :model/Field :id [:in [(mt/id :people :state) (mt/id :people :source)]])]
+          ;; `people.state` has more than 10 values and `people.source` has fewer
+          (binding [field-values/*distinct-limit* (int 10)]
+            (testing "first scan: both lists change, and one of them is too large"
+              (is (= {:probed 2, :updated 2, :too-large 1}
+                     (select-keys (sync.field-values/sync-fields-grouped-by-table! fields)
+                                  [:probed :updated :too-large :too-large-updated]))))
+            (testing "second scan: the list is still counted as too large"
+              (is (=? {:probed 2, :too-large 1}
+                      (sync.field-values/sync-fields-grouped-by-table! fields))))))))))
 
 (deftest sync-fields-grouped-by-table!-empty-input-test
   (testing "Empty/nil input → nil (no work)"

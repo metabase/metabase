@@ -5,9 +5,10 @@
    [metabase-enterprise.replacement.schema :as replacement.schema]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn run
@@ -55,10 +56,10 @@
    unit :- :keyword]
   (t2/update! :model/ReplacementRun
               :is_active true
-              :start_time [:< (h2x/add-interval-honeysql-form (mdb/db-type) :%now (- age) unit)]
+              :start_time [:< [:date-add [:now] (- age) unit]]
               {:status    :timeout
                :is_active nil
-               :end_time  :%now
+               :end_time  [:now]
                :message   "Timed out by metabase"}))
 
 (mu/defn row
@@ -103,14 +104,22 @@
 (mu/defn active-fk-to-fields-exists?
   "Whether an active Field on an active Table points at one of the Fields with `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (boolean (some #(t2/exists? :model/Field {:from  [(t2/table-name :model/Field)]
-                                            :join  [(t2/table-name :model/Table)
-                                                    [:= :metabase_field.table_id :metabase_table.id]]
-                                            :where [:and
-                                                    [:in :metabase_field.fk_target_field_id %]
-                                                    [:= :metabase_field.active true]
-                                                    [:= :metabase_table.active true]]})
-                 (mdb/select-partitions field-ids))))
+  (let [field   (t2/table-name :model/Field)
+        table   (t2/table-name :model/Table)
+        columns (distinct [(warehouse-schema/field-fk-target-column field)
+                           (warehouse-schema/settings-fk-target-column field)])]
+    (boolean (some (fn [[ids column]]
+                     (t2/exists? :model/Field {:from  [field]
+                                               :join  [table [:=
+                                                              (u/qualified-key field :table_id)
+                                                              (u/qualified-key table :id)]]
+                                               :where [:and
+                                                       [:in (u/qualified-key field :fk_target_field_id) ids]
+                                                       [:in column ids]
+                                                       [:= (u/qualified-key field :active) true]
+                                                       [:= (u/qualified-key table :active) true]]}))
+                   (for [ids (mdb/select-partitions field-ids), column columns]
+                     [ids column])))))
 
 (mu/defn sandbox-exists-for-table?
   "Whether a Sandbox is defined on the Table with `table-id`."

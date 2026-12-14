@@ -287,12 +287,14 @@
          {:model "card" :id 4 :name "lib-tree card library-metrics" :root_collection_type "library-metrics"}
          {:model "card" :id 5 :name "trashed card"                  :root_collection_type "trash"}]
         (let [in-library? (fn [[_ _ nm]] (str/includes? nm "lib-tree"))]
-          (testing "with positive :library weight, library items come first"
+          (testing "with positive library tier, library items come first"
             (is (= [true true true false false]
-                   (map in-library? (semantic.tu/with-weights {:library 1} (search-results* "card"))))))
-          (testing "with negative :library weight, library items come last"
+                   (map in-library? (semantic.tu/with-weights {:official-collection 1 :official-collection/library 1}
+                                      (search-results* "card"))))))
+          (testing "with negative library tier, library items come last"
             (is (= [false false true true true]
-                   (map in-library? (semantic.tu/with-weights {:library -1} (search-results* "card")))))))))))
+                   (map in-library? (semantic.tu/with-weights {:official-collection 1 :official-collection/library -1}
+                                      (search-results* "card")))))))))))
 
 (deftest data-layer-test
   (mt/with-premium-features #{:semantic-search}
@@ -341,6 +343,22 @@
         (is (= [["card" 1 "card normal"]
                 ["card" 2 "card verified"]]
                (search-results* "card")))))))
+
+(deftest verified-follows-mark-official-test
+  (with-index-contents!
+    [{:model "card" :id 1 :name "card normal" :verified false}
+     {:model "card" :id 2 :name "card verified" :verified true}]
+    (mt/with-premium-features #{:semantic-search :content-verification :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"]
+        (testing "while synced content is official, verification doesn't change the rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= #{1 2} (set (map second (search-results* "card")))))
+            (is (indifferent? :verified "card"))))
+        (testing "while it isn't, verified items have higher rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (= [["card" 2 "card verified"]
+                    ["card" 1 "card normal"]]
+                   (search-results :verified "card")))))))))
 
 ;;
 ;; appdb-based scorers

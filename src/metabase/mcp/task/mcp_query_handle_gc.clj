@@ -33,7 +33,8 @@
 (task/defjob McpQueryHandleGc
   "Delete expired MCP query handles"
   {:saved-class "metabase.mcp.task.mcp_query_handle_gc.McpQueryHandleGc"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (gc-expired-query-handles!))
 

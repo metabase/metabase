@@ -4,6 +4,7 @@ import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
 import { LogoIcon } from "metabase/common/components/LogoIcon";
+import { canAccessSecurityCenter } from "metabase/common/monitor/selectors";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { PLUGIN_SECURITY_CENTER } from "metabase/plugins";
@@ -32,6 +33,7 @@ export const AdminNavbar = ({
 }: AdminNavbarProps) => {
   const isPaidPlan = useSelector(getIsPaidPlan);
   const isAdmin = useSelector(getUserIsAdmin);
+  const showSecurityCenter = useSelector(canAccessSecurityCenter);
   const navigate = useNavigate();
 
   useRegisterShortcut([
@@ -103,7 +105,7 @@ export const AdminNavbar = ({
           ))}
           {/* Security Center is rendered outside adminPaths because it
               needs a live query to show an active-advisories badge */}
-          {PLUGIN_SECURITY_CENTER.isEnabled && isAdmin && (
+          {PLUGIN_SECURITY_CENTER.isEnabled && showSecurityCenter && (
             <PLUGIN_SECURITY_CENTER.SecurityCenterNavItem
               currentPath={currentPath}
             />
@@ -116,7 +118,7 @@ export const AdminNavbar = ({
         <MobileNavbar
           adminPaths={adminPaths}
           currentPath={currentPath}
-          isAdmin={isAdmin}
+          showSecurityCenter={showSecurityCenter}
         />
         <AppSwitcher />
       </Group>
@@ -127,13 +129,13 @@ export const AdminNavbar = ({
 interface AdminMobileNavbarProps {
   adminPaths: AdminPath[];
   currentPath: string;
-  isAdmin: boolean;
+  showSecurityCenter: boolean;
 }
 
 const MobileNavbar = ({
   adminPaths,
   currentPath,
-  isAdmin,
+  showSecurityCenter,
 }: AdminMobileNavbarProps) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -178,7 +180,7 @@ const MobileNavbar = ({
           ))}
           {/* Security Center is rendered outside adminPaths because it
               needs a live query to show an active-advisories badge */}
-          {PLUGIN_SECURITY_CENTER.isEnabled && isAdmin && (
+          {PLUGIN_SECURITY_CENTER.isEnabled && showSecurityCenter && (
             <PLUGIN_SECURITY_CENTER.SecurityCenterMobileNavItem
               currentPath={currentPath}
             />

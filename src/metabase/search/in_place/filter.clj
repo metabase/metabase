@@ -14,6 +14,7 @@
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as params.dates]
@@ -26,7 +27,8 @@
    [metabase.search.spec :as search.spec]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu])
+   [metabase.util.malli :as mu]
+   [toucan2.core :as t2])
   (:import
    (java.time LocalDate)))
 
@@ -88,7 +90,7 @@
     false-clause ; No tables should appear in archive searches
     [:and
      [:= (search.config/column-with-model-alias model :active) true]
-     [:= (search.config/column-with-model-alias model :visibility_type) nil]]))
+     [:not= (search.config/column-with-model-alias model :data_layer) "hidden"]]))
 
 (mu/defn- search-string-clause-for-model
   [model                :- SearchableModel
@@ -144,7 +146,7 @@
     [:= (search.config/column-with-model-alias model :creator_id) (first creator-ids)]
     [:in (search.config/column-with-model-alias model :creator_id) creator-ids]))
 
-(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "exploration"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "segment" "exploration"]]
   (defmethod build-optional-filter-query [:created-by model]
     [_filter model query creator-ids]
     (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
@@ -156,17 +158,24 @@
 
 ;; Verified filters
 
+(defn- verified-filter-applies?
+  "Whether the verified filter selects verified items: with the content verification feature, while verification is
+  one of the official signals that count."
+  []
+  (and (premium-features/has-feature? :content-verification)
+       (contains? (collections.curation/official-signals) :verified)))
+
 (defmethod build-optional-filter-query [:verified "card"]
   [_filter model query verified]
   (assert (true? verified) "filter for non-verified cards is not supported")
-  (if (premium-features/has-feature? :content-verification)
+  (if (verified-filter-applies?)
     (-> query
-        (sql.helpers/join :moderation_review
-                          [:= :moderation_review.moderated_item_id
+        (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
+                          [:= :vmr.moderated_item_id
                            (search.config/column-with-model-alias model :id)])
-        (sql.helpers/where [:= :moderation_review.status "verified"]
-                           [:= :moderation_review.moderated_item_type "card"]
-                           [:= :moderation_review.most_recent true]))
+        (sql.helpers/where [:= :vmr.status "verified"]
+                           [:= :vmr.moderated_item_type "card"]
+                           [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
 (defmethod build-optional-filter-query [:verified "dataset"]
@@ -180,40 +189,48 @@
 (defmethod build-optional-filter-query [:verified "dashboard"]
   [_filter model query verified]
   (assert (true? verified) "filter for non-verified dashboards is not supported")
-  (if (premium-features/has-feature? :content-verification)
+  (if (verified-filter-applies?)
     (-> query
-        (sql.helpers/join :moderation_review
-                          [:= :moderation_review.moderated_item_id
+        (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
+                          [:= :vmr.moderated_item_id
                            (search.config/column-with-model-alias model :id)])
-        (sql.helpers/where [:= :moderation_review.status "verified"]
-                           [:= :moderation_review.moderated_item_type "dashboard"]
-                           [:= :moderation_review.most_recent true]))
+        (sql.helpers/where [:= :vmr.status "verified"]
+                           [:= :vmr.moderated_item_type "dashboard"]
+                           [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-;; Curated filters — the "verified or curated content" setting for Metabot. The canonical rule is
-;; [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via a precomputed
-;; `curated` index column. The legacy in-place engine has no such column, so it approximates the rule
-;; in SQL over the signals that are tractable here: verified + official-collection for card-like models,
-;; and published-at-final-layer or authoritative for tables. Library-membership-by-root-collection-type is
-;; not enforced here; the legacy engine is being retired. Keep in sync with [[curated?]].
+;; Curated filters — the browse and search curated filters and Metabot's "verified or curated content" setting.
+;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
+;; a precomputed `curated` index column.
+;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
+;; tractable here: verified + official or remote-synced collection for card-like models, and published-at-final-layer
+;; for tables.
+;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
+;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
   [model item-type query]
-  (let [or-clauses (cond-> []
-                     (premium-features/has-feature? :content-verification)
-                     (conj [:= :cur_mr.status "verified"])
-                     (premium-features/has-feature? :official-collections)
-                     (conj [:= :cur_coll.authority_level "official"]))]
+  (let [counted         (collections.curation/official-signals)
+        verified?       (and (counted :verified) (premium-features/has-feature? :content-verification))
+        official?       (and (counted :official_collection) (premium-features/has-feature? :official-collections))
+        remote-synced?  (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
+        or-clauses      (cond-> []
+                          verified?
+                          (conj [:= :cur_mr.status "verified"])
+                          official?
+                          (conj [:= :cur_coll.authority_level "official"])
+                          remote-synced?
+                          (conj [:= :cur_coll.is_remote_synced true]))]
     (-> query
-        (cond-> (premium-features/has-feature? :content-verification)
-          (sql.helpers/left-join [:moderation_review :cur_mr]
+        (cond-> verified?
+          (sql.helpers/left-join [(t2/table-name :model/ModerationReview) :cur_mr]
                                  [:and
                                   [:= :cur_mr.moderated_item_id (search.config/column-with-model-alias model :id)]
                                   [:= :cur_mr.moderated_item_type item-type]
                                   [:= :cur_mr.most_recent true]]))
-        (cond-> (premium-features/has-feature? :official-collections)
-          (sql.helpers/left-join [:collection :cur_coll]
+        (cond-> (or official? remote-synced?)
+          (sql.helpers/left-join [(t2/table-name :model/Collection) :cur_coll]
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
         (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
 
@@ -226,17 +243,14 @@
 (defmethod build-optional-filter-query [:curated "table"]
   [_filter model query curated?]
   (assert (true? curated?) "filter for non-curated content is not supported")
-  ;; Approximate collections.curation/curated? for tables: authoritative tables count unconditionally;
-  ;; published tables count only at the `final` layer. Unlike curated? (feature-ungated, since the precomputed
-  ;; column is only written while a feature is active), this live in-place filter gates the published branch
-  ;; on the current :library feature, matching the card-like in-place filters above.
-  (let [authoritative   [:= (search.config/column-with-model-alias model :data_authority) "authoritative"]
-        published-final (when (premium-features/has-feature? :library)
-                          [:and
-                           [:= :table_settings.is_published true]
-                           [:= (search.config/column-with-model-alias model :data_layer) "final"]])]
-    (sql.helpers/where query (cond-> [:or authoritative]
-                               published-final (conj published-final)))))
+  ;; Approximate collections.curation/curated? for tables: published tables count only at the `final` layer.
+  ;; Unlike the precomputed `curated` column, which keeps its signals after a feature is gone, this live in-place
+  ;; filter requires the current :library feature, as the card-like filters above do.
+  (sql.helpers/where query (if (premium-features/has-feature? :library)
+                             [:and
+                              [:= :table_settings.is_published true]
+                              [:= (search.config/column-with-model-alias model :data_layer) "final"]]
+                             false-clause)))
 
 (doseq [model ["measure" "segment"]]
   (defmethod build-optional-filter-query [:curated model]
@@ -288,16 +302,7 @@
 ;; Last edited by filter
 
 (defn- joined-with-table?
-  "Check if  the query have a join with `table`.
-  Note: this does a very shallow check by only checking if the join-clause is the same.
-  Using the same table with a different alias will return false.
-
-    (-> (sql.helpers/select :*)
-        (sql.helpers/from [:a])
-        (sql.helpers/join :b [:= :a.id :b.id])
-        (joined-with-table? :join :b))
-
-    ;; => true"
+  "Whether `query` has a `join-type` join with `table`, compared as the join clause is written."
   [query join-type table]
   (->> (get query join-type) (partition 2) (map first) (some #(= % table)) boolean))
 
@@ -307,34 +312,34 @@
     [_filter model query editor-ids]
     (cond-> query
       ;; both last-edited-by and last-edited-at join with revision, so we should be careful not to join twice
-      (not (joined-with-table? query :join :revision))
-      (-> (sql.helpers/join :revision [:= :revision.model_id (search.config/column-with-model-alias model :id)])
-          (sql.helpers/where [:= :revision.model (search-model/search-model->revision-model model)]
-                             (revisions.sql/newest-revision-clause :revision
+      (not (joined-with-table? query :join [(t2/table-name :model/Revision) :rev]))
+      (-> (sql.helpers/join [(t2/table-name :model/Revision) :rev] [:= :rev.model_id (search.config/column-with-model-alias model :id)])
+          (sql.helpers/where [:= :rev.model (search-model/search-model->revision-model model)]
+                             (revisions.sql/newest-revision-clause :rev
                                                                    (search-model/search-model->revision-model model)
                                                                    (search.config/column-with-model-alias model :id))))
       (= 1 (count editor-ids))
-      (sql.helpers/where [:= :revision.user_id (first editor-ids)])
+      (sql.helpers/where [:= :rev.user_id (first editor-ids)])
 
       (> (count editor-ids) 1)
-      (sql.helpers/where [:in :revision.user_id editor-ids]))))
+      (sql.helpers/where [:in :rev.user_id editor-ids]))))
 
 (doseq [model ["dashboard" "card" "dataset" "metric"]]
   (defmethod build-optional-filter-query [:last-edited-at model]
     [_filter model query last-edited-at]
     (cond-> query
       ;; both last-edited-by and last-edited-at join with revision, so we should be careful not to join twice
-      (not (joined-with-table? query :join :revision))
-      (-> (sql.helpers/join :revision [:= :revision.model_id (search.config/column-with-model-alias model :id)])
-          (sql.helpers/where [:= :revision.model (search-model/search-model->revision-model model)]
-                             (revisions.sql/newest-revision-clause :revision
+      (not (joined-with-table? query :join [(t2/table-name :model/Revision) :rev]))
+      (-> (sql.helpers/join [(t2/table-name :model/Revision) :rev] [:= :rev.model_id (search.config/column-with-model-alias model :id)])
+          (sql.helpers/where [:= :rev.model (search-model/search-model->revision-model model)]
+                             (revisions.sql/newest-revision-clause :rev
                                                                    (search-model/search-model->revision-model model)
                                                                    (search.config/column-with-model-alias model :id))))
       true
       ;; on UI we showed the the last edit info from revision.timestamp
       ;; not the model.updated_at column
       ;; to be consistent we use revision.timestamp to do the filtering
-      (sql.helpers/where (date-range-filter-clause :revision.timestamp last-edited-at)))))
+      (sql.helpers/where (date-range-filter-clause :rev.timestamp last-edited-at)))))
 
 ;; TODO: once we record revision for actions, we should update this to use the same approach with dashboard/card
 (defmethod build-optional-filter-query [:last-edited-at "action"]

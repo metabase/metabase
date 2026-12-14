@@ -18,8 +18,8 @@
   [[sql.qp/apply-top-level-clause]] `:limit` transform (notably SQL Server's `TOP N` rewrite,
   which reads from `:select` and doesn't see `:select-distinct`).
 
-  The cast goes through [[sql.qp/cast-to-text]] so each driver picks its native text type
-  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(MAX)`, Spark SQL's `STRING`, etc.). The LIMIT
+  The cast is the `::sql.qp/cast-to-text` clause, so each driver picks its native text type
+  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(256)`, Spark SQL's `STRING`, etc.). The LIMIT
   goes through [[sql.qp/apply-top-level-clause]] so Oracle gets `WHERE rownum <= N` and
   SQL Server gets `SELECT TOP N`.
 
@@ -35,6 +35,7 @@
    [clojure.string :as str]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.setup :as qp.setup]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.warehouse-schema.models.field-values :as field-values]))
@@ -82,14 +83,17 @@
                        (h2x/identifier :table name))))
 
 (defn- cast-to-text-honeysql
-  "Driver-correct HoneySQL fragment for `CAST(col AS <driver's text type>)`."
-  [driver col-name]
-  (sql.qp/->honeysql driver [::sql.qp/cast-to-text {} (h2x/identifier :field col-name)]))
+  "Driver-correct HoneySQL that casts `field`'s column (its `:name`) to the driver's text type. Gives the driver
+  `field`'s `:database_type`, so that a driver can cast a type whose plain cast does not give readable text."
+  [driver field]
+  (sql.qp/->honeysql driver [::sql.qp/cast-to-text
+                             {:database-type (:database_type field)}
+                             (h2x/identifier :field (:name field))]))
 
 (defn- build-arm
   "HoneySQL for one UNION arm. `idx` is the field's position in the batch and becomes the arm's tag."
   [driver table field idx]
-  (let [cast-expr (cast-to-text-honeysql driver (:name field))
+  (let [cast-expr (cast-to-text-honeysql driver field)
         inner     {:select   [[[:inline idx] :field_idx]
                               [cast-expr :value_out]]
                    ;; `:from` wraps the identifier expression in an extra vector — `[[expr]]` so HoneySQL
@@ -136,24 +140,26 @@
   Does NOT swallow exceptions — callers wrap with `metabase.sync.util/with-error-handling`
   (or equivalent) to decide log-and-continue vs abort semantics."
   [driver table fields]
-  (let [db-id          (:db_id table)
-        fields         (vec fields)
-        hsql           (build-union driver table fields)
-        [sql & params] (sql.qp/format-honeysql driver hsql)
-        result         (qp/process-query
-                        {:database db-id
-                         :type     :native
-                         :native   {:query sql, :params (vec params)}})
-        rows           (-> result :data :rows)]
-    (reduce (fn [acc [arm-idx value-str]]
-              ;; Arms are tagged by ordinal rather than by name: the name is warehouse-controlled and has no
-              ;; business being in the query text as a literal, and ordinals also keep two
-              ;; identically-named fields in the same batch from collapsing into one.
-              (if-let [field (get fields (decode-arm-idx arm-idx))]
-                (let [v (decode-value (:base_type field) value-str)]
-                  (-> acc
-                      (update-in [(:id field) :values] (fnil conj []) v)
-                      (update-in [(:id field) :raw-count] (fnil inc 0))))
-                acc))
-            (into {} (map (fn [f] [(:id f) {:values [] :raw-count 0}])) fields)
-            rows)))
+  (let [db-id (:db_id table)]
+    ;; Set up the QP before we compile, so drivers can read the database (e.g. BigQuery's project-id).
+    (qp.setup/with-qp-setup [_query {:database db-id, :type :native}]
+      (let [fields         (vec fields)
+            hsql           (build-union driver table fields)
+            [sql & params] (sql.qp/format-honeysql driver hsql)
+            result         (qp/process-query
+                            {:database db-id
+                             :type     :native
+                             :native   {:query sql, :params (vec params)}})
+            rows           (-> result :data :rows)]
+        (reduce (fn [acc [arm-idx value-str]]
+                  ;; Arms are tagged by ordinal rather than by name: the name is warehouse-controlled and has no
+                  ;; business being in the query text as a literal, and ordinals also keep two
+                  ;; identically-named fields in the same batch from collapsing into one.
+                  (if-let [field (get fields (decode-arm-idx arm-idx))]
+                    (let [v (decode-value (:base_type field) value-str)]
+                      (-> acc
+                          (update-in [(:id field) :values] (fnil conj []) v)
+                          (update-in [(:id field) :raw-count] (fnil inc 0))))
+                    acc))
+                (into {} (map (fn [f] [(:id f) {:values [] :raw-count 0}])) fields)
+                rows)))))

@@ -1,14 +1,21 @@
 import ts from "typescript";
 
 import {
+  isStringMappingType,
+  isTemplateLiteralType,
+} from "../../src/metabase-types/guards/typescript";
+
+import {
   type ClientRequest,
   type SentPart,
-  UNENCODED_PATH_DELIMITER,
   modelClientRequest,
   pathTextChangesSegment,
+  rawPathChangesSegment,
+  unsafePathFragment,
 } from "./client-request";
 import {
   type RtkRequest,
+  mayOverride,
   mayReturnRawResponse,
   resolveRtkRequest,
 } from "./rtk-request";
@@ -488,6 +495,17 @@ function checkResponse(
       },
     ];
   }
+  if (mayOverride(request, "url", "method")) {
+    return [
+      {
+        kind: "response",
+        status: "unverified",
+        diagnostics: [
+          "extraOptions may change the URL or method and select a different response schema.",
+        ],
+      },
+    ];
+  }
   if (mayReturnRawResponse(checker, request)) {
     return [
       {
@@ -645,16 +663,16 @@ function checkPathParameters(
     ) {
       try {
         const text = decodeURIComponent(actual);
-        if (text === "." || text === ".." || /[?#\\]/.test(actual)) {
-          return [];
-        }
         return [
           {
             source: "literal path segment",
             encoded: false,
             values: [{ kind: "text" as const, text }],
             notes: [],
-            unverified: undefined,
+            unverified:
+              text === "." || text === ".." || rawPathChangesSegment(actual)
+                ? `Literal path segment ${JSON.stringify(actual)} may change the route during URL construction or matching`
+                : undefined,
           },
         ];
       } catch {
@@ -712,26 +730,39 @@ function hasUnverifiedPathText(
       hasUnverifiedPathText(part, encoded, fragment),
     );
   }
-  if (type.flags & ts.TypeFlags.TemplateLiteral) {
-    // TypeScript tags TemplateLiteralType with the TemplateLiteral flag.
-    const { texts, types } = type as ts.TemplateLiteralType;
+  if (isTemplateLiteralType(type)) {
+    const { texts, types } = type;
     if (encoded && texts.some((text) => /[^.]/.test(text))) {
       // A fixed non-dot character excludes empty and dot segments after encoding.
       return false;
     }
-    return (
-      (!encoded && texts.some((text) => UNENCODED_PATH_DELIMITER.test(text))) ||
-      types.some((part) => hasUnverifiedPathText(part, encoded, true))
-    );
+    if (!encoded) {
+      // A colon before a hole can form a URL tag even when the fixed text alone contains none.
+      if (
+        texts.some(
+          (text, index) =>
+            unsafePathFragment(text) ||
+            (index < types.length && text.endsWith(":")),
+        )
+      ) {
+        return true;
+      }
+      // TypeScript accepts whitespace as numeric template text. It can disappear in a URL.
+      if (
+        types.some((part) => part.flags & ts.TypeFlags.Number) &&
+        !texts.some((text) => /[^.\s]/.test(text))
+      ) {
+        return true;
+      }
+    }
+    return types.some((part) => hasUnverifiedPathText(part, encoded, true));
   }
-  if (type.flags & ts.TypeFlags.StringMapping) {
-    // TypeScript tags StringMappingType with the StringMapping flag.
-    const mapping = type as ts.StringMappingType;
-    return hasUnverifiedPathText(mapping.type, encoded, fragment);
+  if (isStringMappingType(type)) {
+    return hasUnverifiedPathText(type.type, encoded, fragment);
   }
   if (type.isStringLiteral()) {
     return fragment
-      ? !encoded && UNENCODED_PATH_DELIMITER.test(type.value)
+      ? !encoded && unsafePathFragment(type.value)
       : pathTextChangesSegment(type.value, encoded);
   }
   return (

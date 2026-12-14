@@ -25,6 +25,20 @@
                       :from   [[(t2/table-name :model/TableUserSettings) :settings]]
                       :where  (remote-sync/synced-filter-clause :model/TableUserSettings :settings opts)}]])
 
+(mu/defn measure-ids-of-tables :- [:sequential ::lib.schema.id/measure]
+  "The ids of the Measures of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Measure :table_id [:in %]) table-ids))
+
+(mu/defn measure-ids-of-databases :- [:sequential ::lib.schema.id/measure]
+  "The ids of the Measures of the Tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Measure
+                                          :table_id [:in ^:allow-subquery {:select [:id]
+                                                                           :from   [(t2/table-name :model/Table)]
+                                                                           :where  [:in :db_id %]}])
+                      database-ids))
+
 (mu/defn measure
   "The Measure with `id`, or nil."
   [id :- ::lib.schema.id/measure]
@@ -33,12 +47,17 @@
 (mu/defn unarchived-measures
   "The unarchived Measures, in case-insensitive name order."
   []
-  (t2/select :model/Measure, :archived false, {:order-by [[:%lower.name :asc]]}))
+  (t2/select :model/Measure, :archived false, {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn table
   "The Table with `table-id`, or nil."
   [table-id :- [:maybe ::lib.schema.id/table]]
   (t2/select-one :model/Table :id table-id))
+
+(mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
+  "Each of the Tables with `table-ids`, by Table id."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids))
 
 (mu/defn table-perms-columns
   "The Database id, schema, and id of the Table with `table-id`, or nil."
@@ -65,11 +84,11 @@
   tables the user queries, located by their table."
   [{:keys [include-archived] :as opts} :- :metabase.dependencies.items/items-opts]
   {:select    [[:measure.id :entity_id] [:measure.name :name] [:table.display_name :location]]
-   :from      [:measure]
-   :left-join [[:metabase_table :table] [:= :measure.table_id :table.id]]
+   :from      [[(t2/table-name :model/Measure) :measure]]
+   :left-join [[(t2/table-name :model/Table) :table] [:= :measure.table_id :table.id]]
    :where     (into [:and]
                     (remove nil?)
-                    [[:in :measure.table_id ^:allow-subquery {:select [:metabase_table.id]
-                                                              :from   [:metabase_table]
-                                                              :where  (collections.listing/visible-tables-clause :metabase_table.id opts)}]
+                    [[:in :measure.table_id ^:allow-subquery {:select [(u/qualified-key (t2/table-name :model/Table) :id)]
+                                                              :from   [(t2/table-name :model/Table)]
+                                                              :where  (collections.listing/visible-tables-clause (u/qualified-key (t2/table-name :model/Table) :id) opts)}]
                      (collections.listing/archived-clause :measure include-archived)])})

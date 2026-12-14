@@ -85,7 +85,7 @@ export function getDataSourceParts({
 
 function getNativeDataSourceParts(
   query: Lib.Query,
-  { subHead }: DataSourcePartsOpts,
+  { subHead, isObjectDetail }: DataSourcePartsOpts,
 ): DataSourcePart[] {
   const parts: DataSourcePart[] = [];
   const databaseId = Lib.databaseID(query);
@@ -103,12 +103,18 @@ function getNativeDataSourceParts(
     });
   }
 
-  const collection = Lib.nativeExtras(query)?.collection;
-  if (collection == null) {
+  const table = Lib.nativeCollectionTable(query);
+  if (table == null) {
     return filterParts(parts);
   }
 
-  return [{ name: collection }];
+  const hasTableLink = subHead || isObjectDetail;
+  return [
+    {
+      name: Lib.displayInfo(query, -1, table).displayName,
+      href: hasTableLink ? getTableQueryUrl(query, table) : "",
+    },
+  ];
 }
 
 function getQueryDataSourceParts(

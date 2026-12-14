@@ -247,6 +247,18 @@
                        (u/format-milliseconds server.settings/*thread-interrupt-escalation-timeout-ms*))
             (.cancel fut true)))))))
 
+(defn- close-output-stream!
+  "Close `os` unless the async context is already completed, when the response may be recycled. Logs errors instead of
+  throwing them."
+  [^OutputStream os ^AtomicBoolean completed?]
+  (when-not (.get completed?)
+    (try
+      (.close os)
+      (catch EofException _
+        (log/trace "Client went away before the streaming response output stream was closed"))
+      (catch Throwable e
+        (log/errorf "Error closing streaming response output stream: %s" (ex-message e))))))
+
 (defn- do-f-async
   "Runs `f` asynchronously on the `:executor` in `options` (the shared streaming response `thread-pool` when nil),
   returning immediately. When `f` finishes, completes (i.e., closes) Jetty `async-context`. `completed?` is an `AtomicBoolean`
@@ -268,6 +280,9 @@
                      ;; Clear the interrupted flag to prevent the thread from
                      ;; carrying stale interrupted state to the next task.
                      (Thread/interrupted)
+                     ;; Closing writes the trailer of the `GZIPOutputStream` from [[output-stream-delay]];
+                     ;; completing the async context only closes the servlet stream it wraps.
+                     (close-output-stream! os completed?)
                      (a/>!! finished-chan (if (a/poll! canceled-chan)
                                             :canceled
                                             :completed))
@@ -282,9 +297,10 @@
 
 ;; `ring.middleware.gzip` doesn't work on our StreamingResponse class.
 (defn- should-gzip-response?
-  "Does the client accept GZIP-encoded responses?"
-  [{{:strs [accept-encoding]} :headers}]
-  (some->> accept-encoding (re-find #"gzip|\*")))
+  "Does the client accept GZIP-encoded responses, and is `content-type` not gzip already?"
+  [{{:strs [accept-encoding]} :headers} content-type]
+  (and (not= "application/gzip" content-type)
+       (some->> accept-encoding (re-find #"gzip|\*"))))
 
 (defn- output-stream-delay [gzip? ^HttpServletResponse response]
   (if gzip?
@@ -415,7 +431,7 @@
       (when async-timeout-ms
         (.setTimeout async-context async-timeout-ms))
       (.setStatus response (or status 202))
-      (let [gzip?   (should-gzip-response? request-map)
+      (let [gzip?   (should-gzip-response? request-map content-type)
             headers (cond-> (assoc (merge headers (:headers response-map))
                                    "Content-Type" content-type
                                    ;; Very important: connections which serve streaming responses SHOULD NOT be reused
@@ -464,7 +480,7 @@
   ;; sync responses only (in some cases?)
   compojure.response/Renderable
   (render [this request]
-    (render this (should-gzip-response? request)))
+    (render this (should-gzip-response? request (:content-type options))))
 
   ;; async responses only
   compojure.response/Sendable

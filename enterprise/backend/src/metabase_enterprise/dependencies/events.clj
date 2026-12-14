@@ -8,10 +8,12 @@
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as models.dependency-status]
    [metabase-enterprise.dependencies.models.result-metadata-status :as models.result-metadata-status]
+   [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.dependencies.result-metadata :as deps.result-metadata]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
@@ -27,10 +29,12 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private job-triggers
-  "The functions that trigger the jobs: the dependency job, the analysis finding job, and the result metadata job."
+  "The functions that trigger the jobs: the dependency job, the analysis finding job, the result metadata job, and the
+  remote sync object job."
   [#'task.dependency/trigger-dependency-job!
    #'task.analysis-finding/trigger-analysis-finding-job!
-   #'task.result-metadata/trigger-result-metadata-job!])
+   #'task.result-metadata/trigger-result-metadata-job!
+   #'task.remote-sync-object/trigger-remote-sync-object-job!])
 
 (mu/defn- trigger-jobs-now!
   "Trigger every job, logging rather than throwing a failure."
@@ -200,6 +204,18 @@
       (mark-dependents! batched :table owner-id)
       (mark-own! batched :dependency {owner-type #{owner-id}}))))
 
+(mu/defn- dependencies-changed? :- :boolean
+  "Whether the `event` changes a `:dependency-columns` column of `spec`, as its `:dependency-column-values` read it."
+  [{:keys [object previous-object] :as event} :- [:map]
+   {:keys [dependency-columns dependency-column-values]} :- [:maybe :map]]
+  (boolean
+   (some (fn [column]
+           (and (u.events/changed? event column)
+                (if-let [read-value (get dependency-column-values column)]
+                  (not= (read-value (get previous-object column)) (read-value (get object column)))
+                  true)))
+         dependency-columns)))
+
 (mu/defn- output-changed? :- :boolean
   "Whether the `event`, the update of a row of a model, changes what the entities directly depending on it read,
   ignoring a card's result metadata changes they don't see, such as a run's new fingerprints."
@@ -232,7 +248,7 @@
   (let [spec        (dependencies/spec model)
         entity-type (:type spec)
         own         {entity-type #{(:id object)}}
-        dependency? (u.events/changed-any? event (:dependency-columns spec))
+        dependency? (dependencies-changed? event spec)
         analysis?   (u.events/changed-any? event (:analysis-columns spec))
         output?     (output-changed? event)
         part?       (u.events/changed-any? event (:part-columns spec))
@@ -368,6 +384,19 @@
   [topic event]
   (when-let [events (not-empty (filterv jobs-read? (u.events/row-events topic event)))]
     (mark-events! events)))
+
+;;; ------------------------------------------- Remote sync objects -------------------------------------------
+
+(events/derive! :metabase/lifecycle-event ::remote-sync-objects)
+
+(methodical/defmethod events/publish-event! ::remote-sync-objects
+  "Mark what the writes change of the YAML of the rows remote sync syncs, whether or not remote sync is on, so the
+  YAML is current whenever it is turned on again."
+  [topic event]
+  (when-let [events (not-empty (deps.remote-sync-object/marked-events (u.events/row-events topic event)))]
+    (run! deps.remote-sync-object/mark-events! (partition-all mdb/delete-partition-size events))
+    (when (premium-features/has-feature? :remote-sync)
+      (trigger-jobs!))))
 
 (events/derive! ::transform-run :metabase/event)
 (events/derive! :event/transform-run-complete ::transform-run)

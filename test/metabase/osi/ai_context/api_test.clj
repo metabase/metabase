@@ -1,6 +1,8 @@
 (ns metabase.osi.ai-context.api-test
   (:require
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -139,3 +141,11 @@
       (is (nil? (t2/select-one :model/OsiAiContext :entity_type "table" :entity_local_id 1))))
     (testing "returns 404 for an entity with no row"
       (mt/user-http-request :crowberto :delete 404 "osi/ai-context/table/999999"))))
+
+(deftest reconcile-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-additional-premium-features #{:library-retrieval}
+        (is (= "The library index can only be reconciled in the default worktree."
+               (mt/user-http-request :crowberto :post 400 "osi/ai-context/reconcile"
+                                     (worktree.tu/worktree-request-options worktree-id))))))))

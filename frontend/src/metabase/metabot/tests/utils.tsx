@@ -44,7 +44,7 @@ import {
 import { Metabot } from "../components/Metabot";
 import "../components/MetabotChat/MetabotChat";
 import { FIXED_METABOT_ENTITY_IDS } from "../constants";
-import { MetabotProvider } from "../context";
+import { MetabotProvider, useMetabotPrompt } from "../context";
 import {
   type MetabotAgentId,
   type MetabotConversationState,
@@ -166,6 +166,25 @@ const mockReducedMotion = () => {
       dispatchEvent: () => false,
     }) as unknown as MediaQueryList;
 };
+
+/** Shows the draft of one agent, and a button that sets it to "<label> draft". */
+export function DraftProbe({
+  agentId,
+  label,
+}: {
+  agentId: MetabotAgentId;
+  label: string;
+}) {
+  const { prompt, setPrompt } = useMetabotPrompt(agentId);
+  return (
+    <>
+      <output data-testid={`${label}-draft`}>{prompt}</output>
+      <button
+        onClick={() => setPrompt(`${label} draft`)}
+      >{`Type in ${label}`}</button>
+    </>
+  );
+}
 
 export const mockAgentEndpoint = (params: MockStreamedEndpointParams) =>
   mockStreamedEndpoint("/api/metabot/agent-streaming", params);

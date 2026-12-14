@@ -4,11 +4,14 @@ import fetchMock from "fetch-mock";
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupGetDataTestEndpoint,
   setupGetTransformEndpoint,
   setupGetTransformTestEndpoint,
   setupRunTransformTestEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
+  getScrollIntoViewMock,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -34,14 +37,22 @@ import {
 
 import { TransformTestOverviewPage } from "./TransformTestOverviewPage";
 
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
+
 const QUERY_SOURCE: QueryTransformSource = {
   type: "query",
   query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
 };
 
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
+
 type SetupOpts = {
   test?: TransformTest;
   canWrite?: boolean;
+  hash?: string;
 };
 
 function setup({
@@ -51,6 +62,7 @@ function setup({
     name: "Refunded orders are excluded",
   }),
   canWrite = true,
+  hash = "",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const transform = createMockTransform({
@@ -75,25 +87,34 @@ function setup({
   });
   setupGetTransformEndpoint(transform);
   setupGetTransformTestEndpoint(test);
+  setupGetDataTestEndpoint(
+    "transform",
+    createMockTransformTest({ id: SLOW_TEST_ID, transform_id: 1 }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
   setupRunTransformTestEndpoint(test.id, {
     status: "passed",
     expectations: [],
     tables: {},
   });
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/transforms/:transformId/tests/:testId"
       element={<TransformTestOverviewPage />}
     />,
     {
       withRouter: true,
-      initialRoute: Urls.transformTest(transform.id, test.id),
+      initialRoute: `${Urls.transformTest(transform.id, test.id)}${hash}`,
     },
   );
 }
 
 describe("TransformTestOverviewPage", () => {
+  afterEach(() => {
+    trackSimpleEvent.mockClear();
+  });
+
   it("shows the test name with a breadcrumb back to the transform tests", async () => {
     setup();
 
@@ -103,6 +124,25 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await screen.findByRole("link", { name: "Customer revenue" }),
     ).toHaveAttribute("href", Urls.transformTestList(1));
+  });
+
+  it("shows a loading indicator, not the previous test, while another test of the transform loads", async () => {
+    const { router } = setup();
+    expect(
+      await screen.findAllByText("Refunded orders are excluded"),
+    ).not.toHaveLength(0);
+
+    act(() => {
+      router?.navigate(Urls.transformTest(1, SLOW_TEST_ID));
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("transform-test-overview"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Refunded orders are excluded"),
+    ).not.toBeInTheDocument();
   });
 
   it("says when the test has never run", async () => {
@@ -157,12 +197,18 @@ describe("TransformTestOverviewPage", () => {
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
   });
 
-  it("runs the test and reloads it", async () => {
+  it("runs the test from the Run this test section and reloads it", async () => {
     setup();
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Run now/ }),
-    );
+    expect(
+      await screen.findByRole("heading", { name: "Run this test" }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Run now/ }));
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "transform_test_trigger_manual_run",
+      target_id: 2,
+      triggered_from: "test_overview",
+    });
 
     await waitFor(() => {
       expect(
@@ -258,6 +304,10 @@ describe("TransformTestOverviewPage", () => {
     ).toBeInTheDocument();
 
     const equals = within(output).getByLabelText("revenue per customer");
+    expect(equals).toHaveAttribute(
+      "id",
+      "expectation-revenue%20per%20customer",
+    );
     expect(
       within(equals).getByText("Must hold exactly these rows"),
     ).toBeInTheDocument();
@@ -270,5 +320,77 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await within(empty).findByText(/WHERE revenue < 0/),
     ).toBeInTheDocument();
+  });
+
+  it("shows an empty text and the text null differently from NULL in the rows of a check", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        expectations: [
+          createMockDataTestEqualsExpectation({
+            name: "order status",
+            columns: [{ name: "status", cast_type: "text" }],
+            rows: [{ status: "" }, { status: "null" }, { status: null }],
+          }),
+        ],
+      }),
+    });
+
+    const output = await screen.findByRole("region", { name: "Output" });
+    const rows = within(
+      within(output).getByLabelText("order status"),
+    ).getAllByRole("row");
+    const cellTexts = rows.map((row) => row.textContent);
+    expect(cellTexts).toEqual(expect.arrayContaining(['""', '"null"', "null"]));
+  });
+
+  it("shows a check whose name holds an unpaired surrogate", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        expectations: [
+          createMockDataTestEmptyExpectation({
+            name: "broken \uD800 name",
+            sql: "SELECT 1",
+          }),
+        ],
+      }),
+    });
+
+    const output = await screen.findByRole("region", { name: "Output" });
+    expect(within(output).getByLabelText("broken \uD800 name")).toHaveAttribute(
+      "id",
+      "expectation-broken%20%EF%BF%BD%20name",
+    );
+  });
+
+  it("scrolls to the check that the URL fragment names", async () => {
+    const scrollIntoView = jest.mocked(getScrollIntoViewMock());
+    scrollIntoView.mockClear();
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        expectations: [
+          createMockDataTestEmptyExpectation({
+            name: "no negative revenue",
+            sql: "SELECT 1",
+          }),
+          createMockDataTestEmptyExpectation({
+            name: "no refunds",
+            sql: "SELECT 2",
+          }),
+        ],
+      }),
+      hash: "#expectation-no%20refunds",
+    });
+
+    const output = await screen.findByRole("region", { name: "Output" });
+    const named = within(output).getByLabelText("no refunds");
+    const other = within(output).getByLabelText("no negative revenue");
+    expect(scrollIntoView.mock.contexts).toContain(named);
+    expect(scrollIntoView.mock.contexts).not.toContain(other);
   });
 });

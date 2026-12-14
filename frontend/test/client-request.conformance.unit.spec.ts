@@ -623,6 +623,24 @@ describe("modelClientRequest against the real API client", () => {
       projected({ path: "/api/x/{param}", parameters: ["unverified"] }),
     ],
     [
+      "should leave an interpolated URL tag unverified when the client removes it",
+      {
+        endpoint: '{ query: (name: ":name") => `/api/x/${name}` }',
+        argument: '":name"',
+      },
+      sentRequest({ path: "/api/x/" }),
+      projected({ path: "/api/x/{param}", parameters: ["unverified"] }),
+    ],
+    [
+      "should leave a trailing dot and space unverified when URL parsing removes them",
+      {
+        endpoint: '{ query: (name: ". ") => `/api/x/${name}` }',
+        argument: '". "',
+      },
+      sentRequest({ path: "/api/x/" }),
+      projected({ path: "/api/x/{param}", parameters: ["unverified"] }),
+    ],
+    [
       "should send a boolean template span as its text",
       {
         endpoint: "{ query: (flag: boolean) => ({ url: `/api/x/${flag}` }) }",
@@ -778,6 +796,71 @@ describe("modelClientRequest against the real API client", () => {
         ],
       }),
       projected({ query: "unverified" }),
+    ],
+    [
+      "should keep literal query values and skip an empty list",
+      {
+        endpoint:
+          '{ query: () => ({ url: "/api/x", params: {a: true, b: [1, -Infinity], c: [], d: NaN} }) }',
+        argument: "undefined",
+      },
+      sentRequest({
+        query: [
+          ["a", "true"],
+          ["b", "1"],
+          ["b", "-Infinity"],
+          ["d", "NaN"],
+        ],
+      }),
+      projected({
+        query: [{ a: ['"true"'], b: ['["1", "-Infinity"]'], d: ['"NaN"'] }],
+      }),
+    ],
+    [
+      "should call toJSON before deciding whether to omit a function",
+      {
+        endpoint:
+          '{ query: () => ({ method: "POST", url: "/api/x", body: {value: Object.assign(() => {}, {toJSON: () => "sent"})} }) }',
+        argument: "undefined",
+      },
+      sentRequest({
+        method: "POST",
+        body: { kind: "json", value: { value: "sent" } },
+      }),
+      projected({ method: "POST", body: [{ value: ["unverified"] }] }),
+    ],
+    [
+      "should parse the entire URL before reading inline query parameters",
+      {
+        endpoint: '{ query: () => ({ url: "/api/x??q=ab\\tcd " }) }',
+        argument: "undefined",
+      },
+      sentRequest({ query: [["?q", "abcd"]] }),
+      projected({ query: [{ "?q": ['"abcd"'] }] }),
+    ],
+    [
+      "should account for a raw body losing its prototype when the cache key is removed",
+      {
+        endpoint:
+          '{ query: (body: URLSearchParams & { __rtkCacheKey: string; q: string }) => ({ url: "/api/x", body }) }',
+        argument:
+          'Object.assign(new URLSearchParams(), { __rtkCacheKey: "cache", q: "sent" })',
+      },
+      sentRequest({ query: [["q", "sent"]] }),
+      projected({ query: "unverified" }),
+    ],
+    [
+      "should account for extraOptions replacing an array body before validation",
+      {
+        endpoint:
+          '{ query: (body: string[]) => ({ method: "POST", url: "/api/x", body }), extraOptions: { body: { q: "sent" } } }',
+        argument: '["a"]',
+      },
+      sentRequest({
+        method: "POST",
+        body: { kind: "json", value: { q: "sent" } },
+      }),
+      "unverified",
     ],
     [
       "should read inline query text after URLSearchParams decoding",

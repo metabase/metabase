@@ -13,6 +13,7 @@ import {
   setupDatabasesEndpoints,
   setupLibraryEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupUnauthorizedCollectionEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
@@ -38,6 +39,7 @@ import type {
   CollectionId,
   CollectionItem,
   DashboardId,
+  RecentCollectionItem,
   RecentItem,
 } from "metabase-types/api";
 import {
@@ -102,11 +104,17 @@ const setup = async (
     createError,
     personalCollectionItems = [],
     recentSelections = [],
+    pickerRecentItems = [],
+    hasRootCollectionAccess = true,
   }: {
     collectionEndpoints?: CollectionEndpoints;
+    /** Without access, the API answers 403 for the root collection */
+    hasRootCollectionAccess?: boolean;
     createError?: unknown;
     personalCollectionItems?: CollectionItem[];
     recentSelections?: RecentItem[];
+    /** Recent views and selections listed in the save location picker */
+    pickerRecentItems?: RecentItem[];
   } = {},
 ) => {
   const onCreateMock = jest.fn<
@@ -119,6 +127,10 @@ const setup = async (
   );
   const onSaveMock = jest.fn(() => Promise.resolve());
   const onCloseMock = jest.fn();
+
+  if (!hasRootCollectionAccess) {
+    setupUnauthorizedCollectionEndpoints(ROOT_TEST_COLLECTION);
+  }
 
   if (collectionEndpoints) {
     setupCollectionByIdEndpoint({
@@ -145,7 +157,7 @@ const setup = async (
 
   setupRecentViewsAndSelectionsEndpoints(recentSelections, ["selections"]);
   setupRecentViewsAndSelectionsEndpoints(
-    [],
+    pickerRecentItems,
     ["selections", "views"],
     {},
     false,
@@ -175,10 +187,10 @@ const setup = async (
   );
   await screen.findByRole("button", { name: "Save" });
 
-  const rerender = () => {
+  const rerender = (nextQuestion: Question = question) => {
     _rerender(
       <SaveQuestionModal
-        question={question}
+        question={nextQuestion}
         originalQuestion={originalQuestion}
         onCreate={onCreateMock}
         onSave={onSaveMock}
@@ -373,6 +385,44 @@ describe("SaveQuestionModal", () => {
       expect(newQuestion.displayName()).toBe("My favorite orders");
       expect(newQuestion.description()).toBe("So many of them");
       expect(newQuestion.collectionId()).toBe(1);
+    });
+
+    it("should keep the edited name when the saved question replaces the question (metabase#55631)", async () => {
+      const otherCollection = createMockCollection({
+        id: 2,
+        name: "Other collection",
+      });
+      const question = getQuestion();
+      const { rerender } = await setup(question, null, {
+        collectionEndpoints: {
+          collections: [BOBBY_TEST_COLLECTION, otherCollection],
+          rootCollection: ROOT_TEST_COLLECTION,
+        },
+      });
+      expect(screen.getByLabelText("Name")).toHaveValue(
+        EXPECTED_SUGGESTED_NAME,
+      );
+      await fillForm({ name: "Custom" });
+      await waitFor(() =>
+        expect(saveLocDropdown()).toHaveTextContent(BOBBY_TEST_COLLECTION.name),
+      );
+
+      rerender(
+        new Question(
+          {
+            ...question.card(),
+            id: 10,
+            name: "Custom",
+            collection_id: otherCollection.id,
+          },
+          metadata,
+        ),
+      );
+
+      await waitFor(() =>
+        expect(saveLocDropdown()).toHaveTextContent(otherCollection.name),
+      );
+      expect(screen.getByLabelText("Name")).toHaveValue("Custom");
     });
 
     it("should not allow to enter a name with more than 254 characters", async () => {
@@ -804,6 +854,71 @@ describe("SaveQuestionModal", () => {
       );
     });
 
+    it("should not list recent items the user cannot write to in the save location picker", async () => {
+      mockGetBoundingClientRect();
+      const recentItem = ({
+        id,
+        model,
+        name,
+        can_write,
+      }: Pick<RecentCollectionItem, "id" | "name" | "can_write"> & {
+        model: "collection" | "dashboard";
+      }) =>
+        createMockRecentCollectionItem({
+          id,
+          model,
+          name,
+          can_write,
+          parent_collection: { id: null, name: "Our analytics" },
+        });
+      await setup(getQuestion(), null, {
+        pickerRecentItems: [
+          recentItem({
+            id: 12,
+            model: "collection",
+            name: "Second collection",
+            can_write: true,
+          }),
+          recentItem({
+            id: 13,
+            model: "collection",
+            name: "Third collection",
+            can_write: false,
+          }),
+          recentItem({
+            id: 3,
+            model: "dashboard",
+            name: "Orders in a dashboard",
+            can_write: true,
+          }),
+          recentItem({
+            id: 4,
+            model: "dashboard",
+            name: "Third collection dashboard",
+            can_write: false,
+          }),
+        ],
+      });
+
+      await userEvent.click(saveLocDropdown());
+      const picker = await screen.findByTestId("entity-picker-modal");
+      await userEvent.click(await within(picker).findByText("Recent items"));
+
+      const recents = await within(picker).findByTestId("item-picker-level-1");
+      expect(
+        await within(recents).findByText("Second collection"),
+      ).toBeInTheDocument();
+      expect(
+        within(recents).getByText("Orders in a dashboard"),
+      ).toBeInTheDocument();
+      expect(
+        within(picker).queryByText("Third collection"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(picker).queryByText("Third collection dashboard"),
+      ).not.toBeInTheDocument();
+    });
+
     it("should now show tab input if selected dashboard has no tabs", async () => {
       await setup(
         getQuestion({
@@ -982,7 +1097,7 @@ describe("SaveQuestionModal", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
-    it("should not allow overwriting when user does not have curate permission on collection (metabase#20717)", async () => {
+    it("should not allow overwriting, nor saving to the original collection, when user does not have curate permission on it (metabase#20717, metabase#22727)", async () => {
       const originalQuestion = getQuestion({
         isSaved: true,
         name: "Beautiful Orders",
@@ -997,6 +1112,13 @@ describe("SaveQuestionModal", () => {
       expect(
         screen.queryByText(/Replace original question, ".*"/),
       ).not.toBeInTheDocument();
+
+      // The original question is in "Our analytics", where the user can only
+      // view, so the new question goes to the personal collection (metabase#22727)
+      await waitFor(() =>
+        expect(saveLocDropdown()).toHaveTextContent(BOBBY_TEST_COLLECTION.name),
+      );
+      expect(saveLocDropdown()).not.toHaveTextContent("Our analytics");
     });
 
     it("should not render empty content when render happens after question is saved (metabase#45416)", async () => {
@@ -1011,6 +1133,35 @@ describe("SaveQuestionModal", () => {
 
       // verify that modal still has content
       expect(screen.getByText(/replace or save as new/i)).toBeInTheDocument();
+    });
+  });
+
+  describe("without access to the root collection", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should not show the root collection name in the save location picker without access to it (metabase#23981)", async () => {
+      mockGetBoundingClientRect();
+      await setup(getQuestion(), null, { hasRootCollectionAccess: false });
+
+      await waitFor(() =>
+        expect(saveLocDropdown()).toHaveTextContent(BOBBY_TEST_COLLECTION.name),
+      );
+      await userEvent.click(saveLocDropdown());
+
+      const picker = await screen.findByRole("dialog", {
+        name: /Select a collection/,
+      });
+      expect(await within(picker).findByText("Collections")).toBeVisible();
+      expect(
+        within(picker).queryByText("Our analytics"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(within(picker).getByText("Collections"));
+      expect(
+        within(picker).getByRole("button", { name: "Select this collection" }),
+      ).toBeDisabled();
     });
   });
 

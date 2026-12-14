@@ -19,7 +19,6 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -95,25 +94,14 @@
              (isa? common/hierarchy etype ::common/collection-item)
              (and-not-archived-clause))))))
 
-(def ^:private personal-root-prefixes
+(defn- personal-root-prefixes
   "Subquery: the `location` prefix each personal-collection root imposes on its descendants - `/<id>/`.
   Personal collections only ever live at the root, so a collection is nested under one exactly when the
   first segment of its `location` names a personal root."
+  []
   ^:allow-subquery {:select [[[:concat "/" :id "/"] :prefix]]
                     :from   [(t2/table-name :model/Collection)]
                     :where  [:not= :personal_owner_id nil]})
-
-(def ^:private first-location-segment
-  "`/<first segment>/` of a collection's `location`: `/3/` for `/3/14/`, and `/` for a root-level collection,
-  which no personal prefix can match (a personal root is caught by its own `personal_owner_id` instead).
-
-  Standard SQL, because H2, Postgres and MySQL agree on `SUBSTRING`, `POSITION` and `CONCAT` but not on
-  `SPLIT_PART`, `LOCATE`, `STRPOS` or `CAST(… AS INTEGER)`. Funny SQL compiles `:position` to the standard
-  `POSITION(… IN …)` form; the `/` is spliced as a literal rather than bound. Comparing strings rather than ints
-  avoids a dialect-specific cast."
-  [:substring :location [:inline 1]
-   [:+ [:position (h2x/literal "/") [:substring :location [:inline 2]]]
-    [:inline 1]]])
 
 (defn- personal-collection-clause
   "WHERE fragment: the collection `coll-col` points at is, or is nested under, a personal collection.
@@ -129,7 +117,7 @@
     :from   [(t2/table-name :model/Collection)]
     :where  [:or
              [:not= :personal_owner_id nil]
-             [:in first-location-segment personal-root-prefixes]]}])
+             [:in (collection/first-location-segment-expr :location) (personal-root-prefixes)]]}])
 
 (defn name-search-clause
   "Case-insensitive substring match on the denormalized `entity_name`. Nil for a blank/absent query.
@@ -259,7 +247,7 @@
   (when (seq coll-ids)
     (let [colls (t2/hydrate (cd.db/collections [:and
                                                 [:in :id (set coll-ids)]
-                                                (perms/visible-collections-filter-clause :collection.id
+                                                (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id)
                                                                                          (api/current-user-info)
                                                                                          (assoc archived-inclusive-visibility :root-namespace nil))])
                             :effective_ancestors)]
@@ -362,7 +350,7 @@
   (cd.db/name-rows :model/Collection [:namespace]
                    [:and
                     [:in :id ids]
-                    (perms/visible-collections-filter-clause :collection.id (api/current-user-info) {:root-namespace nil})
+                    (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:root-namespace nil})
                     (when exclude-personal? [:not (personal-collection-clause :id)])]))
 
 (defmethod read-entity-rows :transform
@@ -537,7 +525,7 @@
                                       :entity_display_name entity_name
                                       :created_at          entity_created_at
                                       :details             details*
-                                      :can_write           (get can-write [entity_type entity_id] false)
+                                      :can_write_entity    (get can-write [entity_type entity_id] false)
                                       ;; additive flat kind; coalesce pre-migration rows
                                       :entity_kind         (or entity_kind card_type entity_type)
                                       ;; scan-time display name for the collection sort column (root rows

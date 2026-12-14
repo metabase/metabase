@@ -5,6 +5,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot :as metabot]
    [metabase.metabot.models.metabot-prompt :as metabot-prompt]
@@ -53,9 +54,9 @@
   (api/check-superuser)
   (api/check-404 (metabot.db/metabot-exists? id))
   (let [old-metabot (metabot.db/metabot id)]
-    ;; Prevent enabling verified content without the premium feature
     (when (:use_verified_content metabot-updates)
-      (premium-features/assert-has-feature :content-verification (tru "Content verification")))
+      (premium-features/assert-has-any-features (vec (vals metabot.curation/curation-features))
+                                                (tru "Verified or curated content")))
     (let [old-vals (select-keys old-metabot (keys metabot-updates))]
       (when (not= old-vals metabot-updates)
         (metabot/update-metabots! [(assoc metabot-updates :id id)])
@@ -104,8 +105,9 @@
                                        [:model_id {:optional true} pos-int?]]]
   (let [id      (:id (api/check-404 (metabot.config/find-metabot id) "Unknown Metabot."))
         offset  (when-not sample (request/offset))
-        total   (metabot.db/prompt-count id model model_id)
-        prompts (metabot.db/prompts id model model_id sample (request/limit) offset)]
+        gates   (metabot.curation/feature-gates)
+        total   (metabot.db/prompt-count id gates model model_id)
+        prompts (metabot.db/prompts id gates model model_id sample (request/limit) offset)]
     {:prompts prompts
      :limit   (request/limit)
      :offset  offset

@@ -99,6 +99,7 @@
     [:authority_level           {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_name           {:optional true} [:maybe :string]]
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
+    [:collection_is_remote_synced {:optional true} [:maybe :boolean]]
     [:dashboard_name            {:optional true} [:maybe :string]]
     [:entity-coll-id            {:optional true} [:maybe ::lib.schema.id/collection]]
     [:moderated-status          {:optional true} [:maybe :string]]
@@ -335,7 +336,11 @@
    [:embedding_route             {:optional true} [:maybe :string]]
    [:metabase_version            {:optional true} [:maybe :string]]
    [:embedding_client_identifier {:optional true} [:maybe :string]]
-   [:sandbox_details             {:optional true} [:maybe ::query-execution.sandbox-details]]])
+   [:sandbox_details             {:optional true} [:maybe ::query-execution.sandbox-details]]
+   [:metabot_conversation_id     {:optional true} [:maybe :string]]
+   [:metabot_message_id          {:optional true} [:maybe ms/PositiveInt]]
+   [:metabot_tool_call_id        {:optional true} [:maybe :string]]
+   [:metabot_rerun               {:optional true} [:maybe :boolean]]])
 
 (mr/def ::query-execution.create
   "What a caller gives to create a QueryExecution: the columns of an update without the `:id`."

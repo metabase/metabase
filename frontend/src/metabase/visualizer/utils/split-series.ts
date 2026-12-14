@@ -111,6 +111,8 @@ export function splitVisualizerSeries(
             columnNames.includes(insight.col),
           ),
           results_metadata: { columns: resultMetadataCols },
+          results_timezone: data.results_timezone,
+          requested_timezone: data.requested_timezone,
         },
         columnValuesMapping,
         started_at: new Date().toISOString(),

@@ -632,9 +632,33 @@ class ShapeComparator {
         return this.compareArrayItems(sent, target, objectTargets, position);
       case "type":
         if (!isObjectLike(sent.type)) {
-          return this.checker.isTypeAssignableTo(sent.type, target)
-            ? []
-            : [this.notAssignable(position, sent, target)];
+          if (
+            this.direction.to === "frontend" &&
+            sent.type.flags & ts.TypeFlags.Never &&
+            !(target.flags & ts.TypeFlags.Never)
+          ) {
+            return [
+              {
+                status: "unverified",
+                position,
+                detail:
+                  "cannot check frontend fields against the backend type never",
+              },
+            ];
+          }
+          if (!this.checker.isTypeAssignableTo(sent.type, target)) {
+            return [this.notAssignable(position, sent, target)];
+          }
+          // A primitive can satisfy a structural response type via built-in
+          // properties such as length. Check its optional fields too.
+          if (
+            this.direction.to !== "frontend" ||
+            !objectTargets.some((member) =>
+              this.checker.isTypeAssignableTo(sent.type, member),
+            )
+          ) {
+            return [];
+          }
         }
         break;
       case "object":
@@ -707,7 +731,7 @@ class ShapeComparator {
             {
               status: "unverified",
               position,
-              detail: "cannot align a JSON array literal with a variadic tuple",
+              detail: "cannot align an array literal with a variadic tuple",
             },
           ];
         }
@@ -842,13 +866,27 @@ class ShapeComparator {
       this.checker.isTupleType(sent.type) &&
       memberElement
     ) {
-      const issues = elementTypes(this.checker, sent.type).flatMap(
-        (element, index) =>
-          this.visit(typeShape(element), memberElement, {
-            path: `${path}[${index}]`,
-            declaration: undefined,
-            depth: depth + 1,
-          }),
+      const tuple = elementTypes(this.checker, sent.type);
+      if (
+        this.direction.to === "frontend" &&
+        !tuple.length &&
+        unionMembers(this.checker, memberElement).some(isObjectLike)
+      ) {
+        return [
+          {
+            status: "unverified",
+            position,
+            detail:
+              "an empty backend tuple has no element schema to check frontend fields against",
+          },
+        ];
+      }
+      const issues = tuple.flatMap((element, index) =>
+        this.visit(typeShape(element), memberElement, {
+          path: `${path}[${index}]`,
+          declaration: undefined,
+          depth: depth + 1,
+        }),
       );
       if (
         !issues.length &&
@@ -871,7 +909,7 @@ class ShapeComparator {
                 : [];
             })
           : [];
-      return this.visit(
+      const issues = this.visit(
         sentElement,
         memberElement,
         {
@@ -881,6 +919,19 @@ class ShapeComparator {
         },
         elements.length ? elements : undefined,
       );
+      // Only report array-level differences (e.g. readonly). An element
+      // mismatch in a recursive type is reported at its first occurrence.
+      if (
+        !issues.length &&
+        this.direction.to === "frontend" &&
+        sent.kind === "type" &&
+        sentElement.kind === "type" &&
+        !this.checker.isTypeAssignableTo(sent.type, member) &&
+        this.checker.isTypeAssignableTo(sentElement.type, memberElement)
+      ) {
+        return [this.notAssignable(position, sent, whole)];
+      }
+      return issues;
     }
     // A declared type is what TypeScript compares; a shape the client assembled has no whole to compare.
     const assignable =
@@ -893,7 +944,11 @@ class ShapeComparator {
       this.at,
       this.direction.from === "frontend",
     );
-    if (!shape || sentElement || this.checker.isArrayType(member)) {
+    if (
+      !shape ||
+      (sentElement && this.direction.from === "frontend") ||
+      this.checker.isArrayType(member)
+    ) {
       if (assignable !== true) {
         problems.push(this.notAssignable(position, sent, whole));
       }
@@ -935,6 +990,23 @@ class ShapeComparator {
         position,
       ),
     );
+    // A declared {} accepts any non-nullish value. Unlike a literal {}, it
+    // cannot establish what keys the client copies into an optional schema.
+    if (
+      !problems.length &&
+      assignable &&
+      this.direction.from === "frontend" &&
+      sent.kind === "type" &&
+      !properties(sent.type).length &&
+      !shape.indexes.length
+    ) {
+      problems.push({
+        status: "unverified",
+        position,
+        detail:
+          "the frontend type has no declarations for the keys copied at runtime",
+      });
+    }
     if (!problems.length && assignable === false) {
       problems.push(this.notAssignable(position, sent, whole));
     }

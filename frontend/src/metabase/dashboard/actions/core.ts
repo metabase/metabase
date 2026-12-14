@@ -174,3 +174,11 @@ export const fetchDashboardFulfilled = createAction<
 export const dashboardLayoutFetched = createAction<
   ReturnType<typeof fetchDashboard.fulfilled>["payload"]["entities"]
 >("metabase/dashboard/DASHBOARD_LAYOUT_FETCHED");
+
+/**
+ * Hands a dashboard that was just loaded to the dashboard page that the next navigation opens, so the page does not request it again.
+ * It is dropped when a load of that dashboard ends, or at the second navigation after the hand-over.
+ */
+export const setPrefetchedDashboard = createAction<Dashboard>(
+  "metabase/dashboard/SET_PREFETCHED_DASHBOARD",
+);

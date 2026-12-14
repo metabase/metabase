@@ -204,6 +204,17 @@
                                 (false? (:required %)))
                           paging)))))))))
 
+(deftest direct-paging-reads-are-declared-test
+  (when config/ee-available?
+    (require 'metabase-enterprise.api-routes.routes))
+  ;; Only check direct reads. Helpers can page on behalf of a handler, and request/paged? can reject paging.
+  (doseq [nmspace (all-ns)
+          [[method route] {:keys [form]}] (api.macros/ns-routes nmspace)
+          param (into #{} (keep {'request/limit :limit, 'request/offset :offset})
+                      (tree-seq coll? seq (:body form)))]
+    (testing (str (ns-name nmspace) " " method " " route)
+      (is (contains? (set (get-in form [:metadata :paging])) param)))))
+
 (defn- undeclared-empty-schemas
   "The malli forms that make generating the OpenAPI spec of `routes` fail for compiling to a JSON Schema that accepts
   anything without saying so."

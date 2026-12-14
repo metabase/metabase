@@ -13,7 +13,7 @@ On the Azure management console, click on the **Resource Groups** icon at the to
 
 On the resource group page, click on the **+ Add** button in the top bar to create a new resource group. On the **Create a resource group** page, select your valid Azure Subscription, enter the name of your resource group, and select a region.
 
-![Create a Resource Group](images/AZResource_group_Add.png)
+![Create a Resource Group](https://cdn.metabase.com/docs/faf908d06a5c7da7ca92a44729593c1c04cf0466bb8ee0b017a9de2bcd8a8ae9/AZResource_group_Add.png)
 
 Click **Next** until you see the **Create** button, then click it.
 
@@ -23,11 +23,11 @@ When selecting the region for your Metabase, you should consider the location of
 
 At the center of the page, click on the **Create resources** button. Search for **VNET**:
 
-![VNET Marketplace](images/AZMarketPlaceVnet.png)
+![VNET Marketplace](https://cdn.metabase.com/docs/b04c0f8f90ae5bb3e017149eff1d8b0334a64e78d64733b0a6f6bce5d6bdb10c/AZMarketPlaceVnet.png)
 
 Select the VNET product from Microsoft, and click **Create**:
 
-![VNET Product](images/AZVnet.png)
+![VNET Product](https://cdn.metabase.com/docs/5ab0dcaa3b36555d59c14b483e6f232a4d518c5a13a5817e8b6eba2600cb3f9c/AZVnet.png)
 
 Enter a name for the virtual network and select the same region you used for the resource group. Click on **Next: IP Addresses** button at the bottom.
 
@@ -38,7 +38,7 @@ In the IPv4 address, you should have a default value of 10.0.0.0/16 (otherwise a
 - one subnet named public, with the subnet address range of 10.0.1.0/24, and
 - one subnet named private with the subnet range of 10.0.2.0/24.
 
-![Azure network configuration](images/AZNetworks.png)
+![Azure network configuration](https://cdn.metabase.com/docs/7973a1ef5fa3fa720a271daa83b2e3e0b1117082a6cffb2374b167bd36062391/AZNetworks.png)
 
 Click **Next** until you get to the **Review and create** page, then click on the **Create** button at the bottom to create your network.
 
@@ -46,7 +46,7 @@ Click **Next** until you get to the **Review and create** page, then click on th
 
 From the Azure Management console homepage, create a new resource. This time search for **Azure Database for PostgreSQL**. You can also find this database in the Marketplace menu under **Databases**.
 
-![Azure PostgreSQL](images/AZDatabase.png)
+![Azure PostgreSQL](https://cdn.metabase.com/docs/0f9975276e808e57c9fb26ef4657af67dce30c8c488ced18e0a258f3cbdef327/AZDatabase.png)
 
 In the next page you will have to select the way you will use the service. Choose **Single server** for now, which is a good starting point, but consider that this will create just one instance of PostgreSQL that will be your single point of failure.
 
@@ -69,7 +69,7 @@ On the properties page for the Azure for PostgreSQL database, you can manage par
 
 On the left menu, click on **Private endpoint connection** which is situated under **Security**
 
-![Azure Database for PostgreSQL](images/AZPostgreSQLMain.png)
+![Azure Database for PostgreSQL](https://cdn.metabase.com/docs/3a6ef0ba26a1e6f6006b785966eb5f995009f569776f6b3bf4a2b019a8bb29ae/AZPostgreSQLMain.png)
 
 Now click on the button of the top bar with a plus sign that says **Private endpoint**. In the page that opens:
 
@@ -77,7 +77,7 @@ Now click on the button of the top bar with a plus sign that says **Private endp
 2. On the **Resource** section of the configuration, ensure that **Resource type** is set to `Microsoft.DBforPostgreSQL/servers` which will enable you to select in the dropdown below the server created in the previous step, and leave **Target sub-resource** with the default value
 3. On the **Configuration** section, the only value that needs to be changed is the **Subnet** one, where you need to select the **private** subnet that you created on the first step of this guide, and leave everything else as it is.
 
-![Azure PrivateLink config](images/AZPrivateLink.png)
+![Azure PrivateLink config](https://cdn.metabase.com/docs/9c230ffe03b0211c32fa2b0d6a5737c974a70ddd4ef7512431687d720b88b282/AZPrivateLink.png)
 
 Now go to the last step and click **Create**. Once the endpoint is created, you will need to do two things before proceeding:
 
@@ -87,7 +87,7 @@ Now go to the last step and click **Create**. Once the endpoint is created, you 
 ## Step 5: Create web application (deploy Metabase)
 
 At last, the step where all the magic comes together: go to your resource group and add a new resource, or search for **Web App** in the Marketplace (blue globe icon).
-![Azure web app](images/AZMarketplaceWebApp.png)
+![Azure web app](https://cdn.metabase.com/docs/4ce16b718ca495b81ffcdf5a4591381f1c1073e26dd5dd284136281a18977918/AZMarketplaceWebApp.png)
 
 Now set up the following values on the page (resource group should be the same as in the first step):
 
@@ -110,11 +110,11 @@ Click **Next** until you get to the last section, then click **Create**, and wai
 
 Now go to the application configuration page and click on **Settings** -> **Networking** on the left side of the page. On the next page, click on **Click here to configure** under **VNET integration**.
 
-![Azure VNET integration](images/AZVNETintegration.png)
+![Azure VNET integration](https://cdn.metabase.com/docs/28ba2a9dd3c1f788fa3d617e427f90adc5ceb46c577e35bf71ece93e493c8527/AZVNETintegration.png)
 
 Now click on the huge plus sign next to **Add VNET** and select the VNET that you created, and the public subnet. Click **OK**.
 
-![Azure VNET public subnet](images/AZVNETPublicSubnet.png)
+![Azure VNET public subnet](https://cdn.metabase.com/docs/124a79e04887e08c01666719c0002ac9fec91fa244a81caede21fcf426340c52/AZVNETPublicSubnet.png)
 
 Return to the application configuration page and click on **Settings** -> **Configuration** on the left side of the page. You should see a few Application Settings already configured.
 

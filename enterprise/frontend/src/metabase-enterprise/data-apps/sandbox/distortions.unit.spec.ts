@@ -1,4 +1,5 @@
 import { makeDistortionCallback } from "./distortions";
+import { hostRealmElementGuard } from "./host-element-guard";
 import type { SandboxRealm } from "./types";
 
 // A minimal stand-in for the iframe window the data-app sandbox is built on.
@@ -146,6 +147,65 @@ describe("makeDistortionCallback", () => {
 
     expect(distortedFrameElementGetter()).toBeNull();
     expect(callback(frameElement)).toBe(frameElement);
+  });
+
+  it("collapses a same-origin child frame's window reached by index to the gated window", () => {
+    const childFrame = document.createElement("iframe");
+    document.body.appendChild(childFrame);
+    const childWindow = childFrame.contentWindow;
+
+    if (!childWindow) {
+      throw new Error("Expected the child frame to have a window");
+    }
+
+    const callback = makeDistortionCallback("sales", window, []);
+    const describeWindow = (value: object) => {
+      if (value === window) {
+        return "gated window";
+      }
+
+      return value === childWindow ? "child frame window" : "other value";
+    };
+
+    expect(describeWindow(callback(childWindow))).toBe("gated window");
+    childFrame.remove();
+  });
+
+  it("reads the SVG document of a realm-creating element as null", () => {
+    const svgDocument = { title: "child frame document" };
+    const iframePrototype = {
+      getSVGDocument() {
+        return svgDocument;
+      },
+    };
+    const win: SandboxRealm & { HTMLIFrameElement: { prototype: object } } = {
+      ...fakeWindow(),
+      HTMLIFrameElement: { prototype: iframePrototype },
+    };
+
+    const callback = makeDistortionCallback("sales", win, []);
+    const distortedGetSVGDocument = callback(iframePrototype.getSVGDocument);
+
+    if (typeof distortedGetSVGDocument !== "function") {
+      throw new Error("Expected a getSVGDocument distortion");
+    }
+
+    expect(distortedGetSVGDocument()).toBeNull();
+  });
+
+  it("keeps app code from running the export grant", () => {
+    const callback = makeDistortionCallback("sales", fakeWindow(), []);
+    const distortedGrant = callback(hostRealmElementGuard.withIframeGrant);
+
+    expect(distortedGrant).not.toBe(hostRealmElementGuard.withIframeGrant);
+
+    if (typeof distortedGrant !== "function") {
+      throw new Error("Expected an export grant distortion");
+    }
+
+    expect(() => {
+      distortedGrant(async () => document.createElement("iframe"));
+    }).toThrow("[data-app sales] blocked API call: export grant");
   });
 
   it("leaves the target window itself untouched (parent chain stops at self)", () => {

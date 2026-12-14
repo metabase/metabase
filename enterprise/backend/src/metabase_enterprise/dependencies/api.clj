@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.models.dependency :as dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
@@ -62,7 +63,7 @@
   "`entity` slimmed to the keys the response shows when it is a hydrated Collection, Dashboard, or Document."
   [entity :- ::data-value]
   (case (t2/model entity)
-    :model/Collection (select-keys entity [:id :name :authority_level :is_personal :namespace :location])
+    :model/Collection (select-keys entity [:id :name :authority_level :is_personal :namespace :location :type])
     :model/Dashboard  (select-keys entity [:id :name])
     :model/Document   (select-keys entity [:id :name])
     entity))
@@ -475,12 +476,14 @@
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
-  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency."
+  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency. On a
+  node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [starting-nodes [[type id]]
         upstream-graph (readable-graph-dependencies {:include-archived-items :all})
         downstream-graph (graph/cached-graph (readable-graph-dependents))
@@ -589,7 +592,9 @@
    - `query`: Search string to filter results by name or location (case-insensitive)
    - `include-personal-collections`: Include items in personal collections (default: false)
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
-   - `sort-direction`: Sort direction - asc or desc (default: asc)"
+   - `sort-direction`: Sort direction - asc or desc (default: asc)
+
+   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type dependent-types dependent-card-types broken
            query include-personal-collections sort-column sort-direction]
@@ -597,6 +602,7 @@
          sort-column :name
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
         nodes (vec (-> (graph/children-of downstream-graph [[type id]])
                        (get [type id])))

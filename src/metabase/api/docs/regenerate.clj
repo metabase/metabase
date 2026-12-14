@@ -1,5 +1,5 @@
 (ns metabase.api.docs.regenerate
-  "Writing `openapi.json` to disk, and the debounced scheduler that requests a rewrite.
+  "Builds the OpenAPI spec that `openapi.json` serves, writes it to disk, and schedules debounced rewrites.
 
   Split out of [[metabase.api.docs]] so that [[metabase.api.macros]] can name
   [[request-spec-regeneration!]] directly: `metabase.api.docs` reaches `metabase.api.macros` through
@@ -26,17 +26,19 @@
     #'map? (into (sorted-map) &match)
     #'set? (into (sorted-set) &match)))
 
-(defn open-api-object
-  "The complete API document for the routes mounted on `root-handler`."
+(defn openapi-spec
+  "The complete OpenAPI specification for `root-handler`, with the server entry that `openapi.json` carries."
   [root-handler]
-  (assoc (open-api/root-open-api-object root-handler) :servers [{:url "" :description "Metabase API"}]))
+  (merge
+   (open-api/root-open-api-object root-handler)
+   {:servers [{:url "", :description "Metabase API"}]}))
 
 (defn write-openapi-spec-to-file!
   "Write the complete spec to `output-path`, defaulting to [[openapi-file-path]] for local regeneration."
   ([root-handler]
    (write-openapi-spec-to-file! root-handler openapi-file-path))
   ([root-handler output-path]
-   (let [spec (sort-keys (open-api-object root-handler))
+   (let [spec (sort-keys (openapi-spec root-handler))
          file (.getAbsoluteFile (io/file output-path))]
      (io/make-parents file)
      (let [temp (java.io.File/createTempFile ".openapi-" ".json" (.getParentFile file))]

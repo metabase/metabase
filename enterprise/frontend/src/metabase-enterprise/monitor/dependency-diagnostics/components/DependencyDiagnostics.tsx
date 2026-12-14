@@ -170,6 +170,7 @@ export function DependencyDiagnostics({
         ) : (
           <DiagnosticsTable
             nodes={nodes}
+            selectedNode={selectedNode}
             mode={mode}
             page={page}
             sortOptions={getSortOptions(params)}

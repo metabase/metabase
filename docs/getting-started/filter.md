@@ -19,7 +19,7 @@ We assume that you already know how to [Ask a question in the query builder](./a
 
 - When viewing a table, you can click on the column header to filter by that column:
 
-  ![Table column with a filter](./images/column-filter.png)
+  ![Table column with a filter](https://cdn.metabase.com/docs/5295ce5499e9d9bc2e493126ab1e06d708b5b8b664ab690174685fc04ef365a2/column-filter.png)
 
 - In the query builder you can add a Filter block and select a column to filter on. Check out [Ask a question in the query builder](./ask-a-question.md) for a tutorial on the query builder!
 
@@ -29,11 +29,11 @@ You can filter based on a data point with a single click:
 
 - When viewing a table, click on a cell to filter the entire table based on that cell’s value
 
-  ![Table cell with a filter popup](./images/cell-filter.png)
+  ![Table cell with a filter popup](https://cdn.metabase.com/docs/a2afde702a05469c68c337e62005519e32fcc74fd247bc29549da17565dc1aa8/cell-filter.png)
 
 - When viewing a chart, click on a part of the chart (a data point, a bar, a pie segment, and so on) to filter the chart based on the data point’s values:
 
-  ![Chart data point with a filter popup](./images/chart-point-filter.png)
+  ![Chart data point with a filter popup](https://cdn.metabase.com/docs/6189b582edc395635949534cd14ccaa8432507292ab76d7818bd9da92fbb3609/chart-point-filter.png)
 
   To see this in action, go to the “E-commerce Insights” dashboard in the Examples collection that comes with every new Metabase instance, and try clicking on different parts of the "Revenue and orders over time" chart.
 
@@ -41,11 +41,11 @@ You can filter based on a data point with a single click:
 
 On charts with a date breakout, you’ll have a widget at the bottom of the screen to restrict or expand the date range:
 
-![Date widget on a time series chart](./images/date-widget.png)
+![Date widget on a time series chart](https://cdn.metabase.com/docs/d58d11a497f6231aa962122cb186dcd2db134a1722cb0c0b4e59bcbb8db6b063/date-widget.png)
 
 ## Add multiple filters at once
 
-![Click the plus button to add another filter before running the query](./images/add-multiple-filters.png)
+![Click the plus button to add another filter before running the query](https://cdn.metabase.com/docs/994ea9394f73d974397841c0a4ae6581ef50170d4bf0a1281e08965159cda3a2/add-multiple-filters.png)
 
 When viewing a table or a chart, you can add multiple filters at once, without applying the filter each time. To add more filters, click on the “Filter” button at the top right. To add more filters without running them, click on the **+** button. To run your query once you've added your filters, hit the **Play** button at the center of the screen.
 
@@ -75,17 +75,17 @@ To filter a summary:
 
 - In the query builder: add a Filter block after the Summarize block:
 
-  ![Filter summary](./images/filter-summary-qb.png)
+  ![Filter summary](https://cdn.metabase.com/docs/5c272d33b32502192d08a6ac25780bbab1dc064756ef6e0636714b452482df52/filter-summary-qb.png)
 
 - When viewing a chart or a table: click on the “Filter” button and select “Summaries” from the left sidebar
 
-  ![Filter summary in modal](./images/filter-summary-modal.png)
+  ![Filter summary in modal](https://cdn.metabase.com/docs/fd25019effd7c198045d4241e52b1d15c38cb3225cf7cf1d2df299bb039df930/filter-summary-modal.png)
 
 ### Filter for multiple values
 
 Some filter types allow you to filter for multiple values at once. In dropdown filters, you can select multiple values by clicking on checkboxes. In text box filters like “Contains” and “Starts with”, you can press “,” (comma) after entering a value to add another value.
 
-![Contains filter with two values](./images/contains-two-filters.png)
+![Contains filter with two values](https://cdn.metabase.com/docs/2a4062309a4a7a8ade7e8883bf2bd9ecafaa246cd3b8770628fec250d4930b2d/contains-two-filters.png)
 
 The logic of how Metabase combines values on the same filter depends on whether you add multiple values in a single filter, or use a separate filter for each value:
 
@@ -148,6 +148,6 @@ When displaying a table or chart, Metabase automatically limits the results to 2
 
 - While viewing a table or a chart, click on "Showing X rows" in the bottom right corner, edit the limit, and hit "Enter":
 
-  ![Limit table view](./images/limit-display.png)
+  ![Limit table view](https://cdn.metabase.com/docs/2476256c62de8ea08fcd048196237614ab16a19f05c4392ada292f9729ec0fb9/limit-display.png)
 
 By default, Metabase won't display more than 2,000 rows (or 10,000 rows for summarized results) to avoid overloading your browser.

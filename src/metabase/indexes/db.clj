@@ -39,7 +39,7 @@
   pending deletion."
   [transform-ids :- [:sequential {:min 1} ::lib.schema.id/transform]]
   (app-db/select-batched #(t2/select [:model/TableIndex :id :status :error_message]
-                                     :transform_id [:in [:auto/param %]]
+                                     :transform_id [:in %]
                                      :status [:not= :delete-pending])
                          transform-ids))
 
@@ -78,12 +78,12 @@
   [:map {:closed true}
    [:status           {:optional true} [:maybe [:or :keyword :string]]]
    [:error_message    {:optional true} [:maybe :string]]
-   [:last_executed_at {:optional true} [:= :%now]]])
+   [:last_executed_at {:optional true} [:= [:now]]]])
 
 (mu/defn table-index-statuses
   "The id, status and error message of each of the TableIndexes with `ids`."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/select-batched #(t2/select [:model/TableIndex :id :status :error_message] :id [:in [:auto/param %]]) ids))
+  (app-db/select-batched #(t2/select [:model/TableIndex :id :status :error_message] :id [:in %]) ids))
 
 (defn- update-by-changes!
   "Apply `changes` to the TableIndexes of `rows` with one plain update through the model per partition, `where`
@@ -124,4 +124,4 @@
    error-message :- :string]
   (t2/update! :model/TableIndex
               :transform_id transform-id :index_name index-name
-              {:status :failed :error_message error-message :last_executed_at :%now}))
+              {:status :failed :error_message error-message :last_executed_at [:now]}))

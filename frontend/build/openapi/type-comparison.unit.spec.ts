@@ -182,6 +182,41 @@ describe("type comparison", () => {
     ).toBe("compatible");
   });
 
+  it("should keep matching empty dictionary schemas compatible", () => {
+    expect(
+      compare({
+        frontend: "Record<string, never>",
+        backend: "{ [key: string]: never }",
+      }).status,
+    ).toBe("compatible");
+  });
+
+  it("should reject a readonly response array when a mutable array is expected", () => {
+    expect(
+      compare({ frontend: "string[]", backend: "readonly string[]" }).status,
+    ).toBe("mismatch");
+  });
+
+  it.each(["[]", "never[]"])(
+    "should leave field coverage unverified without a backend element type in %s",
+    (backend) => {
+      expect(compare({ frontend: "{ id: number }[]", backend }).status).toBe(
+        "unverified",
+      );
+    },
+  );
+
+  it.each([
+    ["string", "{ length: number; missing?: string }"],
+    ["string[]", "{ length: number; missing?: string }"],
+    ["{ id: number }[]", "{ [i: number]: { id: number; missing?: string } }"],
+  ])(
+    "should check fields when %s structurally fits %s",
+    (backend, frontend) => {
+      expect(compare({ frontend, backend }).status).toBe("mismatch");
+    },
+  );
+
   it("should check each backend tuple element against the consumed array fields", () => {
     const result = compare({
       frontend: "{ id: number; nickname?: string }[]",

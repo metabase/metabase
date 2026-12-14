@@ -159,7 +159,7 @@
        [:map {:closed true}
         [:data_authority {:optional true} ::data-authorities]
         [:data_source {:optional true} [:maybe ::data-sources]]
-        [:data_layer {:optional true} [:maybe ::data-layers]]
+        [:data_layer {:optional true} ::data-layers]
         [:entity_type {:optional true} [:maybe :string]]
         [:owner_email {:optional true} [:maybe :string]]
         [:owner_user_id {:optional true} [:maybe :int]]]]]
@@ -212,6 +212,7 @@
         db-ids (sort (set (map :db_id tables)))]
     (doseq [database (data-studio.db/databases db-ids)]
       (try
+        (driver.u/check-not-stub database)
         (binding [driver.settings/*allow-testing-h2-connections* true
                   driver.settings/*allow-testing-sqlite-connections* true]
           (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))

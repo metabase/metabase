@@ -674,7 +674,7 @@
   "The setting's `value_with_aad` exactly as it sits in the DB, bypassing the model's decrypting read."
   [setting-key]
   (-> (mdb/query {:select [:value_with_aad]
-                  :from   [:setting]
+                  :from   [(t2/table-name :model/Setting)]
                   :where  [:= :key (name setting-key)]})
       first :value_with_aad))
 
@@ -1017,7 +1017,7 @@
                                            ;; site-wide row for a Database-local-only Setting
                                            (t2/delete! :model/Setting :key (name setting-name))
                                            (when site-wide-value
-                                             (t2/insert! :setting
+                                             (t2/insert! (t2/table-name :model/Setting)
                                                          :key            (name setting-name)
                                                          :value          (str site-wide-value)
                                                          :value_with_aad (encryption/maybe-encrypt
@@ -1931,11 +1931,11 @@
     (mt/with-temp-empty-app-db [_conn :h2]
       (mdb/setup-db! :create-sample-content? false)
       (encryption-test/with-secret-key "ABCDEFGH12345678"
-        (t2/delete! :setting :key "toucan-name")
-        (t2/delete! :setting :key "test-never-encrypted-setting")
+        (t2/delete! (t2/table-name :model/Setting) :key "toucan-name")
+        (t2/delete! (t2/table-name :model/Setting) :key "test-never-encrypted-setting")
         ;; `value` only, as that version writes it: encrypted for a setting that encrypts, plaintext for one that does not
-        (t2/insert! :setting [{:key "toucan-name", :value (encryption/encrypt "Lenny")}
-                              {:key "test-never-encrypted-setting", :value "foobar"}])
+        (t2/insert! (t2/table-name :model/Setting) [{:key "toucan-name", :value (encryption/encrypt "Lenny")}
+                                                    {:key "test-never-encrypted-setting", :value "foobar"}])
         (mdb.setting/migrate-settings!)
         (testing "an encrypted row's value is stored under its AAD"
           (is (= "Lenny" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name)))))
@@ -1948,7 +1948,7 @@
         (testing "a row that already has a stored value is left byte-identical, whatever `value` says beside it"
           (toucan-name! "Sad Can")
           (let [before (raw-setting-value-with-aad :toucan-name)]
-            (t2/update! :setting :key "toucan-name" {:value (encryption/encrypt "Bird Can")})
+            (t2/update! (t2/table-name :model/Setting) :key "toucan-name" {:value (encryption/encrypt "Bird Can")})
             (mdb.setting/migrate-settings!)
             (is (= before (raw-setting-value-with-aad :toucan-name)))
             (is (= "Sad Can" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name))))))))))
@@ -1962,8 +1962,8 @@
     (mdb/setup-db! :create-sample-content? false)
     (encryption-test/with-secret-key "ABCDEFGH12345678"
       (mdb/encrypt-db (mdb/db-type) (mdb/data-source) nil)
-      (t2/insert! :setting [{:key "read-only-mode", :value "false", :value_with_aad "false"}
-                            {:key "toucan-name", :value (encryption/encrypt "Lenny")}])
+      (t2/insert! (t2/table-name :model/Setting) [{:key "read-only-mode", :value "false", :value_with_aad "false"}
+                                                  {:key "toucan-name", :value (encryption/encrypt "Lenny")}])
       (mdb.setting/migrate-settings!)
       (is (= "Lenny" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name)))))))
 
@@ -2051,6 +2051,29 @@
   (is (nil? (setting/env-var-value :test-setting-with-deprecated-name)))
   (is (= [] (deprecated-env-var-warnings))))
 
+(deftest deprecated-name-resolves-to-setting-test
+  (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
+    (testing "a deprecated name is registered, and an unknown name is not"
+      (is (setting/registered? :old-test-setting-name))
+      (is (not (setting/registered? :no-such-test-setting-name))))
+    (testing "setting a deprecated name sets the setting, stored under its current name"
+      (setting/set! :old-test-setting-name "via-old-name")
+      (is (= "via-old-name" (test-setting-with-deprecated-name)))
+      (is (= "via-old-name" (setting/get :old-test-setting-name)))
+      (is (not (t2/exists? :model/Setting :key "old-test-setting-name"))))))
+
+(deftest set-many-current-name-wins-over-deprecated-name-test
+  (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
+    (testing "a deprecated name alone sets the setting"
+      (setting/set-many! {:old-test-setting-name "old"})
+      (is (= "old" (test-setting-with-deprecated-name))))
+    (testing "the current name wins over the deprecated name, in either order"
+      (doseq [settings [{:old-test-setting-name "old" :test-setting-with-deprecated-name "current"}
+                        {:test-setting-with-deprecated-name "current" :old-test-setting-name "old"}]]
+        (setting/set! :test-setting-with-deprecated-name nil)
+        (setting/set-many! settings)
+        (is (= "current" (test-setting-with-deprecated-name)))))))
+
 (deftest env-var-source-names-the-variable-actually-set-test
   (testing "the value comes back with the name of the variable that supplied it, so a message about the value can
            point at the variable the operator set rather than at one they did not"
@@ -2071,6 +2094,21 @@
         (is (nil? (setting/env-var-source :test-setting-with-deprecated-name)))))
     (testing "nil when neither is set"
       (is (nil? (setting/env-var-source :test-setting-with-deprecated-name))))))
+
+(deftest user-facing-info-names-env-var-that-sets-value-test
+  (let [info #(select-keys (#'setting/user-facing-info (#'setting/resolve-setting :test-setting-with-deprecated-name))
+                           [:is_env_setting :env_name :default])]
+    (testing "a value from the deprecated env var is reported under the name of that variable"
+      (mt/with-temp-env-var-value! [mb-old-test-setting-name "LEGACY"]
+        (is (= {:is_env_setting true
+                :env_name       "MB_OLD_TEST_SETTING_NAME"
+                :default        "Using value of env var $MB_OLD_TEST_SETTING_NAME"}
+               (info)))))
+    (testing "with no env var set, the variable of the current name is reported"
+      (is (= {:is_env_setting false
+              :env_name       "MB_TEST_SETTING_WITH_DEPRECATED_NAME"
+              :default        nil}
+             (info))))))
 
 (deftest deprecated-name-empty-primary-blocks-fallback-test
   (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name ""

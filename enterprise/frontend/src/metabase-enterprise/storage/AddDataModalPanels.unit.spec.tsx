@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { act, screen } from "__support__/ui";
-import { setupHostedInstance } from "metabase/nav/containers/MainNavbar/MainNavbarContainer/AddDataModal/tests/setup";
+import { setupHostedInstance } from "metabase/nav/components/AddDataModal/tests/setup";
 import { mockStorageCloudAddOn } from "metabase-types/api/mocks/add-ons";
 
 import { type Clicker, confirmPurchaseModal } from "./test-utils";

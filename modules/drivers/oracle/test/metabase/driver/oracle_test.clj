@@ -46,7 +46,10 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.time LocalDateTime)))
+   (java.io ByteArrayOutputStream FileInputStream)
+   (java.security KeyStore)
+   (java.time LocalDateTime)
+   (java.util Base64)))
 
 (set! *warn-on-reflection* true)
 
@@ -290,7 +293,7 @@
     ;; fetch or a local file read. `(NONE)` is the driver's spelling for "no providers at all".
     (is (= "(NONE)" (System/getProperty "oracle.jdbc.configurationProviders")))))
 
-(deftest connection-properties-test
+(deftest ^:parallel connection-properties-test
   (testing "Connection properties should be returned properly (including transformation of secret types)"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (let [expected [{:type :group
@@ -408,7 +411,7 @@
           (is (= [[1M]]
                  (mt/rows (qp/process-query (lib/native-query (mt/metadata-provider) "SELECT 1 FROM dual"))))))))))
 
-(deftest timezone-id-test
+(deftest ^:parallel timezone-id-test
   (mt/test-driver :oracle
     (is (= (t/zone-id "Z")
            (-> (driver/db-default-timezone :oracle (lib.metadata/database (mt/metadata-provider)))
@@ -796,7 +799,7 @@
                 (m/find-first (comp #{"created_at"} :name)
                               (mt/cols (qp/process-query query)))))))))
 
-(deftest date-filter-variable
+(deftest ^:parallel date-filter-variable
   (testing "Date filter variables work against date-times"
     (mt/test-driver
       :oracle
@@ -820,7 +823,7 @@
                    (mt/rows
                     (qp/process-query query-with-params))))))))))
 
-(deftest inline-local-date-time-test
+(deftest ^:parallel inline-local-date-time-test
   (mt/test-driver
     :oracle
     (let [mp (mt/metadata-provider)
@@ -845,7 +848,7 @@
             (is (str/includes? (get-in results [:data :native_form]) y))
             (is (= [[1000]] (mt/formatted-rows [int] results)))))))))
 
-(deftest native-relative-dates-against-date-test
+(deftest ^:parallel native-relative-dates-against-date-test
   (testing "Relate date times against native queries use appropriate parameter types"
     (mt/test-driver
       :oracle
@@ -869,7 +872,7 @@
             (is (= 2 (count parameters)))
             (is (= [LocalDateTime LocalDateTime] (map type parameters)))))))))
 
-(deftest nest-window-functions-test
+(deftest ^:parallel nest-window-functions-test
   (mt/test-driver
     :oracle
     (let [mp (mt/metadata-provider)
@@ -888,7 +891,7 @@
                                 (lib/breakout products-category))]
       (is (= 20 (count (mt/rows (qp/process-query query))))))))
 
-(deftest table-privileges-test
+(deftest ^:parallel table-privileges-test
   (mt/test-driver :oracle
     (testing "`current-user-table-privileges` returns correct structure and privileges"
       (let [conn-spec   (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
@@ -979,3 +982,31 @@
         (is (= [[1345 "Alice Connelly"]]
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
+
+(defn- keystore-data-uri [^String type ^String password]
+  (let [store (doto (KeyStore/getInstance type)
+                (.load nil nil))
+        out   (ByteArrayOutputStream.)]
+    (.store store out (.toCharArray password))
+    (str "data:application/octet-stream;base64," (.encodeToString (Base64/getEncoder) (.toByteArray out)))))
+
+(defn- open-keystore [^String type path ^String password]
+  (with-open [in (FileInputStream. (str path))]
+    (doto (KeyStore/getInstance type)
+      (.load in (.toCharArray password)))))
+
+(deftest ^:parallel uploaded-jks-keystore-and-truststore-open-test
+  (testing "uploaded JKS keystores and truststores are decoded and open with the detected type (#28129)"
+    (let [spec (sql-jdbc.conn/connection-details->spec
+                :oracle
+                {:host "h", :port 1521, :sid "ORCL", :ssl true
+                 :ssl-use-keystore              true
+                 :ssl-keystore-options          "uploaded"
+                 :ssl-keystore-value            (keystore-data-uri "JKS" "pw")
+                 :ssl-keystore-password-value   "pw"
+                 :ssl-use-truststore            true
+                 :ssl-truststore-options        "uploaded"
+                 :ssl-truststore-value          (keystore-data-uri "JKS" "pw")
+                 :ssl-truststore-password-value "pw"})]
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.keyStoreType spec) (:javax.net.ssl.keyStore spec) "pw")))
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.trustStoreType spec) (:javax.net.ssl.trustStore spec) "pw"))))))

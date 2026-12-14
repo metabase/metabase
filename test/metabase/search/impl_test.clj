@@ -5,20 +5,25 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.core :as lib]
    [metabase.queries-rest.api.card :as api.card]
    [metabase.queries.models.card :as card]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.in-place.legacy :as search.legacy]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.transforms.feature-gating :as transforms.gating]
-   [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2]))
 
 (deftest ^:parallel parse-engine-test
@@ -57,22 +62,22 @@
 (deftest ^:parallel order-clause-test
   (testing "it includes all columns and normalizes the query"
     (is (= [[:case
-             [:like [:lower :model] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :display_name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :description] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :collection_name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :collection_type] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :display] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :display_type] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :table_schema] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :table_name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :table_display_name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :table_description] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :database_name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :model_name] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :dataset_query] (h2x/like-substring "foo")] [:inline 0]
-             [:like [:lower :slug] (h2x/like-substring "foo")] [:inline 0]
+             [:like [:lower :model] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :display_name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :description] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :collection_name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :collection_type] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :display] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :display_type] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :table_schema] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :table_name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :table_display_name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :table_description] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :database_name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :model_name] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :dataset_query] (funnysql.util/like-substring "foo")] [:inline 0]
+             [:like [:lower :slug] (funnysql.util/like-substring "foo")] [:inline 0]
              :else [:inline 1]]]
            (search.legacy/order-clause "Foo")))))
 
@@ -413,3 +418,107 @@
             [row]      (#'search.impl/hydrate-checks search-ctx :read [{:model "indexed-entity", :id 1, :database_id nil}])]
         (is (false? (#'search.impl/check-permissions-for-model search-ctx row)))
         (is (= [] (messages)))))))
+
+(deftest search-in-worktree-reads-worktree-content-in-place-test
+  (when config/ee-available?
+    (let [search-term "Worktree search test card"]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+                     :model/Card               {main-card-id :id} {:name search-term}]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Card {card-id :id} {:name search-term}]
+            (testing "search in worktree uses in-place engine whatever engine it asks for"
+              (is (= :search.engine/in-place (#'search.impl/parse-engine "appdb"))))
+            (testing "search in worktree finds its content and not default worktree's"
+              (mt/with-current-user (mt/user->id :crowberto)
+                (is (= #{card-id}
+                       (->> (search.impl/search (search.impl/search-context
+                                                 {:search-string         search-term
+                                                  :search-engine         "appdb"
+                                                  :archived              false
+                                                  :models                #{"card"}
+                                                  :current-user-id       (mt/user->id :crowberto)
+                                                  :is-superuser?         true
+                                                  :is-impersonated-user? false
+                                                  :is-sandboxed-user?    false
+                                                  :is-routed-user?       false}))
+                            :data
+                            (map :id)
+                            (filter #{main-card-id card-id})
+                            set)))))))))))
+
+(defn- timing-search-context [overrides]
+  (merge {:search-engine                  :search.engine/appdb
+          :search-string                  nil
+          :models                         #{"card"}
+          :archived?                      false
+          :current-user-id                1
+          :is-superuser?                  true
+          :is-data-analyst?                false
+          :is-impersonated-user?           false
+          :is-sandboxed-user?              false
+          :is-routed-user?                 false
+          :model-ancestors?                false
+          :enabled-transform-source-types #{}}
+         overrides))
+
+(deftest ranked-results-timing-test
+  (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]
+                                  [{:telemetry-caller :metabot, :search-engine :search.engine/in-place
+                                    :search-string "orders"} true]
+                                  [{:telemetry-caller :api, :search-string nil} false]
+                                  [{:telemetry-caller :api, :search-engine :search.engine/semantic
+                                    :search-string "orders"} true]
+                                  [{:search-string "orders"} false]]
+          fail? [false true]]
+    (let [observed (atom [])
+          failure  (ex-info "engine failed" {})
+          ctx      (timing-search-context ctx-overrides)]
+      (with-redefs [search.engine/results (fn [_] (if fail? (throw failure) []))]
+        (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
+          (if fail?
+            (is (identical? failure (try (search.impl/ranked-results ctx)
+                                         (catch Exception e e))))
+            (is (empty? (search.impl/ranked-results ctx))))
+          (if (and timed? (not fail?))
+            (is (=? [[:metabase-search/rank-duration-ms {:engine (name (:search-engine ctx))} #(<= 0 %)]]
+                    @observed))
+            (is (empty? @observed))))))))
+
+(deftest stage-counter-sequence-test
+  (let [counted (atom [])]
+    (with-redefs [search.engine/results   (constantly [])
+                  search.engine/model-set (constantly #{"card"})]
+      (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+        (search.impl/search (timing-search-context {:telemetry-caller            :api
+                                                    :calculate-available-models? true}))))
+    ;; Model counts finish after the page, so the stages do not overlap.
+    (is (=? [[:metabase-search/stage-ms {:caller "api", :stage "rank"} #(<= 0 %)]
+             [:metabase-search/stage-ms {:caller "api", :stage "page"} #(<= 0 %)]
+             [:metabase-search/stage-ms {:caller "api", :stage "model-set"} #(<= 0 %)]]
+            @counted))))
+
+(deftest search-timing-spans-test
+  (tracing.tu/with-span-exporter [exporter]
+    (with-redefs [search.engine/results (constantly [])]
+      (mt/with-dynamic-fn-redefs [tracing/group-enabled? (fn [group] (= group :search))]
+        (search.impl/search (timing-search-context {}))
+        (is (= #{"search.execute" "search.rank" "search.page"}
+               (set (map :name (tracing.tu/finished-spans exporter)))))
+        (doseq [{:keys [attrs]} (tracing.tu/finished-spans exporter)]
+          (is (= "success" (get attrs "search.outcome")))
+          (is (= "appdb" (get attrs "search.engine")))
+          (is (false? (get attrs "search.has_query")))
+          (is (= 0 (get attrs "search.row_count"))))))))
+
+(deftest ranked-results-lazy-failure-timing-test
+  (let [observed (atom [])
+        failure  (ex-info "fetch failed" {})
+        rows     (reify clojure.lang.IReduceInit
+                   (reduce [_ _ _] (throw failure)))]
+    (with-redefs [search.engine/results (constantly rows)]
+      (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
+        (is (identical? failure
+                        (try (search.impl/search (timing-search-context {:telemetry-caller :api
+                                                                         :search-string    "orders"}))
+                             (catch Exception e e))))
+        (is (empty? @observed) "a failed rank is not timed")))))

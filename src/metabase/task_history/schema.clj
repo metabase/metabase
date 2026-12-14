@@ -109,6 +109,11 @@
    [:errors                 {:optional true} :int]
    [:probed                 {:optional true} :int]
    [:queries                {:optional true} :int]
+   [:too-large              {:optional true} :int]
+   [:nested-field-tables    {:optional true} :int]
+   [:query-call-ms          {:optional true} :int]
+   [:query-calls            {:optional true} :int]
+   [:query-rows             {:optional true} :int]
    [:flavor                 {:optional true} [:maybe :string]]
    [:semantic-version       {:optional true} [:or
                                               [:sequential :int]
@@ -176,6 +181,14 @@
 
 (mr/def ::task-history.status
   [:enum {:decode/normalize keyword} :started :unknown :success :failed])
+
+(mr/def ::database-sync-summary
+  "The sync state of one Database from its TaskHistory rows: when its newest successful sync ended, and how many of its
+  rows failed in a time window and when the newest of those started. A time is nil when no row has it."
+  [:map {:closed true}
+   [:last_sync_ended_at [:maybe ms/TemporalInstant]]
+   [:failed_count       nat-int?]
+   [:newest_failed_at   [:maybe ms/TemporalInstant]]])
 
 (mr/def ::task-run.status
   [:enum {:decode/normalize keyword} :started :success :failed :abandoned])

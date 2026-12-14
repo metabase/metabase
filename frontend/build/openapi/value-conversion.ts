@@ -15,6 +15,93 @@ import {
   unwrap,
 } from "./typescript-utils";
 
+// A spread can hide an index signature once an explicit field is added.
+// An empty object type also permits arbitrary own keys at runtime.
+function spreadLosesKeys(
+  checker: ts.TypeChecker,
+  source: ts.Expression,
+  result: ts.ObjectLiteralExpression,
+): boolean {
+  const retained = checker.getIndexInfosOfType(
+    checker.getTypeAtLocation(result),
+  );
+  return unionMembers(checker, checker.getTypeAtLocation(source)).some(
+    (part) => {
+      // For example, ...(name && { name }) contributes no keys when name is "".
+      if (
+        part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined) ||
+        (part.isStringLiteral() && part.value === "")
+      ) {
+        return false;
+      }
+      const indexes = checker.getIndexInfosOfType(part);
+      if (!indexes.length) {
+        return (
+          !ts.isObjectLiteralExpression(source) && !properties(part).length
+        );
+      }
+      return indexes.some(
+        (index) =>
+          !retained.some((kept) =>
+            checker.isTypeAssignableTo(index.keyType, kept.keyType),
+          ),
+      );
+    },
+  );
+}
+
+export function unresolvedKeys(
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+  seen = new Set<ts.Expression>(),
+): string | undefined {
+  expression = unwrap(expression);
+  if (seen.has(expression)) {
+    return undefined;
+  }
+  seen.add(expression);
+  if (ts.isObjectLiteralExpression(expression)) {
+    for (const property of expression.properties) {
+      if (ts.isSpreadAssignment(property)) {
+        const source = unwrap(property.expression);
+        const reason = unresolvedKeys(checker, source, seen);
+        if (reason) {
+          return reason;
+        }
+        if (spreadLosesKeys(checker, source, expression)) {
+          return `the spread of ${source.getText()} can add runtime keys absent from the inferred object type`;
+        }
+      }
+    }
+  }
+  if (!ts.isIdentifier(expression)) {
+    return undefined;
+  }
+  const symbol = ts.isShorthandPropertyAssignment(expression.parent)
+    ? checker.getShorthandAssignmentValueSymbol(expression.parent)
+    : checker.getSymbolAtLocation(expression);
+  const declaration = symbol?.valueDeclaration;
+  if (
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.initializer
+  ) {
+    return unresolvedKeys(checker, declaration.initializer, seen);
+  }
+  if (
+    declaration &&
+    ts.isBindingElement(declaration) &&
+    declaration.dotDotDotToken &&
+    ts.isObjectBindingPattern(declaration.parent)
+  ) {
+    const type = checker.getTypeAtLocation(declaration.name);
+    if (!properties(type).length && !checker.getIndexInfosOfType(type).length) {
+      return `the object rest ${expression.getText()} has no declared properties and carries whatever keys the caller passed beyond the destructured ones`;
+    }
+  }
+  return undefined;
+}
+
 export function propertyInitializer(
   property: ts.Symbol,
   object: ts.Expression | undefined,
@@ -178,7 +265,8 @@ function omittedByJson(type: ts.Type): boolean {
       (ts.TypeFlags.Undefined |
         ts.TypeFlags.Void |
         ts.TypeFlags.ESSymbolLike)) !==
-      0 || type.getCallSignatures().length > 0
+      0 ||
+    (type.getCallSignatures().length > 0 && !type.getProperty("toJSON"))
   );
 }
 
@@ -213,17 +301,35 @@ function isGlobalValue(
   );
 }
 
-// Object-literal properties often widen to number even when their initializer has a literal type.
-function numberInitializer(
+// Object properties widen literals even when their initializer has one known value.
+export function literalType(
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  expression?: ts.Expression,
+): ts.Type {
+  if (
+    !expression ||
+    !(
+      type.flags &
+      (ts.TypeFlags.Number | ts.TypeFlags.Boolean | ts.TypeFlags.String)
+    )
+  ) {
+    return type;
+  }
+  const value = checker.getTypeAtLocation(unwrap(expression));
+  return value.isLiteral() || value.flags & ts.TypeFlags.BooleanLiteral
+    ? value
+    : type;
+}
+
+export function numberInitializer(
   checker: ts.TypeChecker,
   expression: ts.Expression,
-): Shape | undefined {
+): number | undefined {
   expression = unwrap(expression);
   const type = checker.getTypeAtLocation(expression);
   if (type.isNumberLiteral()) {
-    return Number.isFinite(type.value)
-      ? { kind: "type", type }
-      : { kind: "null", from: type };
+    return type.value;
   }
   if (
     ts.isPrefixUnaryExpression(expression) &&
@@ -231,8 +337,10 @@ function numberInitializer(
       expression.operator === ts.SyntaxKind.PlusToken)
   ) {
     const operand = numberInitializer(checker, expression.operand);
-    if (operand?.kind === "null") {
-      return operand;
+    if (operand !== undefined) {
+      return expression.operator === ts.SyntaxKind.MinusToken
+        ? -operand
+        : operand;
     }
   }
   const symbol = checker.getSymbolAtLocation(
@@ -247,13 +355,20 @@ function numberInitializer(
       return undefined;
     }
   }
-  return symbol?.valueDeclaration &&
-    isLibDeclaration(symbol.valueDeclaration) &&
-    ["NaN", "Infinity", "POSITIVE_INFINITY", "NEGATIVE_INFINITY"].includes(
-      symbol.name,
-    )
-    ? { kind: "null", from: type }
-    : undefined;
+  if (!symbol?.valueDeclaration || !isLibDeclaration(symbol.valueDeclaration)) {
+    return undefined;
+  }
+  switch (symbol.name) {
+    case "NaN":
+      return NaN;
+    case "Infinity":
+    case "POSITIVE_INFINITY":
+      return Infinity;
+    case "NEGATIVE_INFINITY":
+      return -Infinity;
+    default:
+      return undefined;
+  }
 }
 
 function jsonDate(
@@ -266,19 +381,16 @@ function jsonDate(
   if (
     expression &&
     ts.isNewExpression(expression) &&
-    expression.arguments?.length === 1 &&
     isGlobalValue(checker, unwrap(expression.expression), "Date")
   ) {
+    if (!expression.arguments?.length) {
+      return result;
+    }
     const [argument] = expression.arguments;
-    if (argument) {
+    if (argument && expression.arguments.length === 1) {
       const timestamp = numberInitializer(checker, argument);
-      if (timestamp?.kind === "null") {
-        return nullDate;
-      }
-      if (timestamp?.kind === "type" && timestamp.type.isNumberLiteral()) {
-        return Number.isNaN(new Date(timestamp.type.value).getTime())
-          ? nullDate
-          : result;
+      if (timestamp !== undefined) {
+        return Number.isNaN(new Date(timestamp).getTime()) ? nullDate : result;
       }
     }
   }
@@ -312,8 +424,8 @@ export function jsonField(
       convertsValues: false,
     };
   }
-  const { type } = field.shape;
   const expression = field.initializer && unwrap(field.initializer);
+  const type = literalType(checker, field.shape.type, expression);
   const parts = unionMembers(checker, type);
   const kept = parts.filter((part) => !omittedByJson(part));
   if (!kept.length) {
@@ -328,6 +440,7 @@ export function jsonField(
     (view, index) => view.kind !== "type" || view.type !== values[index],
   );
   const preservesType =
+    type === field.shape.type &&
     !convertsValues &&
     (!omitsValues ||
       (field.optional &&
@@ -435,34 +548,44 @@ function jsonElement(
     : jsonUnion(views);
 }
 
+// Both JSON.stringify and appendQueryParameters visit the elements in order.
+// Spreads and holes need the inferred array type instead of a fixed layout.
+export function arrayLiteralShape(
+  type: ts.Type,
+  expression: ts.Expression | undefined,
+  convert: (element: ts.Expression) => Shape,
+): Extract<Shape, { kind: "tuple" }> | undefined {
+  const value = expression && unwrap(expression);
+  if (
+    !value ||
+    !ts.isArrayLiteralExpression(value) ||
+    value.elements.some(
+      (element) =>
+        ts.isSpreadElement(element) || ts.isOmittedExpression(element),
+    )
+  ) {
+    return undefined;
+  }
+  const elements = value.elements.map(convert);
+  return { kind: "tuple", from: type, elements, exactLength: elements.length };
+}
+
 function buildShape(
   checker: ts.TypeChecker,
   type: ts.Type,
   walk: JsonWalk,
   expression?: ts.Expression,
 ): Shape {
-  if (
-    expression &&
-    ts.isArrayLiteralExpression(expression) &&
-    expression.elements.every(
-      (element) =>
-        !ts.isSpreadElement(element) && !ts.isOmittedExpression(element),
-    )
-  ) {
-    const elements = expression.elements.map((element) =>
-      jsonElement(
-        checker,
-        checker.getTypeAtLocation(element),
-        walk,
-        unwrap(element),
-      ),
-    );
-    return {
-      kind: "tuple",
-      from: type,
-      elements,
-      exactLength: elements.length,
-    };
+  const literal = arrayLiteralShape(type, expression, (element) =>
+    jsonElement(
+      checker,
+      checker.getTypeAtLocation(element),
+      walk,
+      unwrap(element),
+    ),
+  );
+  if (literal) {
+    return literal;
   }
   const members = unionMembers(checker, type);
   if (members.length > 1) {
@@ -484,8 +607,10 @@ function buildShape(
   }
   if (type.flags & ts.TypeFlags.Number) {
     const known = expression && numberInitializer(checker, expression);
-    if (known) {
-      return known;
+    if (known !== undefined) {
+      return Number.isFinite(known)
+        ? { kind: "type", type: checker.getNumberLiteralType(known) }
+        : { kind: "null", from: type };
     }
     // JSON.stringify converts NaN and either infinity to null.
     return jsonUnion([
@@ -572,6 +697,10 @@ function jsonObjectShape(
   walk: JsonWalk,
   expression?: ts.Expression,
 ): Shape {
+  const reason = expression && unresolvedKeys(checker, expression);
+  if (reason) {
+    return { kind: "unverified", from: type, reason };
+  }
   if (isAugmentedLibType(type)) {
     return {
       kind: "unverified",
@@ -608,6 +737,14 @@ function jsonObjectShape(
     };
   }
   const declared = properties(type);
+  if (
+    expression &&
+    ts.isObjectLiteralExpression(expression) &&
+    !declared.length &&
+    !indexes.length
+  ) {
+    return { kind: "empty", from: type };
+  }
   const fields = declared.flatMap((property) => {
     if (isPrototypeMember(property)) {
       return [];

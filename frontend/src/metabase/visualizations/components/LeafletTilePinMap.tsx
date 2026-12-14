@@ -2,7 +2,11 @@ import L from "leaflet";
 import type { ContextType } from "react";
 
 import { api } from "metabase/api/client";
-import { isDataApp, isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import {
+  isDataApp,
+  isEmbeddingPermissionPreview,
+  isEmbeddingSdk,
+} from "metabase/embedding-sdk/config";
 import { EmbeddingEntityContext } from "metabase/embedding/context";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { DashboardId } from "metabase-types/api";
@@ -47,10 +51,12 @@ function isTileImage(tile: unknown): tile is TileImage {
 /**
  * The SDK loads tiles with `fetch`, so they carry its auth headers. Embed JS (the SDK
  * inside an iframe) keeps plain images. A data app does not: on its own isolated origin the
- * iframe has no session, and only `fetch` is relayed to the page that shows it.
+ * iframe has no session, and only `fetch` is relayed to the page that shows it. Nor does the
+ * Preview access frame: a plain image would run its query as the admin's cookie, not the preview token.
  */
 export const shouldLoadTilesWithFetch = (): boolean =>
-  isEmbeddingSdk() && (!isWithinIframe() || isDataApp());
+  isEmbeddingSdk() &&
+  (!isWithinIframe() || isDataApp() || isEmbeddingPermissionPreview());
 
 interface LeafletTilePinMapProps extends LeafletMapProps {
   dashboard?: {

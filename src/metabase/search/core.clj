@@ -12,6 +12,7 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
+   [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
@@ -33,6 +34,10 @@
   SearchableModel]
  [search.debug
   diagnose]
+ [search.instrumentation
+  with-operation
+  with-permit-attempt
+  with-stage]
  [search.engine
   model-set]
  [search.impl
@@ -103,6 +108,12 @@
   "Does this instance support a search index, of any sort?"
   []
   (seq (search.engine/active-engines)))
+
+(defn index-not-found?
+  "Whether `e`, or an exception in its cause chain, says that no search index can serve the query. See
+  [[metabase.search.engine/results]]."
+  [e]
+  (boolean (:search/index-not-found? (u/all-ex-data e))))
 
 (defn check-for-removed-env-vars!
   "Fail startup when the removed MB_SEMANTIC_SEARCH_ENABLED kill switch is false, and would have been

@@ -4,14 +4,18 @@
    [clojurewerkz.quartzite.conversion :as qc]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.init]
+   [metabase.config.core :as config]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.events.core :as events]
    [metabase.model-persistence.init]
+   [metabase.model-persistence.models.persisted-info :as persisted-info]
    [metabase.model-persistence.task.persist-refresh :as task.persist-refresh]
    [metabase.query-processor.timezone :as qp.timezone]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.workspaces.core :as workspaces]
@@ -398,7 +402,7 @@
         ;; [[metabase.channel.db/accepted-admin-emails]] filters on `last_login`. Record a login for our own
         ;; admin rather than relying on a shared test user, whose `last_login` is only set as a side effect of
         ;; some earlier test creating a session for them, and is therefore a matter of test ordering.
-        (t2/update! :model/User :id (:id admin) {:last_login :%now})
+        (t2/update! :model/User :id (:id admin) {:last_login [:now]})
         (let [^org.quartz.Trigger trigger (#'task.persist-refresh/database-trigger db "0 0 0/8 * * ? *")]
           (#'task.persist-refresh/save-task-history!
            "persist-refresh" (u/the-id db)
@@ -414,3 +418,12 @@
           (is (re-find #"Model cache refresh failed" (str (:subject (first msgs)))))
           (is (re-find #"Last run trigger" body))
           (is (re-find #"Scheduled" body)))))))
+
+(deftest worktree-ignores-model-persistence-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (mt/with-temp [:model/Card model {:type :model}]
+          (is (nil? (persisted-info/turn-on-model! (mt/user->id :crowberto) model)))
+          (persisted-info/turn-on-models! (mt/user->id :crowberto) [model])
+          (is (not (t2/exists? :model/PersistedInfo :card_id (:id model)))))))))

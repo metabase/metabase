@@ -19,4 +19,4 @@ To get started, check out our docs:
 - [Pro or Enterprise quick start with Docker](https://www.metabase.com/docs/latest/installation-and-operation/running-metabase-on-docker#pro-or-enterprise-quick-start).
 - [Running Metabase in production](https://www.metabase.com/docs/latest/installation-and-operation/running-metabase-on-docker#production-installation).
 
-If you’d prefer Metabase host your instance and application database for you, check out [Metabase Cloud](https://www.metabase.com/pricing/).
+If you’d prefer Metabase host your instance and application database for you, check out [Metabase Cloud](https://www.metabase.com/pricing).

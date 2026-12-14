@@ -138,7 +138,7 @@
 (deftest conn-impersonation-test-clickhouse
   (mt/test-driver :clickhouse
     (mt/with-premium-features #{:advanced-permissions}
-      (let [table-name       (str "metabase_impersonation_test.test_" (System/currentTimeMillis))
+      (let [table-name       (str "metabase_impersonation_test.test_" (u/now-epoch-ms))
             select-query     (format "SELECT * FROM %s;" table-name)
             cluster-port     {:port (mt/db-test-env-var :clickhouse :nginx-port)}
             cluster-details  {:engine :clickhouse
