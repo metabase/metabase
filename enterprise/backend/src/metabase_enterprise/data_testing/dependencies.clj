@@ -218,12 +218,12 @@
            :dependency-columns-via  (update-vals (or database-columns-via {})
                                                  (fn [columns] {:via test-type :columns columns}))
            :reads-default-schema-of #(saved-tests-on-databases model test-spec %)
-           ;; whether actions are on is a database setting
+           ;; whether actions are on is a database setting, and an action test needs a writable connection
            :analysis-database-columns (cond-> #{:default_schema}
-                                        (= :action test-type) (conj :settings))
+                                        (= :action test-type) (conj :settings :write_data_details))
            :analysis-columns-upstream upstream-analysis-columns}
     (= :card test-type) (assoc :usage-groups card-test-usage-groups)
-    ;; the report leaves out the tests of an archived subject; only the models whose subject can be archived refuse
-    ;; edits of such tests, so a transform's tests, whose subject cannot be archived, get no clause
-    refuses-archived?   (assoc :reported-clause #(data-testing.db/subject-not-archived-clause
+    ;; the report leaves out the tests of an archived or internal subject; only the models whose subject can be
+    ;; archived refuse edits of such tests, so a transform's tests, whose subject cannot be archived, get no clause
+    refuses-archived?   (assoc :reported-clause #(data-testing.db/reported-subject-clause
                                                   (t2/model-for-automagic-hydration model test-type) subject-key %))))

@@ -11,11 +11,13 @@
    [metabase-enterprise.data-testing.models.test-fixture :as test-fixture]
    [metabase-enterprise.data-testing.test-util :as dt.tu]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
+   [metabase-enterprise.dependencies.events :as deps.events]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as actions.models]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -618,6 +620,25 @@
               (card/update-cards! [{:id card-id :archived true}])
               (is (not (linted?))))))))))
 
+(deftest ^:synchronized lint-leaves-out-tests-of-internal-subjects-test
+  (testing "the lint report leaves out a test whose subject is internal content, even when the jobs gave up on it"
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (people-query)}
+                         :model/CardTest {test-id :id test-eid :entity_id} {:card_id      card-id
+                                                                            :inputs
+                                                                            [(dt.tu/people-rows-input "id")]
+                                                                            :expectations [no-negative-ids]}]
+            (run-jobs!)
+            (t2/update! :model/DependencyStatus {:entity_type "card-test" :entity_id test-id} {:terminal true})
+            (let [linted? #(boolean (some (comp #{test-eid} :entity_id)
+                                          (:results (mt/user-http-request :crowberto :post 200 "ee/lint" {}))))]
+              (testing "control: lint reports the test the jobs gave up on"
+                (is (linted?)))
+              (t2/update! :model/Card :id card-id {:creator_id config/internal-mb-user-id})
+              (is (not (linted?))))))))))
+
 (deftest ^:synchronized newer-analysis-version-test
   (testing (str "the job leaves alone an analysis that a newer version of its logic recorded, as a node not yet "
                 "upgraded in a rolling deploy must")
@@ -942,22 +963,42 @@
                                       :name "no negative ids"
                                       :sql  (str "SELECT * FROM public.people_summary_" i " WHERE id < 0")}]}))))))))
 
+(deftest database-edit-marks-action-tests-test
+  (testing "an edit of a Database's settings or of its writable connection marks its action tests and triggers the jobs"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (doseq [[column before after] [[:settings {} {:database-enable-actions true}]
+                                     [:write_data_details nil {:db "writable"}]]]
+        (testing column
+          (let [flushed   (atom [])
+                triggered (atom 0)]
+            (with-redefs-fn {#'deps.events/flush-marks!  #(swap! flushed conj %)
+                             #'deps.events/trigger-jobs! #(swap! triggered inc)}
+              #(#'deps.events/mark-events! [{:model           :model/Database
+                                             :operation       :update
+                                             :previous-object {:id 1 column before}
+                                             :object          {:id 1 column after}}]))
+            (is (= [#{1}] (keep #(get-in % [:analysis-databases :action-test]) @flushed)))
+            (is (= 1 @triggered))))))))
+
 (deftest ^:synchronized action-test-statement-count-test
   (testing "the analysis job analyzes action tests, each of its own action, with statements that do not grow with the
             tests"
-    (mt/with-premium-features #{:dependencies :transforms-testing}
-      (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [_ {:type :model :dataset_query (dt.tu/table-query :categories)}
-                          {a0 :action-id} {} {a1 :action-id} {} {a2 :action-id} {}
-                          {a3 :action-id} {} {a4 :action-id} {} {a5 :action-id} {}]
-          (mt/with-model-cleanup cleanup-models
-            (let [action-ids [a0 a1 a2 a3 a4 a5]]
-              (check-statements-do-not-grow!
-               :model/ActionTest
-               (fn [i] {:action_id    (action-ids i)
-                        :parameters   {"id" 1 "name" "Wood"}
-                        :inputs       [(dt.tu/categories-input)]
-                        :expectations []})))))))))
+    ;; on a driver that runs tests, with actions on and a writable connection, so that the analysis gets past every
+    ;; check of the database
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (dt.tu/with-actions-test-data-and-a-writable-connection
+          (mt/with-actions [_ {:type :model :dataset_query (dt.tu/table-query :categories)}
+                            {a0 :action-id} {} {a1 :action-id} {} {a2 :action-id} {}
+                            {a3 :action-id} {} {a4 :action-id} {} {a5 :action-id} {}]
+            (mt/with-model-cleanup cleanup-models
+              (let [action-ids [a0 a1 a2 a3 a4 a5]]
+                (check-statements-do-not-grow!
+                 :model/ActionTest
+                 (fn [i] {:action_id    (action-ids i)
+                          :parameters   {"id" 1 "name" "Wood"}
+                          :inputs       [(dt.tu/categories-input)]
+                          :expectations []}))))))))))
 
 (deftest ^:synchronized broken-card-tests-by-card-type-test
   (testing "GET /graph/broken lists the broken tests of a card when asked for the tests of cards of its type"

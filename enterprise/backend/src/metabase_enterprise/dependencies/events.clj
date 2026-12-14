@@ -318,6 +318,20 @@
   (when (:named-by (dependencies/spec model))
     (swap! batched update-in [:named model] (fnil conj []) row)))
 
+(mu/defn- mark-analysis-databases! :- :boolean
+  "Mark the analysis of the entities of each type on the Database of the update `event` whose analysis reads a column
+  that changes, and return whether it marked any."
+  [batched :- Marks
+   lookups :- Lookups
+   {:keys [model object] :as event} :- [:map]]
+  (let [types (when (= :model/Database model)
+                (for [[analyzed-type columns] (:analysis-database-columns lookups)
+                      :when                   (u.events/changed-any? event columns)]
+                  analyzed-type))]
+    (doseq [analyzed-type types]
+      (swap! batched update-in [:analysis-databases analyzed-type] (fnil conj #{}) (:id object)))
+    (boolean (seq types))))
+
 (mu/defn- mark-update! :- :boolean
   "Mark the statuses that the update `event` makes stale, and return whether it marked any:
   - the entity's own, when a column that the dependency or analysis job reads changes, or on any update of an entity
@@ -345,7 +359,8 @@
         parts?      (boolean (:written-with-parts? spec))
         data-apps?  (data-apps-changed? event)
         schema?     (u.events/changed-any? event (:default-schema-columns spec))
-        dependents? (mark-dependents-of-change! batched lookups spec event)]
+        dependents? (mark-dependents-of-change! batched lookups spec event)
+        databases?  (mark-analysis-databases! batched lookups event)]
     (when (or dependency? parts?)
       (mark-own! batched :dependency own))
     (when analysis?
@@ -364,11 +379,7 @@
       (mark-data-apps! batched [(:collection_id previous-object) (:collection_id object)]))
     (when schema?
       (swap! batched update :default-schema-databases (fnil conj #{}) (:id object)))
-    (when (= :model/Database model)
-      (doseq [[analyzed-type columns] (:analysis-database-columns lookups)
-              :when                   (u.events/changed-any? event columns)]
-        (swap! batched update-in [:analysis-databases analyzed-type] (fnil conj #{}) (:id object))))
-    (or dependency? parts? analysis? output? part? data-apps? dependents? schema?
+    (or dependency? parts? analysis? output? part? data-apps? dependents? schema? databases?
         (case model
           :model/Dimension   (boolean (when (u.events/changed-any? event dimension-columns)
                                         (run! #(mark-dimension! batched lookups %) (distinct [previous-object object]))

@@ -6,10 +6,14 @@
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.actions.core :as actions]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -23,6 +27,19 @@
       (if (= 400 (:status-code (ex-data e)))
         (throw (data-testing.errors/ex error-type (str message " " (ex-message e)) {} e))
         (throw e)))))
+
+(mu/defn- actions-refusal :- [:maybe (ms/InstanceOfClass clojure.lang.ExceptionInfo)]
+  "The exception that checking whether actions can run on `database` throws, or nil when they can; checked once per
+  Database within a metadata-provider cache, since reading the setting reads the app DB."
+  [database :- ::lib.schema.metadata/database]
+  (lib.metadata/general-cached-value
+   (lib-be/application-database-metadata-provider (:id database))
+   [::actions-refusal (:id database)]
+   #(try
+      (actions/check-actions-enabled-for-database database)
+      nil
+      (catch clojure.lang.ExceptionInfo e
+        e))))
 
 (mu/defn filled-query :- ::lib.schema/query
   "The query of the query action `action`, with its parameters given the values in `parameters`, by id or slug, or
@@ -50,7 +67,7 @@
             (tru "Only query actions can be tested.")
             {})))
   (let [database (data-testing.subject/testable-database (:database_id action))]
-    (refused-with-status-400 #(actions/check-actions-enabled action)
+    (refused-with-status-400 #(some-> (actions-refusal database) throw)
                              ::data-testing.errors/actions-disabled
                              (tru "Actions cannot run on the action''s database:"))
     (assoc (data-testing.subject/compile-query

@@ -166,9 +166,10 @@
                      :where  [:in :test.id %]}))
    card-test-ids))
 
-(mu/defn subject-not-archived-clause :- [:fn vector?]
+(mu/defn reported-subject-clause :- [:fn vector?]
   "Whether the saved test in the table aliased `test-alias`, whose `subject-key` column holds the id of a row of
-  `subject-model`, a model with an `archived` column, names a subject that is not archived, as Honey SQL."
+  `subject-model`, a model with an `archived` column, names a subject that is neither archived nor internal content,
+  as Honey SQL."
   [subject-model :- :keyword
    subject-key   :- :keyword
    test-alias    :- :keyword]
@@ -176,7 +177,9 @@
                                    :from   [[(t2/table-name subject-model) :subject]]
                                    :where  [:and
                                             [:= :subject.id (u/qualified-key test-alias subject-key)]
-                                            [:= :subject.archived true]]}]])
+                                            [:or
+                                             [:= :subject.archived true]
+                                             [:not (mi/non-internal-filter-clause subject-model :subject)]]]}]])
 
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
