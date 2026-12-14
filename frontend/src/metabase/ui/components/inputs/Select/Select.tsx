@@ -72,7 +72,8 @@ function SelectWrapper<Value extends string | null>(
       ref={combinedRef}
       // Option values are always strings at runtime: Value only adds null for a cleared select
       data={data as ComboboxData<string>}
-      // Mantine only ever passes back an option's value or null, both of which our Value allows
+      // Mantine passes back an option's value, or null when a clearable Select is cleared.
+      // Value includes null only if the caller asks for it, so this cast trusts callers of clearable Selects to type Value as `X | null`.
       onChange={onChange as MantineSelectProps["onChange"]}
       filter={filterWithoutEmptyGroups}
       // A bit confusing prop name but it actually means "on change of search input", not Select's value
