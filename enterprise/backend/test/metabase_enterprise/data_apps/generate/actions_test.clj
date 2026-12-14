@@ -10,11 +10,14 @@
 (set! *warn-on-reflection* true)
 
 (defn- generated-action-yaml
-  "The YAML of the action `generate` writes for one definition while the spec of Action is at `schema-version`."
+  "The YAML of the action `generate` writes for one definition while the spec of Action is at `schema-version`, whose
+  version 0 reads no action."
   [schema-version]
   (let [original (get-method serialization/spec :model/Action)]
     (.addMethod ^clojure.lang.MultiFn serialization/spec :model/Action
-                (fn [model] (cond-> (original model) schema-version (assoc :schema-version schema-version))))
+                (fn [model]
+                  (cond-> (original model)
+                    schema-version (assoc :schema-version schema-version :version-schemas {0 [:fn (constantly false)]}))))
     (try
       (mt/with-current-user (mt/user->id :crowberto)
         (:contents (first (generate.actions/generate "collectioncollectionc"

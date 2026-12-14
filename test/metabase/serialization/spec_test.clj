@@ -77,10 +77,22 @@
 
 (deftest ^:parallel spec-schema-version-is-a-positive-integer-test
   (testing "a spec with a positive integer schema version passes"
-    (is (nil? (mr/explain ::serialization.spec/spec (assoc minimal-spec :schema-version 1)))))
+    (is (nil? (mr/explain ::serialization.spec/spec
+                          (assoc minimal-spec :schema-version 1 :version-schemas {0 :map})))))
   (testing "a spec with a schema version of zero, or a string, fails"
-    (is (some? (mr/explain ::serialization.spec/spec (assoc minimal-spec :schema-version 0))))
-    (is (some? (mr/explain ::serialization.spec/spec (assoc minimal-spec :schema-version "1"))))))
+    (is (some? (mr/explain ::serialization.spec/spec (assoc minimal-spec :schema-version 0 :version-schemas {0 :map}))))
+    (is (some? (mr/explain ::serialization.spec/spec
+                           (assoc minimal-spec :schema-version "1" :version-schemas {0 :map}))))))
+
+(deftest ^:parallel spec-with-schema-version-gives-version-0-schema-test
+  (testing "a spec with a schema version and no version schema for 0 fails, saying that it needs one"
+    (are [spec] (= [":schema-version requires a schema for version 0 in :version-schemas"]
+                   (me/humanize (mr/explain ::serialization.spec/spec (merge minimal-spec spec))))
+      {:schema-version 1}
+      {:schema-version 1 :version-schemas {}}
+      {:schema-version 2 :version-schemas {1 :map}}))
+  (testing "a spec with a schema version and a version schema for 0 passes"
+    (is (nil? (mr/explain ::serialization.spec/spec (assoc minimal-spec :schema-version 2 :version-schemas {0 :map}))))))
 
 (deftest ^:parallel spec-version-schemas-are-below-schema-version-test
   (testing "a spec's version schemas are of versions below its schema version"
@@ -96,7 +108,9 @@
       (is (nil? (mr/explain ::serialization.spec/spec child)))
       (is (some? (mr/explain ::serialization.spec/spec (assoc child :schema-version 1))))
       (is (nil? (mr/explain ::serialization.spec/spec
-                            (-> child (assoc :schema-version 1) (assoc-in [:parent :import-only?] true))))))))
+                            (-> child
+                                (assoc :schema-version 1 :version-schemas {0 :map})
+                                (assoc-in [:parent :import-only?] true))))))))
 
 (deftest specs-name-write-functions-test
   (testing "each spec names the write functions of its model"

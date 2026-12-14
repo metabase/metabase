@@ -10,11 +10,11 @@
     Metabase would reject the new shape, or load it and drop data. The spec of a child model stored in its parent's
     file may not declare one: such entities have no `:serdes/meta` of their own, so a change to a child's shape raises
     its parent's version.
-  - `:version-schemas`, allowed only with `:schema-version`: a map from each older version that an export may write to
-    the closed schema of the entities that version reads. An export writes into the `:serdes/meta` of an entity, as
-    `schema_version`, the lowest of these versions whose schema matches the entity normalized by `:schema` with a
-    `:serdes/meta` of its model alone, none for 0, and `:schema-version` when no schema matches. Without a schema for
-    0, every entity is written with a version.
+  - `:version-schemas`, required with `:schema-version` and allowed only with it: a map from each older version that an
+    export may write to the closed schema of the entities that version reads, with an entry for 0. An export writes into
+    the `:serdes/meta` of an entity, as `schema_version`, the lowest of these versions whose schema matches the entity
+    normalized by `:schema` with a `:serdes/meta` of its model alone, none for 0, and `:schema-version` when no schema
+    matches.
   - `:copy`, the columns exported and imported as they are.
   - `:skip`, the columns that are not serialized (`:id`, `:created_at` and `:updated_at` never are).
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
@@ -107,6 +107,10 @@
   (or (empty? version-schemas)
       (and schema-version (every? #(< % schema-version) (keys version-schemas)))))
 
+(defn- version-0-schema-with-schema-version?
+  [{:keys [schema-version version-schemas]}]
+  (or (nil? schema-version) (contains? version-schemas 0)))
+
 (defn- nested-child-with-schema-version?
   [{:keys [parent] :as spec}]
   (and (some? (:schema-version spec)) parent (not (:import-only? parent))))
@@ -141,7 +145,9 @@
    [:fn {:error/message "a child stored in its parent's file may not declare :schema-version; raise its parent's"}
     (complement nested-child-with-schema-version?)]
    [:fn {:error/message ":version-schemas requires :schema-version, and may hold only versions below it"}
-    version-schemas-below-schema-version?]])
+    version-schemas-below-schema-version?]
+   [:fn {:error/message ":schema-version requires a schema for version 0 in :version-schemas"}
+    version-0-schema-with-schema-version?]])
 
 (defn spec-of
   "The serialization spec of `model`, throwing when it has none."
