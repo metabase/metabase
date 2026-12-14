@@ -29,7 +29,7 @@ import { PaginationControls } from "metabase/common/components/PaginationControl
 import { useLocale } from "metabase/common/hooks/use-locale";
 import { usePagination } from "metabase/common/hooks/use-pagination";
 import { CollectionBreadcrumbTrail } from "metabase/nav/components/CollectionBreadcrumbTrail";
-import { collectionToCrumbs } from "metabase/nav/components/CollectionBreadcrumbs";
+import { collectionToCrumbs } from "metabase/nav/utils";
 import { Box, Group, Icon, Stack } from "metabase/ui";
 import { isNotNull } from "metabase/utils/types";
 import type {

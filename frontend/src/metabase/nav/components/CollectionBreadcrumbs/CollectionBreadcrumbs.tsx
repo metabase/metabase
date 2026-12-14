@@ -7,9 +7,8 @@ import { useTranslateContent } from "metabase/content-translation/hooks";
 import * as Urls from "metabase/urls";
 import type { CollectionId, DashboardId } from "metabase-types/api";
 
+import { collectionToCrumbs } from "../../utils";
 import { CollectionBreadcrumbTrail } from "../CollectionBreadcrumbTrail";
-
-import { collectionToCrumbs } from "./utils";
 
 type CollectionBreadcrumbsProps = {
   collectionId?: CollectionId;

@@ -1,4 +1,9 @@
-import type { CollectionId, CollectionItem } from "metabase-types/api";
+import type {
+  CollectionEssentials,
+  CollectionId,
+  CollectionItem,
+  IconName,
+} from "metabase-types/api";
 
 export type NavbarCollection = {
   id: CollectionId;
@@ -15,3 +20,20 @@ export type NavbarCollection = {
   children?: NavbarCollection[];
   non_navigable?: boolean;
 };
+
+type CollectionBreadcrumbCrumb = {
+  kind: "collection";
+  collection: CollectionEssentials;
+  onClick?: () => void;
+};
+
+type StaticBreadcrumbCrumb = {
+  kind: "static";
+  key: string;
+  icon: IconName;
+  label: string;
+  to?: string;
+  onClick?: () => void;
+};
+
+export type BreadcrumbCrumb = CollectionBreadcrumbCrumb | StaticBreadcrumbCrumb;

@@ -9,7 +9,7 @@ import {
 } from "metabase/common/components/Breadcrumb";
 import { ActionIcon, Box, Flex, Icon } from "metabase/ui";
 
-import type { BreadcrumbCrumb } from "./types";
+import type { BreadcrumbCrumb } from "../../types";
 
 type ExpandTrailItem = {
   kind: "expand";

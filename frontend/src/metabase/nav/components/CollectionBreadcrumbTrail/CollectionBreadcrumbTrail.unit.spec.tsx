@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "__support__/ui";
 import { createMockCollection } from "metabase-types/api/mocks";
 
+import type { BreadcrumbCrumb } from "../../types";
+
 import { CollectionBreadcrumbTrail } from "./CollectionBreadcrumbTrail";
-import type { BreadcrumbCrumb } from "./types";
 
 type SetupOpts = {
   path: BreadcrumbCrumb[];
