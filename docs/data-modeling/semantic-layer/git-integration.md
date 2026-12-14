@@ -144,7 +144,7 @@ Metabase marks synced content as official by default. To change this setting, se
 
 ### 4. Push your changes to your repository
 
-Once you've added content to your Library, a yellow dot appears next to the Library section that changed (for example, **Semantic layer**), indicating uncommitted changes.
+Once you've added content to your Library, push it to your repository.
 
 1. At the top of the Data Studio sidebar, click the branch name and select **Push changes**.
 
@@ -317,7 +317,7 @@ On your production Metabase:
 
 ### The Library in the UI
 
-When the Library has unsynced changes, a yellow dot appears next to the Library section that changed (for example, **Semantic layer**). At the top of the Data Studio sidebar, click the branch name to push or pull changes.
+At the top of the Data Studio sidebar, click the branch name to push or pull changes. **Push changes** is available when you have changes you haven't pushed. **Pull changes** is available when the branch has changes you haven't pulled.
 
 In the main Metabase sidebar, the Library sections (Data and Metrics) show a sync icon to indicate that they are versioned.
 
@@ -443,7 +443,7 @@ You can only push changes from a Metabase that's set to **Use git-backed version
 
 ### Committing and pushing your changes
 
-When you make changes to the Library or to transforms, a yellow dot appears next to the section that changed (indicating uncommitted changes). To commit and push your changes:
+To commit and push your changes:
 
 1. At the top of the Data Studio sidebar, click the branch name and select **Push changes**.
 2. (Optional) Describe your changes.
