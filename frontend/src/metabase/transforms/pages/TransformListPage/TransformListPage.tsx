@@ -33,6 +33,7 @@ import { getShouldShowPythonTransformsUpsell } from "metabase/transforms/selecto
 import {
   Box,
   Card,
+  Code,
   Ellipsified,
   EntityNameCell,
   Flex,
@@ -308,6 +309,29 @@ export const TransformListPage = () => {
           }),
       },
       {
+        id: "output_table",
+        accessorFn: (node) => node.target?.name ?? "",
+        header: t`Output table`,
+        minWidth: 200,
+        maxAutoWidth: 800,
+        enableSorting: true,
+        cell: ({ row }) => {
+          if (row.original.nodeType === "folder") {
+            return <FolderOutputTableCell row={row} />;
+          }
+          // PROTOTYPE: table names read as identifiers
+          return row.original.target?.name ? (
+            <Code bg="background_page-tertiary" display="block" maw="100%">
+              <Ellipsified ff="inherit" fz="inherit" lh="inherit">
+                {row.original.target.name}
+              </Ellipsified>
+            </Code>
+          ) : (
+            emptyCell
+          );
+        },
+      },
+      {
         id: "owner",
         accessorFn: (node) => {
           const owner = node.owner;
@@ -340,8 +364,9 @@ export const TransformListPage = () => {
         id: "updated_at",
         accessorKey: "updated_at",
         header: t`Last Modified`,
-        maxWidth: 200,
-        minWidth: "auto",
+        // Sized to the dates themselves: a cap narrower than a long date
+        // ("September 28, 2026, 12:45 PM") clipped it once the list got wide
+        width: "auto",
         enableSorting: true,
         sortingFn: "datetime",
         sortDescFirst: true,
@@ -351,24 +376,6 @@ export const TransformListPage = () => {
           }
           return row.original.updated_at ? (
             <DateTime value={row.original.updated_at} />
-          ) : (
-            emptyCell
-          );
-        },
-      },
-      {
-        id: "output_table",
-        accessorFn: (node) => node.target?.name ?? "",
-        header: t`Output table`,
-        minWidth: 200,
-        maxAutoWidth: 800,
-        enableSorting: true,
-        cell: ({ row }) => {
-          if (row.original.nodeType === "folder") {
-            return <FolderOutputTableCell row={row} />;
-          }
-          return row.original.target?.name ? (
-            <Ellipsified>{row.original.target.name}</Ellipsified>
           ) : (
             emptyCell
           );
@@ -456,7 +463,7 @@ export const TransformListPage = () => {
 
         <Card withBorder p={0}>
           {isLoading ? (
-            <TreeTableSkeleton columnWidths={[0.35, 0.15, 0.15, 0.2, 0.05]} />
+            <TreeTableSkeleton columnWidths={[0.35, 0.2, 0.15, 0.15, 0.05]} />
           ) : (
             <TreeTable
               instance={treeTableInstance}
