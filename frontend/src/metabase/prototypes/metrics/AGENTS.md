@@ -29,7 +29,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 
 | Choice | Hook | Default | Values |
 |---|---|---|---|
-| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
+| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
 | Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` |
@@ -41,6 +41,11 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   `EE/components/PrototypeMetricDefinition` and `EE/pages/NewMetricPage`.
 - Popover steps (`popover-c`, iteration 7) is V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
   `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure.
+- V7 tab rework (`v7-tab-rework`) is V7 with other tabs: Definition, Dimensions, Dependencies,
+  Metric tree, History (`getTabReworkTabs` in `MetricTabs.tsx`). No About or Overview: About redirects
+  to Definition (`EE/pages/DataStudioMetricAboutPage`), and About's side panel (`DescriptionSection`)
+  sits right of the Definition (`sidebar` prop of `FiltersInPillDefinition`; `isCompact`: no About title,
+  Last updated at the bottom). The Metric tree is unchanged.
 - V7 custom expression (`v7-custom-expression`, style `inline-expression`) is V7, plus `=` (or
   Custom expression) at the draft measure's function step: it opens Bar below's formula bar under
   the bar on the draft's table (`MeasureFormulaBar` `initialTable`), straight to the formula.

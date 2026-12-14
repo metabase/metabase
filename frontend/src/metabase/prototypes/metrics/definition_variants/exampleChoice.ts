@@ -32,6 +32,7 @@ export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "bar-below": V3_EXAMPLES,
   "v7-custom-expression": V3_EXAMPLES,
   "v7-custom-expression-2": V3_EXAMPLES,
+  "v7-tab-rework": V3_EXAMPLES,
   "v5-dimensions": V5_SIDE_BY_SIDE_EXAMPLES,
   current: [],
   "v3-side-by-side": SIDE_BY_SIDE_EXAMPLES,

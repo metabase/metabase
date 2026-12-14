@@ -38,8 +38,13 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   );
   // The Columns stitching prototype matches dimensions inside the Definition.
   const dimensionVariant = useDimensionVariant();
+  const definitionVariant = useDefinitionVariant();
+  // Prototype: V7 tab rework drops About and Overview, Definition first.
+  const isTabRework =
+    urls.hasDefinitionPrototypes === true &&
+    definitionVariant === "v7-tab-rework";
   const showDimensions =
-    useDefinitionVariant() !== "extended-mapping" ||
+    definitionVariant !== "extended-mapping" ||
     dimensionVariant !== "none" ||
     !urls.hasDefinitionPrototypes;
   // Prototype: Iteration 6 in the main app, as a non-admin sees it.
@@ -62,15 +67,17 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   );
   const tabs = useMemo(
     () =>
-      getTabs(
-        card,
-        query,
-        tabUrls,
-        hasDimensions,
-        canSeeDependencies,
-        showDimensions,
-        !isNonAdminPrototype,
-      ),
+      isTabRework
+        ? getTabReworkTabs(card, tabUrls, canSeeDependencies)
+        : getTabs(
+            card,
+            query,
+            tabUrls,
+            hasDimensions,
+            canSeeDependencies,
+            showDimensions,
+            !isNonAdminPrototype,
+          ),
     [
       card,
       query,
@@ -79,6 +86,7 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
       canSeeDependencies,
       showDimensions,
       isNonAdminPrototype,
+      isTabRework,
     ],
   );
   return <PillTabNavigation tabs={tabs} />;
@@ -152,6 +160,30 @@ function getTabs(
     });
   }
 
+  return tabs.map((tab) => ({
+    ...tab,
+    isSelected: (pathname) => stripMetricSlug(pathname, aboutUrl) === tab.to,
+  }));
+}
+
+/** V7 tab rework: Definition, Dimensions, Dependencies, Metric tree, History. */
+function getTabReworkTabs(
+  card: Card,
+  urls: MetricUrls,
+  canSeeDependencies: boolean,
+): PillTab[] {
+  const aboutUrl = urls.about(card.id);
+  const tabs: PillTab[] = [
+    { label: t`Definition`, to: urls.query(card.id) },
+    { label: t`Dimensions`, to: urls.dimensions(card.id) },
+  ];
+  if (PLUGIN_DEPENDENCIES.isEnabled && canSeeDependencies) {
+    tabs.push({ label: t`Dependencies`, to: urls.dependencies(card.id) });
+  }
+  if (urls.metricTree) {
+    tabs.push({ label: t`Metric tree`, to: urls.metricTree(card.id) });
+  }
+  tabs.push({ label: t`History`, to: urls.history(card.id) });
   return tabs.map((tab) => ({
     ...tab,
     isSelected: (pathname) => stripMetricSlug(pathname, aboutUrl) === tab.to,

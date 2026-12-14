@@ -1,5 +1,6 @@
 import { jt, msgid, ngettext, t } from "ttag";
 
+import { DateTime } from "metabase/common/components/DateTime";
 import { AboutSidebar } from "metabase/common/data-studio/components/AboutSidebar";
 import { AboutHeader } from "metabase/common/data-studio/components/AboutSidebar/AboutHeader";
 import { AboutSubSection } from "metabase/common/data-studio/components/AboutSidebar/AboutSubSection";
@@ -15,14 +16,22 @@ import {
 } from "metabase/current-user";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
+import { Text, Tooltip } from "metabase/ui";
+import { getRelativeTime } from "metabase/utils/time-dayjs";
 import type { Card as CardApiType } from "metabase-types/api";
 
 interface DescriptionSectionProps {
   card: CardApiType;
   urls: MetricUrls;
+  /** Prototype (V7 tab rework): no About title, last updated at the bottom. */
+  isCompact?: boolean;
 }
 
-export function DescriptionSection({ card, urls }: DescriptionSectionProps) {
+export function DescriptionSection({
+  card,
+  urls,
+  isCompact = false,
+}: DescriptionSectionProps) {
   const canSeeRelationships =
     useSelector(
       (state) => getUserIsAdmin(state) || getUserIsEntitledAnalyst(state),
@@ -37,8 +46,11 @@ export function DescriptionSection({ card, urls }: DescriptionSectionProps) {
   const dependenciesUrl = urls.dependencies(card.id);
 
   return (
-    <AboutSidebar data-testid="metric-description-sidebar">
-      <AboutHeader updatedAt={card.updated_at} />
+    <AboutSidebar
+      data-testid="metric-description-sidebar"
+      pt={isCompact ? 0 : undefined}
+    >
+      {!isCompact && <AboutHeader updatedAt={card.updated_at} />}
       <CardDescription card={card} />
       <CardSourceSubSection card={card} urls={urls} mt="xxl" />
 
@@ -73,6 +85,13 @@ export function DescriptionSection({ card, urls }: DescriptionSectionProps) {
             </MetadataRow>
           </MetadataCard>
         </AboutSubSection>
+      )}
+      {isCompact && (
+        <Tooltip label={<DateTime value={card.updated_at} />} offset={8}>
+          <Text size="sm" c="text-secondary" w="fit-content" mt="xxl">
+            {t`Last updated ${getRelativeTime(card.updated_at)}`}
+          </Text>
+        </Tooltip>
       )}
     </AboutSidebar>
   );

@@ -482,6 +482,7 @@ export function FiltersInPillDefinition({
   sessionKey,
   tab,
   renderHeader,
+  sidebar,
 }: {
   card: CardType;
   /** The example to start from; by default the one named like the metric. */
@@ -489,6 +490,8 @@ export function FiltersInPillDefinition({
   sessionKey: string;
   tab: "Definition" | "Dimensions";
   renderHeader: (actions: ReactNode) => ReactNode;
+  /** Shown to the right of the Definition (V7 tab rework: About's side panel). */
+  sidebar?: ReactNode;
 }) {
   const sources = useSourceItems();
   const [segments, setSegments] = useSessionState(
@@ -540,6 +543,7 @@ export function FiltersInPillDefinition({
       sessionKey={sessionKey}
       fixedTab={tab}
       renderHeader={renderHeader}
+      sidebar={sidebar}
     />
   );
 }
@@ -613,6 +617,7 @@ function MetricEditorPage({
   sessionKey,
   fixedTab,
   renderHeader,
+  sidebar,
   cardId,
   collection,
   isNew,
@@ -632,6 +637,7 @@ function MetricEditorPage({
   fixedTab?: string;
   /** Replaces the prototype's own header, given the Save and Cancel buttons and, for a new metric, the name field. */
   renderHeader?: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+  sidebar?: ReactNode;
   dimensionsOnly: boolean;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
@@ -816,26 +822,31 @@ function MetricEditorPage({
         !isNew && <MetricTabContent tab={tab} cardId={cardId} />
       )}
       {(fixedTab == null || fixedTab === "Definition") && (
-        <Card
-          withBorder
-          shadow="none"
-          p={0}
-          h={680}
+        <Flex
+          gap="lg"
+          align="flex-start"
           display={tab === "Definition" ? undefined : "none"}
         >
-          <EmbeddedExplorer
-            key={revision}
-            draft={draft}
-            items={items}
-            nameOf={nameOf}
-            resolver={resolver}
-            filterProblem={filterProblem}
-            segments={segments}
-            onCreateSegment={onCreateSegment}
-            onChange={setDraft}
-            autoFocus={isNew}
-          />
-        </Card>
+          <Card withBorder shadow="none" p={0} h={680} flex={1} miw={0}>
+            <EmbeddedExplorer
+              key={revision}
+              draft={draft}
+              items={items}
+              nameOf={nameOf}
+              resolver={resolver}
+              filterProblem={filterProblem}
+              segments={segments}
+              onCreateSegment={onCreateSegment}
+              onChange={setDraft}
+              autoFocus={isNew}
+            />
+          </Card>
+          {sidebar && (
+            <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
+              {sidebar}
+            </Stack>
+          )}
+        </Flex>
       )}
       {isSaveModalOpen && (
         <SaveMetricModal

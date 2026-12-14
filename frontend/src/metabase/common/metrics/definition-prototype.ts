@@ -7,6 +7,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  */
 export const DEFINITION_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
+  { value: "v7-tab-rework", label: "V7 tab rework", iteration: 7 },
   {
     value: "v7-custom-expression",
     label: "V7 custom expression",
@@ -80,7 +81,7 @@ export const useMeasureCreateStyle = () =>
 
 /** The variants that build on V5, V6 and V7. */
 export const isV7OrLater = (variant: string) =>
-  variant === "v7" || isPopoverVariant(variant);
+  variant === "v7" || variant === "v7-tab-rework" || isPopoverVariant(variant);
 export const isV6OrLater = (variant: string) =>
   variant === "v6" || isV7OrLater(variant);
 export const isV5OrLater = (variant: string) =>
