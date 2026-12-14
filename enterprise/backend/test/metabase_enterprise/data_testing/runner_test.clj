@@ -766,4 +766,17 @@
                   :message    "This database (h2) does not support tests."
                   :driver     :h2}
                  refusal))
-          (is (= 422 (data-testing.errors/status-code (:error-type refusal)))))))))
+          (is (= 422 (data-testing.errors/status-code (:error-type refusal))))))))
+  (testing "without a writable connection, the refusal is still the unsupported driver's"
+    (mt/test-driver :h2
+      (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
+                                                        (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
+        (testing "premise: the database has no writable connection"
+          (is (nil? (t2/select-one-fn :write_data_details :model/Database :id (mt/id)))))
+        (is (=? {:error-type ::data-testing.errors/unsupported-driver}
+                (data-testing.test-util/refusal
+                 #(mt/with-test-user :crowberto
+                    (data-testing.runner/validate-test
+                     :card card
+                     {:inputs       [(data-testing.test-util/people-rows-input "ID")]
+                      :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]})))))))))

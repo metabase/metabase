@@ -328,3 +328,19 @@
                   (fn []
                     (mt/with-model-cleanup [:model/CardTest]
                       (mt/user-http-request :crowberto :post 200 "ee/card-test" body))))))))))))
+
+(deftest ^:synchronized a-database-with-a-workspace-schema-is-refused-when-it-uses-routing-test
+  (testing "the workspace exemption does not cover database routing"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-test-features (conj features :database-routing)
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-temp [:model/Card           {card-id :id} (get-in (subjects) ["card" :subject])
+                         :model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}]
+            (let [{:keys [inputs expectations]} (get (subjects) "card")]
+              (ws.tu/with-workspace-db!
+                (mt/id) "ws_data_test"
+                (fn []
+                  (is (=? {:error-code "card-test.routing-database"}
+                          (mt/user-http-request :crowberto :post 422 "ee/card-test"
+                                                {:card_id card-id :name "My test"
+                                                 :inputs inputs :expectations expectations}))))))))))))
