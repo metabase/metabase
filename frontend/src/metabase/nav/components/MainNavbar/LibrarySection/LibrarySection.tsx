@@ -2,17 +2,13 @@ import { t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
 import { useUserSetting } from "metabase/settings";
 import type { CollectionItem } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
+import type { CollectionTreeSelection } from "../types";
 
 type LibrarySectionProps = {
   libraryCollections: CollectionItem[];
