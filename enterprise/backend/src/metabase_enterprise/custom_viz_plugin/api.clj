@@ -3,6 +3,7 @@
   (:require
    [clj-http.client :as http]
    [clojure.core.async :as a]
+   [metabase-enterprise.custom-viz-plugin.api.guest :as api.guest]
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
    [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
    [metabase-enterprise.custom-viz-plugin.manifest :as manifest]
@@ -13,6 +14,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.api.util.handlers :as handlers]
    [metabase.server.streaming-response :as sr]
    [metabase.util.http :as u.http]
    [metabase.util.log :as log]
@@ -408,4 +410,7 @@
 
 (def routes
   "`/api/ee/custom-viz-plugin` routes."
-  (api.macros/ns-handler *ns* +auth))
+  (handlers/routes
+   ;; first, because the routes after it refuse a request without a session
+   (handlers/route-map-handler {"/guest" api.guest/routes})
+   (api.macros/ns-handler *ns* +auth)))

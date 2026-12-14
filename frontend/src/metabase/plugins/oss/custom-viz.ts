@@ -11,6 +11,7 @@ import type {
   VisualizationDisplay,
   WidgetMount,
 } from "metabase-types/api";
+import type { EntityToken } from "metabase-types/api/entity";
 import { isCustomVizDisplay } from "metabase-types/guards";
 
 import { definePluginSlot } from "../slot";
@@ -60,6 +61,7 @@ const getDefaultPluginCustomViz = () => ({
   loadCustomVizPluginForDisplay: async (
     _dispatch: Dispatch,
     _display: string,
+    _guestToken?: EntityToken | null,
   ): Promise<LoadCustomVizPluginForDisplayResult> => ({
     status: "unavailable",
   }),

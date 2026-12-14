@@ -89,6 +89,7 @@ export async function runQuestionQuerySdk(
               PLUGIN_CUSTOM_VIZ.loadCustomVizPluginForDisplay(
                 dispatch,
                 customDisplay,
+                token,
               ),
             ),
           )

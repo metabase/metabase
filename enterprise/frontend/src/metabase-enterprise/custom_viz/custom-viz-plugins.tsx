@@ -13,6 +13,7 @@ import { api } from "metabase/api/client";
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
 import { type ToastArgs, useToast } from "metabase/common/hooks";
 import type { IconData } from "metabase/common/utils/icon";
+import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useEmbeddingEntityContext } from "metabase/embedding/context";
 import {
   type LoadCustomVizPluginForDisplayResult,
@@ -40,6 +41,7 @@ import type {
   CustomVizPluginRuntime,
   VisualizationDisplay,
 } from "metabase-types/api";
+import type { EntityToken } from "metabase-types/api/entity";
 import { isObject } from "metabase-types/guards";
 import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
@@ -101,11 +103,13 @@ export function useCustomVizPlugins({
   enabled = true,
 }: { enabled?: boolean } = {}) {
   const { token, uuid } = useEmbeddingEntityContext();
-  const isPublicOrStaticEmbed = Boolean(token || uuid);
+  // A token outside the SDK belongs to a legacy static embed
+  const isPublicOrStaticEmbed = Boolean(uuid || (token && !isEmbeddingSdk()));
   const shouldLoad = enabled && !isPublicOrStaticEmbed;
-  const { data: plugins, isLoading } = useListCustomVizPluginsQuery(undefined, {
-    skip: !shouldLoad,
-  });
+  const { data: plugins, isLoading } = useListCustomVizPluginsQuery(
+    token ?? undefined,
+    { skip: !shouldLoad },
+  );
 
   return { plugins, isLoading, disabled: isPublicOrStaticEmbed };
 }
@@ -187,7 +191,11 @@ export function useAutoLoadCustomVizPlugin(
   loading: boolean;
 } {
   const { sandboxMode = "hosted" } = options;
-  const { plugins, disabled } = useCustomVizPlugins();
+  const { token } = useEmbeddingEntityContext();
+  const { plugins, disabled } = useCustomVizPlugins({
+    // most guest embeds have no custom viz: don't make them pay for a request
+    enabled: !token || isCustomVizDisplay(display),
+  });
   const [sendToast] = useToast();
   const onMessage = options.onMessage ?? sendToast;
   const [loading, setLoadingState] = useState(false);
@@ -391,7 +399,7 @@ async function fetchAndRegisterCustomVizPlugin(
         isLatest() && error instanceof BundleFetchError && error.status >= 500,
     });
 
-    const text = await res.text();
+    const source = await readBundleSource(res);
 
     // Lazy-load the sandbox so its top-level references to browser globals
     // (Document/Window/Navigator/etc. in sandbox/distortions-*.ts) don't end
@@ -399,7 +407,7 @@ async function fetchAndRegisterCustomVizPlugin(
     // DOM constructors.
     const { createPluginSandbox } = await import("./sandbox");
     const sandbox = await createPluginSandbox(plugin.id, sandboxMode);
-    const factory = sandbox.evaluate(text);
+    const factory = sandbox.evaluate(source);
 
     if (typeof factory !== "function") {
       throw new Error(
@@ -499,6 +507,25 @@ async function fetchAndRegisterCustomVizPlugin(
 }
 
 /**
+ * A guest embed gets the bundle wrapped in JSON, so that its public URL can't be
+ * loaded as a script by any page.
+ */
+async function readBundleSource(response: Response): Promise<string> {
+  const isJson = response.headers
+    .get("content-type")
+    ?.startsWith("application/json");
+  if (!isJson) {
+    return response.text();
+  }
+
+  const body: unknown = await response.json();
+  if (!isObject(body) || typeof body.source !== "string") {
+    throw new Error("Unexpected custom visualization bundle response");
+  }
+  return body.source;
+}
+
+/**
  * Imperatively load (and register) the plugin backing a `custom:*` display,
  * if it is installed and enabled. Never rejects.
  */
@@ -508,9 +535,11 @@ export async function loadCustomVizPluginForDisplay(
   {
     sandboxMode,
     onMessage,
+    guestToken,
   }: {
     sandboxMode?: SandboxMode;
     onMessage?: (toast: ToastArgs) => void;
+    guestToken?: EntityToken | null;
   } = {},
 ): Promise<LoadCustomVizPluginForDisplayResult> {
   if (!isCustomVizDisplay(display)) {
@@ -518,7 +547,9 @@ export async function loadCustomVizPluginForDisplay(
   }
 
   const action = dispatch(
-    customVizPluginApi.endpoints.listCustomVizPlugins.initiate(undefined),
+    customVizPluginApi.endpoints.listCustomVizPlugins.initiate(
+      guestToken ?? undefined,
+    ),
   );
 
   try {

@@ -129,6 +129,18 @@ describe("overrideRequests", () => {
     },
   );
 
+  it("leaves the custom visualization endpoints of guest embeds untouched", async () => {
+    const url = "/api/ee/custom-viz-plugin/guest/THE_JWT_TOKEN/list";
+    const result = await overrideRequests({
+      embedType: "guest",
+      method: "GET",
+      url,
+      data: {},
+    });
+
+    expect(result.url).toBe(url);
+  });
+
   it("still applies the default /api → /api/embed rewrite to passthrough endpoints", async () => {
     const result = await overrideRequests({
       embedType: "guest",

@@ -6,6 +6,9 @@ import { Api } from "metabase/api";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
 import { loadCustomVizPluginForDisplay } from "./custom-viz-plugins";
+import { createPluginSandbox } from "./sandbox";
+
+jest.mock("./sandbox", () => ({ createPluginSandbox: jest.fn() }));
 
 const PLUGIN = createMockCustomVizPluginRuntime({
   id: 901,
@@ -95,6 +98,34 @@ describe("loadCustomVizPluginForDisplay", () => {
         }),
       );
     });
+  });
+
+  it("loads a guest's plugin from the endpoints of its token, with the bundle unwrapped from JSON", async () => {
+    const guestPath = "/api/ee/custom-viz-plugin/guest/signed-token";
+    const plugin = createMockCustomVizPluginRuntime({
+      id: 903,
+      identifier: "guest-demo-viz",
+      bundle_url: `${guestPath}/903/bundle`,
+    });
+    fetchMock.get(LIST_ROUTE, []);
+    fetchMock.get(`path:${guestPath}/list`, [plugin]);
+    fetchMock.get(`path:${guestPath}/903/bundle`, { source: "bundle source" });
+    const evaluate = jest.fn(() => () => ({ mount: jest.fn() }));
+    jest.mocked(createPluginSandbox).mockResolvedValue({ evaluate });
+    const { dispatch, listCalls } = setup();
+
+    const result = await loadCustomVizPluginForDisplay(
+      dispatch,
+      "custom:guest-demo-viz",
+      { guestToken: "signed-token" },
+    );
+
+    expect(result).toEqual({
+      status: "loaded",
+      display: "custom:guest-demo-viz",
+    });
+    expect(evaluate).toHaveBeenCalledWith("bundle source");
+    expect(listCalls()).toHaveLength(0);
   });
 
   it("shares a single in-flight load between concurrent callers", async () => {

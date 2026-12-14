@@ -16,12 +16,17 @@ const getBaseUrlByEmbedType = (embedType: EmbedType): string =>
     public: "/api/public",
   })[embedType];
 
+export const GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH =
+  "/api/ee/custom-viz-plugin/guest";
+
 const getIgnoreOverridePatterns = () => [
   sessionPropertiesPath,
   PLUGIN_CONTENT_TRANSLATION.getDictionaryBasePath,
   // `/api/frontend-errors` only exists at the canonical path (see
   // metabase.frontend-errors.api) — rewriting it would 404.
   "/api/frontend-errors",
+  // authorized by the token in its path, with no `/api/embed` twin
+  GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH,
 ];
 
 /**
