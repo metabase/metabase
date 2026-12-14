@@ -57,7 +57,7 @@ function paneItems(pane: Pane, { table = "", fn = "" }: MeasureDefinition) {
 }
 
 /**
- * Popover C: one pane at a time, tables, then functions, then columns. The
+ * Popover steps: one pane at a time, tables, then functions, then columns. The
  * header is the measure's name; picking the last part adds the measure.
  */
 export function DrillInBody({

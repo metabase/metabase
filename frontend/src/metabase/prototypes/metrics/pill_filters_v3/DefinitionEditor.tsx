@@ -182,10 +182,10 @@ export function DefinitionEditor({
   const expressionDraftKey = expressionDraft?.key;
   /** Bar below: the name the formula bar gives the measure, shown in its pill. */
   const [formulaName, setFormulaName] = useState("");
-  /** Popover B/C, Bar below: what was typed before New measure, its starting name. */
+  /** Popover steps, Bar below, V7 custom expression: what was typed before New measure, its name. */
   const [draftMeasureName, setDraftMeasureName] = useState("");
   const keepDraftMeasureName = (item: BarItem) => {
-    if (popoverStyle != null || isFormula) {
+    if (popoverStyle != null || isFormula || isInlineExpression) {
       setDraftMeasureName(parseNewMeasure(item.id).name);
     }
   };
@@ -850,7 +850,7 @@ export function DefinitionEditor({
         {formulaDraft && !columnMeasures.pending[formulaDraft.key] && (
           <MeasureFormulaBar
             key={formulaDraft.key}
-            initialName={isFormula ? draftMeasureName : ""}
+            initialName={draftMeasureName}
             initialTable={isFormula ? undefined : expressionDraft?.table}
             onNameChange={setFormulaName}
             onPick={(itemId) => {

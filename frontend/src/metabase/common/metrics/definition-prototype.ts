@@ -12,8 +12,7 @@ export const DEFINITION_VARIANTS = [
     label: "V7 custom expression",
     iteration: 7,
   },
-  { value: "popover-b", label: "Popover B", iteration: 7 },
-  { value: "popover-c", label: "Popover C", iteration: 7 },
+  { value: "popover-c", label: "Popover steps", iteration: 7 },
   { value: "bar-below", label: "Bar below", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
@@ -44,7 +43,6 @@ export const V7Context = createContext(false);
 export const useIsV7 = () => useContext(V7Context);
 
 const POPOVER_STYLES = {
-  "popover-b": "field",
   "popover-c": "drill",
   "bar-below": "formula",
   "v7-custom-expression": "inline-expression",
@@ -63,7 +61,7 @@ export const measureCreateStyleOf = (variant: string): MeasureCreateStyle =>
   isPopoverVariant(variant) ? POPOVER_STYLES[variant] : "inline";
 
 /**
- * Popover B/C: how New measure is made; `inline` is V7's draft in the bar.
+ * Popover steps: how New measure is made; `inline` is V7's draft in the bar.
  * Bar below (`formula`): New measure opens a formula bar under the bar.
  * V7 custom expression (`inline-expression`): V7, plus `=` typed first in the
  * bar opens the formula bar under it.
@@ -123,8 +121,7 @@ export const NEW_METRIC_VARIANTS = [
     label: "V7 custom expression",
     iteration: 7,
   },
-  { value: "popover-b", label: "Popover B", iteration: 7 },
-  { value: "popover-c", label: "Popover C", iteration: 7 },
+  { value: "popover-c", label: "Popover steps", iteration: 7 },
   { value: "bar-below", label: "Bar below", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },

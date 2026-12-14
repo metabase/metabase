@@ -9,7 +9,6 @@ import { DROPDOWN_WIDTH } from "../../explorer_v3/TokenBar";
 import { useInlineMeasures } from "../inlineCreate";
 
 import { DrillInBody } from "./DrillInBody";
-import { FieldBody } from "./FieldBody";
 import S from "./MeasurePopover.module.css";
 import {
   type MeasureBodyProps,
@@ -38,12 +37,11 @@ export function popoverStyleOf(style: MeasureCreateStyle): PopoverStyle | null {
 const SAVE_ERROR = "Couldn't save the measure.";
 
 const BODIES: Record<PopoverStyle, ComponentType<MeasureBodyProps>> = {
-  field: FieldBody,
   drill: DrillInBody,
 };
 
 /**
- * Popover B/C: New measure made in a popover under a placeholder pill, so
+ * Popover steps: New measure made in a popover under a placeholder pill, so
  * the bar keeps its shape. Saves the measure to the library for real.
  */
 export function MeasurePopover({
