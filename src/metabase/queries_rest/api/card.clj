@@ -208,10 +208,15 @@
                                                (fn [fields]
                                                  (filterv #(viewable? (:table_id %)) fields))))))
         (update :dashboard #(some-> % (select-keys [:name :id :moderation_status])))
-        (u/update-some :product_analysis u/snake-keys)
         (cond->
          ;; can_manage_db determines whether we should enable model persistence settings
          (queries/model? card) (t2/hydrate :persisted :can_manage_db)))))
+
+(defn- snake-case-analysis
+  "Gives the analysis of `card` the snake_case keys of the API. The last step before a response: after it the Card no
+  longer matches `::queries.schema/card`."
+  [card]
+  (u/update-some card :product_analysis u/snake-keys))
 
 (defn- get-card
   "Get `Card` with ID."
@@ -235,7 +240,7 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
-  (get-card (eid-translation/->id-or-404 :model/Card id)))
+  (snake-case-analysis (get-card (eid-translation/->id-or-404 :model/Card id))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -573,7 +578,8 @@
                                 :user-id api/*current-user-id*}))
       (-> created-card
           hydrate-card-details
-          (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*))))))
+          (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*))
+          snake-case-analysis))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -593,7 +599,8 @@
     (queries/check-new-dashboard-questions-goal-permissions [new-card])
     (-> (create-card! new-card)
         hydrate-card-details
-        (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*)))))
+        (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*))
+        snake-case-analysis)))
 
 ;;; ------------------------------------------------- Updating Cards -------------------------------------------------
 
@@ -751,7 +758,8 @@
    {delete-old-dashcards? :delete_old_dashcards} :- [:map {:closed true}
                                                      [:delete_old_dashcards {:optional true} [:maybe :boolean]]]
    body :- CardUpdateSchema]
-  (update-card! (eid-translation/->id-or-404 :model/Card id) body (boolean delete-old-dashcards?)))
+  (snake-case-analysis
+   (update-card! (eid-translation/->id-or-404 :model/Card id) body (boolean delete-old-dashcards?))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;

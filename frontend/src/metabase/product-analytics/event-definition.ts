@@ -1,7 +1,7 @@
 import { c } from "ttag";
 
 import * as Lib from "metabase-lib";
-import type { ProductAnalysisEvent } from "metabase-types/api";
+import type { ProductAnalysisEvent, SegmentId } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 const STAGE_INDEX = -1;
@@ -65,6 +65,29 @@ export const getQueryEventDefinition = (
   name,
   conditions: Lib.filters(query, STAGE_INDEX),
 });
+
+/**
+ * The event with the table's segment as one more condition, or, without an
+ * event, an event of just the segment. Its name is kept. `null` when the
+ * table's metadata doesn't have the segment.
+ */
+export const addSegmentToEvent = (
+  tableQuery: Lib.Query,
+  event: EventDefinition | null,
+  segmentId: SegmentId,
+): EventDefinition | null => {
+  const segment = Lib.segmentMetadata(tableQuery, segmentId);
+  if (segment === null) {
+    return null;
+  }
+  const eventQuery = getEventQuery(tableQuery, {
+    conditions: event?.conditions ?? [],
+  });
+  return getQueryEventDefinition(
+    Lib.filter(eventQuery, STAGE_INDEX, segment),
+    event?.name ?? null,
+  );
+};
 
 /** The query's filters' names joined with "and", or "" without filters. */
 export const getConditionsName = (query: Lib.Query): string => {

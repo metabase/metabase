@@ -291,6 +291,7 @@ export {
   restoreNestedSvgOverflow,
   SAVING_DOM_IMAGE_DISPLAY_NONE_CLASS,
   SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS,
+  waitForStylesheets,
 } from "./lib/image-exports";
 export { computeMinimalBoundsCoordinates } from "./lib/mapping";
 export { computeChange, computeNumericDataInterval } from "./lib/numeric";
@@ -320,6 +321,13 @@ export {
   isRemappedToString,
   isTimeseries,
 } from "./lib/renderer_utils";
+export {
+  MAX_SMALL_MULTIPLES,
+  getSmallMultiples,
+  getSmallMultiplesColumn,
+  isSmallMultiplesCard,
+} from "./lib/small-multiples";
+export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
 export {
   getSensibleDisplays,
   getSensibleVisualizations,

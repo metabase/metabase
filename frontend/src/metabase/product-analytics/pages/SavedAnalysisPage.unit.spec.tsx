@@ -1,21 +1,28 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterprisePlugins } from "__support__/enterprise";
 import { createMockMetadata } from "__support__/metadata";
 import {
   findRequestBodies,
   setupAdhocQueryEndpoint,
+  setupBookmarksEndpoints,
   setupCardCreateEndpoint,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupDeleteCardEndpoint,
+  setupEntityRevisionsEndpoint,
   setupMostRecentlyViewedDashboard,
   setupRecentViewsAndSelectionsEndpoints,
+  setupRevertRevisionEndpoint,
   setupTablesEndpoints,
 } from "__support__/server-mocks";
+import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import type { MockResponse } from "__support__/server-mocks/types";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { Api } from "metabase/api";
@@ -26,8 +33,11 @@ import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type { Card, Dataset } from "metabase-types/api";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
+import type { Card, Dataset, Table, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -35,14 +45,24 @@ import {
   createMockDataset,
   createMockField,
   createMockHabitDatasetData,
+  createMockModerationReview,
   createMockProductAnalysis,
+  createMockRevision,
+  createMockSettings,
   createMockTable,
+  createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
+import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
 import { getSavedSettings } from "../analysis-card";
+import { getTableQuery } from "../base-query";
 import { getRoutes } from "../routes";
-import { getHabitDrill, getHabitQuery } from "../test-utils";
+import {
+  getColumnUniqueKey,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 import { decodeSettings, encodeSettings } from "../url-state";
 import {
   JUST_CREATED_STATE,
@@ -90,6 +110,40 @@ const EVENT_TABLE = createMockTable({
   ],
 });
 
+const PEOPLE_ID_FIELD = createMockField({
+  id: 21,
+  table_id: 2,
+  name: "id",
+  display_name: "ID",
+  base_type: "type/Text",
+  effective_type: "type/Text",
+  semantic_type: "type/PK",
+});
+
+const PEOPLE_TABLE = createMockTable({
+  id: 2,
+  db_id: 1,
+  schema: "public",
+  name: "people",
+  display_name: "People",
+  fields: [PEOPLE_ID_FIELD],
+});
+
+/** The event table, with its person column linked to the people table. */
+const EVENT_TABLE_WITH_PEOPLE: Table = {
+  ...EVENT_TABLE,
+  fields: EVENT_TABLE.fields?.map((field) =>
+    field.name === "user_id"
+      ? {
+          ...field,
+          semantic_type: "type/FK",
+          fk_target_field_id: PEOPLE_ID_FIELD.id,
+          target: PEOPLE_ID_FIELD,
+        }
+      : field,
+  ),
+};
+
 const METADATA_PROVIDER = createMetadataProvider({
   databaseId: EVENT_TABLE.db_id,
   metadata: createMockMetadata({
@@ -135,28 +189,48 @@ const CARD = createMockCard({
   product_analysis: ANALYSIS,
 });
 
-/** A result Habit's chart can draw, so the chart has display options. */
+/**
+ * A result Habit's chart can draw, so the chart has display options. A drill's
+ * title reads its columns.
+ */
 const HABIT_DATASET: Dataset = createMockDataset({
   data: createMockHabitDatasetData(),
 });
 
 type SetupOpts = {
+  tables?: Table[];
   card?: Card;
   dataset?: Dataset;
+  cardRun?: Dataset | Promise<Dataset>;
   /** The result of the analysis's own run. By default, `dataset`. */
   adhocRun?: MockResponse<Dataset>;
   initialRoute?: string;
+  tokenFeatures?: Partial<TokenFeatures>;
 };
 
 const setup = ({
+  tables = [EVENT_TABLE],
   card = CARD,
   dataset = createMockDataset(),
+  cardRun = dataset,
   adhocRun = dataset,
   initialRoute = `/product-analysis/${card.id}`,
+  tokenFeatures,
 }: SetupOpts = {}) => {
-  setupTablesEndpoints([EVENT_TABLE]);
+  const state = createMockState({
+    currentUser: createMockUser(),
+    settings: mockSettings(
+      createMockSettings({
+        "token-features": createMockTokenFeatures(tokenFeatures),
+      }),
+    ),
+  });
+  if (tokenFeatures !== undefined) {
+    setupEnterprisePlugins();
+  }
+  setupTablesEndpoints(tables);
   setupCardEndpoints(card);
-  setupCardQueryEndpoints(card, dataset);
+  setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
@@ -172,7 +246,7 @@ const setup = ({
   const { router, store } = renderRoutes(toRouteObjects(getRoutes()), {
     initialRoute,
     withUndos: true,
-    storeInitialState: createMockState({ currentUser: createMockUser() }),
+    storeInitialState: state,
   });
   return { router: checkNotNull(router), store };
 };
@@ -309,6 +383,7 @@ describe("SavedAnalysisPage", () => {
       6,
     );
     const { router } = setup({
+      dataset: HABIT_DATASET,
       initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
         ...getSavedSettings(ANALYSIS),
         drill,
@@ -325,6 +400,35 @@ describe("SavedAnalysisPage", () => {
       within(dialog).getByRole("button", { name: "Close" }),
     );
     await waitFor(() => expect(router.location.hash).toBe(""));
+  });
+
+  it("asks for a people table on the saved person column, not the table's", async () => {
+    const analysis = {
+      ...ANALYSIS,
+      "columns.person": getColumnKey("device_id"),
+    };
+    const drill = getHabitDrill(
+      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      6,
+    );
+    setup({
+      tables: [EVENT_TABLE_WITH_PEOPLE, PEOPLE_TABLE],
+      card: { ...CARD, product_analysis: analysis },
+      dataset: HABIT_DATASET,
+      initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
+        ...getSavedSettings(analysis),
+        drill,
+      })}`,
+    });
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "People active in 6 weeks",
+    });
+    expect(
+      await within(dialog).findByText(
+        "Ask an admin to link a people table to see people's properties here.",
+      ),
+    ).toBeInTheDocument();
   });
 
   describe("display options", () => {
@@ -553,6 +657,90 @@ describe("SavedAnalysisPage", () => {
     expect(getQueryRuns()).toHaveLength(0);
   });
 
+  it("drops unsaved changes once the card of a version restored from More info arrives", async () => {
+    const created = createMockRevision({ id: 1 });
+    const changed = createMockRevision({ id: 2, is_creation: false });
+    setupEntityRevisionsEndpoint("card", CARD.id, [changed, created]);
+    setupRevertRevisionEndpoint(created);
+    setupBookmarksEndpoints([]);
+    setupListNotificationEndpoints({ card_id: CARD.id }, []);
+    const cardRun = defer<Dataset>();
+    const { router } = setup({ cardRun: cardRun.promise });
+    await changeGranularity("week", "Day");
+    expect(router.location.hash).not.toBe("");
+    fetchMock.modifyRoute(`card-${CARD.id}-get`, {
+      response: {
+        ...CARD,
+        product_analysis: { ...ANALYSIS, date_range: "past30days" },
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "More options" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /More info/ }),
+    );
+    await userEvent.click(await screen.findByTestId("question-revert-button"));
+
+    expect(
+      await screen.findByRole("button", { name: /Previous 30 days/ }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(router.location.hash).toBe(""));
+    expect(screen.getByRole("button", { name: "by week" })).toBeInTheDocument();
+    await waitFor(() => expect(getCardRuns()).toHaveLength(2));
+    expect(screen.getByText("Doing science...")).toBeInTheDocument();
+
+    cardRun.resolve(HABIT_DATASET);
+
+    await waitFor(() =>
+      expect(screen.queryByText("Doing science...")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
+  });
+
+  describe("in the trash", () => {
+    const TRASHED_CARD: Card = {
+      ...CARD,
+      archived: true,
+      can_restore: true,
+      can_delete: true,
+    };
+
+    it("shows no trash banner over an analysis that isn't trashed", async () => {
+      setup();
+
+      expect(
+        await screen.findByRole("button", { name: "by week" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("archive-banner")).not.toBeInTheDocument();
+    });
+
+    it("shows the trash banner over a trashed analysis", async () => {
+      setup({ card: TRASHED_CARD });
+
+      expect(
+        await screen.findByText("This analysis is in the trash."),
+      ).toBeInTheDocument();
+    });
+
+    it("deletes the analysis without asking to discard unsaved changes", async () => {
+      setupDeleteCardEndpoint(CARD.id);
+      const { router } = setup({ card: TRASHED_CARD });
+      await changeGranularity("week", "Day");
+      const banner = await screen.findByTestId("archive-banner");
+
+      await userEvent.click(within(banner).getByText("Delete permanently"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Delete permanently" }),
+      );
+
+      await waitFor(() => expect(router.location.pathname).toBe("/trash"));
+      expect(
+        screen.queryByText("Discard your changes?"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("builds the analysis with the saved role columns, not the table's", async () => {
     setup({
       card: {
@@ -582,6 +770,103 @@ describe("SavedAnalysisPage", () => {
     ).toEqual(["Device ID"]);
   });
 
+  it("doesn't warn when the analysis uses the table's role columns", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("button", { name: "by week" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns when the table's role columns have changed, and updates to them until undone", async () => {
+    const { router } = setup({
+      card: {
+        ...CARD,
+        product_analysis: {
+          ...ANALYSIS,
+          "columns.person": getColumnKey("device_id"),
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+    expect(
+      await screen.findByText(
+        "This analysis still uses the settings it was saved with.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Person column changed from Device ID to User ID"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use new settings" }),
+    );
+
+    expect(
+      await screen.findByText("Updated to the new event settings"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(decodeSettings(router.location.hash.slice(1))).toMatchObject({
+      "columns.person": getColumnKey("user_id"),
+    });
+    await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(router.location.hash).toBe("");
+  });
+
+  it("warns about a saved role column the table no longer has", async () => {
+    setup({
+      card: {
+        ...CARD,
+        product_analysis: {
+          ...ANALYSIS,
+          // A column of another table, which the event table doesn't have.
+          "columns.person": getColumnUniqueKey(
+            getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+            "CATEGORY",
+          ),
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+    expect(
+      await screen.findByText(
+        "Person column changed from a deleted column to User ID",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("offers to add a new analysis to a dashboard, with its setup open", async () => {
     const { router } = setup({ initialRoute: "/" });
 
@@ -606,5 +891,31 @@ describe("SavedAnalysisPage", () => {
         name: "Add this analysis to a dashboard",
       }),
     ).toBeInTheDocument();
+  });
+
+  describe("with content verification", () => {
+    const TOKEN_FEATURES = { content_verification: true };
+
+    it("shows a verified badge by the name of a verified analysis", async () => {
+      setup({
+        card: { ...CARD, moderation_reviews: [createMockModerationReview()] },
+        tokenFeatures: TOKEN_FEATURES,
+      });
+
+      expect(
+        await screen.findByRole("img", { name: "verified icon" }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows no badge by the name of an analysis that isn't verified", async () => {
+      setup({ tokenFeatures: TOKEN_FEATURES });
+
+      expect(
+        await screen.findByDisplayValue("Weekly habit"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("img", { name: "verified icon" }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

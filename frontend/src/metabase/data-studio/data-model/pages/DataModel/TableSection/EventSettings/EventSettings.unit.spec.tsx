@@ -2,13 +2,20 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupTableEndpoints } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { checkNotNull } from "metabase/utils/types";
 import type { EventTableSettings, Table } from "metabase-types/api";
-import { createMockField, createMockTable } from "metabase-types/api/mocks";
+import {
+  createMockField,
+  createMockTable,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import { EventSettings } from "./EventSettings";
+
+const USER_ID_FIELD_ID = 2;
 
 const TABLE = createMockTable({
   entity_type: "entity/EventTable",
@@ -21,7 +28,7 @@ const TABLE = createMockTable({
       effective_type: "type/DateTime",
     }),
     createMockField({
-      id: 2,
+      id: USER_ID_FIELD_ID,
       name: "user_id",
       display_name: "User ID",
       base_type: "type/Text",
@@ -80,6 +87,11 @@ function setup({
       <EventSettings table={table} />
       <UndoListing />
     </>,
+    {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+      }),
+    },
   );
 }
 
@@ -260,6 +272,22 @@ describe("EventSettings", () => {
     ).toBeInTheDocument();
   });
 
+  it("asks for a people table under the person column", () => {
+    setup({ eventSettings: SET_UP_SETTINGS });
+
+    expect(
+      screen.getByText(
+        /Link a people table to filter or break out by their properties/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Set up a foreign key" }),
+    ).toHaveAttribute(
+      "href",
+      `/data-studio/data/database/${TABLE.db_id}/schema/${TABLE.db_id}:${TABLE.schema}/table/${TABLE.id}/field/${USER_ID_FIELD_ID}`,
+    );
+  });
+
   it("says the table is ready once it's set up", () => {
     setup({ eventSettings: SET_UP_SETTINGS });
 
@@ -331,6 +359,15 @@ describe("EventSettings", () => {
       expect(
         screen.queryByText(/is ready for product analysis/),
       ).not.toBeInTheDocument();
+    });
+
+    it("doesn't ask for a people table", () => {
+      setup({
+        entityType: "entity/GenericTable",
+        eventSettings: SET_UP_SETTINGS,
+      });
+
+      expect(screen.queryByText(/people table/)).not.toBeInTheDocument();
     });
 
     it("disables the column roles", () => {

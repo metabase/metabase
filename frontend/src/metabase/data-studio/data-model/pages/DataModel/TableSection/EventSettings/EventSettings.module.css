@@ -9,3 +9,9 @@
   gap: 1rem;
   align-items: center;
 }
+
+/* A note under an input, in the inputs' column, closer to it than the grid gap. */
+.underInput {
+  grid-column: 2;
+  margin-top: -0.5rem;
+}

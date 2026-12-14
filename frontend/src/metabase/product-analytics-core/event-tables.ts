@@ -1,6 +1,8 @@
+import { match } from "ts-pattern";
+import { t } from "ttag";
+
 import { isDate } from "metabase-lib/v1/types/utils/isa";
 import type {
-  EventTableColumnRole,
   EventTableSettingKey,
   Field,
   FieldVisibilityType,
@@ -9,29 +11,32 @@ import type {
 
 export const EVENT_TABLE_ENTITY_TYPE = "entity/EventTable";
 
-export const REQUIRED_COLUMN_ROLES = [
-  "timestamp",
-  "person",
-] as const satisfies readonly EventTableColumnRole[];
+export const REQUIRED_ROLE_KEYS = [
+  "columns.timestamp",
+  "columns.person",
+] as const satisfies readonly EventTableSettingKey[];
 
-export const OPTIONAL_COLUMN_ROLES = [
-  "event_name",
-  "session",
-] as const satisfies readonly EventTableColumnRole[];
+export const OPTIONAL_ROLE_KEYS = [
+  "columns.event_name",
+  "columns.session",
+] as const satisfies readonly EventTableSettingKey[];
 
-/** The roles the Events tab edits. */
-export type EditableColumnRole =
-  | (typeof REQUIRED_COLUMN_ROLES)[number]
-  | (typeof OPTIONAL_COLUMN_ROLES)[number];
+/** The keys of the roles the Events tab edits. */
+export type EditableRoleKey =
+  | (typeof REQUIRED_ROLE_KEYS)[number]
+  | (typeof OPTIONAL_ROLE_KEYS)[number];
+
+export function getColumnRoleLabel(key: EditableRoleKey): string {
+  return match(key)
+    .with("columns.timestamp", () => t`Event time`)
+    .with("columns.person", () => t`Person`)
+    .with("columns.event_name", () => t`Event name`)
+    .with("columns.session", () => t`Session`)
+    .exhaustive();
+}
 
 export function isEventTable(table: Pick<Table, "entity_type">): boolean {
   return table.entity_type === EVENT_TABLE_ENTITY_TYPE;
-}
-
-export function getColumnRoleKey(
-  role: EventTableColumnRole,
-): EventTableSettingKey {
-  return `columns.${role}`;
 }
 
 const EXCLUDED_VISIBILITY_TYPES: ReadonlySet<FieldVisibilityType> = new Set([
@@ -40,33 +45,34 @@ const EXCLUDED_VISIBILITY_TYPES: ReadonlySet<FieldVisibilityType> = new Set([
 ]);
 
 /**
- * The table's columns that can play `role`. Sensitive ("Do not include") and
+ * The table's columns that can play the role with this key. Sensitive ("Do not include") and
  * retired columns can't play any role, because queries can't use them.
  */
 export function getColumnRoleFields(
   table: Pick<Table, "fields">,
-  role: EventTableColumnRole,
+  key: EventTableSettingKey,
 ): Field[] {
   const fields = (table.fields ?? []).filter(
     (field) =>
       field.parent_id == null &&
       !EXCLUDED_VISIBILITY_TYPES.has(field.visibility_type),
   );
-  return role === "timestamp" ? fields.filter(isDate) : fields;
+  return key === "columns.timestamp" ? fields.filter(isDate) : fields;
 }
 
 /**
- * The name of the column a user set for `role`, or `null` when none is set or
- * the column can't play the role, for example because it was dropped.
+ * The name of the column a user set for the role with this key, or `null`
+ * when none is set or the column can't play the role, for example because it
+ * was dropped.
  */
 export function getColumnRoleValue(
   table: Pick<Table, "fields" | "event_settings">,
-  role: EventTableColumnRole,
+  key: EventTableSettingKey,
 ): string | null {
-  const columnName = table.event_settings?.[getColumnRoleKey(role)];
+  const columnName = table.event_settings?.[key];
   const fits =
     columnName != null &&
-    getColumnRoleFields(table, role).some((field) => field.name === columnName);
+    getColumnRoleFields(table, key).some((field) => field.name === columnName);
   return fits ? columnName : null;
 }
 
@@ -79,9 +85,9 @@ export function getColumnRoleValue(
 export function isEventTableSetUp(
   table: Pick<Table, "entity_type" | "fields" | "event_settings">,
 ): boolean {
-  const hasColumn = (role: EventTableColumnRole) =>
+  const hasColumn = (key: EventTableSettingKey) =>
     table.fields === undefined
-      ? table.event_settings?.[getColumnRoleKey(role)] != null
-      : getColumnRoleValue(table, role) != null;
-  return isEventTable(table) && REQUIRED_COLUMN_ROLES.every(hasColumn);
+      ? table.event_settings?.[key] != null
+      : getColumnRoleValue(table, key) != null;
+  return isEventTable(table) && REQUIRED_ROLE_KEYS.every(hasColumn);
 }

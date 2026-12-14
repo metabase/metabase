@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen } from "__support__/ui";
+import { createSmallMultiplesSeries } from "metabase/visualizations/components/SmallMultiplesVisualization/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { RawSeries } from "metabase-types/api";
 import {
@@ -91,6 +92,19 @@ describe("AnalysisResult", () => {
     expect(
       screen.queryByTestId("analysis-result-skeleton"),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows one chart for a result without small multiples", async () => {
+    setup({ rawSeries: RAW_SERIES });
+
+    expect(await screen.findByTestId("visualization-root")).toBeInTheDocument();
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
+  });
+
+  it("shows a chart per group for a result with small multiples", () => {
+    setup({ rawSeries: [createSmallMultiplesSeries()] });
+
+    expect(screen.getByTestId("small-multiples")).toBeInTheDocument();
   });
 
   it("shows the last run's chart under a running overlay while it reruns", async () => {

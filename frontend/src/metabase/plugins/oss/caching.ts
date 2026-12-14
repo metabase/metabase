@@ -76,6 +76,7 @@ export type PreemptiveCachingSwitchProps = {
 export interface MetricCachingModalProps {
   cardId: CardId;
   cardName: string;
+  targetModel?: Extract<CacheableModel, "metric" | "question">;
   onClose: () => void;
 }
 

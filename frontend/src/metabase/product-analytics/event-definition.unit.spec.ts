@@ -6,12 +6,15 @@ import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "./base-query";
 import {
+  type EventDefinition,
+  addSegmentToEvent,
   getConditionsName,
   getEventQuery,
   getQueryEventDefinition,
   readEventDefinition,
   toJsEventDefinition,
 } from "./event-definition";
+import { DISCOUNTED_ORDERS_SEGMENT, SEGMENTS_PROVIDER } from "./test-utils";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -111,5 +114,63 @@ describe("getConditionsName", () => {
     expect(
       getConditionsName(getFilteredQuery([TOTAL_ABOVE_100, DISCOUNT_BELOW_5])),
     ).toBe("Total is greater than 100 and Discount is less than 5");
+  });
+});
+
+describe("addSegmentToEvent", () => {
+  const tableQuery = getTableQuery(SEGMENTS_PROVIDER, ORDERS_ID);
+  const getEventNames = (event: EventDefinition) =>
+    getFilterNames(getEventQuery(tableQuery, event));
+
+  it("makes an event of just the segment, named after it", () => {
+    const event = checkNotNull(
+      addSegmentToEvent(tableQuery, null, DISCOUNTED_ORDERS_SEGMENT.id),
+    );
+
+    expect(event.name).toBeNull();
+    expect(getEventNames(event)).toEqual(["Discounted"]);
+    expect(getConditionsName(getEventQuery(tableQuery, event))).toBe(
+      "Discounted",
+    );
+  });
+
+  it("adds the segment to an event's conditions, keeping its name", () => {
+    const event = getQueryEventDefinition(
+      Lib.createTestQuery(SEGMENTS_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            filters: [TOTAL_ABOVE_100],
+          },
+        ],
+      }),
+      "Big orders",
+    );
+
+    const newEvent = checkNotNull(
+      addSegmentToEvent(tableQuery, event, DISCOUNTED_ORDERS_SEGMENT.id),
+    );
+
+    expect(newEvent.name).toBe("Big orders");
+    expect(getEventNames(newEvent)).toEqual([
+      "Total is greater than 100",
+      "Discounted",
+    ]);
+  });
+
+  it("is null for a segment the table's metadata doesn't have", () => {
+    expect(addSegmentToEvent(tableQuery, null, 999)).toBeNull();
+  });
+
+  it("reads an event with a segment back from JSON", () => {
+    const event = checkNotNull(
+      addSegmentToEvent(tableQuery, null, DISCOUNTED_ORDERS_SEGMENT.id),
+    );
+
+    const readEvent = checkNotNull(
+      readEventDefinition(toJson(toJsEventDefinition(event))),
+    );
+
+    expect(getEventNames(readEvent)).toEqual(["Discounted"]);
   });
 });

@@ -9,10 +9,7 @@ import type {
 } from "metabase-types/api";
 
 import type { AnalysisSettingsByKind } from "./analyses/types";
-import type { RoleColumnKeys } from "./analysis-state";
 import { UNSAVED_SETTING_KEYS } from "./constants";
-
-const ROLE_COLUMN_KEYS = ["columns.person", "columns.timestamp"] as const;
 
 /** What the page saves: the card, without where it goes. */
 export type AnalysisCard = Pick<
@@ -23,17 +20,15 @@ export type AnalysisCard = Pick<
 type GetProductAnalysisOptions = {
   kind: ProductAnalyticsKind;
   settings: AnalysisSettingsByKind[ProductAnalyticsKind];
-  roleColumnKeys: RoleColumnKeys;
 };
 
-/** The analysis to save: its kind, its saved settings and its role columns. */
+/** The analysis to save: its kind and its saved settings. */
 export const getProductAnalysis = ({
   kind,
   settings,
-  roleColumnKeys,
 }: GetProductAnalysisOptions): ProductAnalysis => {
   const savedSettings = _.omit(settings, ...UNSAVED_SETTING_KEYS);
-  return { kind, ...savedSettings, ...roleColumnKeys };
+  return { kind, ...savedSettings };
 };
 
 type BuildAnalysisCardOptions = {
@@ -44,8 +39,8 @@ type BuildAnalysisCardOptions = {
 };
 
 /**
- * A card for the analysis. It keeps every setting, and the role columns the
- * analysis was built with, so a change to the table's roles doesn't change it.
+ * A card for the analysis. It keeps every setting, including the role
+ * columns, so a change to the table's roles doesn't change it.
  */
 export const buildAnalysisCard = ({
   name,
@@ -60,11 +55,7 @@ export const buildAnalysisCard = ({
   product_analysis: productAnalysis,
 });
 
-/** A saved analysis's settings, without its kind and role columns. */
+/** A saved analysis's settings, without its kind. */
 export const getSavedSettings = (
   analysis: ProductAnalysis,
-): Record<string, unknown> => _.omit(analysis, "kind", ...ROLE_COLUMN_KEYS);
-
-export const getSavedRoleColumnKeys = (
-  analysis: ProductAnalysis,
-): RoleColumnKeys => _.pick(analysis, ...ROLE_COLUMN_KEYS);
+): Record<string, unknown> => _.omit(analysis, "kind");

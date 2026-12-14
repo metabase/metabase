@@ -2,7 +2,7 @@ import type { DatePickerValue } from "metabase/querying/common/types";
 import { serializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { ORDERS_ID, createOrdersTable } from "metabase-types/api/mocks/presets";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
 import {
@@ -11,15 +11,17 @@ import {
 } from "../event-definition";
 import {
   ORDERS_EVENT_TABLE,
+  getColumnUniqueKey,
   getHabitDrill,
   getHabitQuery,
+  getJsBreakout,
 } from "../test-utils";
 
 import { computeAnalysisSettings } from "./config";
 import type { AnalysisContext } from "./types";
 
 const CONTEXT: AnalysisContext = {
-  table: createOrdersTable(),
+  table: ORDERS_EVENT_TABLE,
   metadataProvider: SAMPLE_PROVIDER,
 };
 
@@ -49,6 +51,8 @@ const EVENT = toJsEventDefinition(
 
 const HABIT_DEFAULTS = {
   base_query: Lib.toJsQuery(TABLE_QUERY),
+  "columns.person": getColumnUniqueKey(TABLE_QUERY, "USER_ID"),
+  "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
   date_range: "past90days",
   counting: "person",
   granularity: "day",
@@ -57,7 +61,10 @@ const HABIT_DEFAULTS = {
   drill: null,
   "habit.active": null,
   "habit.values": "count",
+  breakout: null,
 };
+
+const BREAKOUT = getJsBreakout(TABLE_QUERY, "Product → Category");
 
 const DRILL = getHabitDrill(
   getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER),
@@ -75,6 +82,8 @@ describe("computeAnalysisSettings", () => {
     expect(
       computeAnalysisSettings("habit", CONTEXT, {
         base_query: Lib.toJsQuery(FILTERED_QUERY),
+        "columns.person": getColumnUniqueKey(TABLE_QUERY, "PRODUCT_ID"),
+        "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
         date_range: "2026-01-01~2026-03-31",
         counting: "person",
         granularity: "week",
@@ -83,9 +92,12 @@ describe("computeAnalysisSettings", () => {
         drill: DRILL,
         "habit.active": EVENT,
         "habit.values": "percent",
+        breakout: BREAKOUT,
       }),
     ).toEqual({
       base_query: Lib.toJsQuery(FILTERED_QUERY),
+      "columns.person": getColumnUniqueKey(TABLE_QUERY, "PRODUCT_ID"),
+      "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
       date_range: "2026-01-01~2026-03-31",
       counting: "person",
       granularity: "week",
@@ -94,6 +106,7 @@ describe("computeAnalysisSettings", () => {
       drill: DRILL,
       "habit.active": EVENT,
       "habit.values": "percent",
+      breakout: BREAKOUT,
     });
   });
 
@@ -170,6 +183,8 @@ describe("computeAnalysisSettings", () => {
     ],
     ["a date range that isn't a string", { date_range: 90 }],
     ["a base query that isn't an object", { base_query: "query" }],
+    ["a person column that's a name", { "columns.person": "USER_ID" }],
+    ["a timestamp column that isn't a string", { "columns.timestamp": 1 }],
     [
       "a base query with more than one stage",
       { base_query: Lib.toJsQuery(Lib.appendStage(FILTERED_QUERY)) },
@@ -180,6 +195,8 @@ describe("computeAnalysisSettings", () => {
     ],
     ["an active event that isn't an object", { "habit.active": "signup" }],
     ["values Habit doesn't offer", { "habit.values": "ratio" }],
+    ["a breakout that's a column name", { breakout: "CATEGORY" }],
+    ["a breakout that's a filter", { breakout: EVENT.conditions[0] }],
     ["display settings that aren't a map", { "display.settings": "bar" }],
     ["display settings in a list", { "display.settings": [] }],
     ["display colors that aren't a map", { "display.colors": "#EF8C8C" }],
@@ -189,26 +206,31 @@ describe("computeAnalysisSettings", () => {
     ],
     ["a drill without dimensions", { drill: { ...DRILL, dimensions: [] } }],
     ["a drill of an unknown type", { drill: { ...DRILL, type: "segment" } }],
-    [
-      "a drill Habit can't describe",
-      {
-        drill: {
-          ...DRILL,
-          dimensions: [{ ...DRILL.dimensions[0], value: "6" }],
-        },
-      },
-    ],
   ])("falls back to the default for %s", (_description, stored) => {
     expect(computeAnalysisSettings("habit", CONTEXT, stored)).toEqual(
       HABIT_DEFAULTS,
     );
   });
 
+  it("throws when the table has no column for a role", () => {
+    const context = {
+      ...CONTEXT,
+      table: {
+        ...ORDERS_EVENT_TABLE,
+        event_settings: {
+          ...ORDERS_EVENT_TABLE.event_settings,
+          "columns.person": "NOT_A_COLUMN",
+        },
+      },
+    };
+
+    expect(() => computeAnalysisSettings("habit", context, {})).toThrow();
+  });
+
   it("drops stored keys the kind doesn't have", () => {
     expect(
       computeAnalysisSettings("habit", CONTEXT, {
         "funnel.window": { value: 1, unit: "day" },
-        "columns.person": "user_id",
       }),
     ).toEqual(HABIT_DEFAULTS);
   });

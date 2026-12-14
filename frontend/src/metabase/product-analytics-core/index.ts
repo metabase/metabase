@@ -5,12 +5,14 @@ export {
 } from "./analysis-kinds";
 export {
   EVENT_TABLE_ENTITY_TYPE,
-  type EditableColumnRole,
-  OPTIONAL_COLUMN_ROLES,
-  REQUIRED_COLUMN_ROLES,
+  type EditableRoleKey,
+  OPTIONAL_ROLE_KEYS,
+  REQUIRED_ROLE_KEYS,
   getColumnRoleFields,
-  getColumnRoleKey,
+  getColumnRoleLabel,
   getColumnRoleValue,
   isEventTable,
   isEventTableSetUp,
 } from "./event-tables";
+export { PeopleTablePrompt } from "./PeopleTablePrompt";
+export { useCanEditTableInDataStudio } from "./use-can-edit-table-in-data-studio";
