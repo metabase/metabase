@@ -1,0 +1,198 @@
+/* PROTOTYPE: the SQL editor in the card's side panel (Version C). Figma: "Replace the visualizer", node 210:15694.
+   Everything in it stretches with the panel, so the panel can take any width. */
+.Panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 22.5rem;
+  min-height: 0;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+/* After "Expand": in place of the dashboard, under the "You're editing" bar. The dashboard
+   stays below it, so the card keeps loading its result. */
+.Panel.isExpanded {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: auto;
+  border-left: none;
+}
+
+/* Under the top bar: the editor, and after "Expand" the card's chart on its left */
+.Main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.Editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The result box, and the table / chart switch under it; `gap` is the space between them */
+.Chart {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--mantine-spacing-lg);
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--mantine-spacing-xl) var(--mantine-spacing-lg);
+}
+
+.Result {
+  flex: 1;
+  align-self: stretch;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow:
+    0 0 0 0.5px var(--mb-color-border-neutral),
+    var(--mantine-shadow-xs);
+}
+
+.ResultChart {
+  height: 100%;
+  padding: var(--mantine-spacing-lg);
+}
+
+/* The table reaches the edges of the box */
+.ResultChart.isTable {
+  padding: 0;
+}
+
+.ResultModes {
+  flex: none;
+}
+
+/* The table picture, before the first result */
+.EmptyResult {
+  width: 20rem;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+/* Back and the card's name on the left, "Expand" on the right */
+.Header {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--mantine-spacing-lg);
+}
+
+.HeaderButton {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  color: var(--mb-color-text-primary);
+}
+
+.Title {
+  overflow: hidden;
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary);
+}
+
+/* The database on a row of its own, then the views with "Ask AI" */
+.Controls {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--mantine-spacing-lg) var(--mantine-spacing-md);
+  align-items: center;
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+.Database {
+  grid-column: 1 / -1;
+}
+
+.Views {
+  min-width: 0;
+}
+
+/* After "Expand" they share one row; "Ask AI" takes what is left */
+.isExpanded .Controls {
+  grid-template-columns: minmax(0, 20rem) minmax(0, 20rem) minmax(
+      max-content,
+      1fr
+    );
+  gap: var(--mantine-spacing-lg);
+}
+
+.isExpanded .Database {
+  grid-column: auto;
+}
+
+/* What the picked view shows, down to the buttons at the bottom */
+.Body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  min-height: 0;
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+/* The box that the SQL is written in; "Run" sits in its bottom right corner */
+.Code {
+  position: relative;
+  flex: 1;
+  min-height: 8rem;
+  overflow: hidden;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+.CodeScroll {
+  height: 100%;
+  overflow: auto;
+}
+
+.Run {
+  position: absolute;
+  right: 0.625rem;
+  bottom: 0.625rem;
+}
+
+/* The data reference, the snippets and the variables bring their own padding and title */
+.Reference {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin-bottom: var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mb-color-border-neutral);
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+/* "Dismiss" and "Done" share the width */
+.Footer {
+  flex: none;
+  gap: var(--mantine-spacing-md);
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+/* After "Expand" they keep the width of the narrow panel, on the right */
+.isExpanded .Footer {
+  align-self: flex-end;
+  width: 20rem;
+}
+
+/* A line number sits on the first row of its line, also when the line wraps: the editor centres
+   it on the whole line by default */
+.Code :global(.cm-gutterElement) {
+  align-items: flex-start;
+}

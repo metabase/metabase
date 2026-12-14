@@ -17,6 +17,7 @@ import { fetchTableMetadata } from "metabase/redux/tables";
 import { addUndo } from "metabase/redux/undo";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { checkNotNull } from "metabase/utils/types";
+import { getSensibleDisplays } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type {
@@ -29,14 +30,22 @@ import type {
   TableId,
 } from "metabase-types/api";
 
-import { addDashCardToDashboard } from "../../actions/cards-typed";
+import {
+  addDashCardToDashboard,
+  removeCardFromDashboard,
+} from "../../actions/cards-typed";
 import { setDashCardAttributes } from "../../actions/core";
 import { fetchCardData } from "../../actions/data-fetching";
-import { setSidebar } from "../../actions/ui";
+import {
+  closeSidebar,
+  openAddQuestionSidebar,
+  setSidebar,
+} from "../../actions/ui";
 import { SIDEBAR_NAME } from "../../constants";
 import {
   getDashCardById,
   getDashboardId,
+  getDashcardData,
   getSelectedTabId,
 } from "../../selectors";
 
@@ -75,6 +84,7 @@ import {
   readQuestionParts,
 } from "./question-parts";
 import { readQuestionSeries, restoreCardDraft } from "./restore-session";
+import { getDefaultSqlDisplay } from "./sql-default-display";
 import {
   getStandaloneDashCard,
   isStandaloneCard,
@@ -757,11 +767,20 @@ export const applySqlCard =
   ({
     dashcardId,
     datasetQuery,
+    name = t`SQL query`,
+    picksDisplay = false,
   }: {
     dashcardId: DashCardId;
     datasetQuery: Card["dataset_query"];
+    /** What a new card is called */
+    name?: string;
+    /**
+     * Version C: when the result is in, the card takes the chart that suits it, unless it shows
+     * a chart already that still suits the result
+     */
+    picksDisplay?: boolean;
   }) =>
-  (dispatch: Dispatch, getState: GetState) => {
+  async (dispatch: Dispatch, getState: GetState) => {
     const previous = getDashCardById(getState(), dashcardId);
     if (previous == null) {
       return;
@@ -784,7 +803,7 @@ export const applySqlCard =
     const card: EditedCard = {
       ...question.card(),
       id: keepsCard ? previousCard.id : generateAdhocCardId(),
-      name: keepsCard ? previousCard.name : t`SQL query`,
+      name: keepsCard ? previousCard.name : name,
       hasEditedQuery: true,
     };
     dispatch(
@@ -802,5 +821,86 @@ export const applySqlCard =
       }),
     );
     const dashcard = getDashCardById(getState(), dashcardId);
-    dispatch(fetchCardData(card, dashcard, { reload: true, clearCache: true }));
+    await dispatch(
+      fetchCardData(card, dashcard, { reload: true, clearCache: true }),
+    );
+    if (!picksDisplay) {
+      return;
+    }
+    const current = getDashCardById(getState(), dashcardId);
+    const result = getDashcardData(getState(), dashcardId)?.[card.id];
+    // another run, or another card, may have taken its place while this one ran
+    const isSameCard =
+      current != null &&
+      isQuestionDashCard(current) &&
+      current.card.id === card.id;
+    if (!isSameCard || result == null || result.data == null) {
+      return;
+    }
+    const display = getDefaultSqlDisplay(current.card, result);
+    const keepsDisplay =
+      current.card.display !== "table" &&
+      getSensibleDisplays([{ card: current.card, data: result.data }]).includes(
+        current.card.display,
+      );
+    if (!keepsDisplay && display !== current.card.display) {
+      dispatch(
+        setDashCardAttributes({
+          id: dashcardId,
+          attributes: { card: { ...current.card, display } },
+        }),
+      );
+    }
+  };
+
+/**
+ * PROTOTYPE: "Dismiss" in the SQL panel. A card that was made for the query goes away, and the
+ * "Add" panel comes back. Any other card goes back to what it showed when the panel opened.
+ */
+export const dismissSqlCard =
+  ({
+    original,
+    removesCard,
+  }: {
+    /** The card as it was when the panel opened */
+    original: DashboardCard;
+    removesCard: boolean;
+  }) =>
+  (dispatch: Dispatch, getState: GetState) => {
+    if (removesCard) {
+      dispatch(
+        removeCardFromDashboard({
+          dashcardId: original.id,
+          cardId: original.card_id,
+        }),
+      );
+      dispatch(openAddQuestionSidebar());
+      return;
+    }
+    const current = getDashCardById(getState(), original.id);
+    const hasChanged =
+      current != null &&
+      isQuestionDashCard(current) &&
+      current.card !== original.card;
+    if (hasChanged && isQuestionDashCard(original)) {
+      dispatch(
+        setDashCardAttributes({
+          id: original.id,
+          attributes: {
+            card: original.card,
+            card_id: original.card_id,
+            series: original.series,
+            parameter_mappings: original.parameter_mappings,
+            visualization_settings: original.visualization_settings,
+          },
+        }),
+      );
+      dispatch(
+        fetchCardData(original.card, original, {
+          reload: true,
+          clearCache: true,
+        }),
+      );
+    }
+    dispatch(closeSidebar());
   };

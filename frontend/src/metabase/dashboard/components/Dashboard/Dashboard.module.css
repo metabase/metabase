@@ -117,6 +117,8 @@
 }
 
 .MainArea.hasSidebar {
+  /* the expanded SQL editor covers it */
+  position: relative;
   display: flex;
   flex: 1 0 0;
   min-height: 0;

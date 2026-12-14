@@ -47,6 +47,7 @@ import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
 import { ChartSettings, DisplaySettings, type StyleTab } from "./DisplayTab";
 import DisplayS from "./DisplayTab.module.css";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
+import { SqlPanel } from "./SqlPanel";
 import { SqlQueryEditor } from "./SqlQueryEditor";
 import { applyCardDraft, editCardQuery } from "./actions";
 import type { CardDraft } from "./card-draft";
@@ -192,6 +193,16 @@ function CardPanel({
     (startsWithNewSql ||
       (isQuestionDashCard(dashcard) &&
         isNativeDatasetQuery(dashcard.card.dataset_query)));
+  // Version C: the SQL editor as the app has it, laid out for the panel
+  if (isSqlCard && version === "vc") {
+    return (
+      <SqlPanel
+        dashcard={dashcard}
+        isNew={startsWithNewSql}
+        onClose={onClose}
+      />
+    );
+  }
   if (isSqlCard) {
     return (
       <Box
