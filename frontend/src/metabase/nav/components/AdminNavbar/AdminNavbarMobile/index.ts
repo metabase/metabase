@@ -1,1 +1,1 @@
-export { AdminNavbarMobile } from "./AdminNavbarMobile";
+export * from "./AdminNavbarMobile";

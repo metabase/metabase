@@ -6,12 +6,12 @@ import type { AdminPath } from "metabase/redux/store";
 import { Box, Flex, Group } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { ADMIN_NAVBAR_HEIGHT } from "../../constants";
 import { AppSwitcher } from "../AppSwitcher";
 
 import S from "./AdminNavbar.module.css";
 import { AdminNavbarDesktop } from "./AdminNavbarDesktop";
 import { AdminNavbarMobile } from "./AdminNavbarMobile";
+import { ADMIN_NAVBAR_HEIGHT } from "./constants";
 import { useAdminNavbarShortcuts } from "./hooks";
 
 type AdminNavbarProps = {

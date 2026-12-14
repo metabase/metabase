@@ -7,8 +7,8 @@ import { useSelector } from "metabase/redux";
 import type { AdminPath } from "metabase/redux/store";
 import { ActionIcon, Flex, Group, Icon } from "metabase/ui";
 
-import { ADMIN_NAVBAR_HEIGHT } from "../../../constants";
 import { AdminNavLink } from "../../AdminNavLink";
+import { ADMIN_NAVBAR_HEIGHT } from "../constants";
 
 type AdminNavbarMobileProps = {
   adminPaths: AdminPath[];
