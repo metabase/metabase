@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { setupBugReportingDetailsEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { PLUGIN_SECURITY_CENTER, reinitialize } from "metabase/plugins";
 import type { AdminPath } from "metabase/redux/store";
 import { Route } from "metabase/router";
@@ -26,18 +26,23 @@ const ADMIN_PATHS: AdminPath[] = [
 
 type SetupOpts = {
   isAdmin?: boolean;
+  hasMonitoringPermission?: boolean;
   isPaidPlan?: boolean;
   adminPaths?: AdminPath[];
 };
 
 const setup = ({
   isAdmin = false,
+  hasMonitoringPermission = false,
   isPaidPlan = false,
   adminPaths = [],
 }: SetupOpts) => {
   setupBugReportingDetailsEndpoint();
   const state = createMockState({
-    currentUser: createMockUser({ is_superuser: isAdmin }),
+    currentUser: createMockUser({
+      is_superuser: isAdmin,
+      permissions: { can_access_monitoring: hasMonitoringPermission },
+    }),
     settings: mockSettings(
       createMockSettings({
         "token-status": createMockTokenStatus({ valid: isPaidPlan }),
@@ -102,9 +107,38 @@ describe("AdminNavbar", () => {
       reinitialize();
     });
 
-    it("hides the Security tab for non-admins when the plugin is enabled", () => {
+    it("hides the Security tab for non-admins without the monitoring permission", () => {
       setup({ isAdmin: false });
       expect(screen.queryByText("Security")).not.toBeInTheDocument();
+    });
+
+    it("shows the Security tab for non-admins with the monitoring permission", () => {
+      setup({ isAdmin: false, hasMonitoringPermission: true });
+      expect(screen.getByText("Security")).toBeInTheDocument();
+    });
+
+    it("shows the Security item in the mobile menu for non-admins with the monitoring permission", async () => {
+      setup({ isAdmin: false, hasMonitoringPermission: true });
+
+      await userEvent.click(screen.getByLabelText("Toggle navigation"));
+
+      expect(
+        within(
+          screen.getByRole("list", { name: "Navigation links" }),
+        ).getByText("Security"),
+      ).toBeInTheDocument();
+    });
+
+    it("hides the Security item in the mobile menu for non-admins without the monitoring permission", async () => {
+      setup({ isAdmin: false });
+
+      await userEvent.click(screen.getByLabelText("Toggle navigation"));
+
+      expect(
+        within(
+          screen.getByRole("list", { name: "Navigation links" }),
+        ).queryByText("Security"),
+      ).not.toBeInTheDocument();
     });
 
     it("shows the Security tab for admins when the plugin is enabled", () => {

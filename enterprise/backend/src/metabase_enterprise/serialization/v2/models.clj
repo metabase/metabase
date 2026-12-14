@@ -8,6 +8,7 @@
    :model/Field
    :model/FieldUserSettings
    :model/Measure
+   :model/MeasureTest
    :model/Segment
    :model/SegmentTest
    :model/Table
@@ -24,6 +25,7 @@
    :model/Dimension
    :model/Segment
    :model/SegmentTest
+   :model/MeasureTest
    ;; a dynamic goal in viz settings can name a Measure
    :model/Measure])
 
@@ -57,6 +59,7 @@
            :model/OsiAiContext
            :model/PythonLibrary
            :model/Setting
+           :model/TestFixture
            :model/TestSuite
            :model/Transform
            :model/TransformJob
@@ -130,6 +133,8 @@
    :model/McpQueryHandle
    :model/McpSessionLog
    :model/McpToolCallLog
+   :model/MetadataSyncHashCache
+   :model/MetadataSyncMergedHash
    :model/MetabotConversation
    :model/MetabotFeedback
    :model/MetabotGroupLimit

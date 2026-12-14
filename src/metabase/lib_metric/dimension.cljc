@@ -247,12 +247,6 @@
 ;;; Pure transforms over the persisted dimension/mapping vectors. They never recompute from columns;
 ;;; computed pairs are passed in where needed.
 
-(defn main-group?
-  "True when a computed dimension pair belongs to the entity's own (\"main\") table, as opposed to a
-   joined/FK-reachable table."
-  [pair]
-  (= "main" (perf/get-in pair [:dimension :group :type])))
-
 (defn addable-pairs
   "Computed dimension pairs whose target is not already mapped by one of `persisted-mappings` — i.e. the columns
   available to add to the curated set."

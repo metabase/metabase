@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -58,7 +59,7 @@
   {:model      :model/CardTest
    :run-topics {:start   :event/card-test-run-start
                 :timeout :event/card-test-run-timeout}
-   ;; A suite records a typed refusal of the subject as the member's refusal.
+   ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
    :subject    #(testable-card (:card_id %))
    :untested   data-testing.db/untested-cards})
 
@@ -67,8 +68,11 @@
 (mu/defn create-card-tests! :- [:sequential ::data-testing.schema/card-test]
   "Insert the CardTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/card-test.create]]
-  (data-testing.models/create-saved-tests! :model/CardTest rows))
+  ([rows :- [:sequential ::data-testing.schema/card-test.create]]
+   (create-card-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/card-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/CardTest rows opts)))
 
 (mu/defn update-card-tests! :- :nil
   "Apply the changes in each of `rows`, the id of a CardTest and the columns to change, which the column transforms of
@@ -121,7 +125,7 @@
 
 (defmethod serialization/spec :model/CardTest [_]
   {:schema              ::data-testing.schema/external-card-test
-   :insert!             create-card-tests!
+   :insert!             #(create-card-tests! % {:writer :import})
    :update!             #(do (update-card-tests! % {:writer :import}) %)
    :delete!             delete-card-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
@@ -129,12 +133,16 @@
                          :creator_id serialization/user-transform
                          :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/card-test-storage-paths
-   :import-dependencies data-testing.serialization/card-test-import-dependencies})
+   :import-dependencies data-testing.serialization/card-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/CardTest
   [_model]
   {:synced-items         data-testing.db/synced-card-test-items
    :synced-filter-clause data-testing.db/synced-card-tests-clause})
+
+(defmethod eid-translation/spec :model/CardTest [_model]
+  {:names [:card-test]})
 
 (defmethod revisions/spec :model/CardTest [_model]
   {:track         revision-columns

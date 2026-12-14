@@ -10,7 +10,6 @@
   (let [metabot (data-complexity-score.db/metabot-by-entity-id metabot.config/internal-metabot-id)]
     ;; `use_verified_content` means "verified or curated content only" (see the note in
     ;; `metabase.metabot.models.metabot`). No premium-feature gate, mirroring the search index's
-    ;; precomputed `curated` column: a curation signal can only be set while its feature is present,
-    ;; so the signals are already feature-correct.
+    ;; precomputed `curated` column, whose signals stay set after their features are gone.
     {:curated-only? (boolean (:use_verified_content metabot))
      :collection-id (:collection_id metabot)}))

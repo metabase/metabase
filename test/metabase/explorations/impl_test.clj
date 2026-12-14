@@ -5,7 +5,8 @@
    [metabase.explorations.impl :as explorations.impl]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -39,16 +40,15 @@
   [n]
   (let [q (count-metric-query :orders)]
     (set (for [_ (range n)]
-           (u/prog1 (t2/insert-returning-pk! :model/Card
-                                             {:name                   (mt/random-name)
-                                              :type                   :metric
-                                              :creator_id             (mt/user->id :crowberto)
-                                              :database_id            (mt/id)
-                                              :table_id               (mt/id :orders)
-                                              :display                :scalar
-                                              :visualization_settings {}
-                                              :dataset_query          q})
-             (metrics/sync-dimensions! :metadata/metric [<>]))))))
+           (t2/insert-returning-pk! :model/Card
+                                    {:name                   (mt/random-name)
+                                     :type                   :metric
+                                     :creator_id             (mt/user->id :crowberto)
+                                     :database_id            (mt/id)
+                                     :table_id               (mt/id :orders)
+                                     :display                :scalar
+                                     :visualization_settings {}
+                                     :dataset_query          q})))))
 
 (deftest target-resolvable?-test
   (testing "target-resolvable? reuses a prebuilt query and breakoutable columns"
@@ -86,9 +86,10 @@
         (is (= 2 @calls))))))
 
 (deftest query-count-does-not-scale-with-metric-count-test
-  (testing "exploration-data issues a ~constant number of DB queries for synced metrics"
+  (testing "exploration-data issues a ~constant number of DB queries for metrics that store no dimensions"
     ;; Before batching, each extra metric added ~2 permission queries (an N+1). After batching,
-    ;; adding metrics must not add per-metric queries.
+    ;; adding metrics must not add per-metric queries. The metrics store no dimensions, so their default
+    ;; ones are computed for the response: that must not add per-metric queries either.
     (mt/with-test-user :rasta
       (let [run-with (fn [n]
                        (do-with-sample-metrics-archived
@@ -409,6 +410,78 @@
                (:invalid-dimensions
                 (research-groups-problems [{:metric_id 1 :dimension_ids ["plan-1"]}]))))))))
 
+(deftest research-groups-loads-only-requested-metrics-test
+  (let [catalog-calls (atom [])]
+    (mt/with-dynamic-fn-redefs [explorations.impl/catalog-metrics (fn [opts]
+                                                                    (swap! catalog-calls conj opts)
+                                                                    (synthetic-hydrated opts))]
+      (testing "the catalog loads only the metrics the groups name, each once"
+        (is (= [1] (mapv :id (:metrics (explorations.impl/research-groups
+                                        {:groups [{:metric_id 1} {:metric_id 1 :dimension_ids ["plan-1"]}]})))))
+        (is (= [{:metric-ids [1]}] @catalog-calls)))
+      (testing "an unknown metric id is still reported when the catalog is restricted"
+        (reset! catalog-calls [])
+        (is (= {:unknown-metric-ids [999]}
+               (research-groups-problems [{:metric_id 1} {:metric_id 999}])))
+        (is (= [{:metric-ids [1 999]}] @catalog-calls)))
+      (testing "an id that cannot name a metric is reported as unknown without loading the catalog"
+        (reset! catalog-calls [])
+        (is (= {:unknown-metric-ids [0 -1]}
+               (research-groups-problems [{:metric_id 0} {:metric_id -1}])))
+        (is (= [] @catalog-calls))))))
+
+(deftest research-groups-reports-archived-and-unreadable-metrics-as-unknown-test
+  (testing "research-groups, on the real catalog, reports as unknown an archived metric and one the user cannot read"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {readable-coll :id} {}
+                     :model/Collection {closed-coll :id}   {}
+                     :model/Card {readable :id} {:name          "Readable"
+                                                 :type          :metric
+                                                 :collection_id readable-coll
+                                                 :dataset_query (count-metric-query :venues)}
+                     :model/Card {archived :id} {:name          "Archived"
+                                                 :type          :metric
+                                                 :collection_id readable-coll
+                                                 :archived      true
+                                                 :dataset_query (count-metric-query :venues)}
+                     :model/Card {closed :id}   {:name          "Closed"
+                                                 :type          :metric
+                                                 :collection_id closed-coll
+                                                 :dataset_query (count-metric-query :venues)}]
+        (mt/with-all-users-permission (perms/collection-read-path readable-coll)
+          (mt/with-test-user :rasta
+            (testing "control: a readable metric is known"
+              (is (= [readable] (mapv :id (:metrics (explorations.impl/research-groups
+                                                     {:groups [{:metric_id readable}]}))))))
+            (is (= {:unknown-metric-ids [archived closed]}
+                   (research-groups-problems [{:metric_id readable}
+                                              {:metric_id archived}
+                                              {:metric_id closed}])))))))))
+
+(deftest catalog-metrics-filters-default-dimensions-for-user-test
+  (testing "the catalog leaves out, for the current user, the default dimensions of a field they may not see"
+    (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders count"
+                                                :type          :metric
+                                                :dataset_query (let [mp (mt/metadata-provider)]
+                                                                 (-> (lib/query mp (lib.metadata/table mp
+                                                                                                       (mt/id :orders)))
+                                                                     (lib/aggregate (lib/count))))}]
+      (let [tax-field-id   (mt/id :orders :tax)
+            catalog-fields (fn []
+                             (mt/with-test-user :rasta
+                               (into #{}
+                                     (comp (mapcat :dimensions)
+                                           (keep #(-> % :sources first :field-id)))
+                                     (#'explorations.impl/catalog-metrics {:metric-ids [metric-id]}))))]
+        (testing "control: a visible field has a dimension"
+          (is (contains? (catalog-fields) tax-field-id)))
+        (t2/update! :model/Field :id tax-field-id {:visibility_type :hidden})
+        (try
+          (testing "a hidden field has none"
+            (is (not (contains? (catalog-fields) tax-field-id))))
+          (finally
+            (t2/update! :model/Field :id tax-field-id {:visibility_type :normal})))))))
+
 ;;; ------------------------------------------ exploration-data ------------------------------------------
 
 (def ^:private threshold-source {:source 3})
@@ -448,12 +521,12 @@
         (lib/aggregate (lib/count)))))
 
 (defn- wipe-dimensions!
-  "Simulate a metric row whose dimensions were never synced, bypassing Card transforms/hooks."
+  "Make sure a metric row stores no dimensions, bypassing Card transforms/hooks."
   [metric-id]
   (t2/update! (t2/table-name :model/Card) :id metric-id {:dimensions nil :dimension_mappings nil}))
 
-(deftest exploration-data-heals-missing-dimensions-test
-  (testing "a metric on an MBQL model with NULL dimensions is synced and persisted on read"
+(deftest exploration-data-computes-default-dimensions-test
+  (testing "a metric on an MBQL model that stores no dimensions gets its default ones on read, and stores none"
     (mt/with-test-user :crowberto
       (mt/with-temp [:model/Card model  {:name          "MBQL Model"
                                          :type          :model
@@ -468,12 +541,12 @@
         (let [res  (explorations.impl/exploration-data {:metric-ids [(:id metric)]})
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
           (is (seq (:dimension_ids mine))
-              "response includes the freshly synced dimensions")
-          (is (seq (:dimensions (t2/select-one :model/Card :id (:id metric))))
-              "healed dimensions are persisted"))))))
+              "response includes the computed dimensions")
+          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+              "the computed dimensions are not stored"))))))
 
-(deftest exploration-data-heals-missing-dimensions-sql-model-test
-  (testing "a metric on a native-SQL model with NULL dimensions is synced and persisted on read"
+(deftest exploration-data-computes-default-dimensions-sql-model-test
+  (testing "a metric on a native-SQL model that stores no dimensions gets its default ones on read, and stores none"
     (mt/with-test-user :crowberto
       (mt/with-temp [:model/Card model  {:name            "SQL Model"
                                          :type            :model
@@ -490,10 +563,12 @@
         (wipe-dimensions! (:id metric))
         (let [res  (explorations.impl/exploration-data {:metric-ids [(:id metric)]})
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
-          (is (seq (:dimension_ids mine)))
+          (is (= 3 (count (:dimension_ids mine))))
           (is (= #{"ID" "NAME" "CATEGORY_ID"}
-                 (into #{} (map :name) (:dimensions (t2/select-one :model/Card :id (:id metric)))))
-              "healed dimensions match the model's result_metadata columns"))))))
+                 (into #{} (map :name) (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
+              "the default dimensions match the model's result_metadata columns")
+          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+              "the computed dimensions are not stored"))))))
 
 (deftest exploration-data-uncomputable-metric-does-not-break-test
   (testing "a metric whose model has no result_metadata computes no dimensions but doesn't break the response"
@@ -514,7 +589,7 @@
             (is (some? mine) "metric still appears in the response")
             (is (empty? (:dimension_ids mine)))
             (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
-                "nothing computed -> nothing persisted, stays NULL for a later retry")))))))
+                "nothing is stored, and a later read computes the dimensions again")))))))
 
 ;;; --------------------------------------- metric search matching ---------------------------------------
 

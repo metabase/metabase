@@ -363,6 +363,29 @@
                        :breakout    (symbol "nil #_\"key is not present.\"")}]}
             (lib/remove-clause query 0 (first (lib/expressions query 0)))))))
 
+(deftest ^:parallel remove-clause-expression-used-in-fields-and-aggregation-test
+  (let [query             (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                            (lib/with-fields q [(meta/field-metadata :orders :id)])
+                            (lib/expression q "column1" (lib/> (meta/field-metadata :orders :subtotal) 100))
+                            (lib/expression q "column2" (lib/case [[(lib/expression-ref q "column1") 0]]
+                                                          (meta/field-metadata :orders :total)))
+                            (lib/aggregate q (lib/sum (lib/expression-ref q "column2")))
+                            (lib/append-stage q))
+        [column1 column2] (lib/expressions query 0)]
+    (testing "Removing a custom column removes the custom column that uses it, and the aggregation of that one (#88598)"
+      (is (=? {:stages [{:fields      [[:field {} (meta/id :orders :id)]]
+                         :expressions (symbol "nil #_\"key is not present.\"")
+                         :aggregation (symbol "nil #_\"key is not present.\"")}
+                        {}]}
+              (lib/remove-clause query 0 column1))))
+    (testing "Removing a custom column used in an aggregation removes the aggregation (#88598)"
+      (is (=? {:stages [{:fields      [[:field {} (meta/id :orders :id)]
+                                       [:expression {} "column1"]]
+                         :expressions [column1]
+                         :aggregation (symbol "nil #_\"key is not present.\"")}
+                        {}]}
+              (lib/remove-clause query 0 column2))))))
+
 (deftest ^:parallel remove-clause-aggregation-used-in-other-aggregations-test
   (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
                 (lib/aggregate q (lib/sum (meta/field-metadata :orders :total)))

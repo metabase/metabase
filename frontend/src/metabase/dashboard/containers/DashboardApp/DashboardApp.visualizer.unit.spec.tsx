@@ -2630,6 +2630,90 @@ describe("DashboardApp > visualizer", () => {
       );
     });
 
+    it("should preview dashcard whose question renamed mapped column as table (metabase#69310)", async () => {
+      const renamedMetricQuestion = createMockCard({
+        id: 44,
+        name: "Renamed metric question",
+        display: "line",
+        dataset_query: STRUCTURED_QUERY,
+      });
+      const renamedMetricColumn = createMockNumericColumn({
+        id: undefined,
+        name: "My Metric (v2)",
+        display_name: "My Metric (v2)",
+        source: "aggregation",
+      });
+      const staleMappingDashcard = createMockVisualizerDashboardCard({
+        id: 45,
+        dashboard_id: DASHBOARD_ID,
+        card_id: renamedMetricQuestion.id,
+        card: renamedMetricQuestion,
+        series: [],
+        size_x: 16,
+        size_y: 10,
+        visualization_settings: {
+          visualization: {
+            display: "line",
+            columnValuesMapping: {
+              COLUMN_1: [
+                columnRef("COLUMN_1", "CREATED_AT", renamedMetricQuestion),
+              ],
+              COLUMN_2: [
+                columnRef("COLUMN_2", "My Metric", renamedMetricQuestion),
+              ],
+            },
+            settings: {
+              "graph.dimensions": ["COLUMN_1"],
+              "graph.metrics": ["COLUMN_2"],
+            },
+          },
+        },
+      });
+      await setup({
+        dashcards: [staleMappingDashcard],
+        cards: [...CARDS, renamedMetricQuestion],
+        datasets: {
+          ...DATASETS,
+          [renamedMetricQuestion.id]: createMockDataset({
+            data: createMockDatasetData({
+              cols: [createdAtColumn(ORDERS.CREATED_AT), renamedMetricColumn],
+              rows: [
+                ["2024-01-01T00:00:00Z", 0.1],
+                ["2024-02-01T00:00:00Z", 0.2],
+              ],
+            }),
+          }),
+        },
+      });
+
+      expect(
+        await within(getDashcard(staleMappingDashcard.id)).findByText(
+          "Some columns are missing, this card might not render correctly.",
+        ),
+      ).toBeInTheDocument();
+
+      await editDashboard();
+      const modal = await openVisualizer(
+        staleMappingDashcard.id,
+        "Edit visualization",
+      );
+      mockGetBoundingClientRect({ width: 800, height: 600 });
+      await userEvent.click(
+        within(modal).getByTestId("visualizer-view-as-table-button"),
+      );
+      const preview = await screen.findByTestId(
+        "visualizer-tabular-preview-modal",
+      );
+      expect(
+        await within(preview).findByRole("columnheader", {
+          name: /^Created At: Month$/,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(preview).queryByRole("columnheader", { name: /My Metric/ }),
+      ).not.toBeInTheDocument();
+    });
+
     // Remove .failing once a failed series no longer hides "Edit visualization"
     it.failing(
       "should edit a dashcard whose added question fails to run (metabase#22265)",

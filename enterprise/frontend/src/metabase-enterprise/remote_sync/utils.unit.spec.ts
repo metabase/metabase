@@ -2,12 +2,14 @@ import * as Urls from "metabase/urls";
 import {
   createMockCard,
   createMockCollection,
+  createMockMeasure,
   createMockRemoteSyncActionData,
   createMockRemoteSyncActionTestData,
   createMockRemoteSyncCardData,
   createMockRemoteSyncCardTestData,
   createMockRemoteSyncDataAppData,
   createMockRemoteSyncDirtyItem,
+  createMockRemoteSyncMeasureTestData,
   createMockRemoteSyncSegmentData,
   createMockRemoteSyncSegmentTestData,
   createMockRemoteSyncTableUserSettingsData,
@@ -34,6 +36,10 @@ describe("getModelIcon", () => {
   it("shows a segment test with the list icon", () => {
     expect(getModelIcon("segmenttest")).toBe("list");
   });
+
+  it("shows a measure test with the list icon", () => {
+    expect(getModelIcon("measuretest")).toBe("list");
+  });
 });
 
 describe("getItemUrl", () => {
@@ -52,6 +58,12 @@ describe("getItemUrl", () => {
   it("does not link a segment test, since segment tests have no page", () => {
     expect(
       getItemUrl(createMockRemoteSyncDirtyItem({ model: "segmenttest" })),
+    ).toBeNull();
+  });
+
+  it("does not link a measure test, since measure tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "measuretest" })),
     ).toBeNull();
   });
 
@@ -156,6 +168,20 @@ describe("getItemCollections and getItemTable", () => {
 
     expect(getItemCollections(segmentTest)).toEqual([library]);
     expect(getItemTable(segmentTest)).toEqual(table);
+  });
+
+  it("puts a measure test in its measure's table, in the collection the table is published in", () => {
+    const library = createMockCollection({ id: 2, name: "Library" });
+    const table = createMockTable({ id: 5, collection: library });
+    const measureTest = createMockRemoteSyncDirtyItem({
+      model: "measuretest",
+      data: createMockRemoteSyncMeasureTestData({
+        measure: createMockMeasure({ table }),
+      }),
+    });
+
+    expect(getItemCollections(measureTest)).toEqual([library]);
+    expect(getItemTable(measureTest)).toEqual(table);
   });
 
   it("puts a segment in its table, in the collection the table is published in", () => {

@@ -414,6 +414,9 @@
     :model/McpSessionLog
     :model/McpToolCallLog
     :model/Measure
+    :model/MeasureTest
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/Metabot
     :model/MetabotConversation
     :model/MetabotFeedback
@@ -481,6 +484,7 @@
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun
+    :model/TestFixture
     :model/TestSuite
     :model/TestSuiteMember
     :model/TestSuiteRun

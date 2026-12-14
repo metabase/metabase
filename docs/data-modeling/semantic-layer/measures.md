@@ -11,7 +11,7 @@ Measures are saved aggregations associated with a table. You can use measures to
 
 People will see measures as options in the Summarize block of the [query builder](../../questions/query-builder/editor.md).
 
-![Measure in the query builder](./images/measure.png)
+![Measure in the query builder](https://cdn.metabase.com/docs/998ca771ef61df8dad45fa8a1d26149efac3d3a404d8ca72c768220f463449b9/measure.png)
 
 You can define measures on any table. Measures on [published tables](published-tables.md) are part of your [semantic layer](library.md#semantic-layer).
 
@@ -25,7 +25,7 @@ Measures are created in [Data Studio](../data-studio.md).
 2. In Data Studio, go to **Connected data** in the left sidebar, and select the table to define a measure on.
 3. In the right sidebar for the table, select **Measures**.
 
-   ![Find measures](./images/find-measures.png)
+   ![Find measures](https://cdn.metabase.com/docs/fc04edc77f1de11e321f0b596a8d4331ae270217edbba27bbb6d7e1fc18fd7fb/find-measures.png)
 
 4. Click **+New measure**. You'll see an abridged version of Metabase's query builder that focuses on aggregation.
 
@@ -33,7 +33,7 @@ Measures are created in [Data Studio](../data-studio.md).
 
    For example, you can define a measure like `(CountIf([Score] >= 9) - CountIf([Score] <= 6)) / Count() * 100` to calculate Net Promoter Score.
 
-   ![Measure definition](./images/measure-definition.png)
+   ![Measure definition](https://cdn.metabase.com/docs/d13e72b36aaec1b47026066db51aa411f62e753976a27c31701819e6f60b964c/measure-definition.png)
 
 6. To preview the results of the measure, click on the **three dots** icon next to the measure's name and select **Preview**.
 7. Save.
@@ -49,7 +49,7 @@ To use a measure in the query builder:
 
 The measure's saved aggregation will be applied behind the scenes. You can use breakouts with a saved measure.
 
-![Measure in the query builder](./images/measure.png)
+![Measure in the query builder](https://cdn.metabase.com/docs/998ca771ef61df8dad45fa8a1d26149efac3d3a404d8ca72c768220f463449b9/measure.png)
 
 Measures are only available to questions that directly query the measure's table. Measures aren't available for questions that join the measure's table, or that involve nested queries (even if those queries measure's table as a source themselves).
 
@@ -67,7 +67,7 @@ Deleting a measure won't break questions using it. The questions that use the de
 
 You can explore measures along dimensions and compare several measures in the [Metrics Explorer](../../questions/metrics-explorer.md).
 
-![Explore a measure](./images/explore-measure.png)
+![Explore a measure](https://cdn.metabase.com/docs/736c870e37c1c976608f7b84ed12accb642b16dd0ef54c637c3974134549c868/explore-measure.png)
 
 To see all measures on a table, select the table in [Data Studio > Connected data](../metadata/managing-tables.md) and switch to the **Measures** tab.
 

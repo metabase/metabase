@@ -64,6 +64,7 @@
     :model/Setting
     :model/EmbeddingTheme
     :model/Table
+    :model/MetadataSyncMergedHash
     :model/Field
     :model/FieldValues
     :model/FieldUserSettings
@@ -179,7 +180,9 @@
       :model/CardTest
       :model/ActionTest
       :model/SegmentTest
+      :model/MeasureTest
       :model/DataTestRun
+      :model/TestFixture
       :model/TestSuite
       :model/TestSuiteMember
       :model/TestSuiteRun

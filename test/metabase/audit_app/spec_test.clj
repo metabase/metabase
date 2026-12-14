@@ -68,7 +68,9 @@
     :card-test-create :card-test-update :card-test-delete
     :action-test-create :action-test-update :action-test-delete
     :segment-test-create :segment-test-update :segment-test-delete
-    :test-suite-create :test-suite-update :test-suite-delete})
+    :measure-test-create :measure-test-update :measure-test-delete
+    :test-suite-create :test-suite-update :test-suite-delete
+    :test-fixture-create :test-fixture-update :test-fixture-delete})
 
 (defn- data-topics
   "The topics that the specs of `models` store by data: the names of the events of the models that have no `:topics`,
@@ -107,8 +109,10 @@
   #{:action-test-create :action-test-delete :action-test-update
     :card-test-create :card-test-delete :card-test-update
     :custom-viz-plugin-create :custom-viz-plugin-delete :custom-viz-plugin-update
+    :measure-test-create :measure-test-delete :measure-test-update
     :segment-test-create :segment-test-delete :segment-test-update
     :tenant-create :tenant-update
+    :test-fixture-create :test-fixture-delete :test-fixture-update
     :test-suite-create :test-suite-delete :test-suite-update
     :transform-test-create :transform-test-delete :transform-test-update})
 

@@ -1144,6 +1144,31 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         });
       },
     );
+
+    it("should show column hidden from users in saved policy (metabase#26385)", () => {
+      cy.request("PUT", `/api/field/${PEOPLE.ID}`, {
+        visibility_type: "sensitive",
+      });
+      cy.sandboxTable({
+        table_id: PEOPLE_ID,
+        attribute_remappings: {
+          attr_uid: ["dimension", ["field", PEOPLE.ID, null]],
+        },
+      });
+
+      cy.visit(
+        `/admin/permissions/data/database/${SAMPLE_DB_ID}/schema/PUBLIC/table/${PEOPLE_ID}`,
+      );
+      H.modifyPermission("collection", 0, "Edit row and column security");
+
+      H.modal().within(() => {
+        cy.findByRole("button", { name: "ID" }).should("be.visible");
+        cy.findByLabelText("Summary").should(
+          "contain.text",
+          "where ID field equals attr_uid",
+        );
+      });
+    });
   });
 });
 

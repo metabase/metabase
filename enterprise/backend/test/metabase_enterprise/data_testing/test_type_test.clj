@@ -5,6 +5,7 @@
    [metabase-enterprise.data-testing.models]
    [metabase-enterprise.data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]

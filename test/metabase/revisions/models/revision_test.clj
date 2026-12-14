@@ -146,7 +146,8 @@
                                 config/ee-available? (assoc :model/TransformTest "Transform test"
                                                             :model/CardTest      "Card test"
                                                             :model/ActionTest    "Action test"
-                                                            :model/SegmentTest   "Segment test"))]
+                                                            :model/SegmentTest   "Segment test"
+                                                            :model/MeasureTest   "Measure test"))]
       ;; a model with a revision spec has Revisions.
       (is (= (set (filter #(= "model" (namespace %)) (revisions.spec/revisioned-models)))
              (set (keys model->display-name))))

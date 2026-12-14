@@ -66,6 +66,19 @@
       (is (= schema (#'mr/memoized-schema-cache-key schema)))
       (is (nil? (regex-schema-cache-key-entry schema))))))
 
+(deftest definitions-state-test
+  (let [k     (keyword "metabase.util.malli.registry-test" (str (gensym "definitions-state-")))
+        state (mr/definitions-state)]
+    (testing "the first definition of a schema keeps the state"
+      (mr/register! k :int)
+      (is (identical? state (mr/definitions-state))))
+    (testing "the same definition again keeps the state"
+      (mr/register! k :int)
+      (is (identical? state (mr/definitions-state))))
+    (testing "a different definition replaces the state"
+      (mr/register! k :string)
+      (is (not (identical? state (mr/definitions-state)))))))
+
 (mr/def ::int
   :int)
 

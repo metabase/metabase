@@ -416,6 +416,12 @@
       (is (str/includes? text "Something went wrong. Please try again."))
       (is (not (str/includes? text "sk-ant-oops"))))))
 
+(deftest whitelabeled-provider-config-error-names-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [application-name "Betamase"]
+      (is (= "The AI provider isn't configured correctly. Ask your Betamase admin to check the AI settings."
+             (#'slackbot.streaming/known-error-message {:error-code "llm-not-configured"}))))))
+
 (deftest ^:synchronized slackbot-dm-posts-permission-copy-when-metabot-access-denied-test
   (testing "the 403 the agent loop's access check throws reaches the DM as access copy"
     (let [run-agent-loop (mt/original-fn #'agent/run-agent-loop)]

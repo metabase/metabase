@@ -4,7 +4,7 @@ import { forwardRef, useCallback } from "react";
 
 import { Markdown } from "metabase/common/components/Markdown";
 import { trackSearchClick } from "metabase/common/search/analytics";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import type { To } from "metabase/router";
 import { useNavigate } from "metabase/router";
 import type { AnchorProps, BoxProps, StackProps } from "metabase/ui";
@@ -207,7 +207,7 @@ export function SearchResult({
           >
             {name}
           </ResultTitle>
-          <PLUGIN_MODERATION.ModerationStatusIcon
+          <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
             status={moderated_status}
             filled
             size={14}
