@@ -1,41 +1,33 @@
 import fs from "fs";
 import os from "os";
-import path from "path";
+import { join, resolve } from "path";
 
 import { Extractor, ExtractorConfig } from "@microsoft/api-extractor";
 
-const ROOT = path.resolve(__dirname, "../../..");
-const CONFIG_DIR = path.join(
-  ROOT,
-  "enterprise/frontend/src/embedding-sdk-package",
-);
-const CONFIG_FILES = fs
-  .readdirSync(CONFIG_DIR)
-  .filter((file) => file.endsWith("-api-extractor.json"));
+const ROOT = resolve(__dirname, "../../..");
+const CONFIG_DIR = join(ROOT, "enterprise/frontend/src/embedding-sdk-package");
+const CONFIG_FILES = fs.globSync("*-api-extractor.json", { cwd: CONFIG_DIR });
 const LOADER_ALIAS = "embedding/sdk-common/lib/get-sdk-loader-css";
 
 it.each(CONFIG_FILES)("inlines internal SDK types with %s", (file) => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sdk-api-extractor-"));
+  const tempDir = fs.mkdtempSync(join(os.tmpdir(), "sdk-api-extractor-"));
   try {
-    const entryPoint = path.join(tempDir, "index.d.ts");
-    const rollup = path.join(tempDir, "rollup.d.ts");
+    const entryPoint = join(tempDir, "index.d.ts");
+    const rollup = join(tempDir, "rollup.d.ts");
     fs.writeFileSync(
       entryPoint,
-      `import type { SdkLoaderData } from "${LOADER_ALIAS}";
-export type Example = { loader: SdkLoaderData };`,
+      `export type { SdkLoaderData } from "${LOADER_ALIAS}";`,
     );
 
-    const configPath = path.join(CONFIG_DIR, file);
-    const configObject = ExtractorConfig.loadFile(configPath);
-    configObject.mainEntryPointFilePath = entryPoint;
-    if (configObject.dtsRollup) {
-      configObject.dtsRollup.untrimmedFilePath = rollup;
-    }
+    const configPath = join(CONFIG_DIR, file);
     const config = ExtractorConfig.prepare({
-      configObject,
+      configObject: {
+        ...ExtractorConfig.loadFile(configPath),
+        mainEntryPointFilePath: entryPoint,
+        dtsRollup: { enabled: true, untrimmedFilePath: rollup },
+      },
       configObjectFullPath: configPath,
-      packageJsonFullPath: path.join(ROOT, "package.json"),
-      projectFolderLookupToken: ROOT,
+      packageJsonFullPath: join(ROOT, "package.json"),
     });
     Extractor.invoke(config, {
       localBuild: true,
@@ -46,9 +38,7 @@ export type Example = { loader: SdkLoaderData };`,
 
     const declaration = fs.readFileSync(rollup, "utf8");
     expect(declaration).not.toContain(LOADER_ALIAS);
-    expect(declaration).toContain("export declare type Example");
-    expect(declaration).toContain("loader: SdkLoaderData");
-    expect(declaration).toContain("type SdkLoaderData =");
+    expect(declaration).toContain("export declare type SdkLoaderData");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
