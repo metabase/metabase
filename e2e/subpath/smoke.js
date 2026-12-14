@@ -228,10 +228,15 @@ function readProxyLeaks() {
     .filter((leak) => leak.problem);
 }
 
+/**
+ * One leak per URL that was requested and one per URL that was linked. The browser and the proxy
+ * log both record a request, the browser with the origin and the log without.
+ */
 function dedupe(leaks) {
   const seen = new Set();
   return leaks.filter((leak) => {
-    const key = `${leak.kind} ${leak.url}`;
+    const { pathname, search } = new URL(leak.url, BASE + "/");
+    const key = `${leak.kind === "link"} ${pathname}${search}`;
     if (seen.has(key)) {
       return false;
     }
