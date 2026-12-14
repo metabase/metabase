@@ -113,7 +113,7 @@ Set Git integration in your production Metabase to **Publish from Git**, pointed
 
 ### 2. Create a worktree from the Metabase UI
 
-In your development Metabase, [create a worktree](../data-modeling/semantic-layer/git-integration.md#create-a-worktree) for a new branch, like `feature/support-dashboard`. Metabase checks out the worktree for you. Your local Git checkout doesn't change which branch Metabase pushes to and pulls from.
+In your development Metabase, [create a worktree](../data-modeling/semantic-layer/worktrees.md#create-a-worktree) for a new branch, like `feature/support-dashboard`. Metabase checks out the worktree for you. Your local Git checkout doesn't change which branch Metabase pushes to and pulls from.
 
 ### 3. Ask the agent to create content
 

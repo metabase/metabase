@@ -87,7 +87,7 @@ The app's collection changes only when Metabase pulls it from your repository. Y
 For every step, from installing your tools to opening the app, check out [Getting started with data apps](./getting-started.md). That guide builds on one Metabase. With a development Metabase, do these things differently:
 
 - **Log the CLI in to your development Metabase**, not your production Metabase.
-- **Build each app on its own branch.** Ask your agent to create the branch on your development Metabase and in your clone, or [create a worktree](../data-modeling/semantic-layer/git-integration.md#create-a-worktree) for a new branch on your development Metabase and switch your clone to that branch. If you build on the branch that your production Metabase pulls from (by default, your main branch), the app goes to production without review.
+- **Build each app on its own branch.** Ask your agent to create the branch on your development Metabase and in your clone, or [create a worktree](../data-modeling/semantic-layer/worktrees.md#create-a-worktree) for a new branch on your development Metabase and switch your clone to that branch. If you build on the branch that your production Metabase pulls from (by default, your main branch), the app goes to production without review.
 
 The agent stops if the directory isn't a clone of the repository that your development Metabase syncs with, or if the clone isn't on the branch that your development Metabase tracks. See [what syncs with a data app](#what-syncs-with-a-data-app).
 
@@ -171,7 +171,7 @@ Then [move the app to production](#move-the-app-to-production).
 
 To set up the branch yourself before you start your agent:
 
-1. On your development Metabase, [check out the main branch](../data-modeling/semantic-layer/git-integration.md#switch-worktrees), and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). Then [create a worktree](../data-modeling/semantic-layer/git-integration.md#create-a-worktree) for the change.
+1. On your development Metabase, [check out the main branch](../data-modeling/semantic-layer/worktrees.md#switch-worktrees), and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). Then [create a worktree](../data-modeling/semantic-layer/worktrees.md#create-a-worktree) for the change.
 2. In your local clone of your Git repository, pull the latest changes, and switch to the new branch.
 
 Your repository keeps each version of the app, with the bundle and the source code that it was built from. To go back to an earlier version, revert the change in your repository, merge the revert, and pull the changes into your Metabases. If two people change the same app on different branches, the app's bundle and collection conflict when you merge the second branch. Merge the source code, and ask your agent to generate the collection and build the app again.

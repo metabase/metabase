@@ -42,7 +42,7 @@ Your repository can't change users, groups, or permissions, because those [don't
 
 ### Git integration has two modes for different roles
 
-- **Use git-backed version control, for your development Metabase.** Create and edit Library content, transforms, and the content of other synced collections. You can [push](#pushing-changes-to-git) and [pull](#pulling-changes-from-git) changes to and from your repository. To have multiple people work on different branches in the same Metabase, use [worktrees](#worktrees).
+- **Use git-backed version control, for your development Metabase.** Create and edit Library content, transforms, and the content of other synced collections. You can [push](#pushing-changes-to-git) and [pull](#pulling-changes-from-git) changes to and from your repository. To have multiple people work on different branches in the same Metabase, use [worktrees](./worktrees.md).
 - **Publish from Git, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. Each pull replaces your Metabase's synced content with the content on the branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase set to **Publish from Git** so that every change goes through Git.
 
 ### Content is stored as YAML files
@@ -55,11 +55,11 @@ For tables that you publish to the Library, Git integration syncs the metadata y
 
 ### One main branch
 
-Each Metabase syncs with one main branch, which is what people see by default. To work on other branches without changing what other people see, use [worktrees](#worktrees).
+Each Metabase syncs with one main branch, which is what people see by default. To work on other branches without changing what other people see, use [worktrees](./worktrees.md).
 
 ### Protect the main branch
 
-When your Metabase is set to **Use git-backed version control**, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](#worktrees) and merge your changes into the main branch through a pull request.
+When your Metabase is set to **Use git-backed version control**, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](./worktrees.md) and merge your changes into the main branch through a pull request.
 
 ## Setting up Git integration
 
@@ -154,7 +154,7 @@ Once you've added content to your Library, push it to your repository.
 
 Check your repository. You should see a `collections` folder with the Library and a `databases` folder with your published tables.
 
-By default, you push to your repository's main branch. To push to a different branch, [create a worktree](#create-a-worktree).
+By default, you push to your repository's main branch. To push to a different branch, [create a worktree](./worktrees.md#create-a-worktree).
 
 ### 5. Create a token for your production Metabase
 
@@ -287,7 +287,7 @@ Let's say your team wants to publish a new table and create a metric from it. He
 
 ### Step 1: Create a worktree
 
-In your development Metabase, [create a worktree](#create-a-worktree) for a new branch, like `feature/megafauna-metric`.
+In your development Metabase, [create a worktree](./worktrees.md#create-a-worktree) for a new branch, like `feature/megafauna-metric`.
 
 ### Step 2: Create content in your development Metabase
 
@@ -295,7 +295,7 @@ In Data Studio, publish the `Megafauna` table to the Library and add a measure t
 
 ### Step 3: Push to your development branch
 
-[Push your changes](#push-changes-from-a-worktree) to `feature/megafauna-metric` with a commit message like "Add a Megafauna table and metric".
+[Push your changes](./worktrees.md#push-changes-from-a-worktree) to `feature/megafauna-metric` with a commit message like "Add a Megafauna table and metric".
 
 ### Step 4: Create a pull request
 
@@ -363,79 +363,19 @@ If a synced question, model, or metric has tests, Metabase syncs its tests with 
 
 ### Synced content that uses a database your Metabase doesn't have
 
-Synced content points to databases by their display name, so give the database the same name on your development and production Metabases. If a pull brings in content that uses a database your Metabase doesn't have, Metabase creates a placeholder for that database, without connection details. In **Admin** > **Databases**, the placeholder's status is **Stubbed**. Questions and transforms that use the database can't run until an admin opens the stubbed database and enters its connection details. Once you save the connection details, the status changes to **Active**.
+Git integration doesn't sync database connections, so connection details stay out of your repository. Synced content points to each database by its display name instead. Give each database the same name on your development and production Metabases.
+
+If a pull brings in content that uses a database your Metabase doesn't have, Metabase imports the content and creates a placeholder database. To add connection details for the database:
+
+1. Go to **Admin** > **Databases**. The placeholder's status is **Stubbed**.
+2. Open the database and enter the connection details.
+3. Save your changes. The status changes to **Active**.
+
+Questions and transforms that use the database can't run until you connect it.
 
 ## Worktrees
 
-A worktree is a working copy of your synced content. Each worktree is tied to one Git branch. With worktrees, multiple admins can work on different branches in the same Metabase at the same time.
-
-Your Metabase has one main branch, which is what people see by default. To change the main branch, go to **Admin** > **Settings** > **Git integration** and expand **Advanced**. When you check out a worktree, only your view changes.
-
-Only admins can use worktrees, but anyone with [write access to your repository](#treat-write-access-to-your-repository-like-admin-access) can create branches and push changes.
-
-![The Worktrees page in Data Studio, with the main branch at the top and a list of worktrees below it. One worktree is marked as your checkout.](https://cdn.metabase.com/docs/445e574a0696ef73e749a3a55501ebbfeec0ce82105ce2d0725d18fbedc37f61/worktrees.png)
-
-Worktrees are only available when your Metabase is set to **Use git-backed version control**. To switch to **Publish from Git**, you must delete your worktrees first.
-
-### Create a worktree
-
-Before you create a worktree, [push an initial commit](#4-push-your-changes-to-your-repository).
-
-1. Go to **Data Studio** > **Worktrees** and click **New**.
-2. In **Branch**, pick an existing branch or type the name of a new branch.
-3. Click **Create worktree**.
-
-Metabase checks out the worktree when you create it.
-
-### Switch worktrees
-
-1. Go to **Data Studio** > **Worktrees**.
-2. Click the three-dot menu (**...**) next to a worktree and select **Check out**.
-
-To switch back to the main branch, click **Check out** next to the main branch. Changes you haven't pushed stay in the worktree when you switch.
-
-When you check out a worktree, Metabase pulls the latest changes from the worktree's branch in your repository. The worktree's branch name appears in the top navigation bar.
-
-### What you see in a worktree
-
-In a worktree, you see only synced content, which is the Library, transforms, and any [other collections you sync](#syncing-other-collections). To see other content, check out the main branch.
-
-Items you create or change in a worktree are visible only in that worktree until you merge them into the main branch.
-
-Multiple admins can check out the same worktree. Everyone on a worktree sees the same content, including changes that haven't been pushed.
-
-### Push changes from a worktree
-
-1. In the top navigation bar, click the branch name and select **Push changes**.
-2. Review the list of changes.
-3. (Optional) Enter a commit message.
-4. Click **Push**.
-
-![The Push changes dialog, with one added metric listed under Changes, a commit message field, and a Push button.](https://cdn.metabase.com/docs/40a8956e7905c6fffb54484627758e4ca32f52f3b0e46125829ee9686cdf26b0/worktree-push-changes.png)
-
-Metabase commits your changes to the worktree's branch. To merge your changes into the main branch:
-
-1. In your Git repository, open a pull request from the worktree's branch to the main branch.
-2. Review the changes and merge the pull request.
-
-After you merge, check out the main branch in Metabase and pull the changes. A production Metabase set to **Publish from Git** [pulls the merged changes automatically](#pulling-changes-automatically).
-
-### Delete a worktree
-
-Deleting a worktree discards the changes you haven't pushed. The branch stays in your repository.
-
-1. Go to **Data Studio** > **Worktrees**.
-2. Click the three-dot menu (**...**) next to a worktree and select **Delete**.
-3. Click **Delete worktree**.
-
-### Limitations
-
-A worktree isolates your content, not the data in your database. Some features are unavailable while you're in a worktree.
-
-- You can't write to your database. This includes running transforms, running data actions, editing table data, and uploading CSV files.
-- You can't make some changes in Admin, including adding people, creating tenants, adding or editing database connections, granting collection permissions, changing caching settings, and changing the Git integration settings. Check out the main branch first.
-- You can't create alerts or subscriptions.
-- Usage analytics is unavailable.
+A worktree is a working copy of your synced content that's tied to one Git branch. With worktrees, multiple admins can work on different branches in the same Metabase at the same time. See [Worktrees](./worktrees.md).
 
 ## Pushing changes to Git
 
@@ -608,7 +548,7 @@ Keep doing what you're doing.
 
 If you want to switch fully to Git integration, we recommend starting with a new repo:
 
-1. In a Metabase that's set to **Use git-backed version control**, [create a worktree](#create-a-worktree) for a new branch.
+1. In a Metabase that's set to **Use git-backed version control**, [create a worktree](./worktrees.md#create-a-worktree) for a new branch.
 2. Import your data to your Metabase with the serialization command as you normally would.
 3. Publish the tables and move the metrics you want to sync into the Library, and [sync the collections](#syncing-other-collections) that hold your other content.
 4. Push up your changes to the new repo.
@@ -617,6 +557,7 @@ Git integration only syncs metadata for published tables. If you import and expo
 
 ## Further reading
 
+- [Worktrees](./worktrees.md)
 - [Library](./library.md)
 - [Transforms](../transforms/transforms-overview.md)
 - [Serialization](../../installation-and-operation/serialization.md)

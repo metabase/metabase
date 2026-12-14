@@ -247,6 +247,8 @@ categories:
             url: "data-modeling/semantic-layer/glossary"
           - name: "Git integration"
             url: "data-modeling/semantic-layer/git-integration"
+          - name: "Worktrees"
+            url: "data-modeling/semantic-layer/worktrees"
       - name: "Tools"
         pages:
           - name: "Schema viewer"
