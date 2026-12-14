@@ -54,10 +54,8 @@
   (doto model
     (derive :metabase/model)
     (derive :hook/worktree-id))
-  ;; a NotificationDashboardCard has no timestamps, like a PulseCard
-  (case model
-    :model/NotificationSubscription      (derive model :hook/created-at-timestamped?)
-    :model/NotificationDashboardCard     nil
+  (if (= model :model/NotificationSubscription)
+    (derive model :hook/created-at-timestamped?)
     (derive model :hook/timestamped?)))
 
 ;; ------------------------------------------------------------------------------------------------;;

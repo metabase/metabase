@@ -713,7 +713,9 @@
                  :include_csv               false
                  :include_xls               false
                  :format_rows               true
-                 :pivot_results             false}
+                 :pivot_results             false
+                 :created_at                some?
+                 :updated_at                some?}
                 (t2/select-one :model/NotificationDashboardCard :id ndc-id))))
       (testing "worktree_id is written by the sandbox and never read"
         (is (not (contains? (t2/select-one :model/NotificationDashboard :id nd-id) :worktree_id)))

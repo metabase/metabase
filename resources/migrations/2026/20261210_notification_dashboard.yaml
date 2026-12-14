@@ -208,6 +208,20 @@ databaseChangeLog:
                   constraints:
                     nullable: true
               - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
                   name: worktree_id
                   type: int
                   remarks: The remote sync worktree of the row; 1 is the main app
