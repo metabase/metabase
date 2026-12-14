@@ -501,9 +501,11 @@
       (let [target {:type "table" :schema nil :name "hydration_test_table"}]
         (mt/with-temp [:model/Transform {transform-id :id} {:target target :name "Test Hydration Transform"}
                        :model/Table table {:transform_id transform-id}]
-          (let [hydrated (t2/hydrate table :transform)]
-            (is (some? (:transform hydrated)))
-            (is (= transform-id (-> hydrated :transform :id))))))))
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [hydrated (t2/hydrate table :transform)]
+                (is (some? (:transform hydrated)))
+                (is (= transform-id (-> hydrated :transform :id))))))))))
   (testing "hydrating :transform returns nil when transform_id is nil"
     (mt/with-premium-features #{:transforms-basic}
       (mt/with-temp [:model/Table table {:transform_id nil}]
