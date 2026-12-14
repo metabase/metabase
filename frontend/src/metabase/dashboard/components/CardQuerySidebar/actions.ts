@@ -11,6 +11,7 @@ import {
   selectMetadataProvider,
   selectQuestionFromCardBuilder,
 } from "metabase/metadata-store";
+import { PROTOTYPE_VERSION, getPrototypeSetting } from "metabase/prototype";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { fetchTableMetadata } from "metabase/redux/tables";
@@ -277,7 +278,11 @@ function toCard(series: BuiltSeries, question: Question): EditedCard {
   return {
     ...card,
     id: series.cardId,
-    name: getSeriesLabel(series),
+    // Version C: a query that measures nothing yet is titled as its panel is
+    name:
+      series.value == null && getPrototypeSetting(PROTOTYPE_VERSION) === "vc"
+        ? t`New question`
+        : getSeriesLabel(series),
     visualization_settings: {
       ...card.visualization_settings,
       ...getChartColumns(question),

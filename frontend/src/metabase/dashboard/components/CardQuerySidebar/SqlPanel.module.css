@@ -196,3 +196,60 @@
 .Code :global(.cm-gutterElement) {
   align-items: flex-start;
 }
+
+/* The notebook panel: the steps scroll, and "Dismiss" / "Done" follow the last step */
+.Steps {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.Notebook {
+  flex: none;
+}
+
+/* The notebook is laid out for a page, by the width of the window. In the panel: the panel's
+   padding, the space between steps of the design, "Preview" in a column of its own width, and
+   "by" under "Summarize" at any width. */
+.Notebook [data-testid="series-query-editor"] > div {
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+.Notebook [data-testid="series-query-editor"] > div > div > div {
+  margin-bottom: 0;
+  padding-bottom: 1.5rem;
+}
+
+.Notebook [data-testid="step-preview-button"] {
+  margin-left: var(--mantine-spacing-sm);
+}
+
+.Notebook
+  [data-testid^="step-"]
+  > div
+  > div:has(> [data-testid="step-preview-button"]) {
+  flex: none;
+}
+
+.Notebook [data-testid^="step-summarize"] > div > div:first-child > div {
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  align-items: stretch;
+}
+
+.Notebook [data-testid^="step-summarize"] > div > div:first-child > div > div {
+  width: 100%;
+}
+
+/* "by" is the label of its own box, as far from "Summarize" as a step is from the one above */
+.Notebook
+  [data-testid^="step-summarize"]
+  > div
+  > div:first-child
+  > div
+  > div:nth-of-type(2) {
+  margin-top: 1rem;
+}

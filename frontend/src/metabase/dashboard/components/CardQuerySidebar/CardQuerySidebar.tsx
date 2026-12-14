@@ -46,6 +46,7 @@ import { AxesSettings } from "./DisplayAxes";
 import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
 import { ChartSettings, DisplaySettings, type StyleTab } from "./DisplayTab";
 import DisplayS from "./DisplayTab.module.css";
+import { NotebookPanel } from "./NotebookPanel";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { SqlPanel } from "./SqlPanel";
 import { SqlQueryEditor } from "./SqlQueryEditor";
@@ -216,6 +217,20 @@ function CardPanel({
           card={isQuestionDashCard(dashcard) ? dashcard.card : undefined}
         />
       </Box>
+    );
+  }
+
+  // Version C: the notebook with the top bar and the buttons of the SQL panel
+  if (isEditingQuery && version === "vc") {
+    return (
+      <NotebookPanel
+        key={queryEditor.seriesId ?? "new"}
+        dashcard={dashcard}
+        draft={draft}
+        seriesId={queryEditor.seriesId}
+        onExit={() => setQueryEditor(null)}
+        onClose={onClose}
+      />
     );
   }
 

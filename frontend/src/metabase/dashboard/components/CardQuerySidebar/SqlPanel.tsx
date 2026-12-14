@@ -45,6 +45,7 @@ import type {
 } from "metabase-types/api";
 
 import { setDashCardAttributes } from "../../actions/core";
+import { openAddQuestionSidebar } from "../../actions/ui";
 import {
   getDashCardById,
   getDashcardData,
@@ -215,6 +216,20 @@ export function SqlPanel({
   const handleDismiss = () =>
     dispatch(dismissSqlCard({ original, removesCard: isNew }));
 
+  // Back goes to the "Add" panel and keeps the work, as "Done" does. A new card that never got
+  // a query has nothing to keep: it goes away, so that no empty card is left behind.
+  const handleBack = () => {
+    const isEmptyNewCard = isNew && !isQuestionDashCard(dashcard) && !canRun;
+    if (isEmptyNewCard) {
+      handleDismiss();
+      return;
+    }
+    if (canRun && isDirty) {
+      handleRun();
+    }
+    dispatch(openAddQuestionSidebar());
+  };
+
   const showSql = () => setView("sql");
   const title =
     isNew || !isQuestionDashCard(dashcard)
@@ -233,7 +248,7 @@ export function SqlPanel({
             className={S.HeaderButton}
             variant="subtle"
             aria-label={t`Back`}
-            onClick={handleDone}
+            onClick={handleBack}
           >
             <Icon name="arrow_left" />
           </ActionIcon>
@@ -252,7 +267,7 @@ export function SqlPanel({
       <Box className={S.Main}>
         {isExpanded && (
           <Box className={S.Chart}>
-            <SqlResult dashcard={dashcard} />
+            <QueryResult dashcard={dashcard} />
           </Box>
         )}
         <Box className={S.Editor}>
@@ -413,11 +428,11 @@ export function SqlPanel({
 type ResultMode = "table" | "chart";
 
 /**
- * Next to the expanded editor: what the last run returned, as a table or as the card's chart,
- * with a switch between the two below. Until there is a result, the table picture of the
+ * Next to an expanded query editor: what the card's query returned, as a table or as the card's
+ * chart, with a switch between the two below. Until there is a result, the table picture of the
  * question page's empty states.
  */
-function SqlResult({ dashcard }: { dashcard: DashboardCard }) {
+export function QueryResult({ dashcard }: { dashcard: DashboardCard }) {
   const card = isQuestionDashCard(dashcard) ? dashcard.card : null;
   const result = useSelector((state) =>
     card == null ? null : getDashcardData(state, dashcard.id)?.[card.id],
