@@ -1,0 +1,74 @@
+import { t } from "ttag";
+
+import type Question from "metabase-lib/v1/Question";
+import type { Dataset } from "metabase-types/api";
+
+import { getPreviewErrorMessage } from "../utils";
+
+import {
+  type CustomColumnPreviewSpec,
+  getCustomColumnPreviewData,
+} from "./custom-column-preview";
+import type { LoadedContent, PreviewContent, PreviewResult } from "./types";
+
+export function getContent(
+  isStale: boolean,
+  isFetching: boolean,
+  loadedContent: LoadedContent | null,
+  lastResult: PreviewResult | null,
+): PreviewContent {
+  if (isStale) {
+    return { type: "stale", lastResult };
+  }
+  if (isFetching || loadedContent === null) {
+    return { type: "loading", lastResult };
+  }
+  return loadedContent;
+}
+
+/** Null until the query has a result. */
+export function getLoadedContent(
+  preview: CustomColumnPreviewSpec,
+  question: Question,
+  result: Dataset | null,
+  error: unknown,
+): LoadedContent | null {
+  const errorMessage = getPreviewErrorMessage(error, result);
+  if (errorMessage !== null) {
+    return { type: "error", message: errorMessage, isRetryable: true };
+  }
+  if (result === null) {
+    return null;
+  }
+  const data = getCustomColumnPreviewData(
+    preview,
+    result.data.cols,
+    result.data.rows,
+  );
+  if (data === null) {
+    return {
+      type: "error",
+      message: t`Could not fetch preview`,
+      isRetryable: false,
+    };
+  }
+  if (data.rows.length === 0) {
+    return { type: "empty" };
+  }
+  const { cols, rows, calculatedStart } = data;
+  return {
+    type: "table",
+    series: [
+      {
+        card: question.card(),
+        data: {
+          ...result.data,
+          cols,
+          rows,
+          results_metadata: { columns: cols },
+        },
+      },
+    ],
+    calculatedStart,
+  };
+}

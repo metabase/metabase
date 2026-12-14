@@ -1,0 +1,23 @@
+.root {
+  position: relative;
+}
+
+.empty {
+  min-height: 5rem;
+}
+
+.dimmed {
+  opacity: 0.5;
+}
+
+.refreshLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.refreshButton {
+  pointer-events: auto;
+  box-shadow: var(--mantine-shadow-md);
+}

@@ -79,6 +79,13 @@ export interface NotebookStepDraftPreview {
   discard: () => void;
   /** Drops the draft query once the question has it, and keeps the preview open. */
   commit: () => void;
+  /** Drops the draft query and closes the preview. */
+  close: () => void;
+  /**
+   * While `refresh` is set, the shown rows are out of date for the draft, and the
+   * preview's Refresh calls it instead of loading the step's query.
+   */
+  setDraftRefresh: (refresh: (() => void) | null) => void;
 }
 
 export interface NotebookStepHeaderProps {

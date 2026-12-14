@@ -117,6 +117,8 @@ function Harness({
     show: showPreview,
     discard: jest.fn<void, []>(),
     commit: jest.fn<void, []>(),
+    close: jest.fn<void, []>(),
+    setDraftRefresh: jest.fn<void, [(() => void) | null]>(),
   }));
 
   useMount(() => openEditor(STEP_ID, target));

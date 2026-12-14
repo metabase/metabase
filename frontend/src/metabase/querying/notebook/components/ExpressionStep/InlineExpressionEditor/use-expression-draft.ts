@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMount } from "react-use";
+import { useLatest, useMount } from "react-use";
 import { t } from "ttag";
 
 import {
@@ -28,6 +28,7 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string;
+  customName: string | undefined;
   suggestedName?: string;
   previewQuery: Lib.Query | null;
 };
@@ -66,6 +67,7 @@ export function useExpressionDraft({
   );
   const [source, setSource] = useState("");
   const [lastRun, setLastRun] = useState<DraftRun | null>(null);
+  const [isCleared, setIsCleared] = useState(false);
   const [error, setError] = useState<ExpressionError | null>(null);
   const [isApplying, setIsApplying] = useState(false);
   // a Run result applies only while its submission is the latest one
@@ -130,6 +132,7 @@ export function useExpressionDraft({
     submissionRef.current += 1;
     setSource(source);
     setError(null);
+    setIsCleared(false);
   }, []);
 
   const run = useCallback(
@@ -164,13 +167,14 @@ export function useExpressionDraft({
       if (isStale) {
         return false;
       }
+      const customName = customNameRef.current;
       const draft = getExpressionDraftQuery(
         query,
         stageIndex,
         target,
         { clause: expressionClause, formula },
         initialDraft.hasCustomName,
-        customNameRef.current ?? suggestedName,
+        customName ?? suggestedName,
       );
       if (draft == null) {
         return false;
@@ -188,6 +192,7 @@ export function useExpressionDraft({
         source: display,
         formula,
         name: draft.name,
+        customName,
         suggestedName,
         previewQuery,
       });
@@ -278,14 +283,44 @@ export function useExpressionDraft({
   ]);
 
   /**
+   * Empties the formula and closes the preview, so that an answer or a preview that is
+   * still pending can't show it again.
+   */
+  const clear = useCallback(() => {
+    submissionRef.current += 1;
+    setSource("");
+    setError(null);
+    setLastRun(null);
+    setIsCleared(true);
+    draftPreview?.close();
+  }, [draftPreview]);
+
+  const shownSource = lastRun?.source ?? initialDraft?.source;
+  const isRenamedAfterRun =
+    lastRun !== null && customName !== lastRun.customName;
+  // a cleared draft has nothing to preview, so the preview shows the applied column
+  const isPreviewOutdated =
+    initialDraft !== null &&
+    !isCleared &&
+    (source !== shownSource || isRenamedAfterRun);
+  // the preview keeps one refresh while the formula changes, and it runs the latest one
+  const runLatest = useLatest(() => run(source));
+  const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
+  useEffect(() => {
+    draftPreview?.setDraftRefresh(isPreviewOutdated ? refreshPreview : null);
+  }, [draftPreview, isPreviewOutdated, refreshPreview]);
+
+  /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
-   * one that it was compiled against, and runs the formula again after a query change.
+   * one that it was compiled against, and runs the formula again after a query change or
+   * a rename.
    */
   const submit = () => {
     const action = getAction(source, lastRun);
     const isLastRunCurrent =
       action === "done" &&
       lastRun != null &&
+      !isRenamedAfterRun &&
       isSameQuery(lastRun.baseQuery, query);
     if (isLastRunCurrent) {
       if (lastRun.previewQuery != null) {
@@ -309,6 +344,7 @@ export function useExpressionDraft({
     onSourceChange: handleSourceChange,
     run: () => run(source),
     runGenerated,
+    clear,
     apply,
     submit,
   };
