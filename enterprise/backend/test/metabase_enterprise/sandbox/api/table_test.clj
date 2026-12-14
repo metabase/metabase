@@ -73,9 +73,7 @@
                       :attributes {:cat 50}}
       ;; Fetch the card and manually compute & save the metadata
       (let [card (t2/select-one :model/Card
-                                {:select [:c.id :c.dataset_query :c.entity_id :c.card_schema :c.type :c.database_id
-                                          ;; required alongside :dataset_query and :card_schema for the Card schema
-                                          ;; upgrade
+                                {:select [:c.id :c.dataset_query :c.entity_id :c.type :c.database_id
                                           :c.result_metadata]
                                  :from   [[(t2/table-name :model/Sandbox) :s]]
                                  :join   [[(t2/table-name :model/PermissionsGroup) :pg] [:= :s.group_id :pg.id]

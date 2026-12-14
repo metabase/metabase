@@ -14509,6 +14509,10 @@
         } ],
         "description" : "Schema for `:binning` options passed to a `:dimension` clause."
       },
+      "metabase.lib-metric.schema.curated-dimension" : {
+        "$ref" : "#/components/schemas/metabase.lib.schema.metadata.curated-dimension",
+        "description" : "One entry of the curated dimension list of a metric, as the app DB stores it."
+      },
       "metabase.lib-metric.schema.dimension" : {
         "additionalProperties" : false,
         "description" : "Schema for a dimension definition, plus what the metrics module annotates a dimension with before handing it to a\n  client: the column it came from, its group, its field values status and how interesting it looks.",
@@ -19221,6 +19225,40 @@
           "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.validate-for-source"
         } ],
         "description" : "Malli schema for a valid map of column metadata, which can mean one of two things:\n\n  1. Metadata about a particular Field in the application database. This will always have an `:id`\n\n  2. Results metadata from a column in `data.cols` and/or `data.results_metadata.columns` in a Query Processor\n     response, or saved in something like `Card.result_metadata`. These *may* have an `:id`, or may not -- columns\n     coming back from native queries or things like `SELECT count(*)` aren't associated with any particular `Field`\n     and thus will not have an `:id`.\n\n  Now maybe these should be two different schemas, but `:id` being there or not is the only real difference; besides\n  that they are largely compatible. So they're the same for now. We can revisit this in the future if we actually want\n  to differentiate between the two versions."
+      },
+      "metabase.lib.schema.metadata.curated-dimension" : {
+        "description" : "One entry of the curated dimension list of a Metric: a dimension that a user or an import chose, as the app DB\n  stores it. It names its column (see `::curated-dimension.column-key`) and holds what was chosen for the\n  dimension. Everything else about the dimension, such as its types, its group, its field reference and its status,\n  is computed from table metadata when the Metric is read.",
+        "properties" : {
+          "column" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "default" : {
+            "const" : true
+          },
+          "default-temporal-unit" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "display-name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "fk" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.metadata.dimension-id"
+          },
+          "join-alias" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "column", "id", "name" ],
+        "type" : "object"
       },
       "metabase.lib.schema.metadata.deduplicated-name" : {
         "anyOf" : [ {
@@ -27547,13 +27585,6 @@
                     "type" : "null"
                   } ]
                 },
-                "card_schema" : {
-                  "anyOf" : [ {
-                    "type" : "integer"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
                 "collection_id" : {
                   "anyOf" : [ {
                     "$ref" : "#/components/schemas/metabase.lib.schema.id.collection"
@@ -27609,6 +27640,16 @@
                 "curated" : {
                   "type" : "boolean"
                 },
+                "curated_dimensions" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
                 "dashboard_id" : {
                   "anyOf" : [ {
                     "$ref" : "#/components/schemas/metabase.lib.schema.id.dashboard"
@@ -27640,26 +27681,6 @@
                 "description" : {
                   "anyOf" : [ {
                     "type" : "string"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "dimension_mappings" : {
-                  "anyOf" : [ {
-                    "items" : {
-                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension-mapping"
-                    },
-                    "type" : "array"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "dimensions" : {
-                  "anyOf" : [ {
-                    "items" : {
-                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension"
-                    },
-                    "type" : "array"
                   }, {
                     "type" : "null"
                   } ]
@@ -29181,13 +29202,6 @@
                     "type" : "null"
                   } ]
                 },
-                "card_schema" : {
-                  "anyOf" : [ {
-                    "type" : "integer"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
                 "collection_id" : {
                   "anyOf" : [ {
                     "$ref" : "#/components/schemas/metabase.lib.schema.id.collection"
@@ -29243,6 +29257,16 @@
                 "curated" : {
                   "type" : "boolean"
                 },
+                "curated_dimensions" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
                 "dashboard_id" : {
                   "anyOf" : [ {
                     "$ref" : "#/components/schemas/metabase.lib.schema.id.dashboard"
@@ -29274,26 +29298,6 @@
                 "description" : {
                   "anyOf" : [ {
                     "type" : "string"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "dimension_mappings" : {
-                  "anyOf" : [ {
-                    "items" : {
-                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension-mapping"
-                    },
-                    "type" : "array"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "dimensions" : {
-                  "anyOf" : [ {
-                    "items" : {
-                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension"
-                    },
-                    "type" : "array"
                   }, {
                     "type" : "null"
                   } ]
@@ -31195,17 +31199,13 @@
         } ],
         "description" : "A dashboard subscription email subject: one line, not blank, at most 255 characters."
       },
+      "metabase.queries.schema..card.curated-dimension" : {
+        "$ref" : "#/components/schemas/metabase.lib-metric.schema.curated-dimension",
+        "description" : "One entry of the `:curated_dimensions` column of a Card, decoded."
+      },
       "metabase.queries.schema..card.dataset-query" : {
         "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-empty-query",
         "description" : "The `:dataset_query` column of a Card, decoded."
-      },
-      "metabase.queries.schema..card.dimension" : {
-        "$ref" : "#/components/schemas/metabase.lib-metric.schema.dimension",
-        "description" : "One entry of the `:dimensions` column of a Card, decoded."
-      },
-      "metabase.queries.schema..card.dimension-mapping" : {
-        "$ref" : "#/components/schemas/metabase.lib-metric.schema.dimension-mapping",
-        "description" : "One entry of the `:dimension_mappings` column of a Card, decoded."
       },
       "metabase.queries.schema..card.parameter" : {
         "$ref" : "#/components/schemas/metabase.parameters.schema.parameter",
@@ -31332,13 +31332,6 @@
               "type" : "null"
             } ]
           },
-          "card_schema" : {
-            "anyOf" : [ {
-              "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
-          },
           "collection_id" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.lib.schema.id.collection"
@@ -31383,6 +31376,16 @@
               "type" : "null"
             } ]
           },
+          "curated_dimensions" : {
+            "anyOf" : [ {
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+              },
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "dashboard_id" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.lib.schema.id.dashboard"
@@ -31414,26 +31417,6 @@
           "description" : {
             "anyOf" : [ {
               "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "dimension_mappings" : {
-            "anyOf" : [ {
-              "items" : {
-                "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension-mapping"
-              },
-              "type" : "array"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "dimensions" : {
-            "anyOf" : [ {
-              "items" : {
-                "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension"
-              },
-              "type" : "array"
             }, {
               "type" : "null"
             } ]

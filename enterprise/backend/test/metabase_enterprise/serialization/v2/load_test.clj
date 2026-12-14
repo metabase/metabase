@@ -1738,7 +1738,6 @@
                                                     :display       :table
                                                     :entity_id     "0123456789abcdef_0123"
                                                     :type          :question
-                                                    :card_schema   24
                                                     :name          "Some card"
                                                     :table_id      ["my-db" nil "CUSTOMERS"]
                                                     :visualization_settings {}}])]
@@ -1752,7 +1751,6 @@
                                                     :display       :table
                                                     :entity_id     "0123456789abcdef_0123"
                                                     :type          :question
-                                                    :card_schema   24
                                                     :name          "Some card"
                                                     :table_id      ["bad-db" nil "CUSTOMERS"]
                                                     :visualization_settings {}}])
@@ -1825,7 +1823,6 @@
           :display       :table
           :entity_id     eid
           :type          :question
-          :card_schema   24
           :name          "Some card"
           :visualization_settings
           {:table.columns   [{:name "STATE" :fieldRef ["field" field-ref nil] :enabled true}]

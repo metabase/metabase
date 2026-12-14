@@ -141,11 +141,11 @@
   (t2/select-one [:model/Card [[:max :collection_position] :max_position]] :collection_id collection-id))
 
 (mu/defn cards-to-move-to-collection
-  "The id, Collection, position, query, and schema of the Cards among `card-ids` not already in
+  "The id, Collection, position, and query columns of the Cards among `card-ids` not already in
   `new-collection-id-or-nil`."
   [card-ids :- [:set ::lib.schema.id/card]
    new-collection-id-or-nil :- [:maybe ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :card_schema :type
+  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :type
                                    :entity_id :result_metadata]
                                   {:where [:and [:in :id %]
                                            [:or [:not= :collection_id new-collection-id-or-nil]

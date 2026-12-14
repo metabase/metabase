@@ -1,6 +1,11 @@
 (ns metabase.app-db.custom-migrations.curated-dimensions-test
   "The conversion of the custom migration, compared with the conversion that Lib does
-  ([[metabase.metrics.core/stored-lists->curated-dimensions]]) over the same stored lists."
+  ([[metabase.metrics.core/stored-lists->curated-dimensions]]) over the same stored lists.
+
+  The test app DB has run every changeset, so the columns that the migration reads carry the names a later changeset
+  gave them (`dimensions_for_downgrade` and the like). These tests store lists there and read them back under the
+  names the migration knows. The runs of the migration over the app DB are tested in
+  [[metabase.app-db.schema-migrations-test]], where the columns still have those names."
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
@@ -32,21 +37,21 @@
   "Store `dimensions` and `mappings` in the old columns of the Card with `card-id`, at `card-schema`, the way the code
   before `curated_dimensions` wrote them."
   [card-id dimensions mappings card-schema]
-  (metrics.tu/store-earlier-format-list! card-id dimensions mappings {:card_schema card-schema}))
+  (metrics.tu/store-earlier-format-list! card-id dimensions mappings {:card_schema_for_downgrade card-schema}))
 
 (defn- store-query-json!
   "Store `query-json` as the `dataset_query` of the Card with `card-id`, as it is."
   [card-id query-json]
   (update-row! card-id {:dataset_query query-json}))
 
-(defn- raw-row [card-id]
-  (t2/query-one {:select [:id :type :card_schema :source_card_id :dataset_query
-                          :dimensions :dimension_mappings :curated_dimensions]
+(defn- raw-row
+  "The `report_card` row with `card-id` as the migration reads it, the renamed columns under their old names."
+  [card-id]
+  (t2/query-one {:select [:id :type [:card_schema_for_downgrade :card_schema] :source_card_id :dataset_query
+                          [:dimensions_for_downgrade :dimensions] [:dimension_mappings_for_downgrade :dimension_mappings]
+                          :curated_dimensions]
                  :from   [(t2/table-name :model/Card)]
                  :where  [:= :id card-id]}))
-
-(defn- stored-curated-dimensions [card-id]
-  (some-> (:curated_dimensions (raw-row card-id)) json/decode+kw))
 
 (defn- migration-conversion [card-id]
   (get (curated-dimensions/curated-lists [(raw-row card-id)]) card-id))
@@ -641,29 +646,6 @@
             (is (not-any? :default actual))
             (is (= (mapv :display-name dimensions) (mapv :display-name actual)))))))))
 
-(deftest migrate-up!-test
-  (let [mp (metadata-provider)]
-    (mt/with-temp [:model/Card {old-id :id}     (metric-on mp (table mp :venues))
-                   :model/Card {curated-id :id} (metric-on mp (table mp :venues))]
-      (let [{:keys [dimensions dimension-mappings]} (store-reachable-list! old-id)
-            curated                                 [{:id "kept", :name "NAME", :column "NAME"}]
-            old-columns                             #(select-keys (raw-row old-id) [:dimensions :dimension_mappings])
-            old-columns-before                      (old-columns)]
-        (store-old-list! curated-id dimensions dimension-mappings 24)
-        (update-row! curated-id {:curated_dimensions (json/encode curated)})
-        ;; One row to a batch, so that each batch starts after the last row of the one before.
-        (with-redefs-fn {#'curated-dimensions/batch-size 1} curated-dimensions/migrate-up!)
-        (testing "a list in the old columns is converted, and the old columns keep what they hold"
-          (is (= (mapv :id dimensions) (mapv :id (stored-curated-dimensions old-id))))
-          (is (= old-columns-before (old-columns))))
-        (testing "a row that already holds a curated list keeps it"
-          (is (= curated (json/decode+kw (:curated_dimensions (raw-row curated-id)))))
-          (is (some? (:dimensions (raw-row curated-id)))))
-        (testing "running it again changes nothing"
-          (let [before (mapv raw-row [old-id curated-id])]
-            (curated-dimensions/migrate-up!)
-            (is (= before (mapv raw-row [old-id curated-id])))))))))
-
 (defn- logs-card-id?
   "Whether one of the log `messages` names the Card with `card-id`."
   [messages card-id]
@@ -797,48 +779,6 @@
                  (is (= (mapv :id dimensions) (mapv :id curated)))
                  (is (not-any? orphaned? curated))
                  (is (= logged? (logs-card-id? (messages) model-id))))))))))))
-
-(deftest migrate-up!-rows-it-cannot-convert-test
-  (testing "a row that the migration cannot convert keeps SQL NULL, not the JSON `null`, and the other rows of its batch
-            are converted"
-    (let [mp     (metadata-provider)
-          metric (metric-on mp (table mp :venues))]
-      (mt/with-temp [:model/Card {good-id :id} metric
-                     :model/Card {bad-id :id}  metric]
-        (let [{:keys [dimensions]} (store-reachable-list! good-id)]
-          (store-reachable-list! bad-id)
-          (update-row! bad-id {:dimensions "not JSON"})
-          (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.curated-dimensions :warn]]
-            (curated-dimensions/migrate-up!)
-            (is (logs-card-id? (messages) bad-id)))
-          (is (nil? (:curated_dimensions (raw-row bad-id))))
-          (is (= (mapv :id dimensions) (mapv :id (stored-curated-dimensions good-id)))))))))
-
-(deftest migrate-up!-field-id-above-integer-range-test
-  (testing "a mapping target whose Field id is above the INTEGER range does not stop the upgrade, and the other row of
-            its batch is converted"
-    (let [mp     (metadata-provider)
-          metric (metric-on mp (table mp :venues))]
-      (mt/with-temp [:model/Card {good-id :id} metric
-                     :model/Card {bad-id :id}  metric]
-        (let [{:keys [dimensions dimension-mappings]} (reachable-list good-id)
-              migrate-with-field-id! (fn [field-id]
-                                       (store-old-list! good-id dimensions dimension-mappings 24)
-                                       (store-old-list! bad-id
-                                                        dimensions
-                                                        (assoc-in (vec dimension-mappings) [0 :target 2] field-id)
-                                                        24)
-                                       (try
-                                         (curated-dimensions/migrate-up!)
-                                         :returned
-                                         (catch Exception e
-                                           (ex-message e))))]
-          (testing "control: the largest INTEGER"
-            (is (= :returned (migrate-with-field-id! Integer/MAX_VALUE)))
-            (is (= (mapv :id dimensions) (mapv :id (stored-curated-dimensions good-id)))))
-          (testing "one above the largest INTEGER"
-            (is (= :returned (migrate-with-field-id! (inc (long Integer/MAX_VALUE)))))
-            (is (= (mapv :id dimensions) (mapv :id (stored-curated-dimensions good-id))))))))))
 
 (deftest column-of-another-table-is-orphaned-test
   (testing "a dimension with no mapping, or whose target is not a column of the metric's query, is orphaned, also when

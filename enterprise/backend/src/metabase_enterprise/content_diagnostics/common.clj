@@ -103,16 +103,15 @@
 (def ^:private entity-spec
   "Per-entity-type column lists the serve/scan multimethods read, so column choices stay out of `defmethod`
   bodies. Per type: `:context` = extra display cols beyond `[:id :collection_id]`; `:peer` / `:candidate` =
-  extra cols the duplicate-entity hydrate / duplicated checker select beyond `[:id :name]`. Only card carries
-  the `:card_schema` its after-select hook requires; transform has only `:context` (its peer/candidate reads
-  are explicit methods). `collection` is absent - it is not
+  extra cols the duplicate-entity hydrate / duplicated checker select beyond `[:id :name]`. Transform has only
+  `:context` (its peer/candidate reads are explicit methods). `collection` is absent - it is not
   column-resident (its breadcrumb anchor is parsed from `location`), so it carries its own `entity-context`
   method rather than going through the shared column path; its peer/candidate reads are explicit methods too."
   ;; card :context has no :type - the finding's own card_type is served from the finding row;
-  ;; :peer keeps :type (+ the :card_schema it forces) for live peer hydration.
+  ;; :peer keeps :type for live peer hydration.
   {:card      {:context   [:description :view_count :display]
-               :peer      [:view_count :type :display :card_schema]
-               :candidate [:card_schema]}
+               :peer      [:view_count :type :display]
+               :candidate []}
    :dashboard {:context   [:description :view_count]
                :peer      [:view_count]
                :candidate []}
@@ -185,9 +184,7 @@
                                      :when model
                                      :let  [cols      (cond-> [:id :name :created_at]
                                                         (not= entity-type :collection) (conj :creator_id)
-                                                        ;; :type makes the select "plausible" to the Card
-                                                        ;; after-select hook, which then requires :card_schema
-                                                        (= entity-type :card)          (conj :type :card_schema))
+                                                        (= entity-type :card)          (conj :type))
                                             id->attrs (cd.db/entity-attrs-by-id
                                                        model cols
                                                        (into #{} (map :entity-id) findings-for-type))]

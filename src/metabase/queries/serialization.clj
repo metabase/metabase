@@ -164,8 +164,10 @@
 
 (def dimensions-transform
   "The transform of the `dimensions` of Cards: the dimension list of a metric in an export made before
-  `curated_dimensions`, which [[before-load]] converts. Nothing is exported for it."
-  {:import import-dimensions})
+  `curated_dimensions`, which [[before-load]] converts. Nothing is exported for it. It is keyed by the renamed column
+  `dimensions_for_downgrade`, which nothing writes."
+  {:as     :dimensions
+   :import import-dimensions})
 
 (defn- import-dimension-mappings
   "Imports the exported `dimension_mappings` values `xs` of metrics with ids in place of references."
@@ -174,8 +176,10 @@
 
 (def dimension-mappings-transform
   "The transform of the `dimension_mappings` of Cards, the other half of the dimension list that
-  [[dimensions-transform]] imports. Nothing is exported for it."
-  {:import import-dimension-mappings})
+  [[dimensions-transform]] imports. Nothing is exported for it. It is keyed by the renamed column
+  `dimension_mappings_for_downgrade`, which nothing writes."
+  {:as     :dimension_mappings
+   :import import-dimension-mappings})
 
 (defn- dimension-mappings-dependencies
   "The dependencies of the `:dimension_mappings` a Card entity of an older export holds: what their targets refer to,
@@ -290,17 +294,20 @@
 (mu/defn before-load :- [:sequential ::load-item]
   "The load `items` of Cards (see [[metabase.serialization.core/before-load]]) with the dimension list of each metric
   as curated dimensions. An export made before `curated_dimensions` holds the list in `dimensions` and
-  `dimension_mappings`, which is converted here to a curated list with the same dimensions, in the same order and
-  with the same ids. An item that holds a curated list keeps it. The two columns of the earlier format are never
-  written."
+  `dimension_mappings`, which [[dimensions-transform]] and [[dimension-mappings-transform]] import under the renamed
+  columns, and which is converted here to a curated list with the same dimensions, in the same order and with the
+  same ids. An item that holds a curated list keeps it. The renamed columns are never written."
   [items :- [:sequential ::load-item]]
   ;; An item's own curated list wins, so its list in the earlier format is not converted.
   (let [converted (metrics/stored-lists->curated-dimensions
                    (mapv (fn [{:keys [row]}]
-                           (cond-> row
-                             (some? (:curated_dimensions row)) (assoc :dimensions nil, :dimension_mappings nil)))
+                           (if (some? (:curated_dimensions row))
+                             (assoc row :dimensions nil, :dimension_mappings nil)
+                             (assoc row
+                                    :dimensions         (:dimensions_for_downgrade row)
+                                    :dimension_mappings (:dimension_mappings_for_downgrade row))))
                          items))]
     (mapv (fn [item curated-dimensions]
-            (update item :row #(cond-> (dissoc % :dimensions :dimension_mappings)
+            (update item :row #(cond-> (dissoc % :dimensions_for_downgrade :dimension_mappings_for_downgrade)
                                  (some? curated-dimensions) (assoc :curated_dimensions curated-dimensions))))
           items converted)))

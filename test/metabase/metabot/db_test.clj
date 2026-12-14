@@ -6,6 +6,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.util :as metabot.tools.u]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -44,11 +45,7 @@
                          :model/Card {two-stage-card-metric :id}
                          (metric (-> on-card lib/append-stage (lib/aggregate (lib/count))))]
             (let [metric-ids [table-metric card-metric two-stage-card-metric]]
-              ;; A raw UPDATE, because before-insert forces `:card_schema` to current and `with-temp` would
-              ;; silently ignore it.
-              (t2/query-one {:update (t2/table-name :model/Card)
-                             :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                             :where  [:in :id metric-ids]})
+              (run! metrics.tu/make-old-metric! metric-ids)
               (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
                                           (fn [& _] (throw (ex-info "compute-dimension-pairs was armed" {})))]
                 (is (= {table-metric table-eid} (metabot.db/card-entity-ids [table-metric])))
