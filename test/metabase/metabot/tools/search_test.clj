@@ -941,9 +941,15 @@
 
 (deftest ^:parallel collection-hit-uses-own-manual-authority-test
   (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
-    (let [hit {:model "collection", :id 11, :collection {:id 10, :authority_level nil}}]
-      (is (true? (:official (#'search/postprocess-search-result (assoc hit :collection_authority_level "official")))))
-      (is (false? (:official (#'search/postprocess-search-result (assoc-in hit [:collection :authority_level] "official"))))))))
+    (are [own-authority parent-authority official?]
+         (let [hit {:model                      "collection"
+                    :id                         11
+                    :collection_authority_level own-authority
+                    :collection                 {:id 10, :authority_level parent-authority}}]
+           (= official? (:official (#'search/postprocess-search-result hit))))
+      ;; Own authority, parent authority, expected Official status.
+      "official" nil        true
+      nil        "official" false)))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
