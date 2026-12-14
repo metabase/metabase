@@ -261,6 +261,26 @@
   (and (= (:type part) :tool-output)
        (tools.runtime/undeclared? (get-in part [:result :error :code]))))
 
+(defn- json-retry-feedback-xf
+  "After a tool fails to parse its arguments twice, give the model a different way to proceed.
+
+  `failed-tools` belongs to one turn. A call that gets past JSON parsing clears the entry for its tool."
+  [failed-tools]
+  (map (fn [{:keys [type function] :as part}]
+         (if (and (= type :tool-output) function)
+           (if (= :invalid-json (get-in part [:result :error :code]))
+             (let [repeated? (contains? @failed-tools function)]
+               (vswap! failed-tools conj function)
+               (cond-> part
+                 repeated? (assoc-in [:result :output]
+                                     (str "This tool has received invalid JSON more than once."
+                                          " Try a smaller JSON object that still meets the request, or use another"
+                                          " suitable tool. If you cannot get the needed result, explain the"
+                                          " limitation."))))
+             (do (vswap! failed-tools disj function)
+                 part))
+           part))))
+
 (defn- terminal-error-message
   "The user-facing message that ends the turn after this iteration's tool calls, or nil if the turn goes on.
 
@@ -709,6 +729,7 @@
      :usage-atom          usage-atom
      :sent-parts          []
      :sent-steps          nil
+     :json-failed-tools   (volatile! #{})
      :undeclared-failures 0}))
 
 (defn- final-state-part [memory]
@@ -867,7 +888,8 @@
 
   Streams parts to the consumer as they arrive while simultaneously accumulating
   them for memory updates and control flow decisions."
-  [{:keys [agent rf result iteration usage-atom sent-parts sent-steps undeclared-failures consumer-stopped?] :as loop-state}]
+  [{:keys [agent rf result iteration usage-atom sent-parts sent-steps json-failed-tools undeclared-failures
+           consumer-stopped?] :as loop-state}]
   (with-span :debug {:name      :metabot.agent/loop-step
                      :iteration iteration}
     (let [{:keys [profile tools system-msg context memory-atom tracking-opts]} agent
@@ -880,7 +902,8 @@
           input-parts        (turn-input-parts sent-parts sent-steps context memory tools @link-registry-atom)
           ;; the steps that `input-parts` holds: `memory` is read before this call's step is added
           input-steps        (memory/iteration-count memory)
-          xf                 (comp (call-usage-xf usage-atom (:model profile))
+          xf                 (comp (json-retry-feedback-xf json-failed-tools)
+                                   (call-usage-xf usage-atom (:model profile))
                                    (u/tee-xf parts-atom))
           ;; We use `reduce` instead of `transduce` because rf is the outer reducing
           ;; function (e.g. parts->aisdk-sse-xf wrapping streaming-writer-rf) whose completion

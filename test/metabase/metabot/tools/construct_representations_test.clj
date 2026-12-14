@@ -3836,18 +3836,19 @@
 (deftest structural-validation-locations-end-to-end-test
   (with-mp-and-stubs!
     (fn []
-      (doseq [[filters details]
-              [[{"op" ">"} "stages[0].filters: invalid type"]
-               [[{"op" ">"} {"op" "<"}]
-                (str "stages[0].filters[0]: should be a vector, "
+      (doseq [[filters hint]
+              [[{"op" ">"} "Invalid at stages[0].filters: invalid type. Fix the named paths."]
+               [[{"op" ">"} "aggregation"]
+                (str "Invalid at stages[0].filters[0]: should be a vector, "
                      "clause must be [operator-string, options-map, \u2026args]; "
                      "stages[0].filters[1]: should be a vector, "
-                     "clause must be [operator-string, options-map, \u2026args]")]]]
+                     "clause must be [operator-string, options-map, \u2026args]. Fix the named paths."
+                     " Each entry in `filters` must be a filter clause such as [operator, {}, ...]."
+                     " Stage keys such as `aggregation`, `breakout`, and `joins` belong beside `filters`.")]]]
         (let [query (query-data {"lib/type" "mbql/query"
                                  "stages" [{"lib/type" "mbql.stage/mbql"
                                             "source-table" ["Sample" "PUBLIC" "ORDERS"]
                                             "filters" filters}]})
-              hint  (str "Invalid at " details ". Fix the named paths.")
               error (try
                       (tools/with-pipeline-errors (construct/execute-representations-query query))
                       (catch clojure.lang.ExceptionInfo e e))]

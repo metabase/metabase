@@ -414,7 +414,11 @@
 (defn- structural-recovery
   [{:keys [paths]}]
   (if (seq paths)
-    [{:uses #{} :text (str "Invalid at " paths ". Fix the named paths.")}]
+    [{:uses #{}
+      :text (str "Invalid at " paths ". Fix the named paths."
+                 (when (re-find #"(?:^|; )stages\[\d+\]\.filters\[\d+\]: should be a vector" paths)
+                   (str " Each entry in `filters` must be a filter clause such as [operator, {}, ...]."
+                        " Stage keys such as `aggregation`, `breakout`, and `joins` belong beside `filters`.")))}]
     []))
 
 (defrecoverable invalid-representations-query!
