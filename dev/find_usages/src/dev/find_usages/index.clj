@@ -1,9 +1,11 @@
 (ns dev.find-usages.index
-  "What clj-kondo's parser knows of the backend, arranged for the `dev.find-usages` commands.
+  "What clj-kondo's parser knows of the backend, arranged for [[dev.find-usages]] to read.
+
+  [[write!]] makes the index and writes it to [[index-path]], and [[read!]] only reads that file. Nothing else makes an
+  index. Run the first with `./bin/mage index-usages`.
 
   Everything here comes from clj-kondo's analysis: which var or keyword is at which position, and the span of each
-  call. Nothing is found by searching text. An index is cached under `~/.cache/metabase/find-usages`, or in
-  `$MB_FIND_USAGES_CACHE`, by the content of the files it was made from and of this namespace."
+  call. Nothing is found by searching text."
   (:require
    [clj-kondo.core :as clj-kondo]
    [clojure.java.io :as io]
@@ -107,6 +109,17 @@
   "Whether the item publishes an event, or is a method that handles one."
   [{v :var}]
   (and v (re-find #"^metabase\.events\.(core|impl)/publish-event!$" v)))
+
+(defn toucan-kind
+  "What a call of the var `v` does to the rows of a model, or nil when it is no Toucan call that takes one."
+  [v]
+  (when (re-find #"^(toucan2|metabase\.app-db)\." v)
+    (condp re-find (last (str/split v #"/" 2))
+      #"^(with-|do-)"                                                  nil
+      #"^(define-|deftransforms)"                                      :hook
+      #"!$"                                                            :write
+      #"select|query|count|exists|sum|reducible|table-name|primary-key" :read
+      nil)))
 
 (defn hydration-key
   "The name of the hydration key that a keyword item is, as `hydrate/can_write`: an argument of a call that hydrates it, or
@@ -294,40 +307,43 @@
       :derived    (multimap (mapcat :derived facts))
       :computed   (into [] (comp (mapcat :computed) (distinct)) facts)})))
 
-;;;; Cache
+;;;; File
 
-(defn- cache-dir ^File []
-  (io/file (or (System/getenv "MB_FIND_USAGES_CACHE")
-               (io/file (System/getProperty "user.home") ".cache" "metabase" "find-usages"))))
+(def index-path
+  "Where the index is, in the checkout that it is of."
+  "target/usages.index")
 
-(defn- fingerprint [dir files]
+(defn- fingerprint
+  "A hash of the source in `dir` and of this namespace."
+  [dir]
   (let [digest (MessageDigest/getInstance "SHA-256")]
     (.update digest (.getBytes ^String (slurp (io/resource "dev/find_usages/index.clj"))))
-    (doseq [^String file files]
+    (doseq [^String file (source-files dir)]
       (.update digest (.getBytes file))
       (.update digest (.getBytes ^String (slurp (io/file dir file)))))
-    (apply str (map #(format "%02x" %) (take 12 (.digest digest))))))
+    (apply str (map #(format "%02x" %) (.digest digest)))))
 
-(def ^:private indexes-kept 4)
+(defn write!
+  "Makes the index of the source in `:dir`, as it is now, and writes it in place of the one that is there."
+  [{:keys [dir], :or {dir "."}}]
+  (let [file    (io/file dir index-path)
+        source  (fingerprint dir)
+        index   (assoc (build dir) :source source)
+        partial (File/createTempFile "usages" ".tmp" (doto (.getParentFile (.getAbsoluteFile file)) .mkdirs))]
+    (with-open [out (io/output-stream partial)]
+      (transit/write (transit/writer out :msgpack) index))
+    (.renameTo partial file)
+    (println "Wrote" index-path)))
 
-(defn- prune! []
-  (doseq [^File old (->> (.listFiles (cache-dir))
-                         (filter #(str/ends-with? (.getName ^File %) ".index"))
-                         (sort-by #(- (.lastModified ^File %)))
-                         (drop indexes-kept))]
-    (.delete old)))
-
-(defn load-index!
-  "The index of the checkout `dir`, as its files are now."
+(defn read!
+  "The index that [[write!]] left in `dir`. Fails when there is none, and warns when the source has changed since."
   [dir]
-  (let [file (io/file (cache-dir) (str (fingerprint dir (source-files dir)) ".index"))]
-    (if (.exists file)
-      (with-open [in (io/input-stream file)]
-        (transit/read (transit/reader in :msgpack)))
-      (let [index   (build dir)
-            partial (File/createTempFile "partial" ".tmp" (doto (cache-dir) .mkdirs))]
-        (with-open [out (io/output-stream partial)]
-          (transit/write (transit/writer out :msgpack) index))
-        (.renameTo partial file)
-        (prune!)
-        index))))
+  (let [file (io/file dir index-path)]
+    (when-not (.exists file)
+      (throw (ex-info (str "There is no " index-path ". Run ./bin/mage index-usages first.") {})))
+    (let [index (with-open [in (io/input-stream file)]
+                  (transit/read (transit/reader in :msgpack)))]
+      (when (not= (:source index) (fingerprint dir))
+        (binding [*out* *err*]
+          (println "The source has changed since the index was written. Run ./bin/mage index-usages to update it.")))
+      index)))

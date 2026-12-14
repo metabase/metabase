@@ -28,7 +28,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ### Tracing code
 
-- **[backend-find-usages](.claude/skills/backend-find-usages/SKILL.md)** - Find everything a change to a var, model, event or schema can affect, with `./bin/mage find-var-usages`, `changed-vars` and their siblings
+- **[backend-find-usages](.claude/skills/backend-find-usages/SKILL.md)** - Find everything a change to a var, model, event or schema can affect, with `./bin/mage index-usages`, `find-usages` and `changed-names`
 
 ### Models
 

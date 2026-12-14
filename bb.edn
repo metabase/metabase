@@ -122,104 +122,34 @@
                                       :description "Files or directories to fix unused requires in"}]]
    :task (task! (fix/fix-files parsed))}
 
-  find-var-usages
+  index-usages
   {:group "Find usages"
-   :doc "Find every use of a var in the backend, and of what uses it, from the parsed code"
-   :examples [["./bin/mage find-var-usages metabase.segments.models.segment/create-segments!" "Everything that calls a function, directly or not"]
-              ["./bin/mage find-var-usages --hops 1 metabase.events.core/publish-event! metabase.events.core/derive!" "The direct uses of two functions"]]
-   :options [["-n" "--hops N" "Stop after N hops, 5 by default" :parse-fn parse-long]]
-   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A var with its full namespace"}]]
+   :doc "Parse the backend and write target/usages.index, which find-usages reads"
+   :examples [["./bin/mage index-usages" "Index the working tree as it is now"]]
    :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/find! :var parsed))}
+   :task (task! (mage.find-usages/index! parsed))}
 
-  find-model-usages
+  find-usages
   {:group "Find usages"
-   :doc "Find every read, write and hook of a Toucan model in the backend"
-   :examples [["./bin/mage find-model-usages :model/Segment" "Every place that selects, updates or hooks into segments"]]
-   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A :model/... keyword"}]]
+   :doc "Find everything in the backend that a change to a var, model, event, schema or hydration key can affect"
+   :examples [["./bin/mage find-usages metabase.segments.models.segment/create-segments!" "What uses a function, and what that affects in turn"]
+              ["./bin/mage find-usages --hops 1 :model/Segment :event/segment-create" "The direct uses of a model and of an event"]
+              ["./bin/mage changed-names HEAD^ HEAD | xargs ./bin/mage find-usages" "What the last commit can affect"]]
+   :options [["-n" "--hops N" "Stop after N hops, 3 by default" :parse-fn parse-long]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A full name, as a.b/c, :model/A, :event/a, :a.b/schema or :hydration_key"}]]
    :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/find! :model parsed))}
+   :task (task! (mage.find-usages/find! parsed))}
 
-  find-event-usages
+  changed-names
   {:group "Find usages"
-   :doc "Find what publishes and what handles an event in the backend"
-   :examples [["./bin/mage find-event-usages :event/segment-create" "The publishers and the handlers of an event"]]
-   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "An :event/... keyword"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/find! :event parsed))}
-
-  find-schema-usages
-  {:group "Find usages"
-   :doc "Find every use of a registered Malli schema in the backend, and of the schemas that contain it"
-   :examples [["./bin/mage find-schema-usages :metabase.segments.schema/segment" "Everything that a change to the shape of a segment can break"]]
-   :options [["-n" "--hops N" "Stop after N hops, 5 by default" :parse-fn parse-long]]
-   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A schema keyword with its full namespace"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/find! :schema parsed))}
-
-  find-hydration-usages
-  {:group "Find usages"
-   :doc "Find every place in the backend that hydrates a key, and what uses it"
-   :examples [["./bin/mage find-hydration-usages :can_write" "Everything that a change to how a key is hydrated can affect"]]
-   :options [["-n" "--hops N" "Stop after N hops, 5 by default" :parse-fn parse-long]]
-   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A hydration key, as in :can_write"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/find! :hydration parsed))}
-
-  changed-vars
-  {:group "Find usages"
-   :doc "Name the vars that a diff changes, with the multimethods and protocol methods it implements"
-   :examples [["./bin/mage changed-vars HEAD^ HEAD" "Those of the last commit"]
-              ["./bin/mage find-var-usages $(./bin/mage changed-vars $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
+   :doc "Name the vars, models, events, schemas and hydration keys that a diff changes, for find-usages"
+   :examples [["./bin/mage changed-names HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage changed-names $(git merge-base origin/master HEAD) HEAD" "Those of the branch"]]
    :arg-schema [:tuple
                 [:string {:name "before", :description "The commit before the change"}]
                 [:string {:name "after", :description "The commit after it"}]]
    :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/changed! :vars parsed))}
-
-  changed-models
-  {:group "Find usages"
-   :doc "Name the Toucan models that a diff reads, writes or hooks into"
-   :examples [["./bin/mage changed-models HEAD^ HEAD" "Those of the last commit"]
-              ["./bin/mage find-model-usages $(./bin/mage changed-models $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
-   :arg-schema [:tuple
-                [:string {:name "before", :description "The commit before the change"}]
-                [:string {:name "after", :description "The commit after it"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/changed! :models parsed))}
-
-  changed-events
-  {:group "Find usages"
-   :doc "Name the events that a diff publishes, handles or derives"
-   :examples [["./bin/mage changed-events HEAD^ HEAD" "Those of the last commit"]
-              ["./bin/mage find-event-usages $(./bin/mage changed-events $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
-   :arg-schema [:tuple
-                [:string {:name "before", :description "The commit before the change"}]
-                [:string {:name "after", :description "The commit after it"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/changed! :events parsed))}
-
-  changed-schemas
-  {:group "Find usages"
-   :doc "Name the registered Malli schemas that a diff changes"
-   :examples [["./bin/mage changed-schemas HEAD^ HEAD" "Those of the last commit"]
-              ["./bin/mage find-schema-usages $(./bin/mage changed-schemas $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
-   :arg-schema [:tuple
-                [:string {:name "before", :description "The commit before the change"}]
-                [:string {:name "after", :description "The commit after it"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/changed! :schemas parsed))}
-
-  changed-hydrations
-  {:group "Find usages"
-   :doc "Name the hydration keys whose methods a diff changes"
-   :examples [["./bin/mage changed-hydrations HEAD^ HEAD" "Those of the last commit"]
-              ["./bin/mage find-hydration-usages $(./bin/mage changed-hydrations $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
-   :arg-schema [:tuple
-                [:string {:name "before", :description "The commit before the change"}]
-                [:string {:name "after", :description "The commit after it"}]]
-   :requires [[mage.find-usages]]
-   :task (task! (mage.find-usages/changed! :hydrations parsed))}
+   :task (task! (mage.find-usages/changed! parsed))}
 
   load-namespaces
   {:group "Tests & checks"

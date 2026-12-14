@@ -1,14 +1,14 @@
 (ns dev.find-usages.changed
-  "Five commands that name what a diff changes, one for each of the [[dev.find-usages]] commands to take:
+  "Names what a diff changes, in the form that [[dev.find-usages]] takes:
 
-  - [[vars!]], the vars that it adds, changes or removes, and the multimethods and protocol methods that it implements
-  - [[models!]], the models that it reads, writes or hooks into
-  - [[events!]], the events that it publishes, handles or derives
-  - [[schemas!]], the registered schemas that it adds, changes or removes
-  - [[hydrations!]], the hydration keys whose methods it adds, changes or removes
+  - the vars that it adds, changes or removes, and the multimethods and protocol methods that it implements
+  - the models that it writes or hooks into
+  - the events that it publishes, handles or derives
+  - the registered schemas that it adds, changes or removes
+  - the hydration keys whose methods it adds, changes or removes
 
-  Each takes two commits, the one before the change and the one after it, and prints a name on each line. Uncommitted
-  changes are not seen, and tests are left out."
+  It takes two commits, the one before the change and the one after it, and prints a name on each line. Uncommitted
+  changes are not seen, and tests are left out. Run it with `./bin/mage changed-names`."
   (:require
    [clojure.java.io :as io]
    [clojure.java.shell :as sh]
@@ -82,7 +82,7 @@
         (filter #(str/starts-with? % "event/") seen)))))
 
 (defn- names-in
-  "The names of each type that `ranges` of one analyzed file change."
+  "The names that `ranges` of one analyzed file change."
   [{:keys [var-definitions var-usages keywords protocol-impls]} ranges]
   (let [items     (index/nest (map index/item (concat var-usages keywords)))
         call      (comp first :calls)
@@ -96,40 +96,44 @@
                                 (touched (last (:calls %))))
                           items)
         hydrates  (index/hydration-method-starts items)]
-    {:vars       (filter metabase?
-                         (concat (for [definition var-definitions :when (of-span definition)]
-                                   (str (:ns definition) "/" (:name definition)))
-                                 (map :var (remove index/publish? methods))
-                                 (for [{:keys [reg] :as item} items
-                                       :when (and reg (str/ends-with? reg "/defsetting") (touched (call item)))]
-                                   (str (:ns item) "/" (:kw item)))
-                                 (for [impl protocol-impls :when (of-span impl)]
-                                   (str (:protocol-ns impl) "/" (:method-name impl)))))
-     :models     (for [item  (filter (starting "model/") items)
-                       :when (or (touched item)
-                                 (and (call item) (re-find linking-call (:var (call item))) (touched (call item))))]
-                   (str ":" (:kw item)))
-     :events     (concat (for [item  (filter (starting "event/") items)
-                               :when (or (touched item)
-                                         (and (call item) (index/publish? (call item)) (touched (call item))))]
-                           (str ":" (:kw item)))
-                         (map #(str ":" %) (handled-events items (filter index/publish? methods))))
-     :schemas    (for [{:keys [reg] :as item} items
-                       :when (and (index/schema-macros reg) (touched (call item)))]
-                   (str ":" (:kw item)))
-     :hydrations (for [item  items
-                       :let  [hydration (index/hydration-key hydrates item)]
-                       :when (and hydration
-                                  (not (str/ends-with? (:var (call item)) "/hydrate"))
-                                  (touched (call item)))]
-                   (str/replace hydration "hydrate/" ":"))}))
+    (concat
+     (filter metabase?
+             (concat (for [definition var-definitions :when (of-span definition)]
+                       (str (:ns definition) "/" (:name definition)))
+                     (map :var (remove index/publish? methods))
+                     (for [{:keys [reg] :as item} items
+                           :when (and reg (str/ends-with? reg "/defsetting") (touched (call item)))]
+                       (str (:ns item) "/" (:kw item)))
+                     (for [impl protocol-impls :when (of-span impl)]
+                       (str (:protocol-ns impl) "/" (:method-name impl)))))
+     (for [item  (filter (starting "model/") items)
+           :let  [kind (some index/toucan-kind (keep :var (:calls item)))]
+           :when (and (not= kind :read)
+                      (or (touched item)
+                          (and (call item)
+                               (or (= kind :write) (re-find linking-call (:var (call item))))
+                               (touched (call item)))))]
+       (str ":" (:kw item)))
+     (for [item  (filter (starting "event/") items)
+           :when (or (touched item)
+                     (and (call item) (index/publish? (call item)) (touched (call item))))]
+       (str ":" (:kw item)))
+     (map #(str ":" %) (handled-events items (filter index/publish? methods)))
+     (for [{:keys [reg] :as item} items
+           :when (and (index/schema-macros reg) (touched (call item)))]
+       (str ":" (:kw item)))
+     (for [item  items
+           :let  [hydration (index/hydration-key hydrates item)]
+           :when (and hydration
+                      (not (str/ends-with? (:var (call item)) "/hydrate"))
+                      (touched (call item)))]
+       (str/replace hydration "hydrate/" ":")))))
 
 (defn- delete-tree! [^File root]
   (run! io/delete-file (reverse (file-seq root))))
 
 (defn changed-names
-  "The names that the diff from the commit `before` to the commit `after` changes, as sorted `:vars`, `:models`, `:events`,
-  `:schemas` and `:hydrations`."
+  "The names that the diff from the commit `before` to the commit `after` changes, sorted."
   [{:keys [dir before after], :or {dir "."}}]
   (let [diff  (or (git dir "diff" "--no-renames" "--no-ext-diff" "-U0" before after "--")
                   (throw (ex-info (str "git cannot compare " before " with " after) {})))
@@ -143,45 +147,18 @@
               :when         text]
         (io/make-parents copy)
         (spit copy text))
-      (let [found (for [side ["old" "new"]
-                        :let [analysis (index/analyze (io/file root side) (io/file dir ".clj-kondo") ["."])
-                              by-file  (update-vals analysis (partial group-by #(str/replace (:filename %) #"^\./" "")))]
-                        [file ranges] lines]
-                    (names-in (update-vals by-file #(get % file)) (get ranges (keyword side))))]
-        (into {}
-              (for [type [:vars :models :events :schemas :hydrations]]
-                [type (into (sorted-set) (mapcat type) found)])))
+      (into (sorted-set)
+            cat
+            (for [side ["old" "new"]
+                  :let [analysis (index/analyze (io/file root side) (io/file dir ".clj-kondo") ["."])
+                        by-file  (update-vals analysis (partial group-by #(str/replace (:filename %) #"^\./" "")))]
+                  [file ranges] lines]
+              (names-in (update-vals by-file #(get % file)) (get ranges (keyword side)))))
       (finally
         (delete-tree! root)))))
 
-;;;; Commands
-
-(defn- print-names! [type options]
-  (run! println (type (changed-names options)))
-  (flush)
-  (shutdown-agents))
-
-(defn vars!
-  "Prints the vars that the diff from `:before` to `:after` changes."
+(defn names!
+  "Prints the names that the diff from `:before` to `:after` changes."
   [options]
-  (print-names! :vars options))
-
-(defn models!
-  "Prints the models that the diff from `:before` to `:after` touches."
-  [options]
-  (print-names! :models options))
-
-(defn events!
-  "Prints the events that the diff from `:before` to `:after` touches."
-  [options]
-  (print-names! :events options))
-
-(defn schemas!
-  "Prints the registered schemas that the diff from `:before` to `:after` changes."
-  [options]
-  (print-names! :schemas options))
-
-(defn hydrations!
-  "Prints the hydration keys that the diff from `:before` to `:after` changes."
-  [options]
-  (print-names! :hydrations options))
+  (run! println (changed-names options))
+  (flush))

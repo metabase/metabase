@@ -14,12 +14,17 @@
     (when-not (zero? exit)
       (u/exit exit))))
 
+(defn index!
+  "Writes the index that [[find!]] reads."
+  [_parsed]
+  (run!* "dev.find-usages.index/write!" {}))
+
 (defn find!
-  "Finds what uses the names of `type` in the `parsed` command line."
-  [type {:keys [arguments options]}]
-  (run!* (str "dev.find-usages/" (name type) "!") (assoc (select-keys options [:hops]) :names (vec arguments))))
+  "Finds what a change to the names in the `parsed` command line can affect."
+  [{:keys [arguments options]}]
+  (run!* "dev.find-usages/find!" (assoc (select-keys options [:hops]) :names (vec arguments))))
 
 (defn changed!
-  "Prints the names of `type` that change between the two commits in the `parsed` command line."
-  [type {[before after] :arguments}]
-  (run!* (str "dev.find-usages.changed/" (name type) "!") {:before before, :after after}))
+  "Prints the names that change between the two commits in the `parsed` command line."
+  [{[before after] :arguments}]
+  (run!* "dev.find-usages.changed/names!" {:before before, :after after}))

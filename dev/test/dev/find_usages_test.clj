@@ -2,6 +2,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.java.shell :as sh]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [dev.find-usages :as find-usages]
@@ -36,7 +37,10 @@
     "  (weigh bird)"
     "  (events/publish-event! :event/bird-feed {:object bird}))"
     "(doto :model/Bird (derive :hook/timestamped?))"
-    "(t2/define-before-insert :model/Bird [bird] bird)"
+    "(defn- hatch [bird] bird)"
+    "(t2/define-before-insert :model/Bird [bird] (hatch bird))"
+    "(defn- nest-table [] :bird)"
+    "(methodical/defmethod t2/table-name :model/Bird [_] (nest-table))"
     "(defmulti sing :species)"
     "(defmethod sing :robin [_] \"tweet\")"
     "(defn choir [birds] (map sing birds))"
@@ -61,7 +65,8 @@
 
    "src/metabase/models/interface.clj"
    ["(ns metabase.models.interface (:require [toucan2.core :as t2]))"
-    "(t2/define-before-update :hook/timestamped? [row] row)"]
+    "(defn- touch [row] row)"
+    "(t2/define-before-update :hook/timestamped? [row] (touch row))"]
 
    "src/metabase/birds/api.clj"
    ["(ns metabase.birds.api"
@@ -87,6 +92,11 @@
     (io/make-parents (io/file dir path))
     (spit (io/file dir path) (str/join "\n" lines))))
 
+(defn- git! [dir & args]
+  (let [{:keys [exit err]} (apply sh/sh "git" "-C" dir "-c" "user.name=Test User" "-c" "user.email=user@example.com"
+                                  "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false" args)]
+    (assert (zero? exit) err)))
+
 (defn- do-with-checkout!
   "Calls `f` with a directory that has [[sources]] and the kondo config of this repository, whose hooks they need."
   [f]
@@ -100,23 +110,27 @@
       (finally
         (sh/sh "rm" "-r" (str dir))))))
 
-(defn- do-with-index! [f]
-  (do-with-checkout! #(f (#'index/build %))))
+(defn- do-with-links! [f]
+  (do-with-checkout! #(f (find-usages/links (#'index/build %)))))
 
 (defn- summary
   "The hop, the kind and the place of each of `places`, with the var or the line of code that each is in."
   [places]
   (into #{} (map (juxt :hop :kind :in)) places))
 
+(defn- places-from [links & names]
+  (summary (find-usages/usages links names nil)))
+
 (deftest var-usages-test
-  (do-with-index!
-   (fn [index]
-     (are [v expected] (= expected (summary (find-usages/var-usages index v nil)))
+  (do-with-links!
+   (fn [links]
+     (are [v expected] (= expected (places-from links v))
        "metabase.birds.impl/weigh"
        #{[1 :use "metabase.birds.impl/feed!"]
          [1 :use "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
          [2 :hydrate "metabase.birds.api/fed"]
          [2 :use "metabase.birds.api/feed"]
+         [2 :handle "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"]
          [3 :use "metabase.birds.api-test/feed-test"]}
 
        "metabase.birds.facade/feed-bird!"
@@ -145,62 +159,92 @@
        #{})
      (testing "a protocol and its method both have the implementations"
        (doseq [v ["metabase.birds.impl/Nest" "metabase.birds.impl/lay"]]
-         (is (some #(= [1 :implement] (take 2 %)) (summary (find-usages/var-usages index v nil)))))
-       (is (contains? (summary (find-usages/var-usages index "metabase.birds.impl/lay" nil))
+         (is (some #(= [1 :implement] (take 2 %)) (places-from links v))))
+       (is (contains? (places-from links "metabase.birds.impl/lay")
                       [1 :use "metabase.birds.impl/season"])))
      (testing "`hops` limits how far it goes"
-       (is (= #{1 2} (into #{} (map :hop) (find-usages/var-usages index "metabase.birds.impl/weigh" 2))))))))
+       (is (= #{1 2} (into #{} (map :hop) (find-usages/usages links ["metabase.birds.impl/weigh"] 2))))))))
+
+(def ^:private bird-usages
+  #{[1 :read "metabase.birds.api/feed"]
+    [1 :write "metabase.birds.api/feed"]
+    [1 :hook "(t2/define-before-insert :model/Bird [bird] (hatch bird))"]
+    [1 :method "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
+    [1 :method "(methodical/defmethod t2/table-name :model/Bird [_] (nest-table))"]
+    [1 :hook "(t2/define-before-update :hook/timestamped? [row] (touch row))"]
+    [1 :other "(doto :model/Bird (derive :hook/timestamped?))"]
+    [2 :use "metabase.birds.api-test/feed-test"]})
 
 (deftest model-usages-test
-  (do-with-index!
-   (fn [index]
-     (is (= #{[1 :read "metabase.birds.api/feed"]
-              [1 :write "metabase.birds.api/feed"]
-              [1 :hook "(t2/define-before-insert :model/Bird [bird] bird)"]
-              [1 :method "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
-              [1 :hook "(t2/define-before-update :hook/timestamped? [row] row)"]
-              [1 :other "(doto :model/Bird (derive :hook/timestamped?))"]}
-            (summary (find-usages/model-usages index "model/Bird")))))))
+  (do-with-links!
+   (fn [links]
+     (is (= bird-usages (places-from links ":model/Bird")))
+     (testing "what a hook, a hook of a trait, or a method of Toucan calls leads to what uses the model"
+       (doseq [v ["metabase.birds.impl/hatch" "metabase.models.interface/touch" "metabase.birds.impl/nest-table"]]
+         (is (set/subset? #{[2 :read "metabase.birds.api/feed"]
+                            [2 :write "metabase.birds.api/feed"]
+                            [3 :use "metabase.birds.api-test/feed-test"]}
+                          (places-from links v))))))))
 
 (deftest event-usages-test
-  (do-with-index!
-   (fn [index]
+  (do-with-links!
+   (fn [links]
      (is (= #{[1 :publish "metabase.birds.impl/feed!"]
               [1 :derive "(events/derive! :event/bird-feed ::feeding)"]
               [1 :handle "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"]
-              [1 :maybe "metabase.birds.events/republish!"]}
-            (summary (find-usages/event-usages index "event/bird-feed")))))))
+              [1 :maybe "metabase.birds.events/republish!"]
+              [2 :use "metabase.birds.api/feed"]
+              [3 :use "metabase.birds.api-test/feed-test"]}
+            (places-from links ":event/bird-feed"))))))
 
 (deftest schema-usages-test
-  (do-with-index!
-   (fn [index]
+  (do-with-links!
+   (fn [links]
      (is (= #{[1 :define "(mr/def ::bird [:map [:wing-span :int]])"]
               [1 :use "(mr/def ::flock [:sequential ::bird])"]
               [2 :use "metabase.birds.api/schema"]}
-            (summary (find-usages/schema-usages index "metabase.birds.impl/bird" nil)))))))
+            (places-from links ":metabase.birds.impl/bird"))))))
 
 (deftest hydration-usages-test
-  (do-with-index!
-   (fn [index]
+  (do-with-links!
+   (fn [links]
      (is (= #{[1 :define "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
               [1 :hydrate "metabase.birds.api/fed"]}
-            (summary (find-usages/hydration-usages index "is_fed" nil)))))))
+            (places-from links ":is_fed"))))))
 
 (deftest several-names-test
-  (with-redefs [index/load-index! (constantly {:forms [{:file "src/a.clj", :names ["a/b"], :label "(defn b"}]
-                                               :exports {}
-                                               :uses  {"a/x" [[0 3 :use]], "a/y" [[0 4 :use]]}})
-                shutdown-agents   (constantly nil)]
-    (testing "each name gets a section of its own"
-      (is (= ["# a/x" "1\tuse\tsrc/a.clj:3\ta/b\ta/x" "# a/y" "1\tuse\tsrc/a.clj:4\ta/b\ta/y"]
-             (str/split-lines (with-out-str (find-usages/var! {:names ["a/x" "a/y"]}))))))
-    (testing "a name of another kind is refused"
-      (is (thrown-with-msg? Exception #"is not a var" (find-usages/var! {:names [":model/Card"]}))))))
+  (do-with-links!
+   (fn [links]
+     (testing "a place that several names lead to is at its distance from the nearest"
+       (is (= (conj bird-usages [1 :use "metabase.birds.api-test/feed-test"])
+              (conj (places-from links ":model/Bird" "metabase.birds.api/feed") [2 :use "metabase.birds.api-test/feed-test"])))))))
 
-(defn- git! [dir & args]
-  (let [{:keys [exit err]} (apply sh/sh "git" "-C" dir "-c" "user.name=Test User" "-c" "user.email=user@example.com"
-                                  "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false" args)]
-    (assert (zero? exit) err)))
+(deftest find!-test
+  (do-with-checkout!
+   (fn [dir]
+     (let [find! (fn [& names]
+                   (let [err (java.io.StringWriter.)]
+                     {:out (binding [*err* err] (with-out-str (find-usages/find! {:dir dir, :names names})))
+                      :err (str err)}))]
+       (git! dir "init" "-q")
+       (testing "it never makes an index"
+         (is (thrown-with-msg? Exception #"Run ./bin/mage index-usages first" (find! ":is_fed"))))
+       (with-out-str (index/write! {:dir dir}))
+       (testing "it prints a line for each place"
+         (is (= {:out "1\tquoted\tsrc/metabase/birds/api.clj:13\tmetabase.birds.api/late\tmetabase.birds.impl/season\n"
+                 :err ""}
+                (find! "metabase.birds.impl/season"))))
+       (testing "it names what nothing uses"
+         (let [{:keys [out err]} (find! ":model/Brid")]
+           (is (= "" out))
+           (is (str/starts-with? err "Nothing uses :model/Brid."))))
+       (testing "it refuses a name that is not full"
+         (is (thrown-with-msg? Exception #"is not a full name" (find! "season"))))
+       (testing "it says when the source has changed"
+         (spit (io/file dir "src/metabase/birds/api.clj") "\n" :append true)
+         (let [{:keys [out err]} (find! "metabase.birds.impl/season")]
+           (is (str/starts-with? out "1\tquoted"))
+           (is (str/starts-with? err "The source has changed since the index was written."))))))))
 
 (deftest changed-names-test
   (do-with-checkout!
@@ -213,41 +257,45 @@
                         (write-sources! dir (merge-with (fn [lines edit] (edit lines)) (select-keys sources (keys edits)) edits))
                         (git! dir "checkout" "-q" "--detach")
                         (git! dir "commit" "-q" "--allow-empty" "-a" "-m" "Change birds")
-                        (into {} (remove (comp empty? val))
-                              (changed/changed-names {:dir dir, :before "master", :after "HEAD"})))
+                        (changed/changed-names {:dir dir, :before "master", :after "HEAD"}))
            impl       "src/metabase/birds/impl.clj"
            edit       (fn [from to] (partial mapv #(str/replace % from to)))]
        (testing "nothing"
-         (is (= {} (changed-by {}))))
+         (is (= #{} (changed-by {}))))
        (testing "a function"
-         (is (= {:vars #{"metabase.birds.impl/weigh"}}
+         (is (= #{"metabase.birds.impl/weigh"}
                 (changed-by {impl (edit "(:weight bird)" "(:mass bird)")}))))
        (testing "a function that is renamed has both names"
-         (is (= {:vars #{"metabase.birds.impl/season" "metabase.birds.impl/time-of-year"}}
+         (is (= #{"metabase.birds.impl/season" "metabase.birds.impl/time-of-year"}
                 (changed-by {impl (edit "defn season" "defn time-of-year")}))))
        (testing "a method stands for its multimethod"
-         (is (= {:vars #{"metabase.birds.impl/sing"}}
+         (is (= #{"metabase.birds.impl/sing"}
                 (changed-by {impl (edit "tweet" "chirp")}))))
        (testing "what is around several methods stands for their multimethod"
-         (is (= {:vars #{"metabase.birds.impl/sing"}}
+         (is (= #{"metabase.birds.impl/sing"}
                 (changed-by {impl (edit ":wren" ":lark")}))))
        (testing "a re-export has the name that it gives"
-         (is (= {:vars #{"metabase.birds.core/feed!" "metabase.birds.core/season"}}
+         (is (= #{"metabase.birds.core/feed!" "metabase.birds.core/season"}
                 (changed-by {"src/metabase/birds/core.clj" (edit "impl feed!]" "impl season]")}))))
        (testing "a handler stands for the event that it handles"
-         (is (= {:events #{":event/bird-feed"}}
+         (is (= #{":event/bird-feed"}
                 (changed-by {"src/metabase/birds/events.clj" (edit "(note event)" "(note [event])")}))))
        (testing "a hydration method stands for its key"
-         (is (= {:models #{":model/Bird"}, :hydrations #{":is_fed"}}
+         (is (= #{":model/Bird" ":is_fed"}
                 (changed-by {impl (edit "(map weigh birds)" "(mapv weigh birds)")}))))
        (testing "a hook stands for its model"
-         (is (= {:models #{":model/Bird"}}
-                (changed-by {impl (edit "[bird] bird)" "[bird] (assoc bird :fed false))")}))))
+         (is (= #{":model/Bird"}
+                (changed-by {impl (edit "[bird] (hatch bird))" "[bird] (hatch (assoc bird :fed false)))")}))))
+       (testing "a model that is written is named, and one that is only read is not"
+         (is (= #{"metabase.birds.api/feed" ":model/Bird"}
+                (changed-by {"src/metabase/birds/api.clj" (edit "{:fed true}" "{:fed false}")})))
+         (is (= #{"metabase.birds.api/feed"}
+                (changed-by {"src/metabase/birds/api.clj" (edit ":id id)]" ":id (inc id))]")}))))
        (testing "a schema"
-         (is (= {:schemas #{":metabase.birds.impl/bird"}}
+         (is (= #{":metabase.birds.impl/bird"}
                 (changed-by {impl (edit ":int" "number?")}))))
        (testing "what an event carries"
-         (is (= {:vars #{"metabase.birds.impl/feed!"}, :events #{":event/bird-feed"}}
+         (is (= #{"metabase.birds.impl/feed!" ":event/bird-feed"}
                 (changed-by {impl (edit "{:object bird}" "{:bird bird}")}))))
        (testing "a test is left out"
-         (is (= {} (changed-by {"test/metabase/birds/api_test.clj" (edit "feed 1" "feed 2")}))))))))
+         (is (= #{} (changed-by {"test/metabase/birds/api_test.clj" (edit "feed 1" "feed 2")}))))))))
