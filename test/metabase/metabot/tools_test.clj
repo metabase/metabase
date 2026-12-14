@@ -604,8 +604,7 @@
     (testing "a curated-only Metabot over an uncurated table: the curated refusal, and the chart stays hidden"
       (mt/with-additional-premium-features #{:content-verification :official-collections :library}
         (mt/with-temp [:model/Metabot metabot {:name "curated metabot" :use_verified_content true}]
-          (is (=? (refused false (str "`query q-1` is not available: this Metabot only uses curated content"
-                                      " (verified, official, or Library content)."))
+          (is (=? (refused false "`query q-1` is not available: this Metabot only uses curated content.")
                   (run-refusal (with-built-query (venues-count-query)
                                  #(build-in-own-conversation! {:metabot metabot} (orders-count-args hidden-build)))))))))
     (testing "a notebook query over a SQL question that Metabot saved: refused, with the step to build it from tables"
