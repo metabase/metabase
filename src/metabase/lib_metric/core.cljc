@@ -71,7 +71,6 @@
      get-persisted-dimension-mappings
      get-persisted-dimensions
      group-by-source
-     main-group?
      mappings-changed?
      reconcile-dimensions-and-mappings
      reconcile-existing-dimensions
@@ -82,7 +81,8 @@
      update-dimension
      resolve-dimension-to-field-id]
     [lib-metric.dimension.jvm
-     compute-dimension-pairs]
+     compute-dimension-pairs
+     default-dimensions]
     [lib-metric.metadata.provider
      database-provider-for-table
      metric-context-metadata-provider]

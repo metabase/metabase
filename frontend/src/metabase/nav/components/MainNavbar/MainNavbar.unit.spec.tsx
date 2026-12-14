@@ -166,6 +166,7 @@ type SetupOpts = {
   collections?: Collection[];
   failingCollectionIds?: CollectionId[];
   isRemoteSyncEnabled?: boolean;
+  isRemoteSyncMarkOfficial?: boolean;
 };
 
 const PERSONAL_COLLECTION_BASE = createMockCollection({
@@ -235,6 +236,7 @@ async function setup({
   collections: topLevelCollections = [TEST_COLLECTION],
   failingCollectionIds = [],
   isRemoteSyncEnabled = false,
+  isRemoteSyncMarkOfficial = false,
 }: SetupOpts = {}) {
   if (isEmbeddingIframe) {
     jest.spyOn(iframeUtils, "isWithinIframe").mockReturnValue(true);
@@ -347,6 +349,7 @@ async function setup({
         remote_sync: enterprisePlugins?.includes("remote_sync"),
       }),
       "git-sync-enabled": isRemoteSyncEnabled,
+      "git-sync-mark-official": isRemoteSyncMarkOfficial,
       "show-google-sheets-integration": true,
       "active-users-count": activeUsersCount,
     }),
@@ -453,16 +456,19 @@ const SYNCED_COLLECTION = createMockCollection({
 
 type SetupRemoteSyncOpts = {
   isRemoteSyncEnabled: boolean;
+  isRemoteSyncMarkOfficial?: boolean;
   libraryCollection?: Collection;
 };
 
 function setupRemoteSync({
   isRemoteSyncEnabled,
+  isRemoteSyncMarkOfficial = true,
   libraryCollection = SYNCED_LIBRARY_COLLECTION,
 }: SetupRemoteSyncOpts) {
   return setup({
     enterprisePlugins: ["library", "remote_sync"],
     isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
     collections: [TEST_COLLECTION, SYNCED_COLLECTION, libraryCollection],
   });
 }
@@ -1623,7 +1629,7 @@ describe("MainNavbar", () => {
   });
 
   describe("remote sync", () => {
-    it("should show synced collections in official collections section and keep library section while remote sync is enabled", async () => {
+    it("should show synced collections in official collections section and keep library section while synced content is official", async () => {
       await setupRemoteSync({ isRemoteSyncEnabled: true });
 
       const librarySection = screen.getByRole("section", { name: "Library" });
@@ -1680,6 +1686,19 @@ describe("MainNavbar", () => {
           screen.getByRole("section", { name: "Collections" }),
         ).queryByText("Library"),
       ).not.toBeInTheDocument();
+    });
+
+    it("should hide official collections section and keep library section while synced content is not official", async () => {
+      await setupRemoteSync({
+        isRemoteSyncEnabled: true,
+        isRemoteSyncMarkOfficial: false,
+      });
+
+      expect(
+        screen.queryByRole("section", { name: "Official collections" }),
+      ).not.toBeInTheDocument();
+      const librarySection = screen.getByRole("section", { name: "Library" });
+      expect(within(librarySection).getByText("Metrics")).toBeInTheDocument();
     });
 
     it("should show synced collections in collections section and keep library section while remote sync is disabled", async () => {
