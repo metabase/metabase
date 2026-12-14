@@ -1182,7 +1182,7 @@
             (is (partial= {:list-like? false, :num-fields 2}
                           (-> (#'magic/load-tables-with-enhanced-table-stats db-id nil)
                               first))))
-          (field-user-settings/upsert-field-user-settings! {:id pk-id} {:semantic_type :type/PK})
+          (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id pk-id) {:semantic_type :type/PK})
           (is (partial= {:list-like? true, :num-fields 2}
                         (-> (#'magic/load-tables-with-enhanced-table-stats db-id nil)
                             first))))))))

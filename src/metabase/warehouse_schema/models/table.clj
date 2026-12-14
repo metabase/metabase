@@ -690,8 +690,6 @@
                          :db_id          serialization/database-transform
                          :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
-   :defaults            {:is_upload               false
-                         :show_in_getting_started false}
    :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :loaded-entities     loaded-entities

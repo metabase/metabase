@@ -385,9 +385,6 @@
                          :owner_email :is_published :description_set :data_layer_set
                          :data_source_set]
    :skip                [:caveats_set :points_of_interest_set]
-   :defaults            {:description_set     false
-                         :data_layer_set      false
-                         :data_source_set     false}
    :transform           {:collection_id  (serialization/fk-transform :model/Collection)
                          :owner_user_id  serialization/user-transform
                          :table_id       serialization/table-transform
