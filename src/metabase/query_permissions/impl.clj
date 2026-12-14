@@ -152,14 +152,16 @@
                                 [:table-query-ids {:optional true} [:set ::lib.schema.id/table]]
                                 [:card-ids  {:optional true} [:set ::lib.schema.id/card]]
                                 [:native?   {:optional true} :boolean]]]
-  "Resources `query` references anywhere inside — every query-like (see [[metabase.lib.util/query-like]]) it
-  reaches. The returned map has the keys a permission check needs:
+  "Resources `query` references anywhere inside — every query-like it reaches (see
+  [[metabase.lib.walk/query-like-path-type?]] for the set of node kinds that count). The returned map has the keys
+  a permission check needs:
 
   * `:table-ids` — tables the user needs view-data permissions on.
   * `:card-ids` — cards the user needs collection-read on.
   * `:table-query-ids` — tables the user needs create-queries on (ad-hoc-queried tables outside any source-card's
      footprint).
-  * `:native?` — true if the query itself (not a nested card's) is a top-level native query."
+  * `:native?` — true if any native stage anywhere in the query (not nested under a source card, not a sandbox
+     stage) requires native permissions."
   [query :- ::query]
   (let [query (->mbql5 query)]
     (cond-> (not-empty (query-like-source-ids query nil false))
