@@ -1,12 +1,15 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { t } from "ttag";
 
+import { ForwardRefLink } from "metabase/common/components/Link";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
+import { useDispatch } from "metabase/redux";
+import { closeNavbar } from "metabase/redux/app";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { CollectionId } from "metabase-types/api";
+import { hasModifierKeys } from "metabase/utils/keyboard";
+import type { CollectionId, IconName } from "metabase-types/api";
 
-import { MenuLinkItem } from "./MenuLinkItem";
 import { trackNewMenuItemClicked } from "./analytics";
 import { useNewItemMenuData } from "./hooks";
 
@@ -107,5 +110,32 @@ function DocumentMenuItem() {
     <MenuLinkItem to={Urls.newDocument()} icon="document">
       {t`Document`}
     </MenuLinkItem>
+  );
+}
+
+type MenuLinkItemProps = {
+  to: string;
+  icon: IconName;
+  children: ReactNode;
+};
+
+function MenuLinkItem({ to, icon, children }: MenuLinkItemProps) {
+  const dispatch = useDispatch();
+
+  const handleClick = (event: MouseEvent) => {
+    if (!hasModifierKeys(event)) {
+      dispatch(closeNavbar());
+    }
+  };
+
+  return (
+    <Menu.Item
+      component={ForwardRefLink}
+      to={to}
+      leftSection={<Icon name={icon} />}
+      onClick={handleClick}
+    >
+      {children}
+    </Menu.Item>
   );
 }

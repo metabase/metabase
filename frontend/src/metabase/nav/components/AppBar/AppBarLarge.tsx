@@ -14,13 +14,13 @@ import { Box, Flex } from "metabase/ui";
 import type { CollectionId, SearchResult } from "metabase-types/api";
 
 import { AppSwitcher } from "../AppSwitcher";
-import NewItemButton from "../NewItemButton";
 import { SearchBar } from "../search/SearchBar";
 import { SearchButton } from "../search/SearchButton/SearchButton";
 
 import S from "./AppBar.module.css";
 import { AppBarLogo } from "./AppBarLogo";
 import { AppBarToggle } from "./AppBarToggle";
+import NewItemButton from "./NewItemButton";
 
 export interface AppBarLargeProps {
   collectionId?: CollectionId;
