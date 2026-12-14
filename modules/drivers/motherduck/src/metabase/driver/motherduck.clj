@@ -652,7 +652,8 @@
 
 ;; Not the Postgres method, which turns on pgjdbc's autosave so that a failed statement doesn't abort the rest of a
 ;; transform test. Autosave sets a savepoint before each statement, and the endpoint has no savepoints. As on Redshift,
-;; a failed statement in a transform test therefore aborts the transaction for every statement after it.
+;; a failed statement in a transform test therefore aborts the transaction for every statement after it. That includes
+;; a Binder Error, such as a reference to a missing column, since the endpoint moved to DuckDB 2.0.
 (defmethod driver/do-with-test-connection :motherduck
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc) driver database f))
