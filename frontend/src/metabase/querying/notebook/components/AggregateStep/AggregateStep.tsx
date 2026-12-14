@@ -132,7 +132,8 @@ function AggregationPopover({
       onQueryChange(nextQuery, { isInPlaceColumnChange });
       return;
     }
-    // the formulas of later stages that refer to the renamed aggregation can have names made from their text
+    // the formulas of later stages that refer to the renamed aggregation can have their names include renamed aggregation
+    // and thus should be updated as well
     const renamedQuery =
       await import("metabase/querying/components/FormulaEditor")
         .then(({ renameDependentFormulas }) =>
