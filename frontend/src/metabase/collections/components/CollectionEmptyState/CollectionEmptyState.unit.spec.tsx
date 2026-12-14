@@ -62,9 +62,15 @@ async function setup({
     setupEnterprisePlugins();
   }
 
-  renderWithProviders(<CollectionEmptyState collection={mockCollection} />, {
-    storeInitialState: state,
-  });
+  renderWithProviders(
+    <CollectionEmptyState
+      collection={mockCollection}
+      onCreateDashboard={jest.fn<void, []>()}
+    />,
+    {
+      storeInitialState: state,
+    },
+  );
 }
 
 describe("empty collection", () => {

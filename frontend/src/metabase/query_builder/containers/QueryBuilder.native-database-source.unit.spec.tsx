@@ -93,7 +93,12 @@ const setup = async ({
     <Route>
       <Route
         path="/"
-        element={<NewItemMenu trigger={<button>New</button>} />}
+        element={
+          <NewItemMenu
+            trigger={<button>New</button>}
+            onCreateDashboard={() => undefined}
+          />
+        }
       />
       <Route path="/model/query" element={<QueryBuilder />} />
       <Route path="/question" element={<QueryBuilder />} />

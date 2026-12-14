@@ -1,8 +1,6 @@
-import { useDisclosure } from "@mantine/hooks";
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -15,11 +13,14 @@ import { useNewItemMenuData } from "./hooks";
 type NewItemMenuProps = {
   collectionId?: CollectionId;
   trigger?: ReactNode;
+  onCreateDashboard: () => void;
 };
 
-export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
-  const [isDashboardOpen, { open: openDashboard, close: closeDashboard }] =
-    useDisclosure();
+export function NewItemMenu({
+  collectionId,
+  trigger,
+  onCreateDashboard,
+}: NewItemMenuProps) {
   const {
     questionUrl,
     nativeQuestionUrl,
@@ -29,36 +30,30 @@ export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
     hasDatabaseWithJsonEngine,
   } = useNewItemMenuData({ collectionId });
 
+  if (!canCreateQueries && !nativeQuestionUrl && !canWriteToCollections) {
+    return null;
+  }
+
   return (
-    <>
-      <Menu position="bottom-end">
-        <Menu.Target>
-          <Box>{trigger}</Box>
-        </Menu.Target>
-        <Menu.Dropdown>
-          {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
-          {questionUrl != null && (
-            <QuestionMenuItem questionUrl={questionUrl} />
-          )}
-          {nativeQuestionUrl != null && (
-            <NativeQuestionMenuItem
-              nativeQuestionUrl={nativeQuestionUrl}
-              hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
-            />
-          )}
-          {canWriteToCollections && (
-            <DashboardMenuItem onClick={openDashboard} />
-          )}
-          {canWriteToCollections && <DocumentMenuItem />}
-        </Menu.Dropdown>
-      </Menu>
-      {isDashboardOpen && (
-        <NewDashboardModal
-          collectionId={collectionId}
-          onClose={closeDashboard}
-        />
-      )}
-    </>
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <Box>{trigger}</Box>
+      </Menu.Target>
+      <Menu.Dropdown>
+        {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
+        {questionUrl != null && <QuestionMenuItem questionUrl={questionUrl} />}
+        {nativeQuestionUrl != null && (
+          <NativeQuestionMenuItem
+            nativeQuestionUrl={nativeQuestionUrl}
+            hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
+          />
+        )}
+        {canWriteToCollections && (
+          <DashboardMenuItem onClick={onCreateDashboard} />
+        )}
+        {canWriteToCollections && <DocumentMenuItem />}
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 

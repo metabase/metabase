@@ -20,10 +20,12 @@ import { trackCollectionNewButtonClicked } from "./analytics";
 
 export interface CollectionEmptyStateProps {
   collection?: Collection;
+  onCreateDashboard: () => void;
 }
 
 const CollectionEmptyState = ({
   collection,
+  onCreateDashboard,
 }: CollectionEmptyStateProps): JSX.Element => {
   const isTrashCollection = !!collection && isRootTrashCollection(collection);
   const isArchived = !!collection?.archived;
@@ -42,6 +44,7 @@ const CollectionEmptyState = ({
       <DefaultCollectionEmptyState
         collection={collection}
         showDescription={showDescription}
+        onCreateDashboard={onCreateDashboard}
       />
     );
   }
@@ -71,6 +74,7 @@ const ArchivedCollectionEmptyState = () => {
 const DefaultCollectionEmptyState = ({
   collection,
   showDescription,
+  onCreateDashboard,
 }: CollectionEmptyStateProps & { showDescription: boolean }) => {
   const { title, description } = getDefaultEmptyStateMessages(collection);
   const canWrite = !!collection?.can_write;
@@ -97,6 +101,7 @@ const DefaultCollectionEmptyState = ({
             >{t`New`}</Button>
           }
           collectionId={collection?.id}
+          onCreateDashboard={onCreateDashboard}
         />
       )}
     </EmptyStateWrapper>

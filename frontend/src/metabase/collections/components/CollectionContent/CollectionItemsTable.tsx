@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { useUncontrolled } from "@mantine/hooks";
+import { useDisclosure, useUncontrolled } from "@mantine/hooks";
 import cx from "classnames";
 import {
   type ComponentType,
@@ -25,6 +25,7 @@ import {
   FILTERS_VISIBILITY_THRESHOLD,
 } from "metabase/collections/components/CollectionContent/constants";
 import CollectionEmptyState from "metabase/collections/components/CollectionEmptyState";
+import { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
 import { trackCollectionItemsFiltered } from "metabase/common/collections/analytics";
 import type {
   CreateBookmark,
@@ -114,14 +115,19 @@ export type CollectionItemsTableProps = {
   onClick: (item: CollectionItem) => void;
 }>;
 
-const DefaultEmptyContentComponent = ({
+const DefaultEmptyContent = ({
   collection,
+  onCreateDashboard,
 }: {
   collection?: Collection;
+  onCreateDashboard: () => void;
 }) => {
   return (
     <Box mt="15vh">
-      <CollectionEmptyState collection={collection} />
+      <CollectionEmptyState
+        collection={collection}
+        onCreateDashboard={onCreateDashboard}
+      />
     </Box>
   );
 };
@@ -146,14 +152,25 @@ export const CollectionItemsTable = (props: CollectionItemsTableProps) => {
   const [itemsSorting, setItemsSorting] = useState<
     SortingOptions<ListCollectionItemsSortColumn>
   >(() => getDefaultSortingOptions(props.collection));
+  const [isDashboardOpen, { open: openDashboard, close: closeDashboard }] =
+    useDisclosure();
 
   return (
-    <CollectionItemsTableForCollection
-      key={props.collectionId}
-      {...props}
-      itemsSorting={itemsSorting}
-      onItemsSortingChange={setItemsSorting}
-    />
+    <>
+      <CollectionItemsTableForCollection
+        key={props.collectionId}
+        {...props}
+        itemsSorting={itemsSorting}
+        onItemsSortingChange={setItemsSorting}
+        onCreateDashboard={openDashboard}
+      />
+      {isDashboardOpen && (
+        <NewDashboardModal
+          collectionId={props.collectionId}
+          onClose={closeDashboard}
+        />
+      )}
+    </>
   );
 };
 
@@ -162,6 +179,7 @@ type CollectionItemsTableForCollectionProps = CollectionItemsTableProps & {
   onItemsSortingChange: (
     sorting: SortingOptions<ListCollectionItemsSortColumn>,
   ) => void;
+  onCreateDashboard: () => void;
 };
 
 const CollectionItemsTableForCollection = ({
@@ -172,7 +190,7 @@ const CollectionItemsTableForCollection = ({
   createBookmark,
   databases,
   deleteBookmark,
-  EmptyContentComponent = DefaultEmptyContentComponent,
+  EmptyContentComponent,
   getIsSelected,
   handleCopy,
   handleMove,
@@ -187,6 +205,7 @@ const CollectionItemsTableForCollection = ({
   onTypeFilterChange,
   itemsSorting,
   onItemsSortingChange,
+  onCreateDashboard,
   visibleColumns = DEFAULT_VISIBLE_COLUMNS_LIST,
   onClick,
 }: CollectionItemsTableForCollectionProps) => {
@@ -317,6 +336,7 @@ const CollectionItemsTableForCollection = ({
       onSearchTextChange={handleSearchTextChange}
       onSelectedFiltersChange={handleSelectedFiltersChange}
       onItemsSortingChange={handleItemsSortingChange}
+      onCreateDashboard={onCreateDashboard}
     />
   );
 };
@@ -336,6 +356,7 @@ type CollectionItemsTableContentProps = CollectionItemsTableProps & {
   onItemsSortingChange: (
     itemsSorting: SortingOptions<ListCollectionItemsSortColumn>,
   ) => void;
+  onCreateDashboard: () => void;
   visibleColumns: CollectionContentTableColumn[];
 };
 
@@ -346,7 +367,7 @@ const CollectionItemsTableContent = ({
   createBookmark,
   databases,
   deleteBookmark,
-  EmptyContentComponent = DefaultEmptyContentComponent,
+  EmptyContentComponent,
   getIsSelected,
   handleCopy,
   handleMove,
@@ -368,6 +389,7 @@ const CollectionItemsTableContent = ({
   onSearchTextChange,
   onSelectedFiltersChange,
   onItemsSortingChange,
+  onCreateDashboard,
 }: CollectionItemsTableContentProps) => {
   const { data, isFetching, isLoading, error } =
     useListCollectionItemsQuery(itemsQuery);
@@ -401,7 +423,14 @@ const CollectionItemsTableContent = ({
   const isEmpty = hasNoItems && !hasActiveFilters;
 
   if (isEmpty) {
-    return <EmptyContentComponent collection={collection} />;
+    return EmptyContentComponent ? (
+      <EmptyContentComponent collection={collection} />
+    ) : (
+      <DefaultEmptyContent
+        collection={collection}
+        onCreateDashboard={onCreateDashboard}
+      />
+    );
   }
 
   const showNoResults = hasNoItems && hasActiveFilters;

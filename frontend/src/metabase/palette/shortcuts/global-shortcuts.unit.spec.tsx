@@ -144,10 +144,18 @@ describe("global keyboard shortcuts", () => {
   describe("creation", () => {
     it("c d opens dashboard creation", async () => {
       await setup();
-      await userEvent.keyboard("cd");
-      expect(
-        await screen.findByRole("dialog", { name: "New dashboard" }),
-      ).toBeInTheDocument();
+
+      // The shortcut handler may not be listening yet when setup resolves, so the
+      // first keystroke can be dropped. Re-send until the dialog opens, but never
+      // after it has.
+      await waitFor(async () => {
+        if (!screen.queryByRole("dialog", { name: "New dashboard" })) {
+          await userEvent.keyboard("cd");
+        }
+        expect(
+          screen.getByRole("dialog", { name: "New dashboard" }),
+        ).toBeInTheDocument();
+      });
     });
 
     it.each([["c f", "cf", "collection"]])(

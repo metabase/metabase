@@ -2,7 +2,13 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { useState } from "react";
 
-import { setupCollectionItemsEndpoint } from "__support__/server-mocks";
+import {
+  setupCollectionItemsEndpoint,
+  setupDashboardCreationEndpoints,
+  setupDatabasesEndpoints,
+  setupUserMetabotPermissionsEndpoint,
+} from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import {
   act,
   renderWithProviders,
@@ -21,10 +27,12 @@ import type {
   CollectionItem,
   CollectionItemModel,
   ListCollectionItemsResponse,
+  User,
 } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { CollectionItemsTable } from "./CollectionItemsTable";
@@ -80,6 +88,7 @@ type SetupOpts = {
   holdItems?: boolean;
   /** Makes the items request fail with this message */
   itemsError?: string;
+  user?: User;
 };
 
 function holdItemsResponse(
@@ -130,6 +139,7 @@ function setup({
   showFilterBar = true,
   holdItems = false,
   itemsError,
+  user,
 }: SetupOpts = {}) {
   setupCollectionItemsEndpoint({
     collection: currentCollection,
@@ -149,6 +159,7 @@ function setup({
     {
       withRouter: true,
       withDND: true,
+      storeInitialState: createMockState({ currentUser: user }),
     },
   );
 
@@ -443,6 +454,41 @@ describe("CollectionItemsTable", () => {
     expect(tableWasMounted).toBe(true);
     expect(cachedItemWasVisible).toBe(true);
     expect(loadingWasVisible).toBe(false);
+  });
+
+  it("keeps the new dashboard dialog open when the collection gets its first item", async () => {
+    const writableCollection = createMockCollection({ id: 1, can_write: true });
+    setupDatabasesEndpoints([]);
+    setupUserMetabotPermissionsEndpoint();
+    setupDashboardCreationEndpoints({ collections: [writableCollection] });
+    const { store } = setup({
+      collection: writableCollection,
+      collectionItems: [],
+      user: createMockUser({ can_write_any_collection: true }),
+    });
+
+    await userEvent.click(await screen.findByText("New"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Dashboard$/ }),
+    );
+    await userEvent.type(await screen.findByLabelText("Name"), "Sales");
+
+    const response: ListCollectionItemsResponse = {
+      data: [createMockCollectionItem({ name: "First item" })],
+      total: 1,
+      models: [],
+      limit: 25,
+      offset: 0,
+    };
+    fetchMock.modifyRoute(`collection-${writableCollection.id}-items`, {
+      response,
+    });
+    act(() => {
+      store.dispatch(Api.util.invalidateTags(["collection"]));
+    });
+
+    expect(await screen.findByText("First item")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Sales");
   });
 
   it("does not show the empty state while refetching an empty collection", async () => {

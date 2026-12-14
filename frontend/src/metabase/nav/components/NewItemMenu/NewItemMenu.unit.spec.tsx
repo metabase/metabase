@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
-  setupDashboardCreationEndpoints,
   setupDatabasesEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
@@ -34,7 +33,7 @@ type SetupOpts = {
   metabotPermissions?: UserMetabotPermissionsResponse;
 };
 
-async function setup({
+function setupMenu({
   databases = [createSampleDatabase()],
   user = createMockUser({
     permissions: createMockUserPermissions({
@@ -51,13 +50,21 @@ async function setup({
 }: SetupOpts = {}) {
   setupUserMetabotPermissionsEndpoint(metabotPermissions);
   setupDatabasesEndpoints(databases);
-  setupDashboardCreationEndpoints();
   setupEnterprisePlugins();
+  const onCreateDashboard = jest.fn<void, []>();
   const { store } = renderWithProviders(
     <>
       <Route
         path="/"
-        element={<NewItemMenu trigger={<button>New</button>} />}
+        element={
+          <>
+            <h1>Page</h1>
+            <NewItemMenu
+              trigger={<button>New</button>}
+              onCreateDashboard={onCreateDashboard}
+            />
+          </>
+        }
       />
       <Route path="*" element={null} />
     </>,
@@ -69,8 +76,13 @@ async function setup({
       }),
     },
   );
+  return { store, onCreateDashboard };
+}
+
+async function setup(opts?: SetupOpts) {
+  const view = setupMenu(opts);
   await userEvent.click(await screen.findByText("New"));
-  return { store };
+  return view;
 }
 
 describe("NewItemMenu", () => {
@@ -187,6 +199,23 @@ describe("NewItemMenu", () => {
     });
   });
 
+  describe("trigger visibility", () => {
+    it("hides the trigger when there is nothing to create", async () => {
+      setupMenu({
+        user: createMockUser({
+          can_write_any_collection: false,
+          permissions: createMockUserPermissions({
+            can_create_queries: false,
+            can_create_native_queries: false,
+          }),
+        }),
+      });
+
+      expect(await screen.findByText("Page")).toBeInTheDocument();
+      expect(screen.queryByText("New")).not.toBeInTheDocument();
+    });
+  });
+
   describe("labels", () => {
     it("labels native queries for JSON databases", async () => {
       await setup({ databases: [createSampleDatabase({ engine: "mongo" })] });
@@ -218,7 +247,7 @@ describe("NewItemMenu", () => {
 
   describe("keyboard navigation", () => {
     it("supports navigating and activating items with the keyboard", async () => {
-      await setup();
+      const { onCreateDashboard } = await setup();
 
       await userEvent.keyboard("{ArrowDown}");
 
@@ -241,9 +270,7 @@ describe("NewItemMenu", () => {
 
       await userEvent.keyboard("{Enter}");
 
-      expect(
-        await screen.findByRole("dialog", { name: "New dashboard" }),
-      ).toBeInTheDocument();
+      expect(onCreateDashboard).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -279,18 +306,6 @@ describe("NewItemMenu", () => {
       await userEvent.click(await screen.findByText("Dashboard"));
 
       expect(store.getState().app.isNavbarOpen).toBe(true);
-    });
-  });
-
-  describe("dashboard creation", () => {
-    it("opens and closes dashboard creation", async () => {
-      await setup();
-      await userEvent.click(await screen.findByText("Dashboard"));
-      expect(
-        await screen.findByRole("dialog", { name: "New dashboard" }),
-      ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
   });
 });
