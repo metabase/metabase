@@ -359,6 +359,11 @@
         (sso/sso-only-user? user-id email sso-source)
         (messages/send-password-reset-email! email (or sso-source :ldap) nil is-active?)
 
+        ;; Deactivated users are told their account is deactivated. They can't reset a password, so
+        ;; don't create a reset token for them.
+        (not is-active?)
+        (messages/send-password-reset-email! email nil nil is-active?)
+
         ;; Support-access users get a refreshed token bound to the grant.
         ;; If the grant has expired, refresh-support-access-token! returns nil and we silently
         ;; do nothing (same as a nonexistent account).
@@ -372,8 +377,9 @@
         (let [reset-token        (auth-identity/create-password-reset! user-id)
               password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
           (messages/send-password-reset-email! email nil password-reset-url is-active?)))
-      (events/publish-event! :event/password-reset-initiated
-                             {:object (assoc user :token (auth-identity/reset-token-hash user-id))}))))
+      (when is-active?
+        (events/publish-event! :event/password-reset-initiated
+                               {:object (assoc user :token (auth-identity/reset-token-hash user-id))})))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
