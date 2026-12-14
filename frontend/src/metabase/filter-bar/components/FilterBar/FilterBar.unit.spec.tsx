@@ -620,6 +620,31 @@ describe("FilterBar", () => {
       expect(screen.queryByText("Summaries")).not.toBeInTheDocument();
     });
 
+    it("selects no column until text is typed", async () => {
+      await setup();
+      await focusBar();
+      expect(
+        screen.queryByRole("option", { selected: true }),
+      ).not.toBeInTheDocument();
+
+      await typeText("sub");
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        "Subtotal",
+      );
+    });
+
+    it("selects the first operator", async () => {
+      await setup();
+      await focusBar();
+      await typeText("sub");
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        "is between",
+      );
+    });
+
     it.each(["{Enter}", "{Tab}"])(
       "goes to the operators when %s picks a column",
       async (key) => {
