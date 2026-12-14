@@ -19,6 +19,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -2851,7 +2852,9 @@
 
 (deftest search-includes-product-analysis-cards
   (let [analysis {:kind :habit
-                  :base-query {}
+                  :base-query (lib/query meta/metadata-provider
+                                         (lib.metadata/table meta/metadata-provider
+                                                             (meta/id :orders)))
                   :date-range "past1days"
                   :columns.person "hehe"
                   :columns.timestamp "lol"
