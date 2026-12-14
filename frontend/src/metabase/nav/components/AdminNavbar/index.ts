@@ -1,1 +1,1 @@
-export * from "./AdminNavbar";
+export { AdminNavbar } from "./AdminNavbar";

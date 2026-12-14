@@ -2,7 +2,13 @@ import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut"
 import type { AdminPath } from "metabase/redux/store";
 import { useNavigate } from "metabase/router";
 
-export function useAdminNavbarShortcuts(adminPaths: AdminPath[]) {
+type UseAdminNavbarShortcutsOpts = {
+  adminPaths: AdminPath[];
+};
+
+export function useAdminNavbarShortcuts({
+  adminPaths,
+}: UseAdminNavbarShortcutsOpts) {
   const navigate = useNavigate();
 
   useRegisterShortcut([

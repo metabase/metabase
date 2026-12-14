@@ -23,7 +23,7 @@ export function AdminNavbar({
   path: currentPath,
   adminPaths,
 }: AdminNavbarProps) {
-  useAdminNavbarShortcuts(adminPaths);
+  useAdminNavbarShortcuts({ adminPaths });
 
   return (
     <Flex
