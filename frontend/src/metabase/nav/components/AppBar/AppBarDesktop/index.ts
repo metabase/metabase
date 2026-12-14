@@ -1,1 +1,1 @@
-export { AppBarDesktop } from "./AppBarDesktop";
+export * from "./AppBarDesktop";

@@ -6,7 +6,7 @@ import { LogoIcon } from "metabase/common/components/LogoIcon";
 import { useIsAtHomepageDashboard } from "metabase/common/hooks/use-is-at-homepage-dashboard";
 import * as Urls from "metabase/urls";
 
-import S from "../AppBar.module.css";
+import S from "./AppBarLogo.module.css";
 
 type AppBarLogoProps = {
   isSmallAppBar?: boolean;

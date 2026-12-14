@@ -13,11 +13,13 @@ import { APP_BAR_HEIGHT } from "../../../constants";
 import { AppSwitcher } from "../../AppSwitcher";
 import { SearchBar } from "../../search/SearchBar";
 import { SearchButton } from "../../search/SearchButton";
-import S from "../AppBar.module.css";
+import AppBarS from "../AppBar.module.css";
 import { AppBarInfo } from "../AppBarInfo";
 import { AppBarLogo } from "../AppBarLogo";
 import { AppBarToggle } from "../AppBarToggle";
-import { NewItemButton } from "../NewItemButton";
+
+import S from "./AppBarDesktop.module.css";
+import { NewItemButton } from "./NewItemButton";
 
 type AppBarDesktopProps = {
   detailView: DetailViewState | null;
@@ -69,8 +71,8 @@ export function AppBarDesktop({
 
   return (
     <Flex
-      className={cx(S.navBar, S.withTransition, {
-        [S.withBorder]:
+      className={cx(AppBarS.navBar, AppBarS.withTransition, {
+        [AppBarS.withBorder]:
           isNavBarVisible ||
           isMetabotVisible ||
           isDocumentSidebarOpen ||

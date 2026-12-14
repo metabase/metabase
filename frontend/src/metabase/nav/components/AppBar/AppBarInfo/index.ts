@@ -1,1 +1,1 @@
-export { AppBarInfo } from "./AppBarInfo";
+export * from "./AppBarInfo";

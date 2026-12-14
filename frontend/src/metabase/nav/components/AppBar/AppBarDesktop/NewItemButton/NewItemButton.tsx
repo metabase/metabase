@@ -3,7 +3,7 @@ import { t } from "ttag";
 import { Button, Icon } from "metabase/ui";
 import type { CollectionId } from "metabase-types/api";
 
-import { NewItemMenu } from "../../NewItemMenu";
+import { NewItemMenu } from "../../../NewItemMenu";
 
 import { trackAppNewButtonClicked } from "./analytics";
 

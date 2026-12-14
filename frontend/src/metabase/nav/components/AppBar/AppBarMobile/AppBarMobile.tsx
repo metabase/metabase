@@ -6,16 +6,19 @@ import type { DetailViewState } from "metabase/redux/store";
 import { Box, Flex } from "metabase/ui";
 import type { SearchResult } from "metabase-types/api";
 
-import { APP_BAR_HEIGHT, APP_SUBHEADER_HEIGHT } from "../../../constants";
+import { APP_BAR_HEIGHT } from "../../../constants";
 import { AppSwitcher } from "../../AppSwitcher";
 import { SearchBar } from "../../search/SearchBar";
 import { SearchButton } from "../../search/SearchButton";
-import S from "../AppBar.module.css";
+import AppBarS from "../AppBar.module.css";
 import { AppBarInfo } from "../AppBarInfo";
 import { AppBarLogo } from "../AppBarLogo";
 import { AppBarToggle } from "../AppBarToggle";
 
+import S from "./AppBarMobile.module.css";
 import { useAppBarMobileSearch } from "./hooks";
+
+const APP_SUBHEADER_HEIGHT = "48px";
 
 type AppBarMobileProps = {
   detailView: DetailViewState | null;
@@ -64,8 +67,8 @@ export function AppBarMobile({
     <Box bg="background_page-primary">
       {isHeaderVisible && (
         <Box
-          className={cx(S.navBar, {
-            [S.withBorder]: !isSubheaderVisible,
+          className={cx(AppBarS.navBar, {
+            [AppBarS.withBorder]: !isSubheaderVisible,
           })}
           pos="relative"
           h={APP_BAR_HEIGHT}
@@ -117,8 +120,8 @@ export function AppBarMobile({
       )}
       {isSubheaderVisible && (
         <Box
-          className={cx(S.navBar, S.withTransition, {
-            [S.withBorder]: isNavBarVisible,
+          className={cx(AppBarS.navBar, AppBarS.withTransition, {
+            [AppBarS.withBorder]: isNavBarVisible,
           })}
           h={APP_SUBHEADER_HEIGHT}
           py="lg"

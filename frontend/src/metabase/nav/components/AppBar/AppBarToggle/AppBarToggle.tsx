@@ -4,8 +4,7 @@ import CS from "metabase/css/core/index.css";
 import { Flex, Icon, Tooltip } from "metabase/ui";
 import { isMac } from "metabase/utils/browser";
 
-import S from "../AppBar.module.css";
-
+import S from "./AppBarToggle.module.css";
 import { useAppBarToggle } from "./hooks";
 
 type AppBarToggleProps = {
