@@ -241,9 +241,9 @@ _Data Studio > Data transformation > [transform name] > Settings_
 
 Incremental transforms only process the data that's new since the previous transform run. For example, you might have new transaction data coming in every day, and run the transform nightly. With each run, the incremental transform would only handle the rows added after the previous run the night before.
 
-By default, Metabase appends those rows to the target table. If your source tables track changes to a record over time, you can use an incremental strategy by setting a [merge key](#add-merge-keys-to-upsert-rows) so that Metabase updates the existing rows instead of adding duplicate rows.
+By default, Metabase appends those rows to the target table. If your source tables track changes to a record over time, you can use an incremental strategy by setting a [merge key](#add-merge-keys-to-upsert-rows) so that Metabase replaces the existing rows instead of adding duplicate rows.
 
-In this case, the checkpoint field decides which rows count as new, and the merge key decides whether Metabase appends those rows or updates the matching ones.
+In this case, the checkpoint field decides which rows count as new, and the merge key decides whether Metabase appends those rows or replaces the matching ones.
 
 ### Prerequisites for incremental transforms
 
@@ -255,7 +255,9 @@ In this case, the checkpoint field decides which rows count as new, and the merg
 
 By default, Metabase will append rows when outputting a transform. You can add a merge key to upsert (update or append) instead.
 
-Why you'd want to add a merge key: some source tables get a new row each time a record changes. So for example the same order shows up once as `created`, again as `paid`, and again as `shipped`. If you append those rows, you end up with three rows for the same order. That may be what you want. But if instead you want to update these records in place, you can select one or more columns as merge keys, like an order ID column. If a merge key is set, Metabase will first try to update existing records that match the key. If no match is found, Metabase will append a new record.
+Why you'd want to add a merge key: some source tables get a new row each time a record changes. So for example the same order shows up once as `created`, again as `paid`, and again as `shipped`. If you append those rows, you end up with three rows for the same order. That may be what you want. If you'd rather keep one row per order, select one or more columns as merge keys, like an order ID column. With a merge key set, each run replaces the rows in the target table that match a key in the run's results, and appends the rows whose keys aren't in the table yet.
+
+A merge key doesn't remove duplicates within a single run. If a run's results have more than one row with the same key, like an order that was both created and paid since the last run, Metabase writes all of those rows. The first run writes every row too, since it builds the table from scratch. To keep one row per key, write your transform so it returns only the latest row for each key.
 
 To add a merge key:
 
@@ -287,7 +289,7 @@ You should pair a lookback window with a [merge key](#add-merge-keys-to-upsert-r
 
 Once an incremental transform has run, its **Settings** tab shows **Last processed [checkpoint field]**, followed by the highest checkpoint value Metabase has written so far. That value is how Metabase knows where to pick up, since each run only handles rows past it.
 
-To clear that value and reprocess all rows, click **Reprocess all data**. The next run will then rebuild the target table from scratch, processing every row instead of only the new ones. The run doesn't start right away; you'll need to run the transform manually, or wait for the transform's next scheduled run.
+To clear that value and reprocess all rows, click **Reprocess all data**. The next run will then rebuild the target table from scratch, processing every row instead of only the new ones, like the first run of an incremental transform does. The run doesn't start right away; you'll need to run the transform manually, or wait for the transform's next scheduled run.
 
 Changing the checkpoint field also resets the stored value, so a transform will rebuild from scratch on its next run after you pick a different field to use for checkpointing.
 
