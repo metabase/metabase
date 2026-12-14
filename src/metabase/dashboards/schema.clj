@@ -100,7 +100,7 @@
    [:collection_id           {:optional true} [:maybe ::lib.schema.id/collection]]
    [:collection_position     {:optional true} [:maybe :int]]
    [:cache_ttl               {:optional true} [:maybe :int]]
-   [:entity_id               {:optional true} [:maybe :string]]
+   [:entity_id               {:optional true} [:maybe ms/NanoIdString]]
    [:auto_apply_filters      {:optional true} :boolean]
    [:width                   {:optional true} ::dashboard.width]
    [:initially_published_at  {:optional true} [:maybe ms/TemporalInstant]]
@@ -158,7 +158,7 @@
    [:dashboard_id           {:optional true} [:maybe ::lib.schema.id/dashboard]]
    [:parameter_mappings     {:optional true} [:maybe [:sequential ::dashboard-card.parameter-mapping]]]
    [:visualization_settings {:optional true} [:maybe ::dashboard-card.visualization-settings]]
-   [:entity_id              {:optional true} [:maybe :string]]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
    [:action_id              {:optional true} [:maybe ::lib.schema.id/action]]
    [:dashboard_tab_id       {:optional true} [:maybe ::lib.schema.id/dashboard-tab]]
    [:inline_parameters      {:optional true} [:maybe [:sequential :string]]]])
@@ -196,7 +196,7 @@
    [:dashboard_id {:optional true} [:maybe ::lib.schema.id/dashboard]]
    [:name         {:optional true} ::dashboard-tab.name]
    [:position     {:optional true} ::dashboard-tab.position]
-   [:entity_id    {:optional true} [:maybe :string]]
+   [:entity_id    {:optional true} [:maybe ms/NanoIdString]]
    [:created_at   {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at   {:optional true} [:maybe ms/TemporalInstant]]])
 

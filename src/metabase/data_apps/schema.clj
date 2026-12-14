@@ -87,7 +87,7 @@
   "A DataApp as selected from the app DB: every column of `:data_app`."
   [:map {:closed true}
    [:id              ms/PositiveInt]
-   [:entity_id       {:optional true} [:maybe :string]]
+   [:entity_id       {:optional true} [:maybe ms/NanoIdString]]
    [:slug            {:optional true} ::slug]
    [:name            {:optional true} ::name]
    [:allowed_hosts   {:optional true} ::allowed-hosts]
@@ -116,7 +116,7 @@
   "What an update of a data app takes: its `:id` and the columns to change, each optional."
   [:map {:closed true}
    [:id ms/PositiveInt]
-   [:entity_id              {:optional true} [:maybe :string]]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
    [:slug                   {:optional true} :string]
    [:name                   {:optional true} :string]
    [:allowed_hosts          {:optional true} [:maybe [:sequential :string]]]

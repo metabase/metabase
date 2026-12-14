@@ -1,8 +1,8 @@
-(ns metabase-enterprise.serialization.v2.lint-test
+(ns metabase-enterprise.serialization.v2.normalize-test
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
-   [metabase-enterprise.serialization.v2.lint :as v2.lint]
+   [metabase-enterprise.serialization.v2.normalize :as v2.normalize]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.serialization.core :as serialization]
@@ -18,7 +18,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- normalize-entities!
-  "What [[v2.lint/normalize-dir]] returns for an export directory that holds an entity file for each of `entities`."
+  "What [[v2.normalize/normalize-dir]] returns for an export directory that holds an entity file for each of `entities`."
   [entities]
   (let [dir (io/file (System/getProperty "java.io.tmpdir") (str "serdes-normalize-" (u.random/random-name)))]
     (try
@@ -26,7 +26,7 @@
         (let [file (io/file dir "collections" (str "entity_" i ".yaml"))]
           (io/make-parents file)
           (spit file (serialization/entity-yaml entity))))
-      (v2.lint/normalize-dir dir)
+      (v2.normalize/normalize-dir dir)
       (finally
         (run! io/delete-file (reverse (file-seq dir)))))))
 

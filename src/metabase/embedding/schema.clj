@@ -16,7 +16,7 @@
   "What an update of an embedding theme takes: its `:id` and the columns to change, each optional."
   [:map {:closed true}
    [:id         ms/PositiveInt]
-   [:entity_id  {:optional true} [:maybe :string]]
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]
    [:name       {:optional true} [:maybe :string]]
    [:settings   {:optional true} [:maybe ::embedding-theme.settings]]
    [:is_default {:optional true} [:maybe :boolean]]

@@ -1,11 +1,9 @@
 (ns metabase-enterprise.serialization.v2.lint
-  "Lint and normalization of an export directory: by file, the errors that make an import fail on an entity file or
-  load it otherwise than the file says, found without loading anything, and the files an export writes for the
-  entities once this instance imports them, without keeping the import."
+  "Lint of an export directory: the errors of its entity files, found without loading anything."
   (:require
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase.serialization.core :as serialization]
-   [metabase.task.core :as task]
+   [metabase.serialization.schema :as serialization.schema]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -16,8 +14,14 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::rule-id
-  "The rule an entity file breaks: an error type of [[serialization/lint-all]] or [[serialization/normalize-all]]."
-  [:enum :unreadable-entity :invalid-entity :missing-entity-id :duplicate-entity :unloadable-entity])
+  "The rule an entity file breaks."
+  [:enum :unreadable-entity :invalid-entity :unloadable-entity])
+
+(def ^:private error-type->rule-id
+  "The rule that an entity file with an error of each type breaks."
+  {::serialization.schema/unreadable-entity-error-type :unreadable-entity
+   ::serialization.schema/invalid-entity-error-type    :invalid-entity
+   ::serialization.schema/load-error-type              :unloadable-entity})
 
 (mr/def ::error
   "The error of one entity file, at its `/`-separated `file` path relative to the export directory."
@@ -34,63 +38,42 @@
    [:errors [:sequential ::error]]])
 
 (mu/defn- file-error :- ::error
-  "The error of the entity file at the path `k` from its error of [[serialization/lint-all]] or
-  [[serialization/normalize-all]]."
-  [{k :key, :keys [type error]}]
-  {:rule_id type
-   :file    k
-   :message (cond-> (or (ex-message error) (.getName (class error)))
-              ;; A load error names its entity; its cause says why the entity failed to load.
-              (and (= type :unloadable-entity) (ex-message (ex-cause error)))
-              (str ": " (ex-message (ex-cause error))))
-   :detail  (some-> (:error (ex-data error)) json/encode)})
+  "The error of the entity file at `file` from its serialization error `e`, with what the schema rejects, or why the
+  file does not read, as its `:detail`."
+  [file :- :string
+   e    :- (ms/InstanceOfClass Exception)]
+  {:rule_id (error-type->rule-id (serialization/error-type e))
+   :file    file
+   :message (ex-message e)
+   :detail  (if-let [schema-errors (:error (ex-data e))]
+              (json/encode schema-errors)
+              (some-> (ex-cause e) ex-message))})
 
-(defn- entity-files
-  "The sorted map from the `/`-separated path of each entity file under `root-dir` to the file."
-  [^File root-dir]
-  (into (sorted-map) (v2.ingest/entity-files root-dir)))
+(mr/def ::ingestion
+  "A [[v2.ingest/Ingestable]]."
+  [:fn {:error/message "an ingestion"} #(satisfies? v2.ingest/Ingestable %)])
 
-(defn- lint-files
-  "The errors [[serialization/lint-all]] finds in `files`, a map from path to entity file sorted by path, in its order."
-  [files]
-  (mapv file-error
-        (serialization/lint-all (keys files) (fn [batch] (mapv (comp v2.ingest/read-entity files) batch)))))
+(defn entity-keys
+  "The `[model ref]` keys of the entities that `ingestion` reads from entity files."
+  [ingestion]
+  (filterv #(v2.ingest/ingest-path ingestion %) (v2.ingest/ingest-list ingestion)))
+
+(mu/defn file-errors :- [:sequential ::error]
+  "The error of an entity file of `ingestion` for each of the serialization errors `errors`, sorted by file."
+  [ingestion :- ::ingestion
+   errors    :- [:sequential (ms/InstanceOfClass Exception)]]
+  (let [file (fn [e]
+               (let [{:keys [file model id]} (ex-data e)]
+                 (or file (v2.ingest/ingest-path ingestion [model id]))))]
+    (into [] (map #(file-error (file %) %)) (sort-by file errors))))
 
 (mu/defn lint-dir :- ::lint
-  "The number of entity `:files` under the export directory `root-dir`, and their `:errors` by
-  [[serialization/lint-all]], at most one per file, sorted by file."
+  "The number of entity `:files` under the export directory `root-dir`, and their `:errors`, sorted by file: those of
+  the files its ingestion fails to read, and those [[serialization/lint-all]] finds in the others."
   [root-dir :- (ms/InstanceOfClass File)]
-  (let [files (entity-files root-dir)]
-    {:files  (count files)
-     :errors (lint-files files)}))
-
-(mr/def ::normalized-file
-  "A file an export writes at `path`, with its `content`, for the entity of the entity file at `source`."
-  [:map {:closed true}
-   [:source  :string]
-   [:path    :string]
-   [:content :string]])
-
-(mr/def ::normalize
-  "The [[::lint]] of an export directory, and the files an export writes for its entities."
-  [:merge ::lint [:map [:normalized [:sequential ::normalized-file]]]])
-
-(mu/defn normalize-dir :- ::normalize
-  "The number of entity `:files` under the export directory `root-dir` with the errors [[lint-dir]] finds, and no
-  files, when it finds any. Otherwise the files an export writes for their entities once this instance imports them
-  (see [[serialization/normalize-all]]), each with the entity file of its entity, and the error of each entity file
-  whose entity fails to load or that the import skips, sorted by file. The import runs with no Quartz scheduler, as its
-  rollback would not undo what it schedules or unschedules: an alert or a sync schedule it changes keeps its trigger."
-  [root-dir :- (ms/InstanceOfClass File)]
-  (let [files  (entity-files root-dir)
-        errors (lint-files files)]
-    (if (seq errors)
-      {:files (count files) :errors errors :normalized []}
-      (let [ks      (mapv (comp serialization/key-of v2.ingest/read-entity) (vals files))
-            path-of (zipmap ks (keys files))
-            read    (fn [batch] (mapv (comp v2.ingest/read-entity files path-of) batch))
-            result  (task/do-without-scheduler #(serialization/normalize-all ks read))]
-        {:files      (count files)
-         :errors     (mapv #(file-error (update % :key path-of)) (:errors result))
-         :normalized (mapv (fn [{k :key, :keys [path content]}] {:source (path-of k) :path path :content content})
-                           (:files result))}))))
+  (let [ingestion     (v2.ingest/ingest-yaml root-dir)
+        ks            (entity-keys ingestion)
+        ingest-errors (v2.ingest/ingest-errors ingestion)]
+    {:files  (+ (count ks) (count ingest-errors))
+     :errors (file-errors ingestion (concat ingest-errors
+                                            (serialization/lint-all ks #(v2.ingest/ingest-many ingestion %))))}))

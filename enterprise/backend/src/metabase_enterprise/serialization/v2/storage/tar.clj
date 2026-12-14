@@ -1,6 +1,7 @@
 (ns metabase-enterprise.serialization.v2.storage.tar
   "Streaming tar.gz storage backend — writes entries directly to a TarArchiveOutputStream."
   (:require
+   [clojure.string :as str]
    [metabase-enterprise.serialization.v2.protocols :as protocols]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -31,10 +32,13 @@
     (.setBigNumberMode tar TarArchiveOutputStream/BIGNUMBER_POSIX)
     (reify protocols/ExportWriter
       (store-entities! [_ batch]
-        (doseq [[resolved entity] batch]
+        (doseq [[resolved entity] batch
+                :let [path    (str dirname "/" (serialization/yaml-file-path resolved))
+                      content (.getBytes ^String (serialization/entity-yaml entity) "UTF-8")]]
           (log/trace "Storing" {:path (serialization/log-str entity)})
-          (doseq [[path ^String content] (serialization/entity-files resolved entity)]
-            (put-entry! tar (str dirname "/" path) (.getBytes content "UTF-8")))))
+          (put-entry! tar path content)
+          (doseq [[segments ^String resource] (serialization/resource-files resolved entity)]
+            (put-entry! tar (str dirname "/" (str/join "/" segments)) (.getBytes resource "UTF-8")))))
 
       (store-settings! [_ settings]
         (when (seq settings)

@@ -81,7 +81,7 @@
     [:id              ::lib.schema.id/user]
     [:common_name     {:optional true} [:maybe :string]]
     [:attributes      {:optional true} [:maybe UserAttributes]]
-    [:user_group_memberships {:optional true} [:sequential [:map {:closed true} [:name :string] [:entity_id :string]]]]]])
+    [:user_group_memberships {:optional true} [:sequential [:map {:closed true} [:name :string] [:entity_id ms/NanoIdString]]]]]])
 
 (mr/def ::user.update
   "What an update (or insert) of a User accepts: every column of `:core_user` except `id`, all optional."
@@ -105,7 +105,7 @@
    [:is_datasetnewb          {:optional true} [:maybe :boolean]]
    [:settings                {:optional true} [:maybe ::user.settings]]
    [:type                    {:optional true} [:maybe ::user.type]]
-   [:entity_id               {:optional true} [:maybe :string]]
+   [:entity_id               {:optional true} [:maybe ms/NanoIdString]]
    [:deactivated_at          {:optional true} [:maybe ms/TemporalInstant]]
    [:tenant_id               {:optional true} [:maybe ms/PositiveInt]]
    [:jwt_attributes          {:optional true} [:maybe LoginAttributes]]

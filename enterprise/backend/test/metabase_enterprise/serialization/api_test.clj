@@ -373,7 +373,7 @@
                                                             (fn [^File file]
                                                               (cond-> (ingest-file file)
                                                                 (= (.getName file) "frobinate.yaml")
-                                                                (assoc :collection_id "DoesNotExist"))))]
+                                                                (assoc :collection_id "DoesNotExistDoesNotEx"))))]
           (let [res (binding [api.serialization/*additive-logging* false]
                       (mt/user-http-request :crowberto :post 500 "ee/serialization/import"
                                             {:request-options {:headers {"content-type" "multipart/form-data"}}}
@@ -402,7 +402,7 @@
                                                             (fn [^File file]
                                                               (cond-> (ingest-file file)
                                                                 (= (.getName file) "frobinate.yaml")
-                                                                (assoc :collection_id "DoesNotExist"))))]
+                                                                (assoc :collection_id "DoesNotExistDoesNotEx"))))]
           (let [res (mt/user-http-request :crowberto :post 200 "ee/serialization/import"
                                           {:request-options {:headers {"content-type" "multipart/form-data"}}}
                                           {:file ba}
@@ -677,35 +677,39 @@
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
 
 (deftest lint-reports-errors-by-file-test
-  (testing "each file an import cannot read, or whose entity does not match the schema of its model, has one error"
+  (testing "each file that does not read as an entity, or whose entity does not match the schema of its model, has one error"
     (mt/with-premium-features #{:serialization}
-      (let [card (slurp (io/resource "instance_analytics/collections/main/usage_analytics/metabase_metrics/most_viewed_cards.yaml"))]
+      (let [collection (fn [extra]
+                         (u.yaml/generate-string (merge {"name"        "Linted"
+                                                         "slug"        "linted"
+                                                         "serdes/meta" [{"model" "Collection"}]}
+                                                        extra)))]
         (is (=? {:status  "failed"
                  :summary {:errors 4 :warnings 0 :files 5}
                  :rules   {:unreadable-entity {:severity "error"}
                            :invalid-entity    {:severity "error"}}
                  :results [{:rule_id "unreadable-entity"
                             :file    "collections/broken.yaml"
-                            :message #"(?s)while parsing a flow sequence.*"
-                            :detail  nil}
+                            :message "Failed to read file: collections/broken.yaml"
+                            :detail  #"(?s)while parsing a flow sequence.*"}
                            {:rule_id "invalid-entity"
-                            :file    "collections/card.yaml"
-                            :message "Invalid Card \"T1vsVJUAfg30Fqiw4Dywa\": {:display \"should be a keyword\"}"
-                            :detail  "{\"display\":\"should be a keyword\"}"}
+                            :file    "collections/invalid.yaml"
+                            :message #"Invalid Collection \"b{21}\": .*"
+                            :detail  #".*\"name\".*"}
+                           {:rule_id "invalid-entity"
+                            :file    "collections/short_id.yaml"
+                            :message #"Invalid Collection \"short\": .*"
+                            :detail  #".*\"entity_id\".*"}
                            {:rule_id "unreadable-entity"
-                            :file    "collections/empty.yaml"
-                            :message "The file holds no entity: it is empty or holds only comments"
-                            :detail  nil}
-                           {:rule_id "invalid-entity"
                             :file    "collections/unknown.yaml"
-                            :message "serdes/meta names the model NoSuchModel, which serialization does not support"
-                            :detail  nil}]}
-                (lint! 200 (archive-bytes {"collections/valid.yaml"   card
-                                           "collections/card.yaml"    (str/replace card #"(?m)^display: table$" "display: 42")
-                                           "collections/broken.yaml"  "name: [unclosed\n"
-                                           "collections/empty.yaml"   "# no entity\n"
-                                           "collections/unknown.yaml" (u.yaml/generate-string
-                                                                       {"name" "unknown" "serdes/meta" [{"model" "NoSuchModel"}]})}))))))))
+                            :message "Failed to read file: collections/unknown.yaml"
+                            :detail  #".*NoSuchModel.*"}]}
+                (lint! 200 (archive-bytes
+                            {"collections/valid.yaml"    (collection {"entity_id" (apply str (repeat 21 \a))})
+                             "collections/invalid.yaml"  (collection {"entity_id" (apply str (repeat 21 \b)) "name" 42})
+                             "collections/short_id.yaml" (collection {"entity_id" "short"})
+                             "collections/broken.yaml"   "name: [unclosed\n"
+                             "collections/unknown.yaml"  (collection {"serdes/meta" [{"model" "NoSuchModel"}]})}))))))))
 
 (deftest lint-invalid-archive-test
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
@@ -721,42 +725,6 @@
         (with-redefs [api.serialization/lint-unpack-limits {:max-uncompressed-bytes 6}]
           (is (= "Cannot unpack archive: Archive expands beyond max uncompressed bytes (6)" (lint! 422 ba))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
-
-(defn- duplicate-and-unidentified-entities-archive
-  "An archive of two files of one Collection, a Collection with no entity_id, a Setting and a valid Collection."
-  []
-  (let [collection (fn [extra]
-                     (u.yaml/generate-string (merge {"name" "Linted" "serdes/meta" [{"model" "Collection"}]} extra)))
-        eid        (apply str (repeat 21 \l))]
-    (archive-bytes {"collections/a.yaml"       (collection {"entity_id" eid})
-                    "collections/b.yaml"       (collection {"entity_id" eid})
-                    "collections/c.yaml"       (collection {"entity_id" (apply str (repeat 21 \m))})
-                    "collections/no_id.yaml"   (collection {})
-                    "collections/setting.yaml" (u.yaml/generate-string {"serdes/meta" [{"model" "Setting"}]
-                                                                        "key"         "site-name"
-                                                                        "value"       "Linted"})})))
-
-(deftest lint-reports-duplicate-and-unidentified-entities-test
-  (testing "each file whose entity another file also holds, that has no entity_id, or that holds a Setting has one error"
-    (mt/with-premium-features #{:serialization}
-      (is (=? {:status  "failed"
-               :summary {:errors 4 :warnings 0 :files 5}
-               :rules   {:duplicate-entity  {:severity "error" :description string?}
-                         :missing-entity-id {:severity "error" :description string?}
-                         :invalid-entity    {:severity "error" :description string?}}
-               :results [{:rule_id "duplicate-entity"
-                          :file    "collections/a.yaml"
-                          :message #"The entity is also in collections/b\.yaml: .*"}
-                         {:rule_id "duplicate-entity"
-                          :file    "collections/b.yaml"
-                          :message #"The entity is also in collections/a\.yaml: .*"}
-                         {:rule_id "missing-entity-id"
-                          :file    "collections/no_id.yaml"
-                          :message #"The entity has no entity_id: .*"}
-                         {:rule_id "invalid-entity"
-                          :file    "collections/setting.yaml"
-                          :message #"A Setting belongs in settings\.yaml: .*"}]}
-              (lint! 200 (duplicate-and-unidentified-entities-archive)))))))
 
 (defn- normalize!
   "The normalize report of the archive `ba`, expecting the HTTP `status`."
@@ -828,22 +796,18 @@
       (testing "an archive with lint errors returns them and no files"
         (is (=? {:status  "failed"
                  :summary {:errors 1 :warnings 0 :files 2}
-                 :results [{:rule_id "unreadable-entity" :file "collections/empty.yaml"}]
+                 :results [{:rule_id "unreadable-entity" :file "collections/broken.yaml"}]
                  :files   []}
-                (normalize! 200 (archive-bytes {"collections/empty.yaml" ""
+                (normalize! 200 (archive-bytes {"collections/broken.yaml" "name: [unclosed\n"
                                                 "collections/valid.yaml" (collection-yaml valid "valid")})))))
-      (testing (str "entity files of one entity, with no entity_id, or of a Setting get the errors of /lint, and no file "
-                    "is left without a result")
-        (let [ba (duplicate-and-unidentified-entities-archive)]
-          (is (= (assoc (lint! 200 ba) :files []) (normalize! 200 ba)))))
       (testing "an entity that fails to load has its error, and the entities that load have their files"
         (is (=? {:status  "failed"
                  :summary {:errors 1 :warnings 0 :files 2}
                  :rules   {:unloadable-entity {:severity "error"}}
                  :results [{:rule_id "unloadable-entity"
                             :file    "collections/orphan.yaml"
-                            :message (str "Failed to load Collection \"" orphan "\": "
-                                          "Collection \"" missing "\" was not found")}]
+                            :message (str "Failed to load Collection \"" orphan "\"")
+                            :detail  (str "Collection \"" missing "\" was not found")}]
                  :files   [{:source "collections/valid.yaml" :path "collections/main/valid.yaml"}]}
                 (normalize! 200 (archive-bytes {"collections/orphan.yaml" (collection-yaml orphan "orphan" missing)
                                                 "collections/valid.yaml"  (collection-yaml valid "valid")}))))
@@ -941,39 +905,6 @@
             (finally
               (t2/delete! :model/DataApp :entity_id app)
               (t2/delete! :model/Collection :entity_id coll))))))))
-
-(defn- card-yaml
-  "The YAML of a hand-written Card outside any collection whose query uses the Card `source` as its source."
-  [entity-id card-name source]
-  (u.yaml/generate-string {"name"                   card-name
-                           "entity_id"              entity-id
-                           "type"                   "question"
-                           "display"                "table"
-                           "creator_id"             "crowberto@metabase.com"
-                           "collection_id"          nil
-                           "database_id"            "test-data (h2)"
-                           "visualization_settings" {}
-                           "dataset_query"          {"database" "test-data (h2)"
-                                                     "type"     "query"
-                                                     "query"    {"source-table" source}}
-                           "serdes/meta"            [{"model" "Card" "id" entity-id}]}))
-
-(deftest normalize-reports-load-order-failure-by-file-test
-  (testing "cards that use each other as their source each have an error, and the other entities their files"
-    (mt/with-premium-features #{:serialization}
-      (let [x     (apply str (repeat 21 "x"))
-            y     (apply str (repeat 21 "y"))
-            valid (apply str (repeat 21 "v"))]
-        (is (=? {:status  "failed"
-                 :results [{:rule_id "unloadable-entity"
-                            :file    "collections/x.yaml"
-                            :message (str "An import fails on this entity: it is in a dependency cycle that an import "
-                                          "cannot break, or depends on an entity that is")}
-                           {:rule_id "unloadable-entity" :file "collections/y.yaml"}]
-                 :files   [{:source "collections/valid.yaml" :path "collections/main/valid.yaml"}]}
-                (normalize! 200 (archive-bytes {"collections/x.yaml"     (card-yaml x "Uses y" y)
-                                                "collections/y.yaml"     (card-yaml y "Uses x" x)
-                                                "collections/valid.yaml" (collection-yaml valid "valid")}))))))))
 
 (deftest normalize-unpack-limits-test
   (testing "/normalize refuses an archive beyond its own limits, which are smaller than those of /lint"

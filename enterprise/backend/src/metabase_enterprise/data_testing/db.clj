@@ -47,7 +47,7 @@
 (mr/def ::untested-subject
   [:map {:closed true}
    [:id            ms/PositiveInt]
-   [:entity_id     :string]
+   [:entity_id     ms/NanoIdString]
    [:name          :string]
    [:kind          :string]
    [:collection_id [:maybe ::lib.schema.id/collection]]])

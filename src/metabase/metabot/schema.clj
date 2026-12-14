@@ -309,7 +309,7 @@
    [:id                   ms/PositiveInt]
    [:name                 {:optional true} [:maybe :string]]
    [:description          {:optional true} [:maybe :string]]
-   [:entity_id            {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe ms/NanoIdString]]
    [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]
    [:use_verified_content {:optional true} [:maybe :boolean]]
@@ -321,7 +321,7 @@
   [:map {:closed true}
    [:name                 :string]
    [:description          {:optional true} [:maybe :string]]
-   [:entity_id            {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe ms/NanoIdString]]
    [:use_verified_content {:optional true} [:maybe :boolean]]
    [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
 
@@ -502,7 +502,7 @@
    [:id         ms/PositiveInt]
    [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:card_id    {:optional true} ::lib.schema.id/card]
-   [:entity_id  {:optional true} [:maybe :string]]
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]
    [:prompt     {:optional true} [:maybe :string]]
    [:created_at {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at {:optional true} [:maybe ms/TemporalInstant]]
@@ -516,7 +516,7 @@
    [:card_id    ::lib.schema.id/card]
    [:prompt     :string]
    [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:entity_id  {:optional true} [:maybe :string]]])
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::metabot-source-feedback
   "A MetabotSourceFeedback as selected from the app DB: every column of `:metabot_source_feedback`."

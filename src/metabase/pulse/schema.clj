@@ -53,7 +53,7 @@
    [:archived_directly   {:optional true} [:maybe :boolean]]
    [:dashboard_id        {:optional true} [:maybe ::lib.schema.id/dashboard]]
    [:parameters          {:optional true} [:maybe [:sequential ::pulse.parameter]]]
-   [:entity_id           {:optional true} [:maybe :string]]
+   [:entity_id           {:optional true} [:maybe ms/NanoIdString]]
    [:disable_links       {:optional true} [:maybe :boolean]]])
 
 (mr/def ::pulse-card.position
@@ -73,7 +73,7 @@
    [:include_csv       {:optional true} [:maybe :boolean]]
    [:include_xls       {:optional true} [:maybe :boolean]]
    [:dashboard_card_id {:optional true} [:maybe ::lib.schema.id/card]]
-   [:entity_id         {:optional true} [:maybe :string]]
+   [:entity_id         {:optional true} [:maybe ms/NanoIdString]]
    [:format_rows       {:optional true} [:maybe :boolean]]
    [:pivot_results     {:optional true} [:maybe :boolean]]])
 
@@ -181,7 +181,7 @@
    [:updated_at     {:optional true} [:maybe ms/TemporalInstant]]
    [:schedule_frame {:optional true} [:maybe ::pulse-channel.schedule-frame]]
    [:enabled        {:optional true} [:maybe :boolean]]
-   [:entity_id      {:optional true} [:maybe :string]]
+   [:entity_id      {:optional true} [:maybe ms/NanoIdString]]
    [:channel_id     {:optional true} [:maybe ms/PositiveInt]]])
 
 (mr/def ::pulse-channel-recipient
@@ -220,7 +220,7 @@
    [:channel_type   {:optional true} [:or :keyword :string]]
    [:channel_id     {:optional true} [:maybe ms/PositiveInt]]
    [:details        {:optional true} ::pulse-channel.details]
-   [:entity_id      {:optional true} [:maybe :string]]
+   [:entity_id      {:optional true} [:maybe ms/NanoIdString]]
    [:recipients     {:optional true} [:maybe [:sequential ::pulse-channel.recipient]]]
    [:schedule_type  {:optional true} [:or :keyword :string]]
    [:schedule_day   {:optional true} [:maybe :string]]

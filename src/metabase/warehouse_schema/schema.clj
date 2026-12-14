@@ -47,7 +47,7 @@
    [:human_readable_field_id {:optional true} [:maybe ::lib.schema.id/field]]
    [:created_at              {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at              {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id               {:optional true} [:maybe :string]]])
+   [:entity_id               {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::dimension.create
   "What a caller gives to create a Dimension: the columns of an update without the `:id`, and its Field and type."

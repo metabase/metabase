@@ -22,7 +22,7 @@
    [:source     {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
    [:created_at {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id  {:optional true} [:maybe :string]]
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]
    [:is_default {:optional true} [:maybe :boolean]]])
 
 (mr/def ::python-library
@@ -34,7 +34,7 @@
   [:map {:closed true}
    [:path       :string]
    [:source     [:string {:decode/normalize lib.schema.common/normalize-string-key}]]
-   [:entity_id  {:optional true} [:maybe :string]]
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]
    [:is_default {:optional true} [:maybe :boolean]]])
 
 (mr/def ::external-python-library

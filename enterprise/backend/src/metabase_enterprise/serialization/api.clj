@@ -7,6 +7,7 @@
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase-enterprise.serialization.v2.lint :as v2.lint]
    [metabase-enterprise.serialization.v2.load :as v2.load]
+   [metabase-enterprise.serialization.v2.normalize :as v2.normalize]
    [metabase-enterprise.serialization.v2.protocols :as v2.protocols]
    [metabase-enterprise.serialization.v2.storage :as v2.storage]
    [metabase-enterprise.serialization.v2.storage.tar :as v2.storage.tar]
@@ -382,19 +383,13 @@
         (io/delete-file (:tempfile file) true)))))
 
 (def ^:private lint-rules
-  "The rule of each error type of [[v2.lint/lint-dir]] and [[v2.lint/normalize-dir]]."
+  "The rule of each error type of [[v2.lint/lint-dir]] and [[v2.normalize/normalize-dir]]."
   {:unreadable-entity {:severity    :error
-                       :description "The file does not parse as YAML, holds no entity, or names no model in its `serdes/meta`."}
+                       :description "The file does not read as an entity of a model that serialization supports."}
    :invalid-entity    {:severity    :error
-                       :description (str "The entity names a model that serialization does not support, is a Setting, "
-                                         "which belongs in `settings.yaml`, or does not match the schema of its model.")}
-   :missing-entity-id {:severity    :error
-                       :description (str "The entity has no `entity_id` of 21 characters, so the next import does not "
-                                         "find the entity this one creates.")}
-   :duplicate-entity  {:severity    :error
-                       :description "Another entity file holds the same entity, and an import loads only one of them."}
+                       :description "The entity does not match the schema of its model."}
    :unloadable-entity {:severity    :error
-                       :description "The entity fails to load into this instance, or the import skips it."}})
+                       :description "The entity fails to load into this instance."}})
 
 (mr/def ::lint-report
   [:map {:closed true}
@@ -420,12 +415,11 @@
 
 (api.macros/defendpoint :post "/lint" :- ::lint-report
   "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one entity file: the file does not parse, holds no entity, or names no model (`unreadable-entity`); its
-  entity names a model that serialization does not support, is a Setting, or does not match the schema of its model
-  (`invalid-entity`); its entity has no `entity_id` of 21 characters (`missing-entity-id`); or another file holds the
-  same entity (`duplicate-entity`). /lint does not read `settings.yaml`, does not check the entities that an import
-  skips, such as HTTP actions, and checks schemas even when `MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION` makes /import
-  skip them. `summary.files` counts the entity files checked.
+  error of one file: it does not read as an entity of a model that serialization supports (`unreadable-entity`), or
+  its entity does not match the schema of its model (`invalid-entity`). The check is the one every export passes: it
+  includes queries and references, and rejects unknown keys. /lint reads the files as /import does, so of several
+  files that hold the same entity it checks one, and it does not check `settings.yaml`.
+  `summary.files` counts the entity files checked.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -441,17 +435,15 @@
   [:merge
    ::lint-report
    [:map {:closed true}
-    [:files [:sequential ::v2.lint/normalized-file]]]])
+    [:files [:sequential ::v2.normalize/file]]]])
 
 (api.macros/defendpoint :post "/normalize" :- ::normalize-report
   "The files /export writes for the entities of an archive, from /export or written by hand, once /import imports it.
   /normalize imports the archive in a transaction that it rolls back, so the app DB keeps nothing of it but the primary
   key values the import used. Each entry of `files` is a file at its `path` in an export, with its `content`, for the
-  entity of the entity file at `source` in the archive. Entities that share a name get the file names remote sync
-  gives them, which can differ from those of /export. When /lint finds errors, `results` holds them and `files` is
-  empty. Otherwise `results` holds the error of each entity that fails to load, or that the import skips, such as an
-  HTTP action. `summary.files` counts the entity files of the archive. /normalize refuses an archive that unpacks to more
-  than 10,000 files or 64 MiB.
+  entity of the entity file at `source` in the archive. When /lint finds errors, `results` holds them and `files` is
+  empty. Otherwise `results` holds the error of each entity that fails to load (`unloadable-entity`), which has no
+  file. /normalize refuses an archive that unpacks to more than 10,000 files or 64 MiB.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -461,7 +453,7 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (let [{:keys [normalized] :as result} (do-with-unpacked-archive file normalize-unpack-limits v2.lint/normalize-dir)]
+  (let [{:keys [normalized] :as result} (do-with-unpacked-archive file normalize-unpack-limits v2.normalize/normalize-dir)]
     (assoc (lint-report (dissoc result :normalized)) :files normalized)))
 
 (def ^{:arglists '([request respond raise])} routes

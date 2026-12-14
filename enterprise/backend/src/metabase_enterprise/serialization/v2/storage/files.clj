@@ -2,10 +2,13 @@
   "Filesystem storage backend — writes YAML files to a directory tree."
   (:require
    [clojure.java.io :as io]
-   [metabase-enterprise.serialization.dump :refer [spit-file! spit-yaml!]]
+   [metabase-enterprise.serialization.dump :refer [spit-yaml!]]
    [metabase-enterprise.serialization.v2.protocols :as protocols]
    [metabase.serialization.core :as serialization]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log])
+  (:import
+   (java.io File)
+   (java.nio.file Path)))
 
 (set! *warn-on-reflection* true)
 
@@ -14,11 +17,16 @@
   [root-dir]
   (reify protocols/ExportWriter
     (store-entities! [_ batch]
-      (doseq [[resolved entity] batch]
+      (doseq [[resolved entity] batch
+              :let [^File f (io/file root-dir (serialization/yaml-file-path resolved))]]
         (log/info "Storing" {:path (serialization/log-str entity)
-                             :file (serialization/yaml-file-path resolved)})
-        (doseq [[path content] (serialization/entity-files resolved entity)]
-          (spit-file! (io/file root-dir path) content))))
+                             :file (str (.relativize (Path/of (str root-dir) (make-array String 0))
+                                                     (.toPath f)))})
+        (spit-yaml! f (serialization/without-resources entity))
+        (doseq [[segments content] (serialization/resource-files resolved entity)
+                :let [resource (apply io/file root-dir segments)]]
+          (io/make-parents resource)
+          (spit resource content))))
 
     (store-settings! [_ settings]
       (when (seq settings)

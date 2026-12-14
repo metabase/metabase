@@ -28,6 +28,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.quoting :as quoting]
    [toucan2.core :as t2]))
 
@@ -125,7 +126,7 @@
              [:source [:or
                        [:map {:closed true}
                         [:card-type [:enum :question :model :metric]]
-                        [:entity-id :string]]
+                        [:entity-id ms/NanoIdString]]
                        [:enum :base-table :none]]]]}
   [{:keys [query-id source]}]
   {:message  (str "Query ID " query-id " is a metric, and a metric does not run by its ID.")

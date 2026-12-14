@@ -65,7 +65,7 @@
    [:collection_id       {:optional true} [:maybe ::lib.schema.id/collection]]
    [:archived            {:optional true} [:maybe :boolean]]
    [:archived_directly   {:optional true} [:maybe :boolean]]
-   [:entity_id           {:optional true} [:maybe :string]]
+   [:entity_id           {:optional true} [:maybe ms/NanoIdString]]
    [:collection_position {:optional true} [:maybe :int]]
    [:public_uuid         {:optional true} [:maybe :string]]
    [:made_public_by_id   {:optional true} [:maybe ms/PositiveInt]]

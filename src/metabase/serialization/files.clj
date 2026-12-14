@@ -8,6 +8,7 @@
    [clojure.string :as str]
    [metabase.lib.core :as lib]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.storage :as serialization.storage]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -125,7 +126,7 @@
   [namer entities]
   (mapv yaml-file-path (resolve-storage-paths namer entities)))
 
-(defn- without-resources
+(defn without-resources
   "The `entity` as written to its YAML file: [[serialization.storage/storable]], without its `:serdes/resources`."
   [entity]
   (serialization.storage/storable (dissoc entity :serdes/resources)))
@@ -135,13 +136,11 @@
   [entity]
   (yaml-content (without-resources entity)))
 
-(defn entity-files
-  "The `[path content]` of the YAML file of the extracted `entity`, at the `resolved` storage path, and of each of its
-  `:serdes/resources` beside it, with `/`-separated paths relative to the export root."
+(defn resource-files
+  "Each of `entity`'s `:serdes/resources` as `[path-segments content]`, next to its YAML file at `resolved`."
   [resolved entity]
-  (cons [(yaml-file-path resolved) (entity-yaml entity)]
-        (for [[path content] (sort-by key (:serdes/resources entity))]
-          [(str/join "/" (concat (drop-last resolved) (serialization.storage/resource-path-segments path))) content])))
+  (for [[path content] (sort-by key (:serdes/resources entity))]
+    [(into (vec (drop-last resolved)) (serialization.storage/resource-path-segments path)) content]))
 
 (defn- read-timestamps
   "The parsed `entity` with its `:last_analyzed` and `*_at` values parsed as timestamps."
@@ -163,7 +162,7 @@
   "Throws unless `path` is a relative path that stays inside its entity's directory."
   [path]
   (when-not (serialization.storage/resource-path? path)
-    (throw (ex-info (format "Invalid resource file path: %s" path) {:path path}))))
+    (throw (serialization.error/invalid-resource-path path))))
 
 (defn parse-entity-yaml
   "The entity of the content `yaml` of its YAML file, without its resources: the inverse of [[entity-yaml]]."

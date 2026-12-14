@@ -182,7 +182,7 @@
                                  [:public_uuid_prefix {:optional true} [:maybe :string]]
                                  [:made_public_by_id  {:optional true} [:maybe ::lib.schema.id/user]]
                                  [:creator_id         {:optional true} [:maybe ::lib.schema.id/user]]
-                                 [:entity_id          {:optional true} [:maybe :string]]
+                                 [:entity_id          {:optional true} [:maybe ms/NanoIdString]]
                                  [:legacy_query       {:optional true} [:maybe :string]]])])]
     (into [:map {:closed true}] common)))
 
@@ -251,7 +251,7 @@
    [:public_uuid            {:optional true} [:maybe ms/UUIDString]]
    [:made_public_by_id      {:optional true} [:maybe ::lib.schema.id/user]]
    [:creator_id             {:optional true} [:maybe ::lib.schema.id/user]]
-   [:entity_id              {:optional true} [:maybe :string]]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
    [:public_uuid_prefix     {:optional true} [:maybe :string]]
    [:created_at             {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
    [:updated_at             {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]])

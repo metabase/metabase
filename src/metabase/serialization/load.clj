@@ -2,12 +2,10 @@
   "Import: entities loaded into a store, the app DB by default, a batch at a time, in one transaction."
   (:refer-clojure :exclude [import load])
   (:require
-   [clojure.string :as str]
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
-   [metabase.serialization.export :as serialization.export]
-   [metabase.serialization.files :as serialization.files]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.spec :as serialization.spec]
@@ -16,7 +14,6 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log])
   (:import
-   (clojure.lang ExceptionInfo)
    (java.time OffsetDateTime ZonedDateTime)))
 
 (set! *warn-on-reflection* true)
@@ -267,27 +264,20 @@
                                       (every? (some-fn loaded stripped) deps)))
                            (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (ex-info "Circular dependency that no stripped keys break"
-                                {::type :circular-dependency :keys remaining})))
+                (throw (serialization.error/circular-dependency remaining)))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
-(defn load-error
-  "The error of `entity`, an entity of `model`, failing to load with `e`. Its ex-data names the entity by
-  `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
+(defn- load-error
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`."
   [model entity e]
-  (let [[_ id] (serialization.entity/key-of entity)]
-    (ex-info (format "Failed to load %s" (serialization.entity/log-str entity))
-             (cond-> {::type :load-error :model model :id id :name (when (string? (:name entity)) (:name entity))}
-               (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
-             e)))
-
-(defn load-error?
-  "Whether `e` is a [[load-error]]."
-  [e]
-  (= :load-error (::type (ex-data e))))
+  (serialization.error/load-error model
+                                  (serialization.entity/entity-ref model entity)
+                                  {:entity-name (when (string? (:name entity)) (:name entity))
+                                   :stripped    (:serdes/stripped entity)}
+                                  e))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in
@@ -325,99 +315,6 @@
   [& body]
   `(do-with-import-transaction (fn [] ~@body)))
 
-(defn- read-each
-  "The `[k entity]` of each of the keys `batch`, read by `read-batch` at once, or one key at a time when that fails,
-  with `[k nil error]` for a key that fails to read."
-  [batch read-batch]
-  (try
-    (mapv vector batch (read-batch batch))
-    (catch Exception _
-      (mapv (fn [k]
-              (try
-                [k (first (read-batch [k]))]
-                (catch Exception e
-                  [k nil e])))
-            batch))))
-
-(defn- entity-id-message
-  "The message of the error of `entity`, an entity of `model`, when the import finds entities of `model` by entity id
-  and `entity` has no entity id of 21 characters, or nil."
-  [model entity]
-  (when (= [:entity_id] (serialization.spec/identity-columns model))
-    (let [[_ eid] (serialization.entity/key-of entity)
-          fix     "give it a unique one of 21 characters, so that the next import updates the entity this one creates"]
-      (cond
-        (nil? eid)
-        (str "The entity has no entity_id: " fix)
-
-        (not (and (string? eid) (= 21 (count eid))))
-        (str "The entity_id " (pr-str eid) " is not 21 characters long: " fix)))))
-
-(defn- lint-entity
-  "The lint of `entity`, or of an entity that failed to read with `read-error`: `{:type type :error e}` when it breaks
-  a rule of [[lint-all]], `{:entity-key key}` with its `[model ref]` key when it breaks none, or nil when the import
-  leaves it out."
-  [entity read-error]
-  (let [model (try (serialization.entity/model-of entity) (catch Exception _ nil))
-        error (fn [type message] {:type type :error (ex-info message {})})]
-    (cond
-      read-error
-      {:type :unreadable-entity :error read-error}
-
-      (nil? entity)
-      (error :unreadable-entity "The file holds no entity: it is empty or holds only comments")
-
-      (nil? model)
-      (error :unreadable-entity (str "The entity names no model: the last item of its serdes/meta needs a model, such as "
-                                     "`model: Collection`"))
-
-      (not (serialization.spec/supported-model? model))
-      (error :invalid-entity (str "serdes/meta names the model " (name model) ", which serialization does not support"))
-
-      (= :model/Setting model)
-      (error :invalid-entity "A Setting belongs in settings.yaml: an import skips a Setting in an entity file")
-
-      :else
-      (when-let [loaded (seq (loaded-entities model [entity]))]
-        (let [schema-error (try
-                             (run! #(serialization.entity/check-import model %) loaded)
-                             nil
-                             (catch Exception e
-                               e))
-              id-message   (when-not schema-error
-                             (entity-id-message model entity))]
-          (cond
-            schema-error {:type :invalid-entity :error schema-error}
-            id-message   (error :missing-entity-id id-message)
-            :else        {:entity-key (serialization.entity/key-of entity)}))))))
-
-(defn lint-all
-  "The `{:key k :type type :error e}` of each of the keys `ks` of entity files whose entity fails to read, is empty or
-  names no model (`:unreadable-entity`); names a model that serialization does not support, is a Setting, or, among
-  the entities an import loads (see [[loaded-entities]]), does not match the schema of its model (`:invalid-entity`);
-  is of a model the import finds by entity id and has no `entity_id` of 21 characters (`:missing-entity-id`); or is
-  also the entity of other keys, which its error names (`:duplicate-entity`). `read-batch` is a fn of a batch of keys
-  that returns their entities; it is called a batch at a time."
-  [ks read-batch]
-  (let [linted  (into []
-                      (comp (partition-all serialization.util/batch-size)
-                            (mapcat #(read-each (vec %) read-batch))
-                            (keep (fn [[k entity read-error]]
-                                    (some-> (lint-entity entity read-error) (assoc :key k)))))
-                      ks)
-        keys-of (update-vals (group-by :entity-key (filter :entity-key linted)) #(mapv :key %))]
-    (into []
-          (keep (fn [{k :key, :keys [entity-key] :as lint}]
-                  (if-not entity-key
-                    lint
-                    (when-let [others (seq (remove #{k} (keys-of entity-key)))]
-                      {:key   k
-                       :type  :duplicate-entity
-                       :error (ex-info (str "The entity is also in " (str/join ", " others) ": an import loads only one "
-                                            "of them, so keep one file for each entity")
-                                       {})}))))
-          linted)))
-
 (defn load-all
   "Loads the entities with the `[model ref]` keys `ks` into the app DB in one transaction, every entity after what it
   depends on. `read-batch` is a fn of a batch of keys returning their entities, called a batch at a
@@ -447,101 +344,3 @@
                                                               continue-on-error))))
                                  keys)))
              order)))))
-
-;;; ---------------------------------------------------- Normalize -----------------------------------------------------
-
-(defn- error-key
-  "The `[model ref]` key of the entity that failed to load with the [[load-error]] `e`."
-  [e]
-  (let [{:keys [model id]} (ex-data e)]
-    [model id]))
-
-(defn- load-all-but-cycles
-  "The errors of [[load-all]] of the keys `ks`, read by `read-batch`, with `continue-on-error`. When the dependencies of
-  their entities form a cycle that no stripped keys break, which fails the whole import, it loads the other entities,
-  with an error for each entity in the cycle or that depends on one."
-  [ks read-batch]
-  (try
-    (load-all ks read-batch :continue-on-error true)
-    (catch ExceptionInfo e
-      (let [{::keys [type], stuck :keys} (ex-data e)]
-        (when-not (= :circular-dependency type)
-          (throw e))
-        (into (load-all (remove stuck ks) read-batch :continue-on-error true)
-              (map (fn [[model id]]
-                     (ex-info (str "An import fails on this entity: it is in a dependency cycle that an import cannot "
-                                   "break, or depends on an entity that is")
-                              {:model model :id id})))
-              stuck)))))
-
-(defn- skip-error
-  "The error of `entity`, an entity of `model` that has no row after the import."
-  [model entity]
-  (ex-info (if (empty? (loaded-entities model [entity]))
-             (str "The import skips this entity, so there is no file for it: this version of Metabase does not load "
-                  "entities of this kind, such as HTTP actions")
-             "The import finds no row for this entity once it loads it, so there is no file for it")
-           {}))
-
-(defn- export-loaded
-  "The `[k entity]` of each of the `[model ref]` keys `ks` of loaded entities that the app DB has a row for: that row,
-  read with the columns an export reads, exported. In the order of `ks`, which holds the keys of each model together."
-  [ks]
-  (into []
-        (mapcat (fn [model-ks]
-                  (let [model (ffirst model-ks)]
-                    (eduction (mapcat (fn [batch]
-                                        (let [rows  (protocol/select-by-refs protocol.app-db/store
-                                                                             model
-                                                                             (into #{} (map second) batch)
-                                                                             (serialization.spec/columns model))
-                                              found (filterv (comp rows second) batch)]
-                                          (map (fn [k entity]
-                                                 (if (instance? Exception entity)
-                                                   (throw entity)
-                                                   [k entity]))
-                                               found
-                                               (serialization.export/export-batch model (mapv (comp rows second) found))))))
-                              (partition-all serialization.util/batch-size model-ks)))))
-        (partition-by first ks)))
-
-(defn- exported-files
-  "The `{:key k :path path :content content}` of each file an export writes for each `[k entity]` of `exported`, named
-  together in their order, as one export names its files."
-  [exported]
-  (vec (mapcat (fn [[k entity] resolved]
-                 (for [[path content] (serialization.files/entity-files resolved entity)]
-                   {:key k :path path :content content}))
-               exported
-               (serialization.files/resolve-storage-paths (serialization.files/file-namer) (mapv second exported)))))
-
-(defn normalize-all
-  "The files an export writes for the entities with the `[model ref]` keys `ks` once this instance imports them as
-  [[load-all]] does, reading them with `read-batch`, in a transaction it then rolls back. The rollback undoes what the
-  import writes to the app DB, but not the primary key values it uses, nor what it schedules or unschedules in Quartz:
-  a caller that must leave the Quartz jobs and triggers as they are calls it with no scheduler. The files are named as
-  remote sync names them: a model at a time, in the alphabetical order of the models, and by key within a model.
-
-  Returns the `:files`, each `{:key k :path path :content content}`: the YAML file or a resource file of the entity with
-  the key `k`, at its path in an export. And the `:errors`, in the order of `ks`: the `{:key k :type
-  :unloadable-entity :error e}` of each entity that fails to load, that is in or depends on a dependency cycle that an
-  import cannot break, or that the import skips."
-  [ks read-batch]
-  (protocol/transact
-   protocol.app-db/store
-   {:rollback-only true}
-   (fn []
-     (let [load-errors (load-all-but-cycles ks read-batch)
-           failed      (into #{} (map error-key) load-errors)
-           exported    (export-loaded (sort-by (juxt first str) (remove failed ks)))
-           missing     (vec (remove (into failed (map first) exported) ks))
-           error-of    (into (zipmap (map error-key load-errors) load-errors)
-                             (mapcat (fn [batch]
-                                       (map (fn [[model :as k] entity] [k (skip-error model entity)])
-                                            batch
-                                            (read-batch (vec batch)))))
-                             (partition-all serialization.util/batch-size missing))]
-       {:files  (exported-files exported)
-        :errors (into []
-                      (keep (fn [k] (when-let [e (error-of k)] {:key k :type :unloadable-entity :error e})))
-                      ks)}))))
