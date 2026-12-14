@@ -135,6 +135,7 @@
     (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
                          (appdb.query/base-filtered-query index-table search-ctx search-string
                                                           [:legacy_input
+                                                           [:search_index.root_collection_type :root_collection_type]
                                                            [(collections.curation/curated-index-honeysql
                                                              #(keyword (str "search_index." (name %)))
                                                              counted)

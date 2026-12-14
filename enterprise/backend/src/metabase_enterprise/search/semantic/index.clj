@@ -990,6 +990,7 @@
         full-query {:with all-ctes
                     :select [:id :model_id :model :content :verified :legacy_input
                              :semantic_rank :semantic_distance :keyword_rank
+                             :root_collection_type
                              [(collections.curation/curated-index-honeysql identity
                                                                            (collections.curation/official-signals))
                               :is_curated]]
@@ -1013,6 +1014,7 @@
   [weights scorers row]
   (assoc (:legacy_input row)
          :curated (collections.curation/as-bool (:is_curated row))
+         :root_collection_type (:root_collection_type row)
          :score (:total_score row 1.0)
          :all-scores (scoring/all-scores weights scorers row)
          ;; Read by [[select-vector-hits]], which removes them.

@@ -42,6 +42,12 @@
     #{:is_remote_synced}
     #{:verified :official_collection}))
 
+(defn effective-authority-level
+  "The collection authority level to expose under the current official-content policy."
+  [authority-level]
+  (when (contains? (official-signals) :official_collection)
+    authority-level))
+
 (mu/defn curated? :- :boolean
   "Whether the given curation-signal map is curated. THIS IS THE AUTHORITATIVE RULE.
   Reads `:model` `:verified` `:official_collection` `:is_remote_synced` `:is_published` `:root_collection_type`

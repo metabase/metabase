@@ -6,7 +6,6 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
-   [metabase.collections.core :as collections]
    [metabase.collections.curation :as collections.curation]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
@@ -49,9 +48,8 @@
               "transform"))
 
 (defn- postprocess-search-result
-  "Transform a single search result to match the appropriate entity-specific schema, keeping `:curated` (from the
-  appdb and semantic engines) and `:data_layer` (tables only) where the result carries them."
-  [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
+  "Return the entity-specific search result with curation labels and table data layers when present."
+  [{:keys [verified moderated_status collection curated data_layer can_write in_library] :as result}]
   (let [model (:model result)
         counted (collections.curation/official-signals)
         verified? (and (contains? counted :verified)
@@ -59,11 +57,11 @@
         collection-info (cond-> (select-keys collection [:id :name :authority_level])
                           (not (contains? counted :official_collection))
                           (m/update-existing :authority_level (constantly nil)))
-        official? (or (= "official" (:authority_level collection-info))
-                      (and (contains? counted :is_remote_synced)
-                           (true? (:is_remote_synced collection))))
-        ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
-        indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
+        official? (if (contains? counted :is_remote_synced)
+                    (true? (::synced-collection? result))
+                    (= "official" (if (= model "collection")
+                                    (some-> (:collection_authority_level result) name)
+                                    (:authority_level collection-info))))
         common-fields (m/assoc-some {:id          (:id result)
                                      :type        (metabot.search-models/search-model->entity-type model)
                                      :name        (:name result)
@@ -71,8 +69,7 @@
                                      :updated_at  (:updated_at result)
                                      :created_at  (:created_at result)}
                                     :weak_match (when (:weak_match result) true)
-                                    :in_library (when indexed-engine?
-                                                  (contains? collections/library-collection-types (:type collection))))]
+                                    :in_library in_library)]
     (case model
       "database"
       common-fields
@@ -88,8 +85,7 @@
           (merge {:name            (:table_name result)
                   :display_name    (:name result)
                   :database_id     (:database_id result)
-                  :database_schema (:table_schema result)
-                  :official        official?})
+                  :database_schema (:table_schema result)})
           (m/assoc-some :curated curated :data_layer data_layer))
 
       "dashboard"
@@ -131,20 +127,26 @@
                         :display (:display result)
                         :moderated_status (when (contains? counted :verified) moderated_status))))))
 
+(defn- official-collection-id
+  [{:keys [model id collection]}]
+  (case model
+    "collection" id
+    ("card" "dashboard" "dataset" "document" "metric") (:id collection)
+    nil))
+
 (defn- mark-synced-collections
-  "While synced content is official, set `:is_remote_synced` to true on the `:collection` of each of `results` that is
-  in a synced Collection."
+  "While synced content is official, mark results associated with a synced collection."
   [results]
   (let [coll-ids   (when (contains? (collections.curation/official-signals) :is_remote_synced)
-                     (into #{} (comp (keep #(get-in % [:collection :id])) (filter pos-int?)) results))
+                     (into #{} (comp (keep official-collection-id) (filter pos-int?)) results))
         synced-ids (when (seq coll-ids)
                      (into #{}
                            (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
                            (metabot.db/collection-curation-info-by-id coll-ids)))]
     (cond->> results
       (seq synced-ids) (map #(cond-> %
-                               (synced-ids (get-in % [:collection :id]))
-                               (assoc-in [:collection :is_remote_synced] true))))))
+                               (synced-ids (official-collection-id %))
+                               (assoc ::synced-collection? true))))))
 
 (defn- enrich-with-collection-descriptions
   "Fetch and merge collection descriptions for all search results that have collection IDs."
@@ -610,6 +612,7 @@
                                                                    :is-superuser?   api/*is-superuser?*
                                                                    :offset          (or offset 0)
                                                                    :limit           limit}))
+                               :include-library-membership? true
                                :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
@@ -621,6 +624,10 @@
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
         visible         (search/with-stage page-ctx :enrich
                           #(->> data
+                                ;; Every ranked query applied the same curated filter before fusion.
+                                (map (fn [hit]
+                                       (cond-> hit
+                                         (and use-verified? (nil? (:curated hit))) (assoc :curated true))))
                                 mark-synced-collections
                                 (map postprocess-search-result)
                                 enrich-with-collection-descriptions

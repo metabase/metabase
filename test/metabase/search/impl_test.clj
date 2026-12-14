@@ -522,3 +522,34 @@
                                                                          :search-string    "orders"}))
                              (catch Exception e e))))
         (is (empty? @observed) "a failed rank is not timed")))))
+
+(deftest library-membership-uses-physical-roots-in-batches-test
+  (mt/with-temp [:model/Collection {root-id :id}   {:type "library"}
+                 :model/Collection {data-id :id}   {:location (str "/" root-id "/"), :type "library-data"}
+                 :model/Collection {plain-id :id}  {}
+                 :model/Collection {import-id :id} {:location (str "/" plain-id "/"), :type "library-data"}
+                 :model/Table      {table-id :id}  {}
+                 :model/TableUserSettings _        {:table_id table-id, :is_published true, :collection_id data-id}]
+    (let [hits [{:model "collection", :id data-id}
+                {:model "action", :collection_id data-id}
+                {:model "action", :collection_id plain-id}
+                {:model "card", :collection_id data-id}
+                {:model "dataset", :collection_id data-id}
+                {:model "metric", :collection_id data-id}
+                {:model "dashboard", :collection_id data-id}
+                {:model "document", :collection_id data-id}
+                {:model "table", :id table-id}
+                {:model "measure", :table_id table-id}
+                {:model "segment", :table_id table-id}
+                {:model "document", :collection_id import-id}
+                {:model "card", :collection_id nil}
+                {:model "database"}]
+          scan (fn [hits] (t2/with-call-count [calls]
+                            (let [rows (#'search.impl/add-library-membership hits)]
+                              {:calls (calls), :labels (mapv :in_library rows)})))
+          once (scan hits)
+          many (scan (vec (apply concat (repeat 10 hits))))]
+      (is (= [true true false true true true true true true true true false false nil] (:labels once)))
+      (is (= (:calls once) (:calls many)))
+      (is (<= (:calls many) 3))
+      (is (= 0 (:calls (scan [(assoc (first hits) :root_collection_type "library")])))))))

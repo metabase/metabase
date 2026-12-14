@@ -29,6 +29,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor :as qp]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -692,20 +693,19 @@
         (testing "a creator without a first or last name goes by their email"
           (is (str/includes? output "<created by=\"sso@example.com\"")))))))
 
-(deftest read-dashboard-collection-trash-and-authority-test
+(deftest read-dashboard-collection-trash-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Collection {sales-id :id}    {:name "Sales"}
                    :model/Collection emea              {:name "EMEA", :location (str "/" sales-id "/")}
                    :model/Collection ops               {:name "Ops"}
                    :model/Collection {nordics-id :id}  {:name "Nordics", :location (str "/" (:id ops) "/")}
-                   :model/Collection {official-id :id} {:name "Finance", :authority_level "official"}
                    :model/Dashboard  {trashed-id :id}  {:name "EMEA overview", :collection_id (:id emea)}
                    :model/Dashboard  {nested-id :id}   {:name "Nordics overview", :collection_id nordics-id}
                    :model/Dashboard  {direct-id :id}   {:name              "Old sales"
                                                         :collection_id     sales-id
                                                         :archived          true
                                                         :archived_directly true}
-                   :model/Dashboard  {official :id}    {:name "Finance overview", :collection_id official-id}]
+                   :model/Dashboard  {live-id :id}     {:name "Sales overview", :collection_id sales-id}]
       (collection/update-collections! [{:id (:id emea) :archived true}] nil)
       (collection/update-collections! [{:id (:id ops) :archived true}] nil)
       (let [read-dashboard #(:output (read-uris {:uris [(str "metabase://dashboard/" %)]}))]
@@ -725,11 +725,34 @@
             (is (str/includes? output (str "<collection id=\"" sales-id "\" name=\"Sales\""
                                            " path=\"Our analytics / Sales\">")))
             (is (str/includes? output " archived=\"true\">"))))
-        (testing "a dashboard in an official collection shows the collection's authority level, and is not archived"
-          (let [output (read-dashboard official)]
-            (is (str/includes? output (str "<collection id=\"" official-id "\" name=\"Finance\""
-                                           " path=\"Our analytics / Finance\" authority_level=\"official\">")))
-            (is (not (str/includes? output "archived=")))))))))
+        (testing "a live dashboard and collection omit the archived attribute"
+          (let [output (read-dashboard live-id)]
+            (is (str/includes? output (str "<dashboard id=\"" live-id "\"")))
+            (is (str/includes? output (str "<collection id=\"" sales-id "\" name=\"Sales\""
+                                           " path=\"Our analytics / Sales\"")))
+            (is (not (str/includes? output " archived=")))))))))
+
+(deftest read-collection-and-dashboard-authority-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/Collection {collection-id :id} {:name "Finance", :authority_level "official"}
+                   :model/Dashboard  {dashboard-id :id}  {:name "Finance overview", :collection_id collection-id}]
+      (let [uris [(str "metabase://collection/" collection-id)
+                  (str "metabase://dashboard/" dashboard-id)]]
+        (doseq [synced-content-official? [false true]]
+          (testing (str "Synced content is official: " synced-content-official?)
+            (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly synced-content-official?)]
+              (let [{:keys [resources output]} (read-uris {:uris uris})
+                    authority                 (when-not synced-content-official? :official)]
+                (is (=? [{:content {:structured-output {:id              collection-id
+                                                        :authority_level authority}}}
+                         {:content {:structured-output {:id         dashboard-id
+                                                        :collection {:id              collection-id
+                                                                     :authority_level authority}}}}]
+                        resources))
+                (is (= (if synced-content-official?
+                         []
+                         ["authority_level=\":official\"" "authority_level=\"official\""])
+                       (vec (re-seq #"authority_level=\"[^\"]*\"" output))))))))))))
 
 (deftest read-document-resource-test
   (mt/with-current-user (mt/user->id :crowberto)
