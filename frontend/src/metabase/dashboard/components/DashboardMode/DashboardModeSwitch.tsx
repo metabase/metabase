@@ -1,21 +1,17 @@
 import { t } from "ttag";
 
-import { openAddQuestionSidebar } from "metabase/dashboard/actions/ui";
-import { useDashboardContext } from "metabase/dashboard/context";
 import { PrototypeIcon } from "metabase/prototype";
-import { useDispatch } from "metabase/redux";
 import { SegmentedControl } from "metabase/ui";
 
 import { setDashboardMode, useDashboardMode } from "./dashboard-mode";
 
 /**
- * PROTOTYPE: the Build / Style switch in the header of a dashboard that is being edited.
+ * PROTOTYPE: the Build / Style switch in the header of a dashboard that is being edited. It
+ * opens no side panel: going to "Build" leaves the side of the dashboard as it is.
  * Figma: "Replace the visualizer", node 132:6158.
  */
 export function DashboardModeSwitch() {
   const mode = useDashboardMode();
-  const dispatch = useDispatch();
-  const { sidebar } = useDashboardContext();
   return (
     <SegmentedControl
       aria-label={t`Editing mode`}
@@ -35,13 +31,7 @@ export function DashboardModeSwitch() {
           withTooltip: true,
         },
       ]}
-      onChange={(nextMode) => {
-        setDashboardMode(nextMode);
-        // "Build" with no card selected shows what can be added, as after deselecting a card
-        if (nextMode === "build" && sidebar.name == null) {
-          dispatch(openAddQuestionSidebar());
-        }
-      }}
+      onChange={setDashboardMode}
     />
   );
 }
