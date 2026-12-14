@@ -1,1 +1,1 @@
-export { AppSwitcher } from "./AppSwitcher";
+export * from "./AppSwitcher";

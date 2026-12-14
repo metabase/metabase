@@ -1,1 +1,1 @@
-export { AppLinksSection } from "./AppLinksSection";
+export * from "./AppLinksSection";

@@ -1,1 +1,1 @@
-export { AppSwitcherTarget } from "./AppSwitcherTarget";
+export * from "./AppSwitcherTarget";

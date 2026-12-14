@@ -1,1 +1,1 @@
-export { HelpMenuSection } from "./HelpMenuSection";
+export * from "./HelpMenuSection";
