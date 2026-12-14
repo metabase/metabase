@@ -109,9 +109,9 @@
           (is (= #{{:file "unknown.yaml"} {:file "string.yaml"}}
                  (set (map ex-data (ingest/ingest-errors ingestable))))))
         (testing "a warning names each skipped file by its path, its model and both versions"
-          (is (= #{(str "Skipping collections/newer.yaml: it is CardTest schema version 1, "
+          (is (= #{(str "Skipping \"collections/newer.yaml\": it is \"CardTest\" schema version 1, "
                         "and this Metabase reads up to 0")
-                   (str "Skipping collections/future.yaml: it is FutureTest schema version 1, "
+                   (str "Skipping \"collections/future.yaml\": it is \"FutureTest\" schema version 1, "
                         "and this Metabase reads up to 0")}
                  (into #{} (comp (map :message) (filter #(str/starts-with? % "Skipping"))) (messages)))))))))
 

@@ -297,6 +297,14 @@
                                            columns))])
           (range (count rows)))))
 
+(mr/def ::ref
+  "The ref of an entity: a string, or a vector of refs and nils."
+  [:or :string [:sequential [:maybe [:ref ::ref]]]])
+
+(mr/def ::key
+  "The `[model ref]` key of an entity."
+  [:tuple :keyword ::ref])
+
 (defn key-of
   "The `[model ref]` key of `entity`, which the dependencies of other entities name."
   [entity]

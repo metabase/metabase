@@ -66,9 +66,9 @@
   "The paths of those of the `skipped` files (see [[content/tree-documents]]), and of their resource files, whose
   entities depend on an entity of a synced model that the `base` documents hold, the `merged` documents do not, and
   not every instance has. A file whose model this instance does not know is never stranded."
-  [base    :- [:map-of [:tuple :keyword :any] :map]
-   merged  :- [:map-of [:tuple :keyword :any] :map]
-   skipped :- [:sequential :map]]
+  [base    :- [:map-of :metabase.serialization.entity/key :map]
+   merged  :- [:map-of :metabase.serialization.entity/key :map]
+   skipped :- [:sequential [:map [:key [:maybe :metabase.serialization.entity/key]]]]]
   (let [files (into [] (keep #(when (:key %) [% (file-dependencies %)])) skipped)
         gone  (absent-keys (into #{} (mapcat second) files)
                            #(or (contains? merged %) (not (contains? base %))))]

@@ -271,7 +271,7 @@
        :skipped   skipped})
     {:documents {} :skipped []}))
 
-(mu/defn skipped-keys :- [:set [:tuple :keyword :any]]
+(mu/defn skipped-keys :- [:set :metabase.serialization.entity/key]
   "The keys of the entities whose files the `trees`, results of [[tree-documents]], skip."
-  [& trees :- [:* [:map [:skipped [:sequential :map]]]]]
+  [& trees :- [:* [:map [:skipped [:sequential [:map [:key [:maybe :metabase.serialization.entity/key]]]]]]]]
   (into #{} (comp (mapcat :skipped) (keep :key)) trees))
