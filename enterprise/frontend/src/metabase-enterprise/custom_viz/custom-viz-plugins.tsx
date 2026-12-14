@@ -71,8 +71,57 @@ const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
 const inFlightPluginLoads = new Map<
   CustomVizPluginId,
-  { hash: string | null; promise: Promise<VisualizationDisplay | null> }
+  {
+    hash: string | null;
+    bundleUrl: string;
+    promise: Promise<VisualizationDisplay | null>;
+  }
 >();
+
+// Each guest token has its own plugin list, but all embeds of an SDK page share
+// the visualizations registry: these are the mounted charts that still need a
+// display.
+const guestChartsByDisplay = new Map<VisualizationDisplay, Set<symbol>>();
+
+/**
+ * Unregisters a display that the list of a guest token no longer has, unless
+ * another guest embed on the page still shows it. Returns `true` until that is
+ * settled, so that the chart mounts again with its fallback.
+ */
+function useReleaseGuestDisplay(
+  token: EntityToken | null | undefined,
+  display: string | undefined,
+  plugins: CustomVizPluginRuntime[] | undefined,
+): boolean {
+  const guestDisplay =
+    token && plugins && isCustomVizDisplay(display) ? display : undefined;
+  const isListed = Boolean(
+    plugins?.some((plugin) => getCustomPluginIdentifier(plugin) === display),
+  );
+  const missingKey =
+    guestDisplay && !isListed ? `${token}:${guestDisplay}` : null;
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!guestDisplay) {
+      return;
+    }
+    const charts = guestChartsByDisplay.get(guestDisplay) ?? new Set();
+    if (isListed) {
+      const chart = Symbol(guestDisplay);
+      guestChartsByDisplay.set(guestDisplay, charts.add(chart));
+      return () => {
+        charts.delete(chart);
+      };
+    }
+    if (charts.size === 0) {
+      unregisterCustomVizDisplay(guestDisplay);
+    }
+    setSettledKey(missingKey);
+  }, [guestDisplay, isListed, missingKey]);
+
+  return missingKey !== null && missingKey !== settledKey;
+}
 
 /**
  * Remove a previously-loaded custom-viz display from the global
@@ -255,6 +304,7 @@ export function useAutoLoadCustomVizPlugin(
   }, [display, plugins, load]);
 
   useCustomVizDevReload(display, plugins, setLoading, onMessage, sandboxMode);
+  const isReleasing = useReleaseGuestDisplay(token, display, plugins);
 
   // `loading` state drives re-renders when async load completes.
   // Without it, the Map-based check alone wouldn't trigger a re-render.
@@ -281,12 +331,11 @@ export function useAutoLoadCustomVizPlugin(
     plugins &&
     !plugins.find((p) => `custom:${p.identifier}` === display)
   ) {
-    // A guest's list holds only its own plugins: another embed on the page may
-    // still be showing this one.
+    // another guest embed may still show it, see `useReleaseGuestDisplay`
     if (!token) {
       unregisterCustomVizDisplay(display);
     }
-    return { loading: false };
+    return { loading: isReleasing };
   }
 
   const matchedPlugin = needsCustomViz
@@ -305,6 +354,11 @@ export function useAutoLoadCustomVizPlugin(
     const failedHash = failedPluginHashes.get(matchedPlugin.id);
     if (loadedHash === undefined && failedHash === undefined) {
       return false;
+    }
+    // Another guest embed may have loaded a bundle newer than the one in this
+    // token's list, and nothing would load the older one again.
+    if (token) {
+      return true;
     }
     const currentHash = matchedPlugin.bundle_hash ?? null;
     return currentHash === loadedHash || currentHash === failedHash;
@@ -351,11 +405,20 @@ export async function loadCustomVizPlugin(
 
   const inFlight = inFlightPluginLoads.get(plugin.id);
   if (inFlight && inFlight.hash === currentHash) {
-    return inFlight.promise;
+    const display = await inFlight.promise;
+    // each guest has its own url, so the failure of one says nothing about the
+    // next
+    return display || inFlight.bundleUrl === plugin.bundle_url
+      ? display
+      : loadCustomVizPlugin(plugin, options);
   }
 
   const promise = fetchAndRegisterCustomVizPlugin(plugin, options);
-  inFlightPluginLoads.set(plugin.id, { hash: currentHash, promise });
+  inFlightPluginLoads.set(plugin.id, {
+    hash: currentHash,
+    bundleUrl: plugin.bundle_url,
+    promise,
+  });
   try {
     return await promise;
   } finally {

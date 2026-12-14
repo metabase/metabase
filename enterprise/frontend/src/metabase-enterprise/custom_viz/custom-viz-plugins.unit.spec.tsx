@@ -116,7 +116,7 @@ describe("useAutoLoadCustomVizPlugin in embeds without a user", () => {
   });
 });
 
-describe("useAutoLoadCustomVizPlugin when the plugin list lacks a registered display", () => {
+describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page", () => {
   const DISPLAY = "custom:shared-viz";
   const USER_LIST_ROUTE = "path:/api/ee/custom-viz-plugin/list";
   const USER_BUNDLE_URL = "/api/ee/custom-viz-plugin/911/bundle";
@@ -125,12 +125,16 @@ describe("useAutoLoadCustomVizPlugin when the plugin list lacks a registered dis
   const OTHER_GUEST_LIST_ROUTE =
     "path:/api/ee/custom-viz-plugin/guest/other-token/list";
 
-  function createPlugin(bundleUrl: string) {
+  const OTHER_GUEST_BUNDLE_URL =
+    "/api/ee/custom-viz-plugin/guest/other-token/911/bundle";
+
+  function createPlugin(bundleUrl: string, bundleHash = "first-hash") {
     return createMockCustomVizPluginRuntime({
       id: 911,
       identifier: "shared-viz",
       icon: null,
       bundle_url: bundleUrl,
+      bundle_hash: bundleHash,
     });
   }
 
@@ -196,6 +200,100 @@ describe("useAutoLoadCustomVizPlugin when the plugin list lacks a registered dis
     });
     expect(await findReadyEmbed("second")).toBeInTheDocument();
     expect(visualizations.has(DISPLAY)).toBe(true);
+  });
+
+  it("keeps showing a guest's display after another guest embed loads a newer bundle of it", async () => {
+    fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+    fetchMock.get(
+      `path:${GUEST_BUNDLE_URL}`,
+      { source: "first bundle" },
+      { delay: 40 },
+    );
+    fetchMock.get(OTHER_GUEST_LIST_ROUTE, [
+      createPlugin(OTHER_GUEST_BUNDLE_URL, "second-hash"),
+    ]);
+    fetchMock.get(
+      `path:${OTHER_GUEST_BUNDLE_URL}`,
+      { source: "new bundle" },
+      { delay: 40 },
+    );
+    const renderEmbeds = (otherDisplay: string) => (
+      <>
+        <Embed name="first" token="signed-token" display={DISPLAY} />
+        <Embed name="second" token="other-token" display={otherDisplay} />
+      </>
+    );
+    const { rerender } = renderWithProviders(renderEmbeds("table"));
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+
+    rerender(renderEmbeds(DISPLAY));
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls(`path:${OTHER_GUEST_BUNDLE_URL}`),
+      ).toHaveLength(1);
+    });
+    expect(await findReadyEmbed("second")).toBeInTheDocument();
+    rerender(renderEmbeds(DISPLAY));
+
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+  });
+
+  it("removes the display when a guest's new token no longer lists the plugin", async () => {
+    fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+    fetchMock.get(
+      `path:${GUEST_BUNDLE_URL}`,
+      { source: "bundle source" },
+      { delay: 40 },
+    );
+    fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
+    // two cards of one dashboard
+    const renderEmbeds = (token: string) => (
+      <>
+        <Embed name="first" token={token} display={DISPLAY} />
+        <Embed name="second" token={token} display={DISPLAY} />
+      </>
+    );
+    const { rerender } = renderWithProviders(renderEmbeds("signed-token"));
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+    expect(await findReadyEmbed("second")).toBeInTheDocument();
+    expect(visualizations.has(DISPLAY)).toBe(true);
+
+    rerender(renderEmbeds("other-token"));
+
+    await waitFor(() => {
+      expect(visualizations.has(DISPLAY)).toBe(false);
+    });
+    expect(await findReadyEmbed("first")).toBeInTheDocument();
+    expect(await findReadyEmbed("second")).toBeInTheDocument();
+  });
+
+  it("loads a guest's plugin with its own token when the shared request of another guest fails", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
+    fetchMock.get(`path:${GUEST_BUNDLE_URL}`, 400, { delay: 40 });
+    fetchMock.get(OTHER_GUEST_LIST_ROUTE, [
+      createPlugin(OTHER_GUEST_BUNDLE_URL),
+    ]);
+    fetchMock.get(
+      `path:${OTHER_GUEST_BUNDLE_URL}`,
+      { source: "bundle" },
+      { delay: 40 },
+    );
+
+    renderWithProviders(
+      <>
+        <Embed name="first" token="signed-token" display={DISPLAY} />
+        <Embed name="second" token="other-token" display={DISPLAY} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(visualizations.has(DISPLAY)).toBe(true);
+    });
+    expect(await findReadyEmbed("second")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls(`path:${GUEST_BUNDLE_URL}`),
+    ).toHaveLength(1);
   });
 
   it("removes the display when the plugin is gone from the list of a signed-in user", async () => {
