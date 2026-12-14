@@ -369,7 +369,7 @@
                                                  {:type          :model
                                                   :dataset_query (let [mp (metadata-provider)]
                                                                    (with-linked-category
-                                                                    (lib/query mp (table mp :orders))))})]
+                                                                     (lib/query mp (table mp :orders))))})]
         (let [mp   (metadata-provider)
               base (count-query mp (table mp :reviews))
               join (join-on-product-id mp base (lib.metadata/card mp model-id) "Model")]

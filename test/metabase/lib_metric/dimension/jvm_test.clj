@@ -477,7 +477,7 @@
     (testing "a list in the earlier format, as an export made before curated dimensions holds it, converts to the
               curated list with the same dimensions, which resolves to them"
       (let [{:keys [dimensions dimension-mappings], :as stored} (metrics.tu/every-reachable-dimension-list "entity"
-                                                                                                          query)
+                                                                                                           query)
             curated (dimension.jvm/earlier-format-curated-dimensions mp metric dimensions dimension-mappings)]
         (is (= (mapv :id (:dimensions stored)) (mapv :id curated)))
         (is (= (names stored)
