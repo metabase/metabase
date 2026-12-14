@@ -48,6 +48,7 @@ type Step = "table" | "pick" | "formula";
  */
 export function MeasureFormulaBar({
   initialName,
+  initialTable,
   onNameChange,
   onPick,
   onCreated,
@@ -55,6 +56,8 @@ export function MeasureFormulaBar({
 }: {
   /** Text typed before New measure; empty to name it after the formula. */
   initialName: string;
+  /** V7 custom expression: the table picked in the draft; straight to the formula. */
+  initialTable?: string;
   onNameChange: (name: string) => void;
   /** A column, as a column option id, or a measure that already is it. */
   onPick: (itemId: string) => void;
@@ -62,8 +65,10 @@ export function MeasureFormulaBar({
   onCancel: () => void;
 }) {
   // Empty until picked: the table comes first.
-  const [table, setTable] = useState<string | null>(null);
-  const [step, setStep] = useState<Step>("table");
+  const [table, setTable] = useState<string | null>(initialTable ?? null);
+  const isFormulaOnly = initialTable != null;
+  const afterTable: Step = isFormulaOnly ? "formula" : "pick";
+  const [step, setStep] = useState<Step>(isFormulaOnly ? "formula" : "table");
   // What follows the `=`, carried into the formula editor.
   const [formulaStart, setFormulaStart] = useState("");
   const { data: measures = [] } = useListMeasuresQuery();
@@ -86,12 +91,12 @@ export function MeasureFormulaBar({
             isSizedToText
             onPick={(item) => {
               setTable(item.id);
-              setStep("pick");
+              setStep(afterTable);
             }}
             // Enter or leaving on nothing typed keeps the table picked before.
-            onEnterEmpty={() => table != null && setStep("pick")}
+            onEnterEmpty={() => table != null && setStep(afterTable)}
             onEscape={onCancel}
-            onBlur={() => table != null && setStep("pick")}
+            onBlur={() => table != null && setStep(afterTable)}
           />
         </Flex>
       ) : (
@@ -135,6 +140,10 @@ export function MeasureFormulaBar({
           onNameChange={onNameChange}
           onCreated={onCreated}
           onCancel={() => {
+            if (isFormulaOnly) {
+              onCancel();
+              return;
+            }
             onNameChange("");
             setStep("pick");
           }}

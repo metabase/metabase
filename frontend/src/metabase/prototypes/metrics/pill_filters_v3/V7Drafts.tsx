@@ -23,6 +23,7 @@ import * as Lib from "metabase-lib";
 
 import S from "../explorer_v3/Explorer.module.css";
 import {
+  type BarItem,
   DRAFT_PREFIX,
   DROPDOWN_WIDTH,
   InlineSuggest,
@@ -51,12 +52,23 @@ type MeasureStep = { table?: string; expressionId?: string };
  * V7: New measure as a pill in the bar. Pick its table, type its
  * definition, then name it and save it to the library. Escape drops it.
  */
+/** V7 custom expression: the formula editor, like `=` typed first. */
+const CUSTOM_EXPRESSION_ITEM: BarItem = {
+  id: "custom-expression",
+  label: "Custom expression",
+  icon: "function",
+  hint: "=",
+};
+
 export function DraftMeasure({
   onCreated,
   onCancel,
+  onExpression,
 }: {
   onCreated: (measureId: string) => void;
   onCancel: (isEscape: boolean) => void;
+  /** V7 custom expression: `=` at the function hands the table to a formula. */
+  onExpression?: (table: string) => void;
 }) {
   const [step, setStep] = useState<MeasureStep>({});
   const latestStep = useLatest(step);
@@ -91,6 +103,11 @@ export function DraftMeasure({
     </span>
   );
   if (step.expressionId == null) {
+    const openExpression = () => {
+      // The input goes away; its blur isn't a cancel.
+      isDone.current = true;
+      onExpression?.(table);
+    };
     return (
       <>
         {tablePart}
@@ -100,12 +117,23 @@ export function DraftMeasure({
             placeholder="Sum([Total])"
             getItems={(query) => {
               const items = expressionItems(query, table);
-              return query.includes("(")
-                ? items
-                : [BACK_ITEM(BACK_TO_TABLE), ...items];
+              if (query.includes("(")) {
+                return items;
+              }
+              const custom = onExpression ? [CUSTOM_EXPRESSION_ITEM] : [];
+              return [BACK_ITEM(BACK_TO_TABLE), ...items, ...custom];
+            }}
+            onText={(value) => {
+              const isExpression = onExpression != null && value === "=";
+              if (isExpression) {
+                openExpression();
+              }
+              return isExpression;
             }}
             onPick={(item) => {
-              if (item.id === BACK_TO_TABLE) {
+              if (item.id === CUSTOM_EXPRESSION_ITEM.id) {
+                openExpression();
+              } else if (item.id === BACK_TO_TABLE) {
                 setStep({});
               } else if (isExpressionItem(item)) {
                 setStep({ table, expressionId: item.id });

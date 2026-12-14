@@ -172,6 +172,14 @@ export function DefinitionEditor({
   const popoverStyle = popoverStyleOf(measureCreateStyle);
   /** Bar below: New measure is a formula, typed in a bar under this one. */
   const isFormula = isV7 && measureCreateStyle === "formula";
+  /** V7 custom expression: `=` at the draft's function opens the formula bar below. */
+  const isInlineExpression = isV7 && measureCreateStyle === "inline-expression";
+  /** V7 custom expression: the pill whose measure is a formula, on its table. */
+  const [expressionDraft, setExpressionDraft] = useState<{
+    key: string;
+    table: string;
+  } | null>(null);
+  const expressionDraftKey = expressionDraft?.key;
   /** Bar below: the name the formula bar gives the measure, shown in its pill. */
   const [formulaName, setFormulaName] = useState("");
   /** Popover B/C, Bar below: what was typed before New measure, its starting name. */
@@ -490,7 +498,9 @@ export function DefinitionEditor({
     if (token.measureId === DRAFT_MEASURE_ID && pendingColumn) {
       return <ColumnMeasureDraft spec={pendingColumn} />;
     }
-    if (token.measureId === DRAFT_MEASURE_ID && isFormula) {
+    const isFormulaPill =
+      isFormula || (isInlineExpression && token.key === expressionDraftKey);
+    if (token.measureId === DRAFT_MEASURE_ID && isFormulaPill) {
       return (
         <span className={cx(S.pill, PopoverS.ghost)}>
           {formulaName || draftMeasureName || "New measure"}
@@ -521,6 +531,14 @@ export function DefinitionEditor({
               replaceToken(token.key, { ...token, measureId });
               finish();
             }}
+            onExpression={
+              isInlineExpression
+                ? (table) => {
+                    setFormulaName("");
+                    setExpressionDraft({ key: token.key, table });
+                  }
+                : undefined
+            }
             onCancel={(isEscape) => {
               removeToken(token.key);
               cancel(isEscape);
@@ -809,12 +827,11 @@ export function DefinitionEditor({
     );
   }
 
-  const formulaDraft = isFormula
-    ? formula.find(
-        (token): token is Extract<FormulaToken, { kind: "term" }> =>
-          token.kind === "term" && token.measureId === DRAFT_MEASURE_ID,
-      )
-    : undefined;
+  const formulaDraft = formula.find(
+    (token): token is Extract<FormulaToken, { kind: "term" }> =>
+      isDraftMeasure(token) &&
+      (isFormula || (isInlineExpression && token.key === expressionDraftKey)),
+  );
 
   return (
     <Stack gap="xs">
@@ -833,7 +850,8 @@ export function DefinitionEditor({
         {formulaDraft && !columnMeasures.pending[formulaDraft.key] && (
           <MeasureFormulaBar
             key={formulaDraft.key}
-            initialName={draftMeasureName}
+            initialName={isFormula ? draftMeasureName : ""}
+            initialTable={isFormula ? undefined : expressionDraft?.table}
             onNameChange={setFormulaName}
             onPick={(itemId) => {
               if (itemId.startsWith(COLUMN_MEASURE_PREFIX)) {
@@ -848,10 +866,12 @@ export function DefinitionEditor({
             }}
             onCreated={(measureId) => {
               replaceToken(formulaDraft.key, { ...formulaDraft, measureId });
+              setExpressionDraft(null);
               finish();
             }}
             onCancel={() => {
               removeToken(formulaDraft.key);
+              setExpressionDraft(null);
               finish();
             }}
           />
@@ -894,6 +914,9 @@ function ColumnMeasureMenuItems({
     </>
   );
 }
+
+const isDraftMeasure = (token: FormulaToken) =>
+  token.kind === "term" && token.measureId === DRAFT_MEASURE_ID;
 
 const matchesWord = (item: BarItem, word: string) =>
   item.label.toLowerCase().includes(word);

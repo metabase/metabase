@@ -18,12 +18,16 @@ import {
   toExpressionId,
 } from "./measureDefinition";
 
-export type PopoverStyle = Exclude<MeasureCreateStyle, "inline" | "formula">;
+export type PopoverStyle = Exclude<
+  MeasureCreateStyle,
+  "inline" | "inline-expression" | "formula"
+>;
 
 /** The popover New measure opens in; Bar below has none. */
 export function popoverStyleOf(style: MeasureCreateStyle): PopoverStyle | null {
   switch (style) {
     case "inline":
+    case "inline-expression":
     case "formula":
       return null;
     default:

@@ -761,7 +761,10 @@ export function InlineSuggest({
   selectOnFocus = false,
   customDropdown,
   onEnter,
+  onText,
 }: {
+  /** Takes the typed text first, like `=` opening a formula; true if it did. */
+  onText?: (value: string) => boolean;
   /** Selects the initial text, so typing replaces it, like a name. */
   selectOnFocus?: boolean;
   /**
@@ -812,7 +815,11 @@ export function InlineSuggest({
           value={query}
           placeholder={placeholder}
           size={Math.max(query.length, placeholder.length, 1)}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            if (!onText?.(event.target.value)) {
+              setQuery(event.target.value);
+            }
+          }}
           onFocus={(event) => selectOnFocus && event.target.select()}
           onBlur={() => onCancel(false)}
           onKeyDown={(event) => {

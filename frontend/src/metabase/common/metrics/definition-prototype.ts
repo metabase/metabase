@@ -7,6 +7,11 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  */
 export const DEFINITION_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
+  {
+    value: "v7-custom-expression",
+    label: "V7 custom expression",
+    iteration: 7,
+  },
   { value: "popover-b", label: "Popover B", iteration: 7 },
   { value: "popover-c", label: "Popover C", iteration: 7 },
   { value: "bar-below", label: "Bar below", iteration: 7 },
@@ -42,6 +47,7 @@ const POPOVER_STYLES = {
   "popover-b": "field",
   "popover-c": "drill",
   "bar-below": "formula",
+  "v7-custom-expression": "inline-expression",
 } as const;
 
 export type MeasureCreateStyle =
@@ -59,6 +65,8 @@ export const measureCreateStyleOf = (variant: string): MeasureCreateStyle =>
 /**
  * Popover B/C: how New measure is made; `inline` is V7's draft in the bar.
  * Bar below (`formula`): New measure opens a formula bar under the bar.
+ * V7 custom expression (`inline-expression`): V7, plus `=` typed first in the
+ * bar opens the formula bar under it.
  */
 export const MeasureCreateStyleContext =
   createContext<MeasureCreateStyle>("inline");
@@ -110,6 +118,11 @@ export function useDefinitionVariant(): DefinitionVariant {
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
+  {
+    value: "v7-custom-expression",
+    label: "V7 custom expression",
+    iteration: 7,
+  },
   { value: "popover-b", label: "Popover B", iteration: 7 },
   { value: "popover-c", label: "Popover C", iteration: 7 },
   { value: "bar-below", label: "Bar below", iteration: 7 },
