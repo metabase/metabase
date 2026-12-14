@@ -68,8 +68,6 @@ bin/ui-package @metabase/devex
 # Backend modules are in the generated block below.
 enterprise/frontend/src/metabase-enterprise/metabot @metabase/metabot
 frontend/src/metabase/metabot @metabase/metabot
-frontend/src/metabase-types/api/search.ts @metabase/metabot
-frontend/src/metabase/api/search.ts @metabase/metabot
 modules/embedder @metabase/metabot
 
 # @metabase/gadget
