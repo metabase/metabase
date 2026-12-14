@@ -1,4 +1,4 @@
-import type { Dashboard } from "metabase-types/api";
+import type { Collection, Dashboard } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDashboard,
@@ -15,15 +15,17 @@ import { setupLibraryEndpoints } from "./library";
 
 type SetupDashboardCreationEndpointsOpts = {
   dashboard?: Dashboard;
+  collections?: Collection[];
 };
 
 export function setupDashboardCreationEndpoints({
   dashboard = createMockDashboard(),
+  collections = [
+    createMockCollection({ id: 1, is_personal: true, can_write: true }),
+  ],
 }: SetupDashboardCreationEndpointsOpts = {}) {
   setupCollectionsEndpoints({
-    collections: [
-      createMockCollection({ id: 1, is_personal: true, can_write: true }),
-    ],
+    collections,
     rootCollection: createMockCollection({
       id: "root",
       name: "Our analytics",
@@ -31,9 +33,7 @@ export function setupDashboardCreationEndpoints({
     }),
   });
   setupCollectionByIdEndpoint({
-    collections: [
-      createMockCollection({ id: 1, is_personal: true, can_write: true }),
-    ],
+    collections,
   });
   setupRecentViewsAndSelectionsEndpoints([]);
   setupCustomVizPluginListEndpoint();
