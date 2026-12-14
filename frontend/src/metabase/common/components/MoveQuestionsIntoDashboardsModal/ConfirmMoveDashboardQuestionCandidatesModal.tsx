@@ -102,7 +102,7 @@ export const ConfirmMoveDashboardQuestionCandidatesModal = ({
           .with({ fetchError: P.not(P.nullish) }, ({ fetchError }) => {
             return (
               <Flex justify="center" py="19rem">
-                <Text color="feedback-negative" size="1.25rem" px="lg">
+                <Text c="feedback-negative" size="1.25rem" px="lg">
                   {fetchError instanceof Error
                     ? (fetchError?.message ?? defaultErrMsg)
                     : defaultErrMsg}
@@ -112,7 +112,7 @@ export const ConfirmMoveDashboardQuestionCandidatesModal = ({
           })
           .with({ rows: [] }, () => (
             <Flex justify="center" py="19rem">
-              <Text size="1.25rem" px="lg" color="text-secondary">
+              <Text size="1.25rem" px="lg" c="text-secondary">
                 {t`There aren't any questions to move into dashboards. Looks like everything is in its place.`}
               </Text>
             </Flex>
@@ -135,7 +135,7 @@ export const ConfirmMoveDashboardQuestionCandidatesModal = ({
         px="1.25rem"
       >
         {mutationError ? (
-          <Text color="feedback-negative">
+          <Text c="feedback-negative">
             {mutationError instanceof Error
               ? (mutationError?.message ?? defaultErrMsg)
               : defaultErrMsg}
