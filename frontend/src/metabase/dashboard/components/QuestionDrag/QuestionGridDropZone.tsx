@@ -6,7 +6,11 @@ import {
 } from "@dnd-kit/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import {
+  NEW_CARD_SIZE,
+  PROTOTYPE_VERSION,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Box } from "metabase/ui";
 import { GRID_MARGINS, GRID_WIDTH } from "metabase/utils/dashboard_grid";
@@ -226,6 +230,9 @@ export function QuestionGridDropZone({
     });
   };
 
+  const getSize = (item: DraggedItem) =>
+    version === "vc" ? NEW_CARD_SIZE : getDroppedCardSize(item);
+
   const updateGhost = (event: DragMoveEvent) => {
     const item = getDraggedItem(event.active.data.current);
     const pointer = pointerRef.current;
@@ -233,7 +240,7 @@ export function QuestionGridDropZone({
       setGhost(null);
       return;
     }
-    const size = getDroppedCardSize(item);
+    const size = getSize(item);
     const cell = getCell(pointer, size);
     const origin = getGridRect()?.origin;
     setGhost(cell && origin ? { ...cell, size, origin } : null);
@@ -272,7 +279,7 @@ export function QuestionGridDropZone({
     }
     const pointer = pointerRef.current;
     if (event.over.id === DASHBOARD_GRID_DROP_ID && pointer) {
-      const size = getDroppedCardSize(item);
+      const size = getSize(item);
       const cell = getCell(pointer, size);
       if (cell && item.kind === "measure") {
         dispatch(

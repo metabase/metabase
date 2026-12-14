@@ -50,6 +50,11 @@ import warningSmallIcon from "metabase/prototype_img/icons/Icon=warning-small.sv
 import waterfallIcon from "metabase/prototype_img/icons/Icon=waterfall.svg?source";
 import paintbrushIcon from "metabase/prototype_img/icons/lucide-paintbrush-vertical.svg?source";
 import penIcon from "metabase/prototype_img/icons/lucide-pen.svg?source";
+import { Icon } from "metabase/ui";
+import type { IconName } from "metabase-types/api";
+
+import { PROTOTYPE_VERSION } from "../settings";
+import { usePrototypeSetting } from "../use-prototype-setting";
 
 const ICONS = {
   aggregation: aggregationIcon,
@@ -108,6 +113,72 @@ const ICONS = {
 
 export type PrototypeIconName = keyof typeof ICONS;
 
+/**
+ * PROTOTYPE (Version C): the app's icon that is shown in place of each new icon, as Version C
+ * uses only the app's icons. The app has no smaller drawings, so a small icon is the app's one
+ * at a smaller size; and no up and down arrows, so a select has the app's down arrow.
+ */
+const APP_ICONS: Record<PrototypeIconName, IconName> = {
+  aggregation: "sum",
+  aggregation_small: "sum",
+  calendar: "calendar",
+  calendar_small: "calendar",
+  category: "label",
+  category_small: "label",
+  chevronright_small: "chevronright",
+  expand_small: "chevrondown",
+  measure_small: "ruler",
+  metric_small: "metric",
+  number: "int",
+  number_small: "int",
+  pin: "location",
+  pin_small: "location",
+  search_small: "search",
+  segment_small: "segment",
+  settings_small: "gear",
+  sliders_small: "sliders",
+  warning_small: "warning",
+  area: "area",
+  bar: "bar",
+  boxplot: "boxplot",
+  bubble: "bubble",
+  button: "click",
+  copy: "clone",
+  detail: "document",
+  filter: "filter",
+  folder: "folder",
+  funnel_outline: "funnel",
+  gauge: "gauge",
+  horizontal_bar: "horizontal_bar",
+  line: "line",
+  lineandbar: "lineandbar",
+  link: "link",
+  map_viz: "pinmap",
+  measure: "ruler",
+  metric: "metric",
+  new_card: "add_card",
+  pie: "pie",
+  pivot_table: "pivot_table",
+  progress: "progress",
+  replace: "refresh",
+  sankey: "sankey",
+  section: "section",
+  smartscalar: "smartscalar",
+  table: "table2",
+  text: "string",
+  trash: "trash",
+  two_lines: "lines",
+  waterfall: "waterfall",
+  paintbrush: "palette",
+  pen: "pencil",
+};
+
+/** PROTOTYPE: Version C shows the app's icons everywhere, and none of the new ones. */
+export function useUsesAppIcons() {
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  return version === "vc";
+}
+
 // The app's icons that have another name among the new ones
 const ALIASES: Record<string, PrototypeIconName> = {
   funnel: "funnel_outline",
@@ -135,7 +206,8 @@ const toDataUri = (svg: string) =>
 
 /**
  * PROTOTYPE: an icon that is being tried out, from the files in `metabase/prototype_img/icons`. The
- * files are drawn as they are, so the icon keeps its own color.
+ * files are drawn as they are, so the icon keeps its own color. In Version C it is the app's icon
+ * for the same thing, which takes the color of the text around it.
  */
 export function PrototypeIcon({
   name,
@@ -146,6 +218,17 @@ export function PrototypeIcon({
   size?: number;
   className?: string;
 }) {
+  const usesAppIcons = useUsesAppIcons();
+  if (usesAppIcons) {
+    return (
+      <Icon
+        className={className}
+        name={APP_ICONS[name]}
+        size={size}
+        aria-hidden
+      />
+    );
+  }
   return (
     <img
       className={className}

@@ -3,7 +3,11 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { ColorSelectorPopover } from "metabase/common/components/ColorSelector/ColorSelectorPopover";
-import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
+import {
+  PrototypeIcon,
+  getPrototypeIconName,
+  useUsesAppIcons,
+} from "metabase/prototype";
 import expandSmallIcon from "metabase/prototype_img/icons/Icon=expand-small.svg?source";
 import { useDispatch } from "metabase/redux";
 import { Box, Icon, Menu, Popover, UnstyledButton } from "metabase/ui";
@@ -283,6 +287,17 @@ function StyleControls({ dashcard }: { dashcard: QuestionDashboardCard }) {
 }
 
 function ExpandIcon() {
+  const usesAppIcons = useUsesAppIcons();
+  if (usesAppIcons) {
+    return (
+      <Icon
+        name="chevrondown"
+        size={12}
+        c="icon-secondary-inverse"
+        aria-hidden
+      />
+    );
+  }
   return (
     <Box
       component="span"

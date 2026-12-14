@@ -39,6 +39,16 @@ function parseStoredValue<S extends PrototypeSetting>(
   }
 }
 
+/** The current value of a prototype setting, for code outside React, such as Redux actions. */
+export function getPrototypeSetting<S extends PrototypeSetting>(
+  setting: S,
+): S["defaultValue"] {
+  return parseStoredValue(
+    setting,
+    localStorage.getItem(STORAGE_KEY_PREFIX + setting.key) ?? undefined,
+  );
+}
+
 /**
  * The current value of a prototype setting and a function to change it.
  * Values are stored in the browser's local storage, so they stay after a

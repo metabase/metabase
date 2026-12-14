@@ -41,7 +41,6 @@ export const AddLinkOrEmbedButton = () => {
       <Menu.Target>
         <ToolbarButton
           tooltipLabel={t`Add a link or iframe`}
-          w="3rem"
           data-element-id={t`Add a link or iframe`}
           aria-label={t`Add a link or iframe`}
         >

@@ -12,6 +12,7 @@ import {
   type PrototypeIconName,
   getPrototypeIconName,
   usePrototypeSetting,
+  useUsesAppIcons,
 } from "metabase/prototype";
 import warningSmallIcon from "metabase/prototype_img/icons/Icon=warning-small.svg?source";
 import { useDispatch, useSelector } from "metabase/redux";
@@ -1136,12 +1137,7 @@ function ColumnSelect({
       >
         {columnLabel == null ? (
           <>
-            <Box
-              component="span"
-              className={S.WarningIcon}
-              style={{ maskImage: WARNING_ICON_MASK }}
-              aria-hidden
-            />
+            <WarningIcon />
             <Text className={S.PillPlaceholder}>{t`Select column`}</Text>
           </>
         ) : (
@@ -1349,6 +1345,29 @@ function FilterSettingsPopover({
         />
       </Popover.Dropdown>
     </Popover>
+  );
+}
+
+/** The warning of a pill with no column: the new icon, or in Version C the app's */
+function WarningIcon() {
+  const usesAppIcons = useUsesAppIcons();
+  if (usesAppIcons) {
+    return (
+      <Icon
+        name="warning"
+        size={SMALL_ICON_SIZE}
+        c="feedback-warning-strong"
+        aria-hidden
+      />
+    );
+  }
+  return (
+    <Box
+      component="span"
+      className={S.WarningIcon}
+      style={{ maskImage: WARNING_ICON_MASK }}
+      aria-hidden
+    />
   );
 }
 

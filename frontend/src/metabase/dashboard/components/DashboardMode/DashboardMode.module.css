@@ -24,3 +24,16 @@
 .AddButtons > * + * {
   border-left: 0.5px solid var(--mb-color-border-neutral-strong);
 }
+
+/* Version C: the buttons that add things stand apart, with no box around them; `gap` is the space between them. Figma: node 209:236 */
+.PlainAddButtons {
+  gap: var(--mantine-spacing-sm);
+}
+
+.PlainAddButtons button {
+  width: 2rem;
+  min-width: 2rem;
+  height: 2rem;
+  min-height: 2rem;
+  border-radius: var(--mantine-radius-xs);
+}

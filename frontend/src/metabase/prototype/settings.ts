@@ -27,6 +27,9 @@ export const PROTOTYPE_VERSION: SegmentedPrototypeSetting = {
  * submenu shows them. Each prototype branch lists its own settings here and
  * reads them with `usePrototypeSetting`. See PROTOTYPE.md.
  */
+/** Version C: how large every new card that shows data starts, in grid columns and rows. */
+export const NEW_CARD_SIZE = { width: 8, height: 6 };
+
 export const PROTOTYPE_SETTINGS: readonly PrototypeSetting[] = [
   PROTOTYPE_VERSION,
 ];
