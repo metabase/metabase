@@ -22,7 +22,6 @@
     transform with no `:export` is never exported. A transform with `:validates-query?` imports a query that it
     validates against the query schema itself, so an import leaves its column out of the check of the entity
     against `:schema`.
-  - `:defaults`, the default `true` or `false` of the boolean columns whose key has no default in `:schema`.
   - `:identity`, the columns whose values make the ref of a row, which finds the row an imported row updates,
     `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
@@ -106,7 +105,6 @@
    [:copy                {:optional true} [:sequential :keyword]]
    [:skip                {:optional true} [:sequential :keyword]]
    [:transform           {:optional true} [:map-of :keyword ::transform]]
-   [:defaults            {:optional true} [:map-of :keyword :boolean]]
    [:identity            {:optional true} [:sequential {:min 1} :keyword]]
    [:children            {:optional true} [:map-of :keyword :keyword]]
    [:parent              {:optional true} ::parent]
@@ -161,18 +159,17 @@
       nil)))
 
 (defn boolean-defaults
-  "The map from each boolean key of the entities of `model` that has a default in the `:schema` of its spec, or in its
-  `:defaults`, to that default."
+  "The map from each boolean key of the entities of `model` that has a default in the `:schema` of its spec to that
+  default."
   [model]
   (let [schema (schema model)]
-    (into (or (:defaults (spec-of model)) {})
-          (mr/cached ::boolean-defaults schema
-                     (fn []
-                       (into {}
-                             (keep (fn [[k schema]]
-                                     (let [default (:default (mc/properties schema))]
-                                       (when (boolean? default) [k default]))))
-                             (schema-entries (mr/resolve-schema schema))))))))
+    (mr/cached ::boolean-defaults schema
+               (fn []
+                 (into {}
+                       (keep (fn [[k schema]]
+                               (let [default (:default (mc/properties schema))]
+                                 (when (boolean? default) [k default]))))
+                       (schema-entries (mr/resolve-schema schema)))))))
 
 (defn- call
   "What the fn under `k` in the spec of `model` returns for `args`, or `default` returns for them when the spec has none."

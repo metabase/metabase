@@ -7,6 +7,7 @@
    [malli.error :as me]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
    [metabase.models.resolution :as models.resolution]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
@@ -137,14 +138,15 @@
   "The columns a spec never declares, since serialization never exports them."
   #{:id :created_at :updated_at :worktree_id})
 
-(defn- boolean-default
-  "The boolean value of `default-value`, the database default of a column, or nil when it is none."
+(defn- column-default
+  "The value of `default-value`, the database default of a column, as a file holds it, or nil when it is none."
   [default-value]
-  (when default-value
-    (case (u/upper-case-en default-value)
-      ("TRUE" "'TRUE'")   true
-      ("FALSE" "'FALSE'") false
-      nil)))
+  (when-let [s (some-> default-value (str/replace #"^'(.*)'$" "$1"))]
+    (case (u/lower-case-en s)
+      "null"  nil
+      "true"  true
+      "false" false
+      (or (parse-long s) s))))
 
 (defn- table-columns
   "The map from each column of the table of `model` to its type info, by lower-case keyword."
@@ -163,18 +165,109 @@
           (testing "copies, transforms and skips exactly the columns of its table"
             (is (= (set/difference columns implicit-columns) (set declared)))))))))
 
-(deftest specs-declare-exactly-boolean-defaults-test
-  (mt/with-empty-h2-app-db!
-    (doseq [[model-name model spec] (model-specs)]
-      (testing model-name
-        (let [serialized (set (concat (:copy spec)
-                                      (for [[k t] (:transform spec)
-                                            :when (:export t)]
-                                        k)))
-              expected   (into {}
-                               (keep (fn [[k {:keys [default]}]]
-                                       (let [v (boolean-default default)]
-                                         (when (and (some? v) (contains? serialized k))
-                                           [k v]))))
-                               (table-columns model))]
-          (is (= expected (serialization.spec/boolean-defaults model))))))))
+(def ^:private derived-columns
+  "The required columns a file can leave out, as the write functions derive them from the rest of the entity: the
+  Database of a Card from its query, the location of a Collection from its parent, and the icon of a Timeline event from
+  its Timeline. The schema of a Collection derives its slug from its name, and the value of a Setting is not written as
+  a row."
+  {:model/Card          #{:database_id}
+   :model/Collection    #{:location :slug}
+   :model/Setting       #{:value}
+   :model/TimelineEvent #{:icon}})
+
+(def ^:private missing-in-valid-files
+  "The required columns that files an import must accept can lack: the engine of the internal analytics Database, whose
+  local value it keeps, the Field of a Dimension nested in it, and the entity id of an OsiAiContext of release 64 or
+  older, which its entity identifies."
+  {:model/Database     #{:engine}
+   :model/Dimension    #{:field_id}
+   :model/OsiAiContext #{:entity_id}})
+
+(def ^:private other-defaults
+  "The columns whose schema has another default than the database, whose default is the one of rows that predate the
+  column, or the id of a row: the current `card_schema`, and the email of the internal User."
+  {:model/Card      #{:card_schema}
+   :model/Glossary  #{:creator_id}
+   :model/Transform #{:creator_id}})
+
+(defn- schema-properties
+  "The map from each key of the external schema of `spec` to `{:optional bool :default value :nilable bool}`."
+  [spec]
+  (let [schema (mc/deref-all (mr/resolve-schema (:schema spec)))
+        schema (if (= :and (mc/type schema)) (mc/deref-all (first (mc/children schema))) schema)
+        maps   (if (= :multi (mc/type schema))
+                 (map (comp mc/deref-all peek) (mc/children schema))
+                 [schema])]
+    (into {}
+          (for [m maps, [k props child] (mc/children m)]
+            [k {:optional (boolean (:optional props))
+                :default  (:default (mc/properties child))
+                :nilable  (mr/validate child nil)}]))))
+
+(defn- exported-columns
+  "The `[column key]` pairs of the columns `spec` copies or exports, but its parent column, with the keys of an entity
+  that hold them."
+  [spec]
+  (concat (map (juxt identity identity) (:copy spec))
+          (for [[k transform] (:transform spec)
+                :when (:export transform)]
+            [k (:as transform k)])))
+
+(deftest external-schemas-cover-required-columns-test
+  (testing "for each column that is not nullable, the external schema has a default or requires the key, so that an
+           import never leaves a missing key to the hooks or the database"
+    (mt/with-empty-h2-app-db!
+      (doseq [[model-name model spec] (model-specs)
+              :let [columns    (table-columns model)
+                    properties (schema-properties spec)
+                    nested?    (some? (:parent spec))]
+              [column k] (exported-columns spec)
+              :let [{:keys [notnull default]} (get columns column)
+                    property                  (get properties k)]
+              :when (not (or (contains? (get derived-columns model) column)
+                             (contains? (get missing-in-valid-files model) column)))]
+        (testing (str model-name " " k)
+          (when (and notnull (not (and nested? (= :entity_id k))))
+            (is (=? {:optional false :nilable false} property)))
+          (when-let [expected (and (not (contains? (get other-defaults model) column))
+                                   (some? (column-default default))
+                                   [(column-default default)])]
+            (is (= expected [(:default property)]))))))))
+
+(deftest defaults-fill-missing-keys-test
+  (testing "normalizing gives each missing or nil key the default of its schema, a valid value"
+    (doseq [[model-name model spec] (model-specs)
+            [k {:keys [default]}]    (schema-properties spec)
+            :when (some? default)
+            :let  [entity (if (= :model/Channel model) {:type "channel/email"} {})]]
+      (testing (str model-name " " k)
+        (let [value (get (lib/normalize (:schema spec) entity) k)]
+          (is (some? value))
+          (is (= value (get (lib/normalize (:schema spec) (assoc entity k nil)) k))))))))
+
+(deftest boolean-defaults-match-database-test
+  (testing "an export leaves out exactly the boolean columns at their database default"
+    (mt/with-empty-h2-app-db!
+      (doseq [[model-name model spec] (model-specs)]
+        (testing model-name
+          (let [columns (table-columns model)]
+            (is (= (into {}
+                         (keep (fn [[column k]]
+                                 (let [default (column-default (:default (get columns column)))]
+                                   (when (boolean? default) [k default]))))
+                         (exported-columns spec))
+                   (serialization.spec/boolean-defaults model)))))))))
+
+(deftest write-schemas-have-no-row-defaults-test
+  (testing "the defaults of the row schema of a model stay out of the schemas of what its writes take, so that an update
+           never writes a default over a column given as nil"
+    (doseq [[model-name _model spec] (model-specs)
+            :let  [external (:schema spec)]
+            :when (keyword? external)
+            suffix ["create" "update" "revision"]
+            :let  [write-schema (keyword (namespace external)
+                                         (str (str/replace (name external) #"^external-" "") "." suffix))]
+            :when (mr/registered-schema write-schema)
+            [k {:keys [default]}] (schema-properties {:schema write-schema})]
+      (testing (str model-name " " write-schema " " k)
+        (is (nil? default))))))
