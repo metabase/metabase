@@ -6,6 +6,7 @@
    [metabase-enterprise.test :as met]
    [metabase.collections.models.collection :as collection]
    [metabase.content-verification.models.moderation-review :as moderation-review]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.stale-test :refer [with-stale-items
                                 stale-dashboard
                                 stale-card
@@ -13,7 +14,6 @@
                                 date-months-ago
                                 datetime-months-ago]]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import (java.time LocalDate)))
 
@@ -463,29 +463,91 @@
                  :sort-column    :name
                  :sort-direction :asc})))))))
 
-(deftest questions-with-alerts-are-excluded
+(defn- find-stale-in [col-id]
+  (stale/find-candidates
+   {:collection-ids #{col-id}
+    :cutoff-date    (date-months-ago 6)
+    :limit          10
+    :offset         0
+    :sort-column    :name
+    :sort-direction :asc}))
+
+(deftest questions-with-active-alerts-are-excluded
   (mt/with-temp [:model/Collection {col-id :id} {}
-                 :model/Card {card-id :id} (stale-card {:name          "A"
-                                                        :collection_id col-id})
-                 :model/Card {card-2-id :id} (stale-card {:name "B"
-                                                          :collection_id col-id})
-                 :model/Pulse pulse {:alert_condition  "rows"
-                                     :alert_first_only false
-                                     :creator_id       (mt/user->id :rasta)
-                                     :name             nil}
-                 :model/PulseCard _ {:pulse_id (u/the-id pulse)
-                                     :card_id  card-id
-                                     :position 0}]
+                 :model/Card {card-2-id :id} (stale-card {:name "B" :collection_id col-id})]
+    (notification.tu/with-card-notification [_ {:card (stale-card {:name "A" :collection_id col-id})}]
+      (is (= {:rows  [{:model :model/Card :id card-2-id}]
+              :total 1}
+             (find-stale-in col-id))
+          "should not include cards with an active alert"))))
+
+(deftest questions-with-inactive-alerts-are-stale
+  (mt/with-temp [:model/Collection {col-id :id} {}]
+    (notification.tu/with-card-notification [notification {:card         (stale-card {:name "A" :collection_id col-id})
+                                                           :notification {:active false}}]
+      (let [card-id (-> notification :payload :card_id)]
+        ;; the unarchived alert row v54 left in pulse, for an alert since deactivated
+        (mt/with-temp [:model/Pulse {pulse-id :id} {:alert_condition  "rows"
+                                                    :alert_first_only false
+                                                    :creator_id       (mt/user->id :rasta)
+                                                    :name             nil}
+                       :model/PulseCard _ {:pulse_id pulse-id :card_id card-id :position 0}]
+          (is (= {:rows  [{:model :model/Card :id card-id}]
+                  :total 1}
+                 (find-stale-in col-id))
+              "should include cards whose only alert is inactive"))))))
+
+(deftest questions-with-only-leftover-alert-pulses-are-stale
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
+                 :model/Pulse {pulse-id :id} {:alert_condition  "rows"
+                                              :alert_first_only false
+                                              :creator_id       (mt/user->id :rasta)
+                                              :name             nil}
+                 :model/PulseCard _ {:pulse_id pulse-id :card_id card-id :position 0}]
+    (is (= {:rows  [{:model :model/Card :id card-id}]
+            :total 1}
+           (find-stale-in col-id))
+        "an alert row left in pulse does not keep a card in use")))
+
+(deftest questions-in-dashboard-subscriptions-are-excluded
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
+                 :model/Card {card-2-id :id} (stale-card {:name "B" :collection_id col-id})
+                 :model/Dashboard {dash-id :id} {}
+                 :model/Pulse {pulse-id :id} {:creator_id   (mt/user->id :rasta)
+                                              :name         nil
+                                              :dashboard_id dash-id}
+                 :model/PulseCard _ {:pulse_id pulse-id :card_id card-id :position 0}]
     (is (= {:rows  [{:model :model/Card :id card-2-id}]
             :total 1}
-           (stale/find-candidates
-            {:collection-ids #{col-id}
-             :cutoff-date    (date-months-ago 6)
-             :limit          10
-             :offset         0
-             :sort-column    :name
-             :sort-direction :asc}))
-        "should not include cards with alerts")))
+           (find-stale-in col-id))
+        "should not include cards in a live dashboard subscription")))
+
+(deftest questions-in-archived-pulses-are-listed-once-test
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
+                 :model/Card {card-2-id :id} (stale-card {:name "B" :collection_id col-id})
+                 :model/Dashboard {dash-id :id} {}
+                 :model/Pulse {live-id :id} {:creator_id   (mt/user->id :rasta)
+                                             :name         nil
+                                             :dashboard_id dash-id}
+                 :model/Pulse {archived-id :id} {:creator_id   (mt/user->id :rasta)
+                                                 :name         nil
+                                                 :dashboard_id dash-id
+                                                 :archived     true}
+                 :model/Pulse {archived-2-id :id} {:creator_id   (mt/user->id :rasta)
+                                                   :name         nil
+                                                   :dashboard_id dash-id
+                                                   :archived     true}
+                 :model/PulseCard _ {:pulse_id live-id :card_id card-id :position 0}
+                 :model/PulseCard _ {:pulse_id archived-id :card_id card-id :position 0}
+                 :model/PulseCard _ {:pulse_id archived-id :card_id card-2-id :position 1}
+                 :model/PulseCard _ {:pulse_id archived-2-id :card_id card-2-id :position 0}]
+    (is (= {:rows  [{:model :model/Card :id card-2-id}]
+            :total 1}
+           (find-stale-in col-id))
+        "a card in a live and an archived pulse is in use; a card in two archived pulses is listed once")))
 
 (deftest dashboards-with-subscriptions-are-excluded
   (mt/with-temp [:model/Collection {col-id :id} {}

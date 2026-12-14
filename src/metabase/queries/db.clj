@@ -662,7 +662,8 @@
         (->> (mapv #(collection.root/hydrate-root-collection % root))))))
 
 (mu/defn stale-card-candidates :- ::funnysql.schema/query.select
-  "The query of the Cards that are stale for `opts`, `{:collection-ids (:all | #{int|nil}), :cutoff-date local-date}`."
+  "The query of the Cards that are stale for `opts`, `{:collection-ids (:all | #{int|nil}), :cutoff-date local-date}`.
+  An active card alert or a live dashboard subscription keeps a Card in use."
   [opts :- ::staleness/candidates-options]
   ^:allow-subquery {:select [:card.id
                              [[:literal "Card"] :model]
@@ -675,15 +676,24 @@
                                                                                [:= :mr.moderated_item_type [:literal "card"]]
                                                                                [:= :mr.most_recent true]
                                                                                [:= :mr.status [:literal "verified"]]]
-                                [(t2/table-name :model/PulseCard) :pulse_card] [:= :pulse_card.card_id :card.id]
-                                [(t2/table-name :model/Pulse) :pulse] [:and
-                                                                       [:= :pulse_card.pulse_id :pulse.id]
-                                                                       [:= :pulse.archived false]]
                                 :sandboxes [:= :sandboxes.card_id :card.id]
                                 [(t2/table-name :model/Collection) :collection] [:= :collection.id :card.collection_id]]
                     :where [:and
                             [:= :sandboxes.id nil]
-                            [:= :pulse.id nil]
+                            [:not [:exists ^:allow-subquery {:select [1]
+                                                             :from   [[(t2/table-name :model/Notification) :n]]
+                                                             :join   [[(t2/table-name :model/NotificationCard) :nc] [:= :nc.id :n.payload_id]]
+                                                             :where  [:and
+                                                                      [:= :n.payload_type "notification/card"]
+                                                                      [:= :n.active true]
+                                                                      [:= :nc.card_id :card.id]]}]]
+                            [:not [:exists ^:allow-subquery {:select [1]
+                                                             :from   [[(t2/table-name :model/PulseCard) :pc]]
+                                                             :join   [[(t2/table-name :model/Pulse) :p] [:= :p.id :pc.pulse_id]]
+                                                             :where  [:and
+                                                                      [:= :pc.card_id :card.id]
+                                                                      [:= :p.archived false]
+                                                                      [:not= :p.dashboard_id nil]]}]]
                             [:= :mr.id nil]
                             [:= :card.archived false]
                             [:<= :card.last_used_at (:cutoff-date opts)]
