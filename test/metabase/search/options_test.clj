@@ -117,7 +117,7 @@
                            :creator-id     {:value #{creator}, :expected #{first-id}}
                            :database-id    {:value db-id, :expected #{first-id}}
                            :id             {:value #{first-id}, :expected #{first-id}}
-                           :last-edited-at {:value "2023-05-04", :expected #{first-id}}
+                           :last-edited-at {:value "2023-05-06", :expected #{second-id}}
                            :last-editor-id {:value #{creator}, :expected #{first-id}}
                            :verified       {:value true, :expected #{first-id}}
                            :curated        {:value true, :expected #{first-id}}
@@ -126,11 +126,9 @@
                  {:cases          cases
                   :base
                   (assoc params :current-user-id other-creator :search-string search-term :models #{"card"})
-                  :boundary-cases (into [[[:last-edited-at "2023-05-06"]
-                                          {:options {:filters {:last-edited-at "2023-05-06"}}, :expected #{second-id}}]]
-                                        (for [k [:created-at :last-edited-at]
-                                              value ["2023-05-04~" "2023-05-04T10:30:00~"]]
-                                          [[k value] {:options {:filters {k value}}, :expected #{second-id}}]))
+                  :boundary-cases (for [k [:created-at :last-edited-at]
+                                        value ["2023-05-04~" "2023-05-04T10:30:00~"]]
+                                    [[k value] {:options {:filters {k value}}, :expected #{second-id}}])
                   :rows           [{:model            "card"
                                     :model_id         (str first-id)
                                     :collection_id    collection-id
