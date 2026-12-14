@@ -33,16 +33,15 @@ export function getDateFilterDisplayName(
       return c("After a date. Example: After Jan 20.").t`After ${label}`;
     })
     .with({ type: "exclude", operator: "!=" }, ({ values, unit }) => {
-      if (values.length <= MAX_LISTED_EXCLUDED_VALUES && unit != null) {
+      if (values.length <= MAX_LISTED_EXCLUDED_VALUES && unit !== undefined) {
         return t`Exclude ${label}`;
-      } else {
-        const count = values.length;
-        return ngettext(
-          msgid`Exclude ${count} selection`,
-          `Exclude ${count} selections`,
-          count,
-        );
       }
+      const count = values.length;
+      return ngettext(
+        msgid`Exclude ${count} selection`,
+        `Exclude ${count} selections`,
+        count,
+      );
     })
     .otherwise(() => {
       return label;
@@ -84,17 +83,12 @@ export function getDateFilterValueLabel(
       },
     )
     .with({ type: "exclude", operator: "!=" }, ({ values, unit }) => {
-      if (values.length <= MAX_LISTED_EXCLUDED_VALUES && unit != null) {
+      if (values.length <= MAX_LISTED_EXCLUDED_VALUES && unit !== undefined) {
         const parts = values.map((value) => formatExcludeUnit(value, unit));
         return parts.join(", ");
-      } else {
-        const count = values.length;
-        return ngettext(
-          msgid`${count} selection`,
-          `${count} selections`,
-          count,
-        );
       }
+      const count = values.length;
+      return ngettext(msgid`${count} selection`, `${count} selections`, count);
     })
     .with({ type: "exclude", operator: "is-null" }, () => {
       return t`Is empty`;
