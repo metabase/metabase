@@ -61,6 +61,27 @@ describe("getEmbeddingMode", () => {
     ]);
   });
 
+  it("should use the product analysis mode for a product analysis", () => {
+    const analysisAction: ClickAction = { ...action, name: "analysis" };
+    const mode = getEmbeddingMode({
+      queryMode,
+      productAnalysisQueryMode: {
+        name: "test-product-analysis",
+        hasDrills: false,
+        clickActions: [() => [analysisAction]],
+      },
+    });
+    const analysis = new Question(
+      createMockCard({ type: "product-analysis" }),
+      createMockMetadata({}),
+    );
+
+    expect(mode.actionsForClick({}, { question: analysis })).toEqual([
+      analysisAction,
+    ]);
+    expect(mode.actionsForClick({}, { question })).toEqual([action]);
+  });
+
   it("should warn and keep the actions when the plugin returns something else", () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     const mode = getEmbeddingMode({
