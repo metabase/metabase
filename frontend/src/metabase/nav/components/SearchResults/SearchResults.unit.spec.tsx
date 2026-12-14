@@ -11,8 +11,6 @@ import {
   screen,
   waitForLoaderToBeRemoved,
 } from "__support__/ui";
-import type { SearchResultsFooter } from "metabase/nav/components/search/SearchResults";
-import { SearchResults } from "metabase/nav/components/search/SearchResults";
 import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
 import type { SearchResult } from "metabase-types/api";
@@ -22,6 +20,8 @@ import {
   createMockUser,
 } from "metabase-types/api/mocks";
 
+import { SearchResults } from "./SearchResults";
+
 // Every test here waits out the real search debounce, which is 500ms of idling
 // per test and nothing else. The debounce has no behaviour these tests assert.
 jest.mock("metabase/utils/constants", () => ({
@@ -29,18 +29,12 @@ jest.mock("metabase/utils/constants", () => ({
   SEARCH_DEBOUNCE_DURATION: 0,
 }));
 
-type SearchResultsSetupProps = {
+type SetupOpts = {
   searchResults?: SearchResult[];
   forceEntitySelect?: boolean;
   searchText?: string;
-  footer?: SearchResultsFooter;
+  hasFooter?: boolean;
 };
-
-const TEST_FOOTER: SearchResultsFooter = ({ metadata }) => (
-  <div data-testid="footer">
-    <div data-testid="test-total">{metadata.total}</div>
-  </div>
-);
 
 const TEST_SEARCH_RESULTS = [1, 2, 3].map((id, index) =>
   createMockSearchResult({
@@ -53,8 +47,8 @@ const setup = async ({
   searchResults = TEST_SEARCH_RESULTS,
   forceEntitySelect = false,
   searchText = "test",
-  footer = null,
-}: SearchResultsSetupProps = {}) => {
+  hasFooter = false,
+}: SetupOpts = {}) => {
   setupUserRecipientsEndpoint({ users: [createMockUser()] });
   setupSearchEndpoints(searchResults);
   setupCollectionByIdEndpoint({
@@ -62,6 +56,7 @@ const setup = async ({
   });
 
   const onEntitySelect = jest.fn();
+  const onFooterSelect = jest.fn();
 
   const { router } = renderWithProviders(
     <Route
@@ -71,8 +66,17 @@ const setup = async ({
           onEntitySelect={onEntitySelect}
           forceEntitySelect={forceEntitySelect}
           searchText={searchText}
-          footerComponent={footer}
           context="search-bar"
+          renderFooter={
+            hasFooter
+              ? ({ total, isSelected }) => (
+                  <div data-testid="footer" data-selected={isSelected}>
+                    {total}
+                  </div>
+                )
+              : undefined
+          }
+          onFooterSelect={onFooterSelect}
         />
       }
     />,
@@ -85,6 +89,7 @@ const setup = async ({
 
   return {
     onEntitySelect,
+    onFooterSelect,
     router: checkNotNull(router),
   };
 };
@@ -174,13 +179,32 @@ describe("SearchResults", () => {
     expect(router.location.pathname).toEqual("/");
   });
 
-  it("should render the footer with metadata", async () => {
-    await setup({ footer: TEST_FOOTER });
+  it("should render the footer with the total number of results", async () => {
+    await setup({ hasFooter: true });
 
-    expect(screen.getByTestId("footer")).toBeInTheDocument();
-    expect(screen.getByTestId("test-total")).toHaveTextContent(
+    expect(screen.getByTestId("footer")).toHaveTextContent(
       TEST_SEARCH_RESULTS.length.toString(),
     );
+  });
+
+  it("should select the footer with the keyboard after the last result", async () => {
+    const { onEntitySelect, onFooterSelect } = await setup({ hasFooter: true });
+
+    await userEvent.keyboard("{arrowup}");
+    expect(screen.getByTestId("footer")).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    await userEvent.keyboard("{enter}");
+
+    expect(onFooterSelect).toHaveBeenCalledTimes(1);
+    expect(onEntitySelect).not.toHaveBeenCalled();
+  });
+
+  it("should not render the footer without results", async () => {
+    await setup({ searchResults: [], hasFooter: true });
+
+    expect(screen.queryByTestId("footer")).not.toBeInTheDocument();
   });
 
   it("should only call the /api/user/recipients endpoint once even if there are multiple search results", async () => {

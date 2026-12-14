@@ -28,14 +28,6 @@ jest.mock("metabase/utils/constants", () => ({
   SEARCH_DEBOUNCE_DURATION: 0,
 }));
 
-// Mock MIN_RESULTS_FOR_FOOTER_TEXT so we don't have to generate a ton of elements for the footer test
-jest.mock(
-  "metabase/nav/components/search/SearchResultsDropdown/constants",
-  () => ({
-    MIN_RESULTS_FOR_FOOTER_TEXT: 1,
-  }),
-);
-
 const TEST_COLLECTION = createMockCollection();
 
 const TEST_SEARCH_RESULTS = [
@@ -56,12 +48,17 @@ const TEST_SEARCH_RESULTS = [
   }),
 ];
 
+type SetupOpts = {
+  searchResults?: SearchResult[];
+  searchText?: string;
+};
+
 const setup = async ({
   searchResults = TEST_SEARCH_RESULTS,
   searchText = "Test",
-}: { searchResults?: SearchResult[]; searchText?: string } = {}) => {
+}: SetupOpts = {}) => {
   const onSearchItemSelect = jest.fn();
-  const goToSearchApp = jest.fn();
+  const onFooterSelect = jest.fn();
 
   setupSearchEndpoints(searchResults);
   setupUserRecipientsEndpoint({ users: [createMockUser()] });
@@ -76,8 +73,7 @@ const setup = async ({
         <SearchResultsDropdown
           searchText={searchText}
           onSearchItemSelect={onSearchItemSelect}
-          goToSearchApp={goToSearchApp}
-          context="search-bar"
+          onFooterSelect={onFooterSelect}
         />
       }
     />,
@@ -88,7 +84,7 @@ const setup = async ({
 
   await waitForLoaderToBeRemoved();
 
-  return { onSearchItemSelect, goToSearchApp, router: checkNotNull(router) };
+  return { onSearchItemSelect, onFooterSelect, router: checkNotNull(router) };
 };
 
 describe("SearchResultsDropdown", () => {
@@ -103,11 +99,11 @@ describe("SearchResultsDropdown", () => {
     expect(router.location.pathname).toEqual("/question/1-test-1");
   });
 
-  it("should call goToSearchApp when the footer is clicked", async () => {
-    const { goToSearchApp } = await setup();
+  it("should call onFooterSelect when the footer is clicked", async () => {
+    const { onFooterSelect } = await setup();
     const footer = await screen.findByTestId("search-dropdown-footer");
     await userEvent.click(footer);
-    expect(goToSearchApp).toHaveBeenCalled();
+    expect(onFooterSelect).toHaveBeenCalled();
   });
 
   it("should call onSearchItemSelect when a result is clicked and has type=indexed-entity", async () => {
@@ -126,21 +122,25 @@ describe("SearchResultsDropdown", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("should only render 'View all results' if there are less than MAX_SEARCH_RESULTS_FOR_FOOTER results for the footer", async () => {
-    await setup({ searchResults: TEST_SEARCH_RESULTS.slice(0, 1) });
-    expect(screen.getByTestId("search-dropdown-footer")).toBeInTheDocument();
-    expect(screen.getByText("View and filter results")).toBeInTheDocument();
+  it("should leave the total out of the footer when there are few results", async () => {
+    await setup();
+    expect(screen.getByTestId("search-dropdown-footer")).toHaveTextContent(
+      "View and filter results",
+    );
   });
 
-  it("should render 'View all X results' if there are more than MAX_SEARCH_RESULTS_FOR_FOOTER results for the footer", async () => {
+  it("should render the total in the footer when there are more than 4 results", async () => {
     await setup({
-      searchText: "e",
-    });
-    expect(screen.getByTestId("search-dropdown-footer")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        `View and filter all ${TEST_SEARCH_RESULTS.length} results`,
+      searchResults: [1, 2, 3, 4, 5].map((id) =>
+        createMockSearchResult({
+          id,
+          name: `Test ${id}`,
+          collection: TEST_COLLECTION,
+        }),
       ),
-    ).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("search-dropdown-footer")).toHaveTextContent(
+      "View and filter all 5 results",
+    );
   });
 });

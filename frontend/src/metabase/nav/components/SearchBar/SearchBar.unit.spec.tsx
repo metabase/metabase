@@ -9,15 +9,14 @@ import {
 } from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
 import {
+  act,
   renderWithProviders,
   screen,
   waitFor,
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import { SearchBar } from "metabase/nav/components/search/SearchBar";
 import { Route } from "metabase/router";
-import * as iframeUtils from "metabase/utils/iframe";
 import { checkNotNull } from "metabase/utils/types";
 import type { CollectionItem, RecentItem } from "metabase-types/api";
 import {
@@ -25,6 +24,8 @@ import {
   createMockRecentTableItem,
   createMockUser,
 } from "metabase-types/api/mocks";
+
+import { SearchBar } from "./SearchBar";
 
 // The search debounce is idle time in these tests: they assert what a search
 // returns, not that the input waits before it asks.
@@ -234,34 +235,48 @@ describe("SearchBar", () => {
     });
   });
 
-  describe("command palette trigger", () => {
-    it("should show the trigger when the search bar is active", async () => {
+  describe("activating the search bar", () => {
+    it("should focus the search bar with the forward slash", async () => {
       setup();
 
-      await userEvent.click(getSearchBar());
+      await userEvent.keyboard("/");
 
-      expect(
-        await screen.findByRole("button", { name: / \+ K/ }),
-      ).toBeInTheDocument();
+      expect(getSearchBar()).toHaveFocus();
+      expect(await screen.findByText("Recents ABC")).toBeInTheDocument();
     });
 
-    it("should not be accessible when doing full app embedding", async () => {
-      const isWithinIframeSpy = jest
-        .spyOn(iframeUtils, "isWithinIframe")
-        .mockReturnValue(true);
+    it.each([
+      {
+        name: "Escape is pressed",
+        leave: () => userEvent.keyboard("{Escape}"),
+      },
+      {
+        name: "the user clicks outside",
+        leave: () => userEvent.click(document.body),
+      },
+    ])("should close the dropdown when $name", async ({ leave }) => {
+      setup();
+      await userEvent.click(getSearchBar());
+      expect(await screen.findByText("Recents ABC")).toBeInTheDocument();
 
-      try {
-        setup();
+      await leave();
 
-        await userEvent.click(getSearchBar());
+      expect(
+        screen.queryByTestId("search-results-floating-container"),
+      ).not.toBeInTheDocument();
+    });
 
-        expect(await screen.findByText("Recents ABC")).toBeInTheDocument();
-        expect(
-          screen.queryByRole("button", { name: / \+ K/ }),
-        ).not.toBeInTheDocument();
-      } finally {
-        isWithinIframeSpy.mockRestore();
-      }
+    it("should close the dropdown and reset the text when the page changes", async () => {
+      const { router } = setup();
+      await userEvent.type(getSearchBar(), "BC");
+      expect(getFloatingContainer()).toBeInTheDocument();
+
+      await act(() => router.navigate("/browse"));
+
+      expect(
+        screen.queryByTestId("search-results-floating-container"),
+      ).not.toBeInTheDocument();
+      expect(getSearchBar()).toHaveValue("");
     });
   });
 

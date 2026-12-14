@@ -8,8 +8,8 @@ import type { SearchResult } from "metabase-types/api";
 
 import { APP_BAR_HEIGHT } from "../../../constants";
 import { AppSwitcher } from "../../AppSwitcher";
-import { SearchBar } from "../../search/SearchBar";
-import { SearchButton } from "../../search/SearchButton";
+import { SearchBar } from "../../SearchBar";
+import { SearchButton } from "../../SearchButton";
 import AppBarS from "../AppBar.module.css";
 import { AppBarInfo } from "../AppBarInfo";
 import { AppBarLogo } from "../AppBarLogo";

@@ -1,5 +1,4 @@
 import { VisualState, useKBar } from "kbar";
-import { useCallback } from "react";
 import { t } from "ttag";
 
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
@@ -10,25 +9,25 @@ import { METAKEY } from "metabase/utils/browser";
 
 import S from "./SearchButton.module.css";
 
-export const SearchButton = (props: ButtonProps) => {
+type SearchButtonProps = {
+  mr?: ButtonProps["mr"];
+};
+
+export function SearchButton({ mr }: SearchButtonProps) {
   const location = useLocation();
-  const kbar = useKBar();
-  const { setVisualState } = kbar.query;
+  const { query } = useKBar();
+  const isSmallScreen = useIsSmallScreen();
   const searchText = getSearchTextFromLocation(location);
 
-  const handleClick = useCallback(() => {
-    setVisualState(VisualState.showing);
-  }, [setVisualState]);
-
-  const isSmallScreen = useIsSmallScreen();
+  const handleClick = () => query.setVisualState(VisualState.showing);
 
   if (isSmallScreen) {
     return (
       <ActionIcon
         variant="subtle"
         size="sm"
+        aria-label={t`Search`}
         onClick={handleClick}
-        aria-label="Search"
       >
         <Icon name="search" />
       </ActionIcon>
@@ -37,10 +36,11 @@ export const SearchButton = (props: ButtonProps) => {
 
   return (
     <Button
+      className={S.searchTextButton}
       w="240px"
+      mr={mr}
       c={searchText ? "text-primary" : "text-disabled"}
       leftSection={<Icon name="search" c="text-primary" />}
-      onClick={handleClick}
       styles={{
         inner: {
           width: "100%",
@@ -51,9 +51,8 @@ export const SearchButton = (props: ButtonProps) => {
           width: "100%",
         },
       }}
-      className={S.searchTextButton}
-      aria-label="Search"
-      {...props}
+      aria-label={t`Search`}
+      onClick={handleClick}
     >
       <span>{searchText || t`Search...`}</span>
       <Flex gap="xxs">
@@ -62,4 +61,4 @@ export const SearchButton = (props: ButtonProps) => {
       </Flex>
     </Button>
   );
-};
+}
