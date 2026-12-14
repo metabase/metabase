@@ -88,6 +88,10 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :name "abc"}]}]
                        :expectations expectations}
                       created)))
+            (testing "POST of another test of the card with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This card already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "card-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/card-test" (body card-id)))))
             (testing "GET returns the test with its newest run and whether the user may run it"
               (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by card"
@@ -104,6 +108,40 @@
               (mt/user-http-request :crowberto :get 404 path))
             (finally
               (t2/delete! :model/CardTest :id (:id created)))))))))
+
+(deftest put-of-a-name-another-test-of-the-card-has-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Card     {card-id :id}            (card)
+                   :model/CardTest {a :id}                  {:card_id card-id :name "A"}
+                   :model/CardTest {b :id b-eid :entity_id} {:card_id card-id :name "B"}]
+      (let [refused {:message    (format "This card already has a test named \"A\", with id %d." a)
+                     :error-code "card-test.duplicate-name"}]
+        (testing "a rename onto the name of another test of the card is refused, by id and by entity id"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b) {:name "A"})))
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b-eid) {:name "A"}))))
+        (testing "and the refused requests renamed nothing"
+          (is (= "B" (t2/select-one-fn :name :model/CardTest :id b))))
+        (testing "control: a rename onto a free name is saved"
+          (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" b) {:name "C"})))
+          (is (= "C" (t2/select-one-fn :name :model/CardTest :id b))))))))
+
+(deftest put-that-moves-a-test-onto-a-card-with-a-test-of-its-name-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id}  (card)
+                     :model/Card     {other-id :id} (card)
+                     :model/CardTest {a :id}        {:card_id other-id :name "A" :inputs inputs :expectations expectations}
+                     :model/CardTest {b :id}        {:card_id card-id :name "A" :inputs inputs :expectations expectations}]
+        (let [path (str "ee/card-test/" b)]
+          (testing "a move onto a card that has a test of the name is refused"
+            (is (= {:message    (format "This card already has a test named \"A\", with id %d." a)
+                    :error-code "card-test.duplicate-name"}
+                   (mt/user-http-request :crowberto :put 400 path {:card_id other-id}))))
+          (testing "and the test stays on its card"
+            (is (= card-id (t2/select-one-fn :card_id :model/CardTest :id b))))
+          (testing "control: the same move with a free name is saved"
+            (is (=? {:card_id other-id :name "B"}
+                    (mt/user-http-request :crowberto :put 200 path {:card_id other-id :name "B"})))))))))
 
 (deftest unsaved-run-endpoint-does-not-exist-test
   (mt/with-premium-features #{:transforms-testing}

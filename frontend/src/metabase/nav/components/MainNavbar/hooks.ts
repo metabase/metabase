@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   collectionApi,
@@ -15,13 +15,13 @@ import {
   getUserCanWriteToCollections,
   getUserIsAdmin,
 } from "metabase/current-user";
-import { getCanUploadToDatabase } from "metabase/nav/components/AddDataModal";
 import { PLUGIN_DATA_APPS, PLUGIN_TENANTS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar, openNavbar } from "metabase/redux/app";
 import type { State } from "metabase/redux/store";
 import { useLocation, useParams } from "metabase/router";
 import { useSetting } from "metabase/settings";
+import { isSmallScreen } from "metabase/utils/dom";
 import { is403Error } from "metabase/utils/errors";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type {
@@ -33,8 +33,8 @@ import type {
   ListCollectionItemsRequest,
 } from "metabase-types/api";
 
-import type { CollectionTreeSelection } from "./CollectionTree/types";
-import { getAncestorIds } from "./CollectionTree/utils";
+import { getCanUploadToDatabase } from "../../utils";
+
 import {
   ROOT_COLLECTIONS_REQUEST,
   SHARED_TENANT_ROOT_COLLECTIONS_REQUEST,
@@ -46,9 +46,15 @@ import {
   getHasTableEntityType,
   getIsCurrentDashboardArchived,
 } from "./selectors";
-import type { DataLinks, NavbarSelection, SelectedEntity } from "./types";
+import type {
+  CollectionTreeSelection,
+  DataLinks,
+  NavbarSelection,
+  SelectedEntity,
+} from "./types";
 import {
   getAncestorChildCollectionsRequests,
+  getAncestorIds,
   getDataLinks,
   getLibraryChildCollectionsRequest,
   getLibraryCollection,
@@ -72,6 +78,16 @@ export function useNavbarShortcut(isOpen: boolean) {
   }, [isOpen, dispatch]);
 }
 
+export function useCloseNavbarOnSmallScreen() {
+  const dispatch = useDispatch();
+
+  return useCallback(() => {
+    if (isSmallScreen()) {
+      dispatch(closeNavbar());
+    }
+  }, [dispatch]);
+}
+
 type NavbarData = {
   navbarSelection: NavbarSelection;
   treeSelection: CollectionTreeSelection;
@@ -89,13 +105,13 @@ type NavbarData = {
   hasExternalCollections: boolean;
 };
 
-type NavbarDataResult = {
+type UseNavbarDataResult = {
   data: NavbarData;
   isLoading: boolean;
   isError: boolean;
 };
 
-export function useNavbarData(): NavbarDataResult {
+export function useNavbarData(): UseNavbarDataResult {
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
   const canManageUploads = useSelector(canAccessSettings);
   const isAdmin = useSelector(getUserIsAdmin);
@@ -287,14 +303,14 @@ function isFailedAccessCheck(error: unknown): boolean {
   return error != null && !is403Error(error);
 }
 
-type TreeSelectionResult = {
+type UseTreeSelectionResult = {
   treeSelection: CollectionTreeSelection;
   isLoading: boolean;
 };
 
 function useTreeSelection(
   selectedId: CollectionId | undefined,
-): TreeSelectionResult {
+): UseTreeSelectionResult {
   const {
     currentData: selectedCollection,
     isLoading: isLoadingSelectedCollection,

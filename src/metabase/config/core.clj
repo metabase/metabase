@@ -55,6 +55,8 @@
    :mb-jetty-join                   "true"
    ;; other application settings
    :mb-password-complexity          "normal"
+   ;; What a failed argument check in an `:instrument/args` namespace does in prod: "warn" or "throw"
+   :mb-arg-check-failures           "warn"
    :mb-version-info-url             "https://static.metabase.com/version-info.json"
    :mb-version-info-ee-url          "https://static.metabase.com/version-info-ee.json"
    :mb-ns-trace                     ""                      ; comma-separated namespaces to trace

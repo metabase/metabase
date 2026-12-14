@@ -873,6 +873,9 @@
    [:dashboard-id           {:optional true} [:maybe pos-int?]]
    [:dimensions             {:optional true} [:maybe [:sequential [:ref ::persisted-dimension]]]]
    [:dimension-mappings     {:optional true} [:maybe [:sequential [:ref ::dimension-mapping]]]]
+   ;; the dimension list a user or an import chose for a Metric; nil when it stores none here, and then
+   ;; `:dimensions` and `:dimension-mappings` hold its list, or it has its default list
+   [:curated-dimensions     {:optional true} [:maybe [:sequential [:ref ::curated-dimension]]]]
    [:display-name           {:optional true} [:maybe :string]]
    [:fields                 {:optional true} [:maybe [:ref ::card.result-metadata]]]
    ;;
@@ -996,6 +999,44 @@
    [:default-temporal-unit {:optional true} ::lib.schema.temporal-bucketing/unit]
    ;; At most one dimension per entity may be the default.
    [:default          {:optional true} [:maybe :boolean]]])
+
+(mr/def ::curated-dimension.column-key
+  "The keys of a `::curated-dimension` that name its column, by name, so that a column key means the same on every
+  instance. A key converted from a list in the earlier format whose column is gone holds a placeholder that names no
+  column: the dimension's id as `:column`, or, when the Field of its foreign key was gone as well, `field-<id>` as
+  `:fk`.
+
+  | Where the column lives                                            | Keys                          |
+  |-------------------------------------------------------------------|-------------------------------|
+  | The Metric's own table, or the Card it is based on                | `:column`                     |
+  | Another table, reached through a foreign key                      | `:column` `:fk`               |
+  | A table joined in the Metric's query                              | `:column` `:join-alias`       |
+  | Another table, reached through a foreign key that sits in a join  | `:column` `:fk` `:join-alias` |"
+  [:map
+   ;; the column's name in its source: a Field name, or the column alias of the Card that the Metric is based on
+   [:column     ::lib.schema.common/non-blank-string]
+   ;; the name of the foreign key column that the column is reached through
+   [:fk         {:optional true} ::lib.schema.common/non-blank-string]
+   ;; the alias of the join in the Metric's query that the column comes from, or that its foreign key column does
+   [:join-alias {:optional true} ::lib.schema.common/non-blank-string]])
+
+(mr/def ::curated-dimension
+  "One entry of the curated dimension list of a Metric: a dimension that a user or an import chose, as the app DB
+  stores it. It names its column (see `::curated-dimension.column-key`) and holds what was chosen for the
+  dimension. Everything else about the dimension, such as its types, its group, its field reference and its status,
+  is computed from table metadata when the Metric is read."
+  [:merge
+   ::curated-dimension.column-key
+   [:map
+    [:id                    ::dimension-id]
+    ;; the column's name, unless an import gave the dimension another one
+    [:name                  :string]
+    ;; present only when a user or an import set it
+    [:display-name          {:optional true} ::lib.schema.common/non-blank-string]
+    [:description           {:optional true} :string]
+    [:default-temporal-unit {:optional true} ::lib.schema.temporal-bucketing/unit]
+    ;; at most one entry is the default dimension of the Metric
+    [:default               {:optional true} [:= true]]]])
 
 (mr/def ::measure
   "More or less the same as a [[metabase.measures.models.measure]], but with kebab-case keys."
