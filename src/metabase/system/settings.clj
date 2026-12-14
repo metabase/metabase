@@ -88,16 +88,14 @@
 (defn outside-site-path?
   "Whether `url` is a path-absolute URL (`/x`, not `//x`) that is not under `site-path`, and so needs it in front.
   Always false when `site-path` is blank."
-  ([url]
-   (outside-site-path? url (site-path)))
-  ([^String url ^String site-path]
-   (let [n (count site-path)]
-     (and (pos? n)
-          (str/starts-with? url "/")
-          (not (str/starts-with? url "//"))
-          (not (and (str/starts-with? url site-path)
-                    (or (= (count url) n)
-                        (contains? #{\/ \? \#} (.charAt url n)))))))))
+  [^String url ^String site-path]
+  (let [n (count site-path)]
+    (and (pos? n)
+         (str/starts-with? url "/")
+         (not (str/starts-with? url "//"))
+         (not (and (str/starts-with? url site-path)
+                   (or (= (count url) n)
+                       (contains? #{\/ \? \#} (.charAt url n))))))))
 
 ;;; TODO -- we might want to move this into a separate `metabase.i18n` module
 (defsetting site-locale
