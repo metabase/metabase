@@ -1098,6 +1098,11 @@
                          :entity_type (name entity-type)
                          {:order-by [[:entity_id :asc]] :limit batch-size})))
 
+(mu/defn types-with-analysis-finding-statuses :- [:set ::deps.dependency-types/dependency-types]
+  "The types among `entity-types` of which some entity has an AnalysisFindingStatus, with one query per type."
+  [entity-types :- [:sequential ::deps.dependency-types/dependency-types]]
+  (into #{} (filter #(t2/exists? :model/AnalysisFindingStatus :entity_type (name %))) entity-types))
+
 (mu/defn delete-analysis-findings!
   "Delete the AnalysisFindings of the entities `entity-type` `entity-ids`, returning the number deleted."
   [entity-type :- ::dependencies.schema/entity-type

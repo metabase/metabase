@@ -378,11 +378,14 @@
 
 (mu/defn- mark-upstream-analysis-stale!
   "Mark stale the analysis of the transitive dependents of each type in `changes`, `{dependent-type {entity-type
-  #{entity-id}}}`, of the entities it names, with one walk of the graph. It marks whether or not the analysis of the
-  type is on in this process: the statuses are in the app DB, which other processes share, and while the analysis is
-  off its type has no statuses to mark."
+  #{entity-id}}}`, of the entities it names, with one walk of the graph, for the types of which some entity has a
+  status. Whether the analysis of a type is on in this process does not matter: the statuses are in the app DB, which
+  other processes share, and while the analysis of a type is off the type has no statuses."
   [changes :- [:maybe [:map-of :keyword [:map-of :keyword [:set ms/PositiveInt]]]]]
-  (when (seq changes)
+  (when-let [changes (some->> (not-empty (vec (keys changes)))
+                              dependencies.db/types-with-analysis-finding-statuses
+                              (select-keys changes)
+                              not-empty)]
     (let [starts     (apply merge-with into (vals changes))
           dependents (models.dependency/transitive-dependents
                       (update-vals starts (fn [ids] (mapv #(hash-map :id %) ids))))
@@ -430,7 +433,9 @@
     (models.analysis-finding-status/mark-dependents-of-type-analysis-finding-statuses-stale!
      dependent-type entity-type entity-ids))
   (mark-upstream-analysis-stale! analysis-upstream-changes)
-  (doseq [[entity-type database-ids] analysis-databases
+  (doseq [[entity-type database-ids] (some->> (not-empty (vec (keys analysis-databases)))
+                                              dependencies.db/types-with-analysis-finding-statuses
+                                              (select-keys analysis-databases))
           :let                       [ids (get ((:reads-default-schema-of (dependencies/entity-spec entity-type))
                                                 (vec database-ids))
                                                entity-type)]

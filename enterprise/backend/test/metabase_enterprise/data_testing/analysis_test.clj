@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.models.test-fixture :as test-fixture]
    [metabase-enterprise.data-testing.test-util :as dt.tu]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
+   [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as actions.models]
    [metabase.app-db.core :as mdb]
@@ -729,6 +730,34 @@
             (card/update-cards! [{:id a-id :dataset_query (people-query)}])
             (run-jobs!)
             (is (= {:result true :errors #{}} (finding :card-test test-id)))))))))
+
+(deftest ^:synchronized upstream-edit-walk-test
+  (testing (str "an edit of a card walks the dependency graph for the analysis of saved tests only while a saved "
+                "test has an analysis status")
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (let [walk  (mt/original-fn #'models.dependency/transitive-dependents)
+                walks (fn [card-id state]
+                        (let [n (atom 0)]
+                          (mt/with-dynamic-fn-redefs [models.dependency/transitive-dependents (fn [& args]
+                                                                                                (swap! n inc)
+                                                                                                (apply walk args))]
+                            (card/update-cards! [{:id card-id :dataset_query (people-query :state state)}]))
+                          @n))]
+            (mt/with-temp [:model/Card {a-id :id} {:dataset_query (people-query)}
+                           :model/Card {b-id :id} {:dataset_query (let [mp (mt/metadata-provider)]
+                                                                    (lib/query mp (lib.metadata/card mp a-id)))}]
+              (run-jobs!)
+              (testing "premise: no saved test has an analysis status"
+                (is (not (t2/exists? :model/AnalysisFindingStatus :entity_type [:like "%-test"]))))
+              (is (zero? (walks a-id "TX")))
+              (mt/with-temp [:model/CardTest _ {:card_id      b-id
+                                                :inputs       [(dt.tu/people-rows-input "id")]
+                                                :expectations [no-negative-ids]}]
+                (run-jobs!)
+                (testing "control: once a card test has a status, the edit walks the graph"
+                  (is (pos? (walks a-id "CA"))))))))))))
 
 (deftest ^:synchronized upstream-segment-edit-test
   (testing "a card test is reported broken when a segment its card filters by comes to read a column the inputs lack"
