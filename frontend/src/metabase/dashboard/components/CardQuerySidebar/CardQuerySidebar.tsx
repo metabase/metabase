@@ -41,6 +41,7 @@ import { type DashboardMode, useDashboardMode } from "../DashboardMode";
 
 import { CardDataEditor } from "./CardDataEditor";
 import { CardFilterSettings, CardFiltersTab } from "./CardFilters";
+import { CardPanelMenu } from "./CardPanelMenu";
 import S from "./CardQuerySidebar.module.css";
 import { AxesSettings } from "./DisplayAxes";
 import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
@@ -257,9 +258,10 @@ function CardPanel({
             onClick={() => setQueryEditor(null)}
           >{t`Done`}</Button>
         )}
-        {/* PROTOTYPE: the card's overflow menu comes later; the button does nothing yet. The
-            "Filters tab" design has no such button */}
-        {version !== "d" && (
+        {/* PROTOTYPE: Version C has the card's actions here. In the versions before it the
+            button does nothing. The "Filters tab" design has no such button */}
+        {version === "vc" && <CardPanelMenu dashcard={dashcard} />}
+        {version !== "d" && version !== "vc" && (
           <ActionIcon
             className={S.HeaderButton}
             variant="subtle"

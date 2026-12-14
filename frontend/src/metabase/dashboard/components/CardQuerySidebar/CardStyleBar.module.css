@@ -8,6 +8,12 @@
   pointer-events: none;
 }
 
+/* Version C: the bar ends at the card's right edge, which is its border, as the card's toolbar
+   does in "Build" */
+.Anchor.isOnRight {
+  right: -1px;
+}
+
 /* The bar: dark, like the toolbar of a card in "Build" */
 .Bar {
   display: flex;

@@ -10,7 +10,7 @@ import {
   usePrototypeSetting,
 } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
-import { Box, Icon, Menu, UnstyledButton } from "metabase/ui";
+import { Box, Icon, Menu } from "metabase/ui";
 import {
   isQuestionDashCard,
   isVirtualDashCard,
@@ -39,19 +39,11 @@ import S from "./DashCardActionsPanel.module.css";
 
 const MENU_WIDTH = 256;
 
-/** Under the card's menu button, from the button's left edge */
-const BUTTON_MENU_POSITION = { x: 11, y: 32 };
-
 /** Where the menu opens: where the card was right-clicked, from the card's top left corner */
 export type ContextMenuPosition = { x: number; y: number };
 
 interface Props {
   position: ContextMenuPosition | null;
-  /**
-   * Version C: the card has a button in its top left corner that opens the menu under it, and
-   * closes it again. Figma: "Replace the visualizer", node 221:4348.
-   */
-  onOpenFromButton?: (position: ContextMenuPosition | null) => void;
   series: DashCardSeries;
   dashcard: DashboardCard;
   question: Question | null;
@@ -77,12 +69,10 @@ const capitalize = (text: string) =>
  */
 export function CardContextMenu({
   position,
-  onOpenFromButton,
   series,
   dashcard,
   question,
   isLoading,
-  isTrashedOnRemove,
   onClose,
   onDuplicate,
   onRemove,
@@ -127,110 +117,92 @@ export function CardContextMenu({
       ?.label ?? t`All time`;
 
   return (
-    <>
-      {onOpenFromButton != null && (
-        <UnstyledButton
-          className={S.MenuButton}
-          aria-label={t`Card actions`}
-          aria-haspopup="menu"
-          aria-expanded={position != null}
-          // a press on the button doesn't start dragging the card, and isn't a press outside
-          // the open menu, which would close it before the click opens it again
-          onMouseDown={(event) => event.stopPropagation()}
-          onClick={() =>
-            onOpenFromButton(position == null ? BUTTON_MENU_POSITION : null)
-          }
-        >
-          <Icon name="ellipsis" size={12} />
-        </UnstyledButton>
-      )}
-      <Menu
-        opened={position != null}
-        position="bottom-start"
-        offset={0}
-        width={MENU_WIDTH}
-        onChange={(isOpen) => {
-          if (!isOpen) {
-            onClose();
-          }
-        }}
+    <Menu
+      opened={position != null}
+      position="bottom-start"
+      offset={0}
+      width={MENU_WIDTH}
+      onChange={(isOpen) => {
+        if (!isOpen) {
+          onClose();
+        }
+      }}
+    >
+      <Menu.Target>
+        {/* a point, where the card was right-clicked: the menu opens from it */}
+        <Box
+          className={S.ContextMenuAnchor}
+          style={{ left: position?.x ?? 0, top: position?.y ?? 0 }}
+        />
+      </Menu.Target>
+      <Menu.Dropdown
+        data-testid="card-context-menu"
+        // a press in the menu doesn't start dragging the card under it
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        <Menu.Target>
-          {/* a point, where the card was right-clicked: the menu opens from it */}
-          <Box
-            className={S.ContextMenuAnchor}
-            style={{ left: position?.x ?? 0, top: position?.y ?? 0 }}
-          />
-        </Menu.Target>
-        <Menu.Dropdown
-          data-testid="card-context-menu"
-          // a press in the menu doesn't start dragging the card under it
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          {hasTimeControls && (
-            <>
-              <Menu.Label>{t`Display`}</Menu.Label>
-              <ChoiceSubMenu
-                label={t`Dates shown`}
-                text={rangeLabel}
-                choices={rangeChoices}
-                value={draft.view.range}
-                onChange={(range) => handleViewChange({ range })}
-              />
-              <ChoiceSubMenu
-                label={t`Time unit`}
-                text={capitalize(getUnitButtonLabels()[draft.view.unit])}
-                choices={getUnitChoices()}
-                value={draft.view.unit}
-                onChange={(unit) => handleViewChange({ unit })}
-              />
-              <Menu.Divider />
-            </>
-          )}
-          {onEditContent != null && (
-            <Menu.Item
-              leftSection={<Icon name="pencil" />}
-              onClick={onEditContent}
-            >{t`Edit`}</Menu.Item>
-          )}
-          <Menu.Item
-            leftSection={<PrototypeIcon name="copy" />}
-            disabled={isLoading}
-            onClick={onDuplicate}
-          >{t`Duplicate`}</Menu.Item>
-          {canAddClickBehavior && (
-            <Menu.Item
-              leftSection={<Icon name="click" />}
-              onClick={onAddClickBehavior}
-            >{t`Add click behavior`}</Menu.Item>
-          )}
-          {canAddFilter && (
-            <AddFilterSubMenu
-              icon={<PrototypeIcon name="filter" />}
-              onAdd={onAddParameter}
+        {hasTimeControls && (
+          <>
+            <Menu.Label>{t`Display`}</Menu.Label>
+            <ChoiceSubMenu
+              label={t`Dates shown`}
+              text={rangeLabel}
+              choices={rangeChoices}
+              value={draft.view.range}
+              onChange={(range) => handleViewChange({ range })}
             />
-          )}
-          {goToLink != null && (
-            <Menu.Item
-              component="a"
-              href={goToLink.url}
-              target="_blank"
-              rel="noreferrer"
-              leftSection={<Icon name="external" />}
-            >
-              {goToLink.label}
-            </Menu.Item>
-          )}
-          <Menu.Divider />
+            <ChoiceSubMenu
+              label={t`Time unit`}
+              text={capitalize(getUnitButtonLabels()[draft.view.unit])}
+              choices={getUnitChoices()}
+              value={draft.view.unit}
+              onChange={(unit) => handleViewChange({ unit })}
+            />
+            <Menu.Divider />
+          </>
+        )}
+        {onEditContent != null && (
           <Menu.Item
-            leftSection={<PrototypeIcon name="trash" />}
-            onClick={() => onRemove(dashcard)}
+            leftSection={<Icon name="pencil" />}
+            onClick={onEditContent}
+          >{t`Edit`}</Menu.Item>
+        )}
+        <Menu.Item
+          leftSection={<PrototypeIcon name="copy" />}
+          disabled={isLoading}
+          onClick={onDuplicate}
+        >{t`Duplicate`}</Menu.Item>
+        {canAddClickBehavior && (
+          <Menu.Item
+            leftSection={<Icon name="click" />}
+            onClick={onAddClickBehavior}
+          >{t`Add click behavior`}</Menu.Item>
+        )}
+        {canAddFilter && (
+          <AddFilterSubMenu
+            icon={<PrototypeIcon name="filter" />}
+            onAdd={onAddParameter}
+          />
+        )}
+        {goToLink != null && (
+          <Menu.Item
+            component="a"
+            href={goToLink.url}
+            target="_blank"
+            rel="noreferrer"
+            leftSection={<Icon name="external" />}
           >
-            {isTrashedOnRemove ? t`Remove and trash` : t`Delete`}
+            {goToLink.label}
           </Menu.Item>
-        </Menu.Dropdown>
-      </Menu>
-    </>
+        )}
+        <Menu.Divider />
+        <Menu.Item
+          leftSection={<PrototypeIcon name="trash" />}
+          onClick={() => onRemove(dashcard)}
+        >
+          {t`Delete`}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 

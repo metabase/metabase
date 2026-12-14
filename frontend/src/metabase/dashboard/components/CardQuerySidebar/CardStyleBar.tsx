@@ -4,8 +4,10 @@ import { t } from "ttag";
 
 import { ColorSelectorPopover } from "metabase/common/components/ColorSelector/ColorSelectorPopover";
 import {
+  PROTOTYPE_VERSION,
   PrototypeIcon,
   getPrototypeIconName,
+  usePrototypeSetting,
   useUsesAppIcons,
 } from "metabase/prototype";
 import expandSmallIcon from "metabase/prototype_img/icons/Icon=expand-small.svg?source";
@@ -90,6 +92,9 @@ function useIsHovered(
   return { isHovered, handleEnter, handleLeave };
 }
 
+// the space between a card and its toolbar in "Build", from inside the card's border
+const BUILD_TOOLBAR_OFFSET = 13;
+
 /**
  * PROTOTYPE: in "Style", hovering a card shows a bar above it with the essential style choices:
  * the chart type, the colors of the series and where the legend goes. Everything else stays in
@@ -104,11 +109,19 @@ export function CardStyleBar({
 }) {
   const barRef = useRef<HTMLDivElement>(null);
   const { isHovered, handleEnter, handleLeave } = useIsHovered(cardRef, barRef);
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const isOnRight = version === "vc";
 
   return (
-    <Popover opened={isHovered} position="top" offset={8} withinPortal>
+    <Popover
+      opened={isHovered}
+      // Version C: in the place of the card's toolbar in "Build", above the card's right end
+      position={isOnRight ? "top-end" : "top"}
+      offset={isOnRight ? BUILD_TOOLBAR_OFFSET : 8}
+      withinPortal
+    >
       <Popover.Target>
-        <Box className={S.Anchor} />
+        <Box className={cx(S.Anchor, { [S.isOnRight]: isOnRight })} />
       </Popover.Target>
       <Popover.Dropdown
         ref={barRef}

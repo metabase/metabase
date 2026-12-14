@@ -59,7 +59,6 @@ function DashCardActionsPanelInner({
   dashcard,
   question,
   isLoading,
-  isTrashedOnRemove,
   onDuplicate,
   onRemove,
   showClickBehaviorSidebar,
@@ -95,7 +94,7 @@ function DashCardActionsPanelInner({
         onClick={onDuplicate}
       />
       <BuilderToolbarButton
-        label={isTrashedOnRemove ? t`Remove and trash` : t`Delete`}
+        label={t`Delete`}
         icon="trash"
         onClick={handleRemoveCard}
       />
