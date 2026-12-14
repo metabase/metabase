@@ -7,8 +7,7 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
-   [metabase.search.engine :as search.engine]
-   [metabase.util.i18n :as i18n]))
+   [metabase.search.engine :as search.engine]))
 
 (set! *warn-on-reflection* true)
 
@@ -16,9 +15,7 @@
   ;; Resolving the engines and the version reads settings, which can fail like the completion read.
   (let [{:keys [coordinate error]} (try
                                      {:coordinate (when (some #{:search.engine/appdb} (search.engine/active-engines))
-                                                    {:engine    :appdb
-                                                     :lang-code (i18n/site-locale-string)
-                                                     :version   (search.index/index-version)})}
+                                                    (search.index/index-coordinate))}
                                      (catch Exception e
                                        {:error e}))
         lookup                     (when coordinate

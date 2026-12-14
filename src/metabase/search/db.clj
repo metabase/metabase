@@ -697,14 +697,6 @@
    claim      :- LeaseClaimUpdate]
   (t2/update! :conn conn :search_index_lease (assoc coordinate :expires_at [:<= now]) claim))
 
-(mu/defn lock-lease-owner!
-  "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
-  [conn :- (ms/InstanceOfClass java.sql.Connection)
-   {:keys [engine version lang_code]} :- LeaseCoordinate
-   owner :- :string]
-  (t2/select-one-fn :owner :conn conn :search_index_lease
-                    :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
-
 (mu/defn live-lease? :- :boolean
   "Whether `owner` still owns an unexpired lease at `coordinate`, using current database time."
   [conn :- (ms/InstanceOfClass java.sql.Connection)
@@ -713,6 +705,14 @@
   (t2/exists? :conn conn :search_index_lease
               :engine engine :lang_code lang_code :version version :owner owner
               :expires_at [:> [:clock-timestamp :utc]]))
+
+(mu/defn lock-lease-owner!
+  "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine version lang_code]} :- LeaseCoordinate
+   owner :- :string]
+  (t2/select-one-fn :owner :conn conn :search_index_lease
+                    :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
 
 (mu/defn complete-rebuild! :- :int
   "Record successful population only if the named table is still active for its captured coordinate."

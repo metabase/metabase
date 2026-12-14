@@ -217,12 +217,11 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (let [leased-staged? (and (search.lease/leased?) (not in-place?))
-          _              (when-not leased-staged?
-                           (search.index/ensure-ready!))
-          table          (if in-place?
-                           (search.index/active-table)
-                           (search.index/maybe-create-pending!))]
+    (when-not (and (search.lease/leased?) (not in-place?))
+      (search.index/ensure-ready!))
+    (let [table (if in-place?
+                  (search.index/active-table)
+                  (search.index/maybe-create-pending!))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.

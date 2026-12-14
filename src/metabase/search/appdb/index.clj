@@ -72,7 +72,7 @@
   (or (some-> search.lease/*lease-context* :claim :version)
       (search.spec/effective-index-version)))
 
-(mu/defn- index-coordinate :- ::search.schema/index-coordinate
+(mu/defn index-coordinate :- ::search.schema/index-coordinate
   "The engine, locale and version of the index this node serves."
   []
   {:engine    :appdb
@@ -210,16 +210,15 @@
   (let [coordinate (search.lease/coordinates :search.engine/appdb)
         key        [(mdb/unique-identifier) coordinate]
         now-ns     (System/nanoTime)
+        ;; A nil retry time marks an attempt still running.
+        waiting?   (fn [[_ retry-at]] (or (nil? retry-at) (> retry-at now-ns)))
         [before]   (mc/swap-vals! late-initializations
                                   (fn [attempts]
-                                    (let [recent (into {} (filter (fn [[_ retry-at]]
-                                                                    (or (nil? retry-at) (> retry-at now-ns))))
-                                                       attempts)]
+                                    (let [recent (into {} (filter waiting?) attempts)]
                                       (if (contains? recent key)
                                         recent
                                         (assoc recent key nil)))))]
-    (when-not (when-let [[_ retry-at] (find before key)]
-                (or (nil? retry-at) (> retry-at now-ns)))
+    (when-not (some-> (find before key) waiting?)
       (future
         (try
           (when-not (:active (sync-tracking-atoms!))
@@ -464,30 +463,27 @@
   "Whether the current active index has a recorded successful population."
   []
   (or *mocking-tables*
-      (some? (search.db/active-index-completion
-              {:engine :appdb, :lang-code (i18n/site-locale-string), :version (index-version)}))))
+      (some? (search.db/active-index-completion (index-coordinate)))))
+
+(defn- update-active-destination!
+  [update! rebuild]
+  (if *mocking-tables*
+    true
+    (search.lease/do-with-mutation-connection
+     (fn [conn]
+       (when-not (= 1 (update! conn rebuild))
+         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
+       true))))
 
 (mu/defn invalidate-completion! :- :boolean
   "Invalidate prior completion before changing an already-active destination."
   [rebuild :- ::search.schema/rebuild-context]
-  (if *mocking-tables*
-    true
-    (search.lease/do-with-mutation-connection
-     (fn [conn]
-       (when-not (= 1 (search.db/invalidate-active-completion! conn rebuild))
-         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
-       true))))
+  (update-active-destination! search.db/invalidate-active-completion! rebuild))
 
 (mu/defn complete-rebuild! :- :boolean
   "Record successful initial or in-place population while verifying ownership and the active destination."
   [rebuild :- ::search.schema/rebuild-context]
-  (if *mocking-tables*
-    true
-    (search.lease/do-with-mutation-connection
-     (fn [conn]
-       (when-not (= 1 (search.db/complete-rebuild! conn rebuild))
-         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
-       true))))
+  (update-active-destination! search.db/complete-rebuild! rebuild))
 
 (defn- activate-pending-table!
   [{:keys [coordinate table] :as rebuild}]
