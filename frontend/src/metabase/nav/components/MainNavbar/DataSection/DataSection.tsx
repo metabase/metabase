@@ -3,29 +3,30 @@ import { c, t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import { AddDataModal } from "metabase/nav/components/AddDataModal";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { useUserSetting } from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
+import { AddDataModal } from "../../AddDataModal";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
 import { trackAddDataModalOpened } from "../analytics";
-import { useDataLinks, useSelectedItems } from "../hooks";
+import { useCloseNavbarOnSmallScreen } from "../hooks";
+import type { DataLinks, NavbarSelection } from "../types";
 
-export function DataSection() {
-  const links = useDataLinks();
-  const selectedItems = useSelectedItems();
+type DataSectionProps = {
+  links: DataLinks;
+  navbarSelection: NavbarSelection;
+};
+
+export function DataSection({ links, navbarSelection }: DataSectionProps) {
   const handleItemSelect = useCloseNavbarOnSmallScreen();
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-browse-in-nav",
   );
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
-  const selectedUrl = selectedItems.nonEntity?.url;
+  const selectedUrl = navbarSelection.nonEntity?.url;
 
   const handleAddDataClick = () => {
     trackAddDataModalOpened("left-nav");

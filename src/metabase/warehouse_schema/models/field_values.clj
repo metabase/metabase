@@ -110,6 +110,11 @@
   (derive :metabase/model)
   (derive :hook/timestamped?))
 
+(defmethod mi/non-timestamped-fields :model/FieldValues
+  ;; a read stamps `last_used_at`, which is no change of the values
+  [_]
+  #{:last_used_at})
+
 (t2/deftransforms :model/FieldValues
   {:human_readable_values mi/transform-json-no-keywordization
    :values                mi/transform-json

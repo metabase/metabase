@@ -1,24 +1,23 @@
 import { useCallback } from "react";
 
 import { useListCollectionItemsQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
-import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
-import type { NavbarCollection } from "metabase/nav/types";
-import { Box, Flex, Skeleton } from "metabase/ui";
+import { Box, Flex, Icon, Skeleton, Tooltip } from "metabase/ui";
 
+import { useCloseNavbarOnSmallScreen } from "../../hooks";
+import type { CollectionTreeSelection, NavbarCollection } from "../../types";
 import { getChildCollectionsRequest } from "../../utils";
-import { CollectionTreeError } from "../CollectionTreeError";
-import type {
-  CollectionTreeExpansion,
-  CollectionTreeSelection,
-} from "../types";
-import { hasChildCollections, isVisibleCollection } from "../utils";
+import type { CollectionTreeExpansion } from "../types";
+
+import { SidebarCollectionLink } from "./SidebarCollectionLink";
+import { useChildCollectionsPrefetch } from "./hooks";
+import { hasChildCollections, isVisibleCollection } from "./utils";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];
   depth: number;
-  selection: CollectionTreeSelection;
+  treeSelection: CollectionTreeSelection;
   expansion: CollectionTreeExpansion;
   role?: string;
   "aria-label"?: string;
@@ -27,7 +26,7 @@ type CollectionTreeNodeListProps = {
 export function CollectionTreeNodeList({
   collections,
   depth,
-  selection,
+  treeSelection,
   expansion,
   role,
   "aria-label": ariaLabel,
@@ -39,7 +38,7 @@ export function CollectionTreeNodeList({
           key={collection.id}
           collection={collection}
           depth={depth}
-          selection={selection}
+          treeSelection={treeSelection}
           expansion={expansion}
         />
       ))}
@@ -50,24 +49,29 @@ export function CollectionTreeNodeList({
 type CollectionTreeNodeProps = {
   collection: NavbarCollection;
   depth: number;
-  selection: CollectionTreeSelection;
+  treeSelection: CollectionTreeSelection;
   expansion: CollectionTreeExpansion;
 };
 
 function CollectionTreeNode({
   collection,
   depth,
-  selection,
+  treeSelection,
   expansion,
 }: CollectionTreeNodeProps) {
   const handleSelect = useCloseNavbarOnSmallScreen();
   const selectedRef = useScrollOnMount<HTMLLIElement>();
-  const isSelected = collection.id === selection.selectedId;
+  const isSelected = collection.id === treeSelection.selectedId;
   const isExpanded = expansion.expandedIds.has(collection.id);
   const hasChildren =
     collection.children != null
       ? collection.children.length > 0
       : hasChildCollections(collection);
+  const { handlePointerEnter, handlePointerLeave } =
+    useChildCollectionsPrefetch({
+      collection,
+      isEnabled: hasChildren && !isExpanded && collection.children == null,
+    });
 
   const { onToggleExpand } = expansion;
   const handleToggleExpand = useCallback(() => {
@@ -85,6 +89,8 @@ function CollectionTreeNode({
         hasChildren={hasChildren}
         onSelect={handleSelect}
         onToggleExpand={handleToggleExpand}
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
       />
       {hasChildren &&
         isExpanded &&
@@ -92,14 +98,14 @@ function CollectionTreeNode({
           <CollectionTreeNodeList
             collections={collection.children}
             depth={depth + 1}
-            selection={selection}
+            treeSelection={treeSelection}
             expansion={expansion}
           />
         ) : (
           <CollectionTreeChildList
             parent={collection}
             depth={depth + 1}
-            selection={selection}
+            treeSelection={treeSelection}
             expansion={expansion}
           />
         ))}
@@ -110,14 +116,14 @@ function CollectionTreeNode({
 type CollectionTreeChildListProps = {
   parent: NavbarCollection;
   depth: number;
-  selection: CollectionTreeSelection;
+  treeSelection: CollectionTreeSelection;
   expansion: CollectionTreeExpansion;
 };
 
 function CollectionTreeChildList({
   parent,
   depth,
-  selection,
+  treeSelection,
   expansion,
 }: CollectionTreeChildListProps) {
   const { data, isLoading, error } = useListCollectionItemsQuery(
@@ -133,7 +139,7 @@ function CollectionTreeChildList({
       <CollectionTreeNodeList
         collections={data.data.filter(isVisibleCollection)}
         depth={depth}
-        selection={selection}
+        treeSelection={treeSelection}
         expansion={expansion}
       />
     );
@@ -165,6 +171,29 @@ function CollectionTreeChildListSkeleton({
       >
         <Skeleton radius="100%" w="1rem" h="1rem" />
         <Skeleton h="1rem" natural />
+      </Flex>
+    </Box>
+  );
+}
+
+type CollectionTreeErrorProps = {
+  depth: number;
+  error: unknown;
+};
+
+function CollectionTreeError({ depth, error }: CollectionTreeErrorProps) {
+  return (
+    <Box component="ul">
+      <Flex
+        component="li"
+        align="center"
+        py="sm"
+        pl={`${depth + 1}rem`}
+        pr="sm"
+      >
+        <Tooltip label={getErrorMessage(error)}>
+          <Icon name="warning" c="text-secondary" />
+        </Tooltip>
       </Flex>
     </Box>
   );

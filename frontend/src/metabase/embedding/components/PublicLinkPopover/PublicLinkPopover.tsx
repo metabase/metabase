@@ -72,7 +72,7 @@ export const PublicLinkPopover = ({
             lh="1.5rem"
           >{t`Public link`}</Title>
           <Text
-            color="text-secondary"
+            c="text-secondary"
             size="sm"
             mb="sm"
           >{t`Anyone can view this if you give them the link.`}</Text>

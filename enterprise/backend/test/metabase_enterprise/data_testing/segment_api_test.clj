@@ -58,8 +58,12 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :source "Google"} {:id 2 :source "Twitter"}]}]
                        :expectations data-testing.test-util/google-segment-expectations}
                       created)))
-            (testing "GET returns the test with its newest run"
-              (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+            (testing "POST of another test of the segment with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This segment already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "segment-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/segment-test" (body segment-id)))))
+            (testing "GET returns the test with its newest run and whether the user may run it"
+              (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by segment"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id segment-id))))
@@ -74,6 +78,22 @@
               (mt/user-http-request :crowberto :get 404 path))
             (finally
               (t2/delete! :model/SegmentTest :id (:id created)))))))))
+
+(deftest put-of-a-name-another-test-of-the-segment-has-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Segment     {segment-id :id}         (data-testing.test-util/segment-on (mt/id :people) "A segment")
+                   :model/SegmentTest {a :id}                  {:segment_id segment-id :name "A"}
+                   :model/SegmentTest {b :id b-eid :entity_id} {:segment_id segment-id :name "B"}]
+      (let [refused {:message    (format "This segment already has a test named \"A\", with id %d." a)
+                     :error-code "segment-test.duplicate-name"}]
+        (testing "a rename onto the name of another test of the segment is refused, by id and by entity id"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" b) {:name "A"})))
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" b-eid) {:name "A"}))))
+        (testing "and the refused requests renamed nothing"
+          (is (= "B" (t2/select-one-fn :name :model/SegmentTest :id b))))
+        (testing "control: a rename onto a free name is saved"
+          (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" b) {:name "C"})))
+          (is (= "C" (t2/select-one-fn :name :model/SegmentTest :id b))))))))
 
 (defn- segment-tests-state
   "The id, name and segment of every SegmentTest, to compare before and after a refused request."
@@ -289,7 +309,7 @@
                 (testing "a user who may read the segment and write native queries: get, run and create, but not update or delete"
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
                   (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
-                  (let [created (mt/user-http-request :rasta :post 200 "ee/segment-test" (body segment-id))]
+                  (let [created (mt/user-http-request :rasta :post 200 "ee/segment-test" (assoc (body segment-id) :name (mt/random-name)))]
                     (t2/delete! :model/SegmentTest :id (:id created)))
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :rasta :put 403 path {:name "nope"})
@@ -298,7 +318,7 @@
                       (is (= before (segment-tests-state))))))
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
                   (testing "a data analyst who may edit the segment and write native queries: create and update"
-                    (let [created (mt/user-http-request :lucky :post 200 "ee/segment-test" (body segment-id))]
+                    (let [created (mt/user-http-request :lucky :post 200 "ee/segment-test" (assoc (body segment-id) :name (mt/random-name)))]
                       (t2/delete! :model/SegmentTest :id (:id created)))
                     (is (=? {:name "renamed"} (mt/user-http-request :lucky :put 200 path {:name "renamed"}))))))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
@@ -315,6 +335,58 @@
                     (is (= test-id (:id (mt/user-http-request :lucky :get 200 path)))))))
               (finally
                 (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id)))))))))
+
+(def ^:private can-run-flags (partial data-testing.test-util/can-run-flags :segment))
+
+(deftest can-run-follows-the-run-endpoint-permission-checks-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (perms.tu/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                       :model/SegmentTest {test-id :id}    (body segment-id)
+                       :model/SegmentTest _                (body segment-id)]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (mt/with-data-analyst-role! (mt/user->id :lucky)
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                {:perms/view-data      :unrestricted
+                 :perms/create-queries :query-builder-and-native}
+                (testing "a user who may read the segment and write native queries: true, and the run is accepted"
+                  (is (= {:get true :list true} (can-run-flags :lucky segment-id test-id)))
+                  (is (= [true true] (map :can_run (mt/user-http-request :lucky :get 200 "ee/segment-test"
+                                                                         :segment-id segment-id))))
+                  (mt/user-http-request :lucky :post 200 (str "ee/segment-test/" test-id "/run"))))
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                {:perms/view-data      :unrestricted
+                 :perms/create-queries :query-builder}
+                (testing (str "a user who may not write native queries on the segment's database: false, "
+                              "and the run is refused")
+                  (is (= {:get false :list false} (can-run-flags :lucky segment-id test-id)))
+                  (mt/user-http-request :lucky :post 403 (str "ee/segment-test/" test-id "/run")))))))))))
+
+(defn- fixture-body
+  [segment-id fixture-eid]
+  (assoc (body segment-id)
+         :inputs [{:table {:schema "public" :name "people"} :format "fixture" :fixture_id fixture-eid}]))
+
+(defn- people-fixture
+  [fixture-name]
+  (let [{:keys [columns rows]} (first data-testing.test-util/google-segment-inputs)]
+    {:name fixture-name :columns columns :fixture_rows rows}))
+
+(deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-segment-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Segment     {one-test-segment-id :id}    (data-testing.test-util/from-google-segment)
+                     :model/Segment     {three-tests-segment-id :id} (data-testing.test-util/from-google-segment)
+                     :model/TestFixture {eid-1 :entity_id}           (people-fixture "people 1")
+                     :model/TestFixture {eid-2 :entity_id}           (people-fixture "people 2")
+                     :model/TestFixture {eid-3 :entity_id}           (people-fixture "people 3")
+                     :model/SegmentTest _                            (fixture-body one-test-segment-id eid-1)
+                     :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-1)
+                     :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-2)
+                     :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-3)]
+        (data-testing.test-util/check-list-statements-do-not-grow!
+         :segment one-test-segment-id three-tests-segment-id)))))
 
 (deftest tests-of-an-archived-segment-test
   (mt/test-driver :postgres
@@ -370,6 +442,41 @@
               (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id)
               (when (seq @run-ids)
                 (t2/delete! :model/DataTestRun :id [:in @run-ids])))))))))
+
+(deftest can-run-is-false-for-a-test-of-an-archived-segment-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                     :model/SegmentTest {test-id :id}    (body segment-id)]
+        (let [path    (str "ee/segment-test/" test-id)
+              can-run #(can-run-flags :crowberto segment-id test-id)]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing "before the segment is archived: true, and the run is accepted"
+              (is (= {:get true :list true} (can-run)))
+              (mt/user-http-request :crowberto :post 200 (str path "/run")))
+            (t2/update! :model/Segment :id segment-id {:archived true})
+            (testing "after the segment is archived: the run is refused, and can_run is false"
+              (is (=? {:error-code "segment-test.archived-subject"}
+                      (mt/user-http-request :crowberto :post 422 (str path "/run"))))
+              (is (= {:get false :list false} (can-run))))))))))
+
+(deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Segment     {segment-id :id}                        (data-testing.test-util/from-google-segment)
+                     :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
+                     :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
+                     :model/SegmentTest {kept-test-id :id}                      (fixture-body segment-id kept-eid)
+                     :model/SegmentTest {removed-test-id :id}                   (fixture-body segment-id removed-eid)]
+        (t2/delete! :model/TestFixture :id removed-id)
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (testing "control: a test whose fixture exists: true, and the run is accepted"
+            (is (= {:get true :list true} (can-run-flags :crowberto segment-id kept-test-id)))
+            (mt/user-http-request :crowberto :post 200 (str "ee/segment-test/" kept-test-id "/run")))
+          (testing "a test whose input names a fixture that no longer exists: the run is refused, and can_run is false"
+            (is (=? {:error-code "segment-test.missing-fixture"}
+                    (mt/user-http-request :crowberto :post 400 (str "ee/segment-test/" removed-test-id "/run"))))
+            (is (= {:get false :list false} (can-run-flags :crowberto segment-id removed-test-id)))))))))
 
 (defn- body-of-driver
   "[[body]] with inputs under the current driver's names."

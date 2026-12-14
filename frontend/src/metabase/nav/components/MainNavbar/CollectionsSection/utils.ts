@@ -2,12 +2,13 @@ import { t } from "ttag";
 
 import {
   isExamplesCollection,
+  isLibraryRootOrSubCollection,
   isRootPersonalCollection,
   isSyncedCollection,
 } from "metabase/common/collections/utils";
-import type { NavbarCollection } from "metabase/nav/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { CollectionId } from "metabase-types/api";
+
+import type { NavbarCollection } from "../types";
 
 type GetNavbarCollectionsOpts = {
   rootCollection: NavbarCollection | undefined;
@@ -16,6 +17,7 @@ type GetNavbarCollectionsOpts = {
   tenantCollectionId: CollectionId | null | undefined;
   isTenantUser: boolean;
   isRemoteSyncEnabled: boolean;
+  isSyncedContentOfficial: boolean;
 };
 
 export function getNavbarCollections({
@@ -25,12 +27,16 @@ export function getNavbarCollections({
   tenantCollectionId,
   isTenantUser,
   isRemoteSyncEnabled,
+  isSyncedContentOfficial,
 }: GetNavbarCollectionsOpts): NavbarCollection[] {
   const regularCollections = rootCollections.filter(
     (collection) =>
       !isExamplesCollection(collection) &&
-      !PLUGIN_LIBRARY.isLibraryCollectionType(collection.type) &&
-      !isSyncedCollection(collection, { isRemoteSyncEnabled }),
+      !isLibraryRootOrSubCollection(collection) &&
+      !(
+        isSyncedContentOfficial &&
+        isSyncedCollection(collection, { isRemoteSyncEnabled })
+      ),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),

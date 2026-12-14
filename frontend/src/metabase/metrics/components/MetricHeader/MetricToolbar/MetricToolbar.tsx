@@ -7,6 +7,7 @@ import {
   useListBookmarksQuery,
   useListNotificationsQuery,
 } from "metabase/api";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
 import { canAccessDataStudio as canAccessDataStudioSelector } from "metabase/common/data-studio/selectors";
@@ -21,7 +22,6 @@ import {
   PLUGIN_AUDIT,
   PLUGIN_CACHING,
   PLUGIN_CONTENT_VERIFICATION,
-  PLUGIN_LIBRARY,
 } from "metabase/plugins";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { CardCopyModal } from "metabase/questions/components/CardCopyModal";
@@ -111,7 +111,7 @@ function MetricToolbarButtons({
 
   const showDataStudioLink =
     showDataStudioLinkProp &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(card.collection?.type) &&
+    isLibraryRootOrSubCollection({ type: card.collection?.type }) &&
     canAccessDataStudio;
 
   const isCacheableQuestion =

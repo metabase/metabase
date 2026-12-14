@@ -31,6 +31,14 @@ export function setupDashboardEndpoints(
   });
 }
 
+export function setupDashboardByEntityIdEndpoint(dashboard: Dashboard) {
+  fetchMock.get(`path:/api/dashboard/${dashboard.entity_id}`, dashboard);
+}
+
+export function setupDashboardByEntityIdNotFoundEndpoint(dashboard: Dashboard) {
+  fetchMock.get(`path:/api/dashboard/${dashboard.entity_id}`, 404);
+}
+
 /**
  * Answers `GET /api/dashboard/:id` with `response`. A function builds the
  * answer for each request.

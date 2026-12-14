@@ -50,6 +50,7 @@
    ::errors/no-output                  400
    ::errors/invalid-parameters         400
    ::errors/parameters-not-taken       400
+   ::errors/duplicate-name             400
    ::errors/impersonated-user          403
    ::errors/unreadable-fixture         403
    ::errors/unsupported-transform      422
@@ -101,7 +102,8 @@
              ::errors/missing-fixture
              ::errors/no-output
              ::errors/invalid-parameters
-             ::errors/parameters-not-taken}
+             ::errors/parameters-not-taken
+             ::errors/duplicate-name}
            (types-with-status 400))))
   (testing "permission refusals — the current user may not save or run the test, or read what it reads — are 403"
     (is (= #{::errors/impersonated-user
@@ -162,6 +164,7 @@
    ::errors/unreadable-fixture         "transform-test.unreadable-fixture"
    ::errors/no-output                  "transform-test.no-output"
    ::errors/parameters-not-taken       "transform-test.parameters-not-taken"
+   ::errors/duplicate-name             "transform-test.duplicate-name"
    ::errors/invalid-parameters         "transform-test.invalid-parameters"
    ::errors/unsupported-action         "transform-test.unsupported-action"
    ::errors/actions-disabled           "transform-test.actions-disabled"

@@ -42,7 +42,7 @@
                                              [:include-archived {:default false} [:maybe ms/BooleanValue]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/measure-tests {:measure-id measure-id :include-archived? include-archived}))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/measure-test.response
   "Get a measure test with its newest run.
@@ -52,7 +52,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (-> (api/read-check :model/MeasureTest (eid-translation/->id-or-404 :model/MeasureTest id))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."
@@ -84,7 +84,9 @@
   definition names no database to check native query access on. A test of a measure on a table of the audit database
   returns 403 for every user, admins included: no one has native query access to the audit database. A test of a
   measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is
-  refused as one whose query cannot be compiled."
+  refused as one whose query cannot be compiled.
+
+  Refused with a 400 when another test of the measure has the same name as the new test."
   [_route-params
    _query-params
    {measure-id :measure_id :as body} :- ::create-request]
@@ -100,7 +102,10 @@
   An update that sets the measure, inputs, expectations or `now`, changed or not, is refused when the definition of a
   new test with those values would be: for example, when the current user's connection to the measure's database is
   impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an
-  entity id."
+  entity id.
+
+  Refused with a 400 when the update changes the test's name or its measure, and another test of the
+  resulting measure has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

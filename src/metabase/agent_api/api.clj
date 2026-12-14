@@ -1424,11 +1424,11 @@
                               :added   []
                               :removed []
                               :next-id -1})]
-    ;; A card placed on a shared dashboard exposes its selected timeline events and its goals, so the same read
-    ;; checks the REST writer applies run here too.
+    ;; A card placed on a shared dashboard exposes its selected timeline events, and a placed card's goals need read
+    ;; access on any dashboard, so the same read checks the REST writer applies run here too.
     (let [added-dashcards (into [] (comp (filter (comp #{"add"} :action)) (map #(select-keys % [:card_id]))) mutations)]
       (queries/check-newly-exposed-dashcards-timeline-permissions! dashboard current added-dashcards)
-      (queries/check-newly-exposed-dashcards-goal-permissions! dashboard current added-dashcards))
+      (dashboard-card/check-goal-references current added-dashcards))
     (doseq [[mutation-index {:keys [action card_id dashcard_id display_size position text tab_id] :as mutation}]
             (map-indexed vector mutations)]
       (try

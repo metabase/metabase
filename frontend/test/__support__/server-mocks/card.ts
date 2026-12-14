@@ -54,6 +54,17 @@ export function setupGetCardEndpoint(
   });
 }
 
+export function setupGetCardEndpointError(
+  cardId: CardId,
+  { status, message }: { status: number; message: string },
+) {
+  fetchMock.get(
+    `path:/api/card/${cardId}`,
+    { status, body: message },
+    { name: `card-${cardId}-get-error` },
+  );
+}
+
 export function setupCardSeriesEndpoint(cardId: CardId, series: Card[] = []) {
   fetchMock.get(`path:/api/card/${cardId}/series`, series, {
     name: `card-${cardId}-series`,

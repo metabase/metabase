@@ -11,7 +11,7 @@ Tenants give you a way to group users and keep them isolated from users in other
 
 The big advantage of grouping users into tenants is that you can use the same content and group permissions for all tenants, so you don't have to create all new stuff for each tenant, and each tenant only ever sees their own data.
 
-![Tenants](./images/tenants.png)
+![Tenants](https://cdn.metabase.com/docs/1d7310e6f9a30f401b36d89b899b8cb8c934424bd8d18bfb7eab43b19c7d326f/tenants.png)
 
 You can use tenants to:
 
@@ -43,7 +43,7 @@ While working with tenants in Metabase, you'll encounter different user and grou
 
 Tenant users and internal users can be organized into Metabase [groups](../people-and-groups/managing.md#groups).
 
-![Tenant groups types](./images/tenant-groups.png)
+![Tenant groups types](https://cdn.metabase.com/docs/6b2c93b2c6fe9c6a0fb5ade14a0ff94b41892d2434d9e566089667ca6f6a516c/tenant-groups.png)
 
 - **All tenant users** is a special group representing all individual end users across all tenants.
 
@@ -69,7 +69,7 @@ Tenant users are completely isolated from internal users: tenant users can't be 
 
 Collections are like folders that can contain charts, dashboards, and models. They also serve as an organizational unit for permission management: if a certain group of people should have access to a certain set of assets, you should put those assets into a collection.
 
-![Tenant collections](./images/tenant-collections.png)
+![Tenant collections](https://cdn.metabase.com/docs/0fa39b496da994b1bb70bc0ca27d5950e7b68242ec6774d26361f3bbe3e6263b/tenant-collections.png)
 
 - **Shared collections** contain dashboards and charts that are shared between all tenants.
 
@@ -107,7 +107,7 @@ You can create and manage your tenants exclusively through Metabase UI, or, if t
 
 Once it's on, the **gear** icon on the **Tenants** tab lets you switch strategies.
 
-![Edit tenant strategy](./images/edit-tenant-strategy.png)
+![Edit tenant strategy](https://cdn.metabase.com/docs/b99f862f9a81650bc7b84bce43ce238a6836ce73cfa1a42e72f719f5353f005f/edit-tenant-strategy.png)
 
 Changing Metabase to multi-tenant strategy enables special [user](#user-types) and [collection](#collection-types) types. You can create new tenants, tenant groups, and collections, and you get additional settings in the Embedding hub's **Tenancy**, **Permissions**, and **Authentication** pages.
 
@@ -119,7 +119,7 @@ Once you enable multi-tenant strategy, keep in mind that switching _from_ multi-
 
 _Embedding hub > Tenancy > Tenants_
 
-![New tenant user](./images/new-tenant.png)
+![New tenant user](https://cdn.metabase.com/docs/fabe967f64f70b7e361737f17b99e3c348ad128685ca820d6d125b6d4db8368d/new-tenant.png)
 
 To create new tenants in Metabase:
 
@@ -166,7 +166,7 @@ You can also [provision tenant users with JWT](#provisioning-and-assigning-tenan
 
 ## Create shared collections for tenants
 
-![Create shared collection](./images/create-shared-collection.png)
+![Create shared collection](https://cdn.metabase.com/docs/6bbb815009404f3e4e60317a1fce67848d9a66b78a717295c7035055fb8888ab/create-shared-collection.png)
 
 Shared collections contain dashboards and charts that are shared between all tenants. If you're using shared collections, make sure that you configure [data permissions](#data-permissions-for-tenants) so that tenants can only see _their data_ in the shared collections. See [Tenant concepts](#concepts) for more information.
 
@@ -191,7 +191,7 @@ _Embedding hub > Tenancy > Tenants_
 
 You can create tenant-level [user attributes](#tenant-attributes) which all users of the tenant inherit. This is useful for configuring attribute-based data permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../permissions/database-routing.md).
 
-![Edit tenant](./images/edit-tenant.png)
+![Edit tenant](https://cdn.metabase.com/docs/61363709d6707c95a0243fd1756a95832f8e89a766182766d536e7efb3510dc8/edit-tenant.png)
 
 To create a tenant attribute manually using the Metabase UI:
 
@@ -208,7 +208,7 @@ Once you add a tenant attribute, all users of that tenant will inherit the attri
 
 Each tenant user will get a system-defined attribute `@tenant.slug` that corresponds to the slug of the tenant. For example, if you created a tenant "Meowdern Solutions" with the slug `meowdern_solutions`, then every user from this tenant will get a special attribute `@tenant.slug : "meowdern_solutions"`.
 
-![Slug attribute](./images/slug-attribute.png)
+![Slug attribute](https://cdn.metabase.com/docs/194e3d94a3a10dc740e897e22c516504d0a5a207e682eff639ef39947fc66be0/slug-attribute.png)
 
 If you create Metabase tenants through Metabase UI, you can choose the slug when creating the tenant. If you're [using JWT to provision tenants](#provisioning-and-assigning-tenants-with-jwt), tenant slug is the value of the `@tenant` claim for JWT (or another tenant assignment attribute you selected). Slug cannot be changed later.
 

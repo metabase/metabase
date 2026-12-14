@@ -175,7 +175,7 @@ interface SetupOpts {
   initialRoute?: string;
   editableTable?: Table;
   users?: UserListResult[];
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 }
 
 function setup({
@@ -213,8 +213,8 @@ function setup({
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
     settings: mockSettings({
-      "remote-sync-enabled": remoteSyncType != null,
-      "remote-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
       "token-features": createMockTokenFeatures({
         advanced_permissions: true,
         dependencies: true,

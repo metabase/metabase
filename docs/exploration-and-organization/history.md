@@ -15,8 +15,7 @@ On Metabase Pro and Enterprise plans, you can also version control most entities
 
 1. Go to your question, dashboard, metric, or model.
 2. Click the info icon.
-3. Click on the **History** tab.
-4. The History tab will display the item's history of up to 15 versions.
+3. Scroll to the **History** section of the info panel. The History section shows the item's history of up to 15 versions.
 
 Metabase will keep track of a version each time you save, move, revert, [move to Trash](./delete-and-restore.md), or [verify](./content-verification.md) an item.
 

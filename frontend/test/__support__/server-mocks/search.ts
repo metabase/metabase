@@ -10,8 +10,10 @@ export function setupSearchEndpoints(
   {
     nativeQueryContents,
     filterByScope = false,
+    curatedIds,
   }: {
     nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
+    curatedIds?: ReadonlySet<SearchResult["id"]>;
     /**
      * Filter on the `collection` and `include_dashboard_questions` params:
      * a scoped search returns the scoped collection and the items in it or in
@@ -58,6 +60,10 @@ export function setupSearchEndpoints(
         );
       }
 
+      if (curatedIds && url.searchParams.get("curated") === "true") {
+        matchedItems = matchedItems.filter(({ id }) => curatedIds.has(id));
+      }
+
       const availableModels = [
         ...new Set(matchedItems.map(({ model }) => model)),
       ];
@@ -96,9 +102,11 @@ function isInCollection(
       : "";
   return (
     String(collection.id) === collectionId ||
-    (collection.effective_ancestors ?? []).some(
-      (ancestor) => String(ancestor.id) === collectionId,
-    ) ||
+    ("effective_ancestors" in collection &&
+      Array.isArray(collection.effective_ancestors) &&
+      collection.effective_ancestors.some(
+        (ancestor) => String(ancestor.id) === collectionId,
+      )) ||
     location.split("/").includes(collectionId)
   );
 }

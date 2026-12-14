@@ -58,11 +58,9 @@
   To include library collections and their descendants, pass in `include-library?` as `true`.
   By default, library-type collections are excluded.
 
-  To select only collections of some types, pass them as the set `collection-types`.
-
-  To select only collections with one authority level, pass it as `authority-level`."
+  To select only collections of some types, pass them as the set `collection-types`."
   [{:keys [archived exclude-other-user-collections namespaces shallow collection-id personal-only include-library?
-           collection-types authority-level]}]
+           collection-types]}]
   (cond->>
    (collections.db/collections-matching
     {:where [:and
@@ -79,8 +77,6 @@
              (when personal-only
                [:!= :personal_owner_id nil])
              (collection-types-clause collection-types)
-             (when authority-level
-               [:= :authority_level (name authority-level)])
              (when exclude-other-user-collections
                [:or [:= :personal_owner_id nil] [:= :personal_owner_id api/*current-user-id*]])
              (when-not include-library?

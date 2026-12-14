@@ -21,6 +21,7 @@
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
+   [metabase.search.core :as search]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -437,18 +438,21 @@
   (if (empty? entity-types)
     ;; The engine reads an empty type list as every Metabot search model, transforms included.
     {:rows [] :total 0}
-    (let [results (metabot.search/search
-                   (cond-> {:term-queries     (vec term_queries)
-                            :semantic-queries (vec semantic_queries)
-                            :entity-types     (vec entity-types)
-                            :archived         (true? archived)
-                            :limit            limit
-                            :offset           offset}
-                     created_by    (assoc :created-by #{api/*current-user-id*})
-                     collection-id (assoc :collection-id collection-id)))]
-      {:rows         (add-collection-paths (vec results))
-       :total        (:total (meta results))
-       :strong-total (:strong-total (meta results))})))
+    (search/with-operation :mcp
+      (fn []
+        (let [results (metabot.search/search
+                       (cond-> {:term-queries     (vec term_queries)
+                                :semantic-queries (vec semantic_queries)
+                                :entity-types     (vec entity-types)
+                                :archived         (true? archived)
+                                :limit            limit
+                                :offset           offset
+                                :telemetry-caller :mcp}
+                         created_by    (assoc :created-by #{api/*current-user-id*})
+                         collection-id (assoc :collection-id collection-id)))]
+          {:rows         (add-collection-paths (vec results))
+           :total        (:total (meta results))
+           :strong-total (:strong-total (meta results))})))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
 
@@ -497,6 +501,12 @@
                                 {:response-format (:response_format args)}))
     (let [fmt (common/response-format args)]
       (mapv #(projections/project :search-result fmt %) rows))))
+
+(defn- validate-fields!
+  "Throw the teaching error [[project-rows]] would throw for `:fields`, before the search runs."
+  [args]
+  (when-let [fields (:fields args)]
+    (common/select-fields :search-result {} fields {:response-format (:response_format args)})))
 
 (defn- weak-lines
   "The lines that explain a page's weak rows, the ones semantic search found only loosely related by meaning, or
@@ -562,7 +572,8 @@
            (cond-> [] floor-line (conj floor-line))))
         ;; `validate-filters!` has already rejected snippet alongside any other type, so these
         ;; two listings are mutually exclusive and each pages on its own terms.
-        (let [caller-types       (into [] (distinct) type)
+        (let [_                  (validate-fields! args)
+              caller-types       (into [] (distinct) type)
               {:keys [rows total total-floor? strong-total]}
               (if (contains? (set caller-types) "snippet")
                 (let [snippets (snippet-rows (concat term_queries semantic_queries) archived)]

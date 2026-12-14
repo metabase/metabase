@@ -536,7 +536,53 @@
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}
                 (is (=? {:can_read_result false :result nil}
+                        (mt/user-http-request :rasta :get 200 path)))))
+            (testing "and they keep it after the card is archived, which only stops new runs"
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                {:perms/view-data :unrestricted, :perms/create-queries :query-builder-and-native}
+                (t2/update! :model/Card :id card-id {:archived true})
+                (is (=? {:can_read_result true :result {:error-code "card-test.query-failed"}}
                         (mt/user-http-request :rasta :get 200 path)))))))))))
+
+(deftest get-run-result-of-a-test-naming-a-fixture-only-while-its-initiator-may-read-fixtures-test
+  (mt/with-premium-features #{:transforms-testing :advanced-permissions}
+    (let [mp           (mt/metadata-provider)
+          venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          result       {:message "The query under test failed to run." :error-code "card-test.query-failed"}
+          run-of       (fn [test-id]
+                         {:test_type    :card
+                          :test_id      test-id
+                          :initiated_by (mt/user->id :rasta)
+                          :database_id  (mt/id)
+                          :status       :error
+                          :result       result})
+          visible      {:result result :can_read_result true}
+          hidden       {:result nil :can_read_result false}]
+      (mt/with-temp [:model/Card        {card-id :id}            {:dataset_query venues-query}
+                     :model/TestFixture {fixture-eid :entity_id} {}
+                     :model/CardTest    {fixture-test-id :id}    {:card_id    card-id
+                                                                  :created_at created-before-its-runs
+                                                                  :inputs     [{:table      {:schema "PUBLIC"
+                                                                                             :name   "PEOPLE"}
+                                                                                :format     "fixture"
+                                                                                :fixture_id fixture-eid}]}
+                     :model/CardTest    {rows-test-id :id}       {:card_id    card-id
+                                                                  :created_at created-before-its-runs
+                                                                  :inputs     [people-input]}
+                     :model/DataTestRun {fixture-run-id :id}     (run-of fixture-test-id)
+                     :model/DataTestRun {rows-run-id :id}        (run-of rows-test-id)]
+        (let [results (fn []
+                        (update-vals {:fixture fixture-run-id :rows rows-run-id}
+                                     #(select-keys (mt/user-http-request :rasta :get 200 (str "ee/data-test-run/" %))
+                                                   [:result :can_read_result])))]
+          (mt/with-data-analyst-role! (mt/user->id :rasta)
+            (testing "the user who started the runs gets both results while they may read test fixtures"
+              (is (= {:fixture visible :rows visible} (results))))
+            (testing "once the instance loses advanced-permissions, only the result of the test that names no fixture"
+              (mt/with-premium-features #{:transforms-testing}
+                (is (= {:fixture hidden :rows visible} (results))))))
+          (testing "once they leave the Data Analysts, only the result of the test that names no fixture"
+            (is (= {:fixture hidden :rows visible} (results)))))))))
 
 (deftest unreadable-stored-result-reads-as-none-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
@@ -561,6 +607,20 @@
                                                         :result {:message    (str/join (repeat n "x"))
                                                                  :error-code "transform-test.query-failed"}}]
           (is (= stored-message (:message (stored-result run-id)))))))
+    (testing "the name of an expectation is not cut, since a page finds the expectation in its test by it"
+      (let [long-name (str/join (repeat 1500 "n"))
+            passed    {:name long-name :type :empty :status :passed}
+            result    {:status       :passed
+                       :expectations [passed
+                                      (assoc passed
+                                             :name   "short"
+                                             :status :error
+                                             :error  {:type :x, :message (str/join (repeat 1500 "m"))})]
+                       :tables       {}}]
+        (mt/with-temp [:model/DataTestRun {run-id :id} {:status :passed :result result}]
+          (is (= [long-name "short"] (mapv :name (:expectations (stored-result run-id)))))
+          (is (= (str (str/join (repeat 997 "m")) "...")
+                 (get-in (stored-result run-id) [:expectations 1 :error :message]))))))
     (testing "a result that is still too large is stored without its rows, which its expectations count as truncated"
       (let [column-names (mapv #(str "C" %) (range 12))
             columns      (mapv (fn [column-name] {:name column-name :database_type "VARCHAR"}) column-names)

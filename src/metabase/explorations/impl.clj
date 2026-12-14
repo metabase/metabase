@@ -14,9 +14,11 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.metrics.core :as metrics]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -114,25 +116,6 @@
           by-id  (u/index-by :id rows)]
       (into [] (keep by-id) card-ids))))
 
-(defn- sync-missing-dimensions!
-  "Self-heal metrics whose dimensions were never successfully synced (`:dimensions` NULL/empty) —
-   e.g. metrics created on a model before the model had `result_metadata`, or SQL-model metrics
-   that predate the source-card dimension-sync fix (UXW-4475). Syncs each such metric and returns
-   `cards` with the healed rows reloaded. Metrics whose sync computes nothing (or throws) are
-   returned unchanged; they will be retried on a later call, which is cheap (app-DB reads only,
-   no write when nothing changed)."
-  [cards]
-  (let [broken-ids (into []
-                         (comp (filter #(and (:dataset_query %) (empty? (:dimensions %))))
-                               (map :id))
-                         cards)]
-    (if (empty? broken-ids)
-      cards
-      (do
-        (metrics/sync-dimensions! :metadata/metric broken-ids {:skip-failures? true})
-        (let [healed (u/index-by :id (explorations.db/cards-for-explorations broken-ids))]
-          (mapv #(or (get healed (:id %)) %) cards))))))
-
 (defn- simple-table-query?
   "True if `query` is a single-stage query over a base table (the metric's `:table_id`) with no
    explicit joins or expressions. Such a query's breakoutable columns depend only on the source
@@ -225,13 +208,17 @@
       (filterv #(metric-matches-search? % q-lower) metrics))))
 
 (defn- catalog-metrics
-  "Permission-filtered metric Cards with their synced `:dimensions` inlined and each dimension
+  "Permission-filtered metric Cards with their `:dimensions` inlined and each dimension
    annotated with its Field's interestingness, restricted to `:metric-ids` (or all visible when
-   nil). Dimension targets are not resolved and `:result_column_name` is not computed."
+   nil). Dimension targets are not resolved and `:result_column_name` is not computed.
+
+   A metric that stores no dimensions gets its default ones, computed on each call and not stored. A
+   metric whose default dimensions cannot be computed, because the computation throws, is logged and
+   returned without any."
   [{:keys [metric-ids]}]
   (let [library-ids (or (library-metrics-collection-ids) #{})
         card-ids    (accessible-metric-ids metric-ids library-ids)
-        cards       (sync-missing-dimensions! (load-metric-cards card-ids))
+        cards       (metrics/with-dimensions (load-metric-cards card-ids) {:skip-failures? true})
         ;; Filter dimensions by user permissions for all metrics at once (one set of queries
         ;; for the whole batch, rather than per metric).
         permitted   (metrics/filter-dimensions-for-user-batch cards)]
@@ -524,7 +511,17 @@
    blocks."
   [{:keys [groups]}]
   (lib-be/with-metadata-provider-cache
-    (let [all              (mapv with-candidate-dimensions (catalog-metrics {}))
+    (let [;; Load only the requested metrics, since the catalog computes the default dimensions of each
+          ;; metric it loads. Only valid metric IDs are requested. Every other ID, and every ID that the
+          ;; catalog returns no metric for, is reported as unknown. When no valid ID is left, nothing is
+          ;; loaded, because [[catalog-metrics]] with no IDs loads every metric.
+          requested-ids    (into []
+                                 (comp (map :metric_id)
+                                       (filter #(mr/validate ::lib.schema.id/metric %))
+                                       (distinct))
+                                 groups)
+          all              (when (seq requested-ids)
+                             (mapv with-candidate-dimensions (catalog-metrics {:metric-ids requested-ids})))
           metric-by-id     (u/index-by :id all)
           known?           #(contains? metric-by-id (:metric_id %))
           known-groups     (filterv known? groups)
@@ -535,12 +532,9 @@
                                           (map :metric_id)
                                           (distinct))
                                  known-groups)
-          relevant         (into #{} (map :metric_id) groups)
-          ;; Only resolve queries for referenced metrics. `all` already has its candidate
-          ;; dimensions filtered, and resolution can only remove dimensions.
-          relevant-metrics (->> all
-                                (filterv #(contains? relevant (:id %)))
-                                resolve-metric-queries)
+          ;; `all` holds only the referenced metrics, with their candidate dimensions already
+          ;; filtered; resolution can only remove dimensions.
+          relevant-metrics (resolve-metric-queries all)
           resolved-by-id   (u/index-by :id relevant-metrics)
           ;; Dimension IDs must match the resolved metrics because query resolution removes
           ;; dimensions whose targets no longer resolve.
