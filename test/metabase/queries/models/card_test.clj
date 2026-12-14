@@ -559,6 +559,38 @@
                #"(?i)can't save a card with a set-operation query.*wrap it as a CTE first"
                (card/update-cards! [{:id card-id :dataset_query set-op-dq}]))))))))
 
+(deftest ^:parallel cte-card-dataset-query-roundtrip-test
+  (testing "a Card with a CTE dataset-query reads back with its CTEs intact"
+    (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          cte-q    (lib/wrap-as-cte venues-q "v")]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query cte-q}]
+        (let [read-back (:dataset_query (t2/select-one :model/Card :id card-id))]
+          (is (not= {} read-back))
+          (is (= 1 (count (:ctes read-back))))
+          (is (= "v" (:cte-name (first (:ctes read-back))))))))))
+
+(deftest ^:parallel set-operation-card-dataset-query-roundtrip-test
+  (testing "a Card whose dataset-query wraps a set-operation as a CTE reads back intact"
+    (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          wrapped  (lib/wrap-as-cte (lib/union-all [venues-q venues-q]) "u")]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query wrapped}]
+        (let [read-back (:dataset_query (t2/select-one :model/Card :id card-id))]
+          (is (not= {} read-back))
+          (is (= :union-all (get-in read-back [:ctes 0 :query :set-operation :op])))
+          (is (= 2 (count (get-in read-back [:ctes 0 :query :set-operation :branches])))))))))
+
+(deftest ^:parallel ^:mb/driver-tests cte-card-executes-test
+  (testing "a Card with a CTE dataset-query can be executed after read-back"
+    (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes)
+      (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+            venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+            cte-q    (lib/wrap-as-cte venues-q "v")]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query cte-q}]
+          (let [read-back (:dataset_query (t2/select-one :model/Card :id card-id))]
+            (is (= 100 (count (mt/rows (qp/process-query read-back)))))))))))
+
 (deftest normalize-parameters-test
   (testing ":parameters should get normalized when coming out of the DB"
     (doseq [[target expected] {[:dimension [:field-id 1000]] [:dimension [:field 1000 nil]]
