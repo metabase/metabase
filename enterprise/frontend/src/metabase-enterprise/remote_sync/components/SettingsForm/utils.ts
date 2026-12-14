@@ -2,12 +2,9 @@ import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
 import type {
-  Collection,
   CollectionItem,
   EnterpriseSettings,
-  GetLibraryCollectionResponse,
   GitSyncMode,
-  LibraryCollection,
   RegularCollectionId,
   RemoteSyncType,
   TestRemoteSyncConnectionRequest,
@@ -15,12 +12,6 @@ import type {
 } from "metabase-types/api";
 
 import type { SettingsFormValues } from "../../types";
-
-export function isLibraryCreated(
-  library: GetLibraryCollectionResponse | Collection | undefined,
-): library is LibraryCollection | Collection {
-  return library != null && "id" in library;
-}
 
 export function getConnectionRequest(
   values: SettingsFormValues,
@@ -48,6 +39,9 @@ export function getInitialValues(
       ? Boolean(settings["git-sync-auto-import"])
       : true,
     protectMainBranch: Boolean(settings["git-sync-branch-read-only"]),
+    markOfficial: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-mark-official"])
+      : true,
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -58,14 +52,10 @@ export function getInitialValues(
 }
 
 function getInitialType(settings: EnterpriseSettings): RemoteSyncType {
-  return match({
-    mode: settings["git-sync-mode"],
-    isEnabled: settings["git-sync-enabled"],
-  })
+  return match(settings["git-sync-mode"])
     .returnType<RemoteSyncType>()
-    .with({ mode: "folder" }, () => "read-only")
-    .with({ isEnabled: true }, () => settings["git-sync-type"] ?? "read-write")
-    .otherwise(() => "read-write");
+    .with("folder", () => "read-only")
+    .otherwise(() => settings["git-sync-type"] ?? "read-only");
 }
 
 export function canChangeSyncedCollections(
@@ -78,7 +68,6 @@ export function canChangeSyncedCollections(
 export function getSettingsRequest(
   values: SettingsFormValues,
   collections: CollectionItem[],
-  library: GetLibraryCollectionResponse | Collection | undefined,
   mode: GitSyncMode,
 ): UpdateRemoteSyncSettingsRequest {
   return match(mode)
@@ -89,16 +78,18 @@ export function getSettingsRequest(
       "git-sync-auto-import": values.autoImport,
       "git-sync-branch-read-only":
         values.type === "read-write" && values.protectMainBranch,
+      "git-sync-mark-official": values.markOfficial,
       collections: canChangeSyncedCollections(
         values.type,
         values.protectMainBranch,
       )
-        ? getCollectionChanges(values, collections, library)
+        ? getCollectionChanges(values, collections)
         : null,
     }))
     .with("folder", () => ({
       "git-sync-url": values.url,
       "git-sync-auto-import": values.autoImport,
+      "git-sync-mark-official": values.markOfficial,
     }))
     .exhaustive();
 }
@@ -106,7 +97,6 @@ export function getSettingsRequest(
 function getCollectionChanges(
   values: SettingsFormValues,
   collections: CollectionItem[],
-  library: GetLibraryCollectionResponse | Collection | undefined,
 ): Record<RegularCollectionId, boolean> {
   const changes = collections
     .filter(
@@ -119,18 +109,7 @@ function getCollectionChanges(
       values.collectionIds[collection.id] ?? false,
     ]);
 
-  return Object.fromEntries([...changes, ...getLibraryChanges(library)]);
-}
-
-function getLibraryChanges(
-  library: GetLibraryCollectionResponse | Collection | undefined,
-): [RegularCollectionId, boolean][] {
-  const isUnsyncedLibrary =
-    isLibraryCreated(library) &&
-    typeof library.id === "number" &&
-    !library.is_remote_synced;
-
-  return isUnsyncedLibrary ? [[library.id, true]] : [];
+  return Object.fromEntries(changes);
 }
 
 export function getAdvancedDescription(

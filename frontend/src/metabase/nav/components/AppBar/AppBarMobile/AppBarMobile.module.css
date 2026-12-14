@@ -1,0 +1,13 @@
+/* A class, so the transition and the visibility timing stay together */
+.logoFade {
+  transition: opacity 0.3s linear 0.2s;
+
+  &.hidden {
+    visibility: hidden;
+    transition: none;
+  }
+}
+
+.translateCenter {
+  transform: translate(-50%, -50%);
+}

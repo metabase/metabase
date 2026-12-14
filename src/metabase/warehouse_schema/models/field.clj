@@ -35,7 +35,6 @@
    [methodical.core :as methodical]
    [potemkin :as p]
    [toucan2.core :as t2]
-   [toucan2.tools.before-update :as t2.before-update]
    [toucan2.tools.hydrate :as t2.hydrate]))
 
 (set! *warn-on-reflection* true)
@@ -485,20 +484,13 @@
   [ids]
   (warehouse-schema.db/fields-by-ids (vec ids)))
 
-(defn- updated-field
-  "The Field `previous`, an instance as the function read it, as an update of `changes` leaves it, with the columns its
-  before-update derives and the `:updated_at` it had."
-  [previous changes]
-  (-> (t2.before-update/before-update :model/Field (merge previous changes))
-      (assoc :updated_at (:updated_at previous))))
-
 (defn- add-change
   "`changes`, the changes of Fields as `{id {:previous-object :object}}`, with the update of the Field `previous` by
   `row`, the columns it sets, added; a Field changed twice keeps the row it had before the first change."
   [changes previous row]
   (let [{before :previous-object current :object} (get changes (:id previous))]
     (assoc changes (:id previous) {:previous-object (or before previous)
-                                   :object          (updated-field (or current previous) row)})))
+                                   :object          (merge (or current previous) row)})))
 
 (defn- publish-field-updates!
   "Publish the `:event/field-update` event of `changes`, `{id {:previous-object :object}}`, leaving out those that

@@ -1,4 +1,4 @@
-(ns metabase.driver.db
+(ns ^{:instrument/args true} metabase.driver.db
   "Application database queries for the driver module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
@@ -16,6 +16,11 @@
   "Whether the Database with `database-id` exists."
   [database-id :- ::lib.schema.id/database]
   (t2/exists? :model/Database :id database-id))
+
+(mu/defn database-stub-flag :- [:maybe :map]
+  "The `:id` and `:is_stub` of the Database with `database-id`, or nil when there is none."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one [:model/Database :id :is_stub] :id database-id))
 
 (mu/defn table-field-names
   "The names of the Fields of the Table with `table-id`."

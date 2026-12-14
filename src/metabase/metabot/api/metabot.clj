@@ -104,8 +104,9 @@
                                        [:model_id {:optional true} pos-int?]]]
   (let [id      (:id (api/check-404 (metabot.config/find-metabot id) "Unknown Metabot."))
         offset  (when-not sample (request/offset))
-        total   (metabot.db/prompt-count id model model_id)
-        prompts (metabot.db/prompts id model model_id sample (request/limit) offset)]
+        gates   (metabot.curation/feature-gates)
+        total   (metabot.db/prompt-count id gates model model_id)
+        prompts (metabot.db/prompts id gates model model_id sample (request/limit) offset)]
     {:prompts prompts
      :limit   (request/limit)
      :offset  offset

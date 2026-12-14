@@ -1,4 +1,4 @@
-(ns metabase.explorations.db
+(ns ^{:instrument/args true} metabase.explorations.db
   "Application database queries for the explorations module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
@@ -745,11 +745,6 @@
   "The exploration-relevant columns of the metric Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select (into [:model/Card] exploration-card-columns) :id [:in %] :type "metric") card-ids))
-
-(mu/defn cards-for-explorations
-  "The exploration-relevant columns of the Cards with `card-ids`."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched #(t2/select (into [:model/Card] exploration-card-columns) :id [:in %]) card-ids))
 
 (mu/defn library-metrics-root-collection
   "The ID and location of the library metrics Collection of `type`, or nil."
