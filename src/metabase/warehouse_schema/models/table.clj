@@ -358,13 +358,19 @@
    :id
    {:default nil}))
 
+(defn- readable-transforms-by-target-table-id
+  [table-ids]
+  (let [table-id->transform (warehouse-schema.db/transforms-by-target-table-id table-ids)
+        readable-ids        (into #{} (map :id) (mi/readable (vals table-id->transform)))]
+    (into {} (filter (comp readable-ids :id val)) table-id->transform)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
    #(if-let [table-ids (not-empty (into #{} (keep :id) tables))]
-      (warehouse-schema.db/transforms-by-target-table-id table-ids)
+      (readable-transforms-by-target-table-id table-ids)
       {})
    :id
    {:default nil}))
