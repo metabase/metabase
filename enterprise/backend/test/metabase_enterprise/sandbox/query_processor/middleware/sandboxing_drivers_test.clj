@@ -31,6 +31,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -156,6 +157,32 @@
                clojure.lang.ExceptionInfo
                #"User attribute `cat` value `a` cannot be coerced"
                (sandboxing-test/run-venues-count-query))))))))
+
+(deftest e2e-unusable-attribute-value-fails-closed-test
+  (mt/test-drivers (e2e-test-drivers)
+    (testing "a list, empty or blank user attribute throws instead of dropping the sandbox filter"
+      (doseq [[sandbox-type sandbox-def] {"MBQL"   sandboxing-test/venues-category-mbql-gtap-def
+                                          "native" sandboxing-test/venues-category-native-sandbox-def}
+              [attr-value message]       {["50" "1"] #"User attribute `cat` must be a single value"
+                                          []         #"Query requires user attribute `cat`"
+                                          ""         #"Query requires user attribute `cat`"
+                                          "  "       #"Query requires user attribute `cat`"}]
+        (testing (format "%s sandbox, attribute %s" sandbox-type (pr-str attr-value))
+          (met/with-gtaps! {:gtaps {:venues (sandbox-def)}, :attributes {"cat" attr-value}}
+            ;; prod doesn't enforce function schemas, which would otherwise reject the list attribute first
+            (mu/disable-enforcement
+              (is (thrown-with-msg?
+                   clojure.lang.ExceptionInfo
+                   message
+                   (sandboxing-test/run-venues-count-query))))))))
+    (testing "a scalar attribute still returns only the sandboxed rows"
+      (doseq [[sandbox-type sandbox-def] {"MBQL"   sandboxing-test/venues-category-mbql-gtap-def
+                                          "native" sandboxing-test/venues-category-native-sandbox-def}
+              attr-value                 ["50" 50]]
+        (testing (format "%s sandbox, attribute %s" sandbox-type (pr-str attr-value))
+          (met/with-gtaps! {:gtaps {:venues (sandbox-def)}, :attributes {"cat" attr-value}}
+            (is (= [[10]]
+                   (sandboxing-test/run-venues-count-query)))))))))
 
 (deftest e2e-test-6
   (mt/test-drivers (e2e-test-drivers)

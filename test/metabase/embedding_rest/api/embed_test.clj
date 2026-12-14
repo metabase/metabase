@@ -481,6 +481,54 @@
                                                         "&venue_id=100"
                                                         "?venue_id=100"))))))))))))
 
+(defn- orders-card-with-locked-person-id []
+  (let [mp (mt/metadata-provider)]
+    {:enable_embedding true
+     :embedding_params {:person_id "locked"}
+     :dataset_query    (-> (lib/native-query mp "SELECT COUNT(*) FROM ORDERS WHERE {{person_id}}")
+                           (lib/with-template-tags
+                             {"person_id" {:id           "_person_id_"
+                                           :name         "person_id"
+                                           :display-name "Person ID"
+                                           :type         :dimension
+                                           :field-id     (mt/id :orders :user_id)
+                                           :widget-type  :id}}))}))
+
+(deftest card-locked-params-must-carry-a-value-test
+  (testing "a locked parameter signed without a real value is refused instead of dropping the filter"
+    (with-embedding-enabled-and-new-secret-key!
+      (with-temp-card [card (orders-card-with-locked-person-id)]
+        (doseq [value [[nil] [nil nil] [1 nil]]]
+          (testing (pr-str value)
+            (is (= "You must specify a value for :person_id in the JWT."
+                   (client/client :get 400 (card-query-url card "" {:params {:person_id value}}))))))
+        (testing "a real value restricts the rows"
+          (is (= [[11]]
+                 (mt/rows (client/client :get 202 (card-query-url card "" {:params {:person_id [1]}}))))))
+        (testing "[] means no value and turns the filter off, as documented"
+          (is (= [[18760]]
+                 (mt/rows (client/client :get 202 (card-query-url card "" {:params {:person_id []}}))))))))))
+
+(deftest card-locked-false-param-test
+  (testing "a locked false on a category parameter filters to the false rows"
+    (with-embedding-enabled-and-new-secret-key!
+      (mt/dataset places-cam-likes
+        (with-temp-card [card (let [mp (mt/metadata-provider)]
+                                {:enable_embedding true
+                                 :embedding_params {:liked "locked"}
+                                 :dataset_query    (-> (lib/native-query mp "SELECT NAME FROM PLACES WHERE {{liked}} ORDER BY ID")
+                                                       (lib/with-template-tags
+                                                         {"liked" {:id           "_liked_"
+                                                                   :name         "liked"
+                                                                   :display-name "Liked"
+                                                                   :type         :dimension
+                                                                   :field-id     (mt/id :places :liked)
+                                                                   :widget-type  :category}}))})]
+          (is (= [["The Dentist"]]
+                 (mt/rows (client/client :get 202 (card-query-url card "" {:params {:liked false}})))))
+          (is (= [["Tempest"] ["Bullit"]]
+                 (mt/rows (client/client :get 202 (card-query-url card "" {:params {:liked true}}))))))))))
+
 (deftest card-disabled-params-test
   (with-embedding-enabled-and-new-secret-key!
     (with-temp-card [card {:enable_embedding true, :embedding_params {:venue_id "disabled"}}]
@@ -1170,6 +1218,18 @@
         (is (= "You must specify a value for :venue_id in the JWT."
                (client/client :get 400 (str (dashcard-url dashcard) "?venue_id=100"))))))))
 
+(deftest dashboard-locked-params-must-carry-a-value-test
+  (testing "a locked dashboard parameter signed without a real value is refused instead of dropping the filter"
+    (with-embedding-enabled-and-new-secret-key!
+      (with-temp-dashcard [dashcard {:dash {:enable_embedding true, :embedding_params {:venue_id "locked"}}}]
+        (doseq [value [[nil] [nil nil] [1 nil]]]
+          (testing (pr-str value)
+            (is (= "You must specify a value for :venue_id in the JWT."
+                   (client/client :get 400 (dashcard-url dashcard {:params {:venue_id value}}))))))
+        (testing "[] means no value and turns the filter off, as documented"
+          (is (= [[100]]
+                 (mt/rows (client/client :get 202 (dashcard-url dashcard {:params {:venue_id []}}))))))))))
+
 (deftest dashboard-disabled-params-test
   (with-embedding-enabled-and-new-secret-key!
     (with-temp-dashcard [dashcard {:dash {:enable_embedding true, :embedding_params {:venue_id "disabled"}}}]
@@ -1659,6 +1719,39 @@
           (testing (str "\n" url)
             (is (= "You can only specify a value for price in the JWT."
                    (client/client :get 400 (str url "?_PRICE_=4"))))))))))
+
+(deftest dashboard-locked-false-param-test
+  (testing "a locked false restricts the values offered for an enabled dashboard parameter"
+    (with-embedding-enabled-and-new-secret-key!
+      (mt/dataset places-cam-likes
+        (mt/with-temp [:model/Card          card      {:dataset_query (let [mp (mt/metadata-provider)]
+                                                                        (lib/query mp (lib.metadata/table mp (mt/id :places))))}
+                       :model/Dashboard     dashboard {:enable_embedding true
+                                                       :embedding_params {:name "enabled", :liked "locked"}
+                                                       :parameters       [{:id "_NAME_", :name "Name", :slug "name", :type "category"}
+                                                                          {:id "_LIKED_", :name "Liked", :slug "liked", :type "category"}]}
+                       :model/DashboardCard dashcard  {:dashboard_id       (:id dashboard)
+                                                       :card_id            (:id card)
+                                                       :parameter_mappings [{:parameter_id "_NAME_"
+                                                                             :card_id      (:id card)
+                                                                             :target       [:dimension [:field (mt/id :places :name) nil]]}
+                                                                            {:parameter_id "_LIKED_"
+                                                                             :card_id      (:id card)
+                                                                             :target       [:dimension [:field (mt/id :places :liked) nil]]}]}]
+          (doseq [[liked expected] {false [["The Dentist"]]
+                                    true  [["Bullit"] ["Tempest"]]}
+                  :let [token (dash-token dashboard {:params {:liked liked}})]]
+            (testing (str "liked = " liked)
+              (testing "\nGET /api/embed/dashboard/:token/dashcard/:dashcard-id/card/:card-id"
+                (is (= expected
+                       (sort-by first (map (comp vector second)
+                                           (mt/rows (client/client :get 202 (dashcard-url dashcard {:params {:liked liked}}))))))))
+              (testing "\nGET /api/embed/dashboard/:token/params/:param-key/values"
+                (is (= expected
+                       (sort-by first (:values (client/client :get 200 (format "embed/dashboard/%s/params/_NAME_/values" token)))))))
+              (testing "\nGET /api/embed/dashboard/:token/params/:param-key/search/:query"
+                (is (= expected
+                       (sort-by first (:values (client/client :get 200 (format "embed/dashboard/%s/params/_NAME_/search/t" token))))))))))))))
 
 (deftest chain-filter-disabled-params-test
   (with-chain-filter-fixtures! [{:keys [dashboard values-url search-url]}]

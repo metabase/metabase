@@ -1365,7 +1365,19 @@
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
                #"User attribute `cat` value `a` cannot be coerced"
-               (attr-remapping->parameter mp {"cat" "a"} ["cat" [:variable [:field (mt/id :venues :latitude) nil]]]))))))))
+               (attr-remapping->parameter mp {"cat" "a"} ["cat" [:variable [:field (mt/id :venues :latitude) nil]]])))))
+      (testing "a list, empty or blank attribute throws instead of producing a parameter that normalizes away"
+        (doseq [[attr-value message] {["foo" "bar"] #"User attribute `cat` must be a single value"
+                                      []            #"Query requires user attribute `cat`"
+                                      ""            #"Query requires user attribute `cat`"
+                                      " "           #"Query requires user attribute `cat`"}]
+          (testing (pr-str attr-value)
+            (is (thrown-with-msg?
+                 clojure.lang.ExceptionInfo
+                 message
+                 (attr-remapping->parameter mp
+                                            {"cat" attr-value}
+                                            ["cat" [:variable [:field (mt/id :venues :name) nil]]])))))))))
 
 (deftest regex-expression-over-sandboxed-table-test
   (testing "a regex-match-first custom column over a sandboxed table compiles over the sandbox subquery and returns only the user's row (#14873)"
