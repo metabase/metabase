@@ -443,6 +443,15 @@
     (doc-ids search-model (doc-id-selector search-model ids))
     #{}))
 
+;; Unlike [[existing-doc-ids]], this neither streams nor opens a transaction, which suits a check repeated per batch.
+(defn present-doc-ids
+  "Which of the bounded batch `ids` `search-model` still produces a document for, by one plain query on the current
+  connection."
+  [search-model ids]
+  (if (seq ids)
+    (search.db/spec-index-doc-ids search-model (doc-id-selector search-model ids))
+    #{}))
+
 ;; Tombstones share ingestion's single worker with re-index messages, so an update that read a row before its delete
 ;; committed is applied before, never after, the removal.
 (defn tombstone

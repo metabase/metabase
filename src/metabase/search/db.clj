@@ -85,6 +85,14 @@
     (cond->> (mdb/streaming-reducible-query query)
       (= :mysql (mdb/db-type)) (eduction (map coerce-booleans)))))
 
+(defn- doc-ids-query
+  "The query for the distinct document ids `search-model` produces under `where-clause`."
+  [search-model where-clause]
+  ;; A spec join can repeat a row, so select distinct ids.
+  (-> (ingestion.query/spec-index-query-where search-model where-clause)
+      (dissoc :select)
+      (assoc :select-distinct [(ingestion.query/doc-id-select-item search-model)])))
+
 (mu/defn spec-index-doc-ids-reducible
   "A reducible of at most `limit` distinct document ids `search-model` produces under `where-clause`, each row as
   `{:id id}`.
@@ -95,11 +103,16 @@
   [search-model :- :string
    where-clause :- vector?
    limit        :- pos-int?]
-  (mdb/streaming-reducible-query
-   (-> (ingestion.query/spec-index-query-where search-model where-clause)
-       (dissoc :select)
-       (assoc :select-distinct [(ingestion.query/doc-id-select-item search-model)]
-              :limit           limit))))
+  (mdb/streaming-reducible-query (assoc (doc-ids-query search-model where-clause) :limit limit)))
+
+(mu/defn spec-index-doc-ids :- [:set :any]
+  "The distinct ids of the documents `search-model` produces under `where-clause`, by one plain query on the current
+  connection.
+  For a bounded where-clause, such as one batch's ids. It opens no transaction of its own, so a failure inside an
+  enclosing transaction aborts that transaction on PostgreSQL."
+  [search-model :- :string
+   where-clause :- vector?]
+  (into #{} (map :id) (t2/query (doc-ids-query search-model where-clause))))
 
 (mu/defn spec-index-row
   "A probe row when the `search-model` row with the underlying model PK `id` is indexable, or nil."

@@ -90,7 +90,7 @@
                 pending    (search.index/maybe-create-pending!)
                 rebuild    (search.index/rebuild-context pending)]
             ;; These cards exist only in the index.
-            (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids (fn [_model ids] (set ids))]
+            (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids (fn [_model ids] (set ids))]
               (search.index/index-docs! :search/reindexing initial rebuild))
             (testing "A peer with no cached pending name writes to the rebuilding table"
               (mc/with-bindings {handle peer-cache}
@@ -956,7 +956,7 @@
                                                                       (reset! pending-lost? true)
                                                                       (real-upsert conn t entries since))
                         ;; These cards exist only in the index.
-                        search.ingestion/existing-doc-ids           (fn [_model ids] (set ids))]
+                        search.ingestion/present-doc-ids            (fn [_model ids] (set ids))]
             ;; *force-sync* false so we exercise the real reindex write path (not the dual-write path)
             (binding [search.ingestion/*force-sync* false]
               (#'search.index/index-docs! :search/reindexing docs)))
@@ -990,7 +990,7 @@
                                                                   (reset! atom-blank? true)
                                                                   (real-upsert conn t entries since))
                       ;; These cards exist only in the index.
-                      search.ingestion/existing-doc-ids         (fn [_model ids] (set ids))]
+                      search.ingestion/present-doc-ids          (fn [_model ids] (set ids))]
           (binding [search.ingestion/*force-sync* false]
             (#'search.index/index-docs! :search/reindexing docs)))
         (is @atom-blank? "the test simulated losing active-table tracking after the first write")
@@ -1274,21 +1274,34 @@
                 (str refreshed) "Rebuilt name"}
                (select-keys (names) (map str [renamed deleted refreshed]))))))))
 
+;; A document can come back, as when a table is unhidden, while the cleanup checks whether it is gone.
 (deftest rebuild-keeps-a-document-restored-during-its-delete-check-test
-  ;; A document can come back, as when a table is unhidden, after the check found it gone and before the delete.
   (search.tu/with-temp-index-table
     (mt/with-temp [:model/Collection {id :id} {:name "Restored"}]
       (let [table    (search.index/active-table)
             docs     (into [] (#'search.ingestion/query->documents
                                (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
-            indexed? #(t2/exists? table :model "collection" :model_id (str id))]
-        (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids
-                                    (fn [_model _ids]
-                                      ;; The incremental write that restores it lands after the check began.
-                                      (search.index/index-docs! :search/updating docs)
-                                      #{})]
-          (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))
-        (is (true? (indexed?)))))))
+            indexed? #(t2/exists? table :model "collection" :model_id (str id))
+            present  (mt/original-fn #'search.ingestion/present-doc-ids)
+            ;; The incremental write that restores it runs on a connection of its own.
+            restore! #(deref (future (search.index/index-docs! :search/updating docs)))
+            rebuild! (fn [check]
+                       (let [calls (atom 0)]
+                         (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids
+                                                     (fn [model ids] (check (swap! calls inc) model ids))]
+                           (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))))]
+        (testing "restored after the first check and before the clock read"
+          (rebuild! (fn [call model ids]
+                      (if (= 1 call)
+                        (do (restore!) #{})
+                        (present model ids))))
+          (is (true? (indexed?))))
+        (testing "restored after the second check began"
+          (rebuild! (fn [call _model _ids]
+                      (when (= 2 call)
+                        (restore!))
+                      #{}))
+          (is (true? (indexed?))))))))
 
 (deftest rebuild-survives-a-failed-delete-check-test
   (search.tu/with-temp-index-table
@@ -1302,20 +1315,28 @@
                            ids)
             indexed? #(t2/exists? table :model % :model_id (str (ids %)))
             rebuild! #(search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table))
-            delete!  (mt/original-fn #'search.db/delete-index-rows-written-before!)]
+            delete!  (mt/original-fn #'search.db/delete-index-rows-written-before!)
+            ;; A real statement error, which aborts the enclosing transaction on PostgreSQL unless it is isolated.
+            fail!    #(t2/query {:select [:*] :from [:search_index_intentionally_missing]})]
         ;; Each model fails in turn, so the failure comes both before and after the other model's cleanup.
-        (doseq [failing (keys ids)
-                :let    [other    (first (remove #{failing} (keys ids)))
-                         ;; A real statement error, which aborts the enclosing transaction on PostgreSQL unless it
-                         ;; is isolated.
-                         delete?! (fn [conn table model & args]
-                                    (if (= failing model)
-                                      (t2/query conn {:select [:*] :from [:search_index_intentionally_missing]})
-                                      (apply delete! conn table model args)))]]
-          ;; Every document reads as deleted.
-          (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids              (constantly #{})
-                                      search.db/delete-index-rows-written-before! delete?!]
-            (testing (format "a lenient rebuild logs the %s failure and still cleans up the %s" failing other)
+        (doseq [step    [:first-check :second-check :delete]
+                failing (keys ids)
+                :let    [other  (first (remove #{failing} (keys ids)))
+                         calls  (atom {})
+                         ;; Every document reads as deleted.
+                         check  (fn [model _ids]
+                                  (let [call (get (swap! calls update model (fnil inc 0)) model)]
+                                    (if (and (= failing model) (= step ({1 :first-check, 2 :second-check} call)))
+                                      (fail!)
+                                      #{})))
+                         delete (fn [conn table model & args]
+                                  (if (and (= failing model) (= :delete step))
+                                    (fail!)
+                                    (apply delete! conn table model args)))]]
+          (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids             check
+                                      search.db/delete-index-rows-written-before! delete]
+            (testing (format "a lenient rebuild logs a failed %s for the %s and still cleans up the %s"
+                             (name step) failing other)
               (t2/with-transaction [_]
                 (binding [search.ingestion/*fail-on-error* :except-writes
                           search.ingestion/*force-sync*    true]
@@ -1324,6 +1345,7 @@
                 (is (false? (indexed? other)))
                 (testing "\nthe enclosing transaction remains usable"
                   (is (true? (t2/exists? :model/User))))))
-            (testing "a strict rebuild propagates it"
+            (testing (format "a strict rebuild propagates a failed %s" (name step))
+              (reset! calls {})
               (binding [search.ingestion/*fail-on-error* true]
                 (is (thrown? Exception (rebuild!)))))))))))
