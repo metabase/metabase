@@ -679,7 +679,9 @@
         ;; As if the process died between inserting the pending row and creating its table.
         (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) orphan)
         (testing "a young row is kept, as another node may still be creating its table"
-          (search.index/reset-index!)
+          ;; Age is measured on the app DB's clock, so a JVM clock ahead must not matter.
+          (mt/with-clock (t/plus (t/zoned-date-time) (t/hours 1))
+            (search.index/reset-index!))
           (is (= {:rotated? false, :active-exists? true, :orphan-row? true}
                  (state))))
         (testing "an old row is deleted, and a reindex rotates the index"
