@@ -1,25 +1,16 @@
 import { isNotFalsy } from "metabase/utils/types";
 import { compareVersions } from "metabase/utils/version";
 import type { VersionInfoRecord } from "metabase-types/api";
-import type { VersionInfo } from "metabase-types/api/settings";
-/**
- * Helper function that:
- * - gets versions > lastAcknowledgedVersion (if not null) & <= currentVersion
- * - gets the last (more recent) one that has a release notes url and returns it if present
- */
-export const getLatestEligibleReleaseNotes = ({
+
+import type { GetLatestEligibleReleaseNotesOpts } from "./types";
+
+export function getLatestEligibleReleaseNotes({
   versionInfo,
   currentVersion,
   lastAcknowledgedVersion,
   isEmbeddingIframe = false,
   isWhiteLabeling = false,
-}: {
-  versionInfo: VersionInfo | null | undefined;
-  currentVersion: string | undefined;
-  lastAcknowledgedVersion: string | null;
-  isEmbeddingIframe: boolean;
-  isWhiteLabeling: boolean;
-}): VersionInfoRecord | undefined => {
+}: GetLatestEligibleReleaseNotesOpts): VersionInfoRecord | undefined {
   if (isWhiteLabeling || isEmbeddingIframe || currentVersion === undefined) {
     return undefined;
   }
@@ -29,7 +20,7 @@ export const getLatestEligibleReleaseNotes = ({
     .filter(isNotFalsy);
 
   const versionInVersionInfo = versions.find(
-    (v) => v.version === currentVersion,
+    ({ version }) => version === currentVersion,
   );
   if (!versionInVersionInfo) {
     return undefined;
@@ -49,4 +40,4 @@ export const getLatestEligibleReleaseNotes = ({
   return eligibleVersions
     .sort((a, b) => compareVersions(b.version, a.version) ?? 0)
     .find(({ announcement_url }) => announcement_url);
-};
+}

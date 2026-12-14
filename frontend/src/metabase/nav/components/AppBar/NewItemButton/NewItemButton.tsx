@@ -1,8 +1,9 @@
 import { t } from "ttag";
 
-import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
 import { Button, Icon } from "metabase/ui";
 import type { CollectionId } from "metabase-types/api";
+
+import { NewItemMenu } from "../../NewItemMenu";
 
 import { trackAppNewButtonClicked } from "./analytics";
 
@@ -13,17 +14,17 @@ type NewItemButtonProps = {
 export function NewItemButton({ collectionId }: NewItemButtonProps) {
   return (
     <NewItemMenu
+      collectionId={collectionId}
       trigger={
         <Button
           variant="filled"
           leftSection={<Icon name="add" size={16} />}
           aria-label={t`New`}
-          onClick={() => trackAppNewButtonClicked()}
+          onClick={trackAppNewButtonClicked}
         >
           {t`New`}
         </Button>
       }
-      collectionId={collectionId}
     />
   );
 }

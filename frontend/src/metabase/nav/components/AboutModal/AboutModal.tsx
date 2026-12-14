@@ -1,5 +1,4 @@
 import { t } from "ttag";
-import _ from "underscore";
 
 import { LogoIcon } from "metabase/common/components/LogoIcon";
 import { useSelector } from "metabase/redux";
@@ -8,29 +7,18 @@ import {
   getIsWhiteLabeling,
 } from "metabase/selectors/whitelabel";
 import { useSetting } from "metabase/settings";
-import {
-  Box,
-  Divider,
-  Modal,
-  type ModalProps,
-  Stack,
-  Text,
-  Title,
-} from "metabase/ui";
+import { Box, Divider, Modal, Stack, Text, Title } from "metabase/ui";
 import { capitalize } from "metabase/utils/formatting";
-import type { MetabaseInfo } from "metabase-types/api";
 
-export const AboutModal = ({
-  onClose,
-  opened,
-}: Pick<ModalProps, "onClose" | "opened">) => {
-  // Unjustified type cast. FIXME
-  const version = useSetting("version") as MetabaseInfo["version"];
+import { getVersionDetails } from "./utils";
+
+type AboutModalProps = {
+  opened: boolean;
+  onClose: () => void;
+};
+
+export function AboutModal({ opened, onClose }: AboutModalProps) {
   const applicationName = useSelector(getApplicationName);
-  const { tag, date, ...versionExtra } = version;
-
-  const isWhiteLabeling = useSelector(getIsWhiteLabeling);
-  const showTrademark = !isWhiteLabeling;
 
   return (
     <Modal
@@ -46,38 +34,54 @@ export const AboutModal = ({
       title={t`Thanks for using ${applicationName}!`}
     >
       <Stack gap={14}>
-        <Title order={5}>
-          {t`You're on version`} {tag}
-        </Title>
-        <Text c="text-secondary" fw="bold">
-          {t`Built on`} {date}
-        </Text>
-        {tag &&
-          !/^v\d+\.\d+\.\d+$/.test(tag) &&
-          _.map(versionExtra, (value, key) => (
-            <Text key={key} c="text-secondary" fw="bold">
-              {capitalize(key)}: {String(value)}
-            </Text>
-          ))}
-
-        {showTrademark && (
-          <>
-            <Divider size={2} w="100%" />
-            <Stack align="center" gap={0}>
-              <Text fz="sm" fw="bold" c="text-secondary" lh="sm">
-                {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- This only shows on OSS instance */}
-                {t`Metabase is a Trademark of Metabase, Inc`}
-              </Text>
-              <Text
-                fz="sm"
-                fw="bold"
-                c="text-secondary"
-                lh="sm"
-              >{t`and is built with care by a team from all across this pale blue dot.`}</Text>
-            </Stack>
-          </>
-        )}
+        <VersionInfo />
+        <Trademark />
       </Stack>
     </Modal>
   );
-};
+}
+
+function VersionInfo() {
+  const version = useSetting("version");
+
+  return (
+    <>
+      <Title order={5}>
+        {t`You're on version`} {version.tag}
+      </Title>
+      <Text c="text-secondary" fw="bold">
+        {t`Built on`} {version.date}
+      </Text>
+      {getVersionDetails(version).map(([key, value]) => (
+        <Text key={key} c="text-secondary" fw="bold">
+          {capitalize(key)}: {String(value)}
+        </Text>
+      ))}
+    </>
+  );
+}
+
+function Trademark() {
+  const isWhiteLabeling = useSelector(getIsWhiteLabeling);
+  if (isWhiteLabeling) {
+    return null;
+  }
+
+  return (
+    <>
+      <Divider size={2} w="100%" />
+      <Stack align="center" gap={0}>
+        <Text fz="sm" fw="bold" c="text-secondary" lh="sm">
+          {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- This only shows on OSS instance */}
+          {t`Metabase is a Trademark of Metabase, Inc`}
+        </Text>
+        <Text
+          fz="sm"
+          fw="bold"
+          c="text-secondary"
+          lh="sm"
+        >{t`and is built with care by a team from all across this pale blue dot.`}</Text>
+      </Stack>
+    </>
+  );
+}
