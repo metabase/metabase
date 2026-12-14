@@ -25,6 +25,7 @@ import { getDataStudioActionRoutes } from "./actions/routes";
 import { getDataStudioMetadataRoutes } from "./data-model/routes";
 import { getDataStudioGlossaryRoutes } from "./glossary/routes";
 import { GuidePage } from "./guide/pages/GuidePage/GuidePage";
+import { getDataStudioQualityCheckRoutes } from "./quality-checks/routes";
 import { CanAccessDataModel, CanAccessDataStudio } from "./route-guards";
 import { getDataStudioSettingsRoutes } from "./settings/routes";
 import { getDataStudioSnippetRoutes } from "./snippets/routes";
@@ -118,6 +119,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           <Route path="transforms" lazy={transformsSectionLayout}>
             {getDataStudioTransformRoutes()}
           </Route>
+          {getDataStudioQualityCheckRoutes()}
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}

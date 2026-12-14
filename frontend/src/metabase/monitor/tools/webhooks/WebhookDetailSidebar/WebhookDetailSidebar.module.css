@@ -1,0 +1,11 @@
+.sidebar {
+  border-left: 1px solid var(--mb-color-border-neutral);
+}
+
+.body {
+  overflow-y: auto;
+}
+
+.breakAnywhere {
+  overflow-wrap: anywhere;
+}

@@ -16,6 +16,7 @@ import {
   canAccessSessionManagement,
 } from "metabase/common/monitor/selectors";
 import { useUserKeyValue } from "metabase/current-user";
+import { monitorWebhooks } from "metabase/monitor/tools/webhooks/urls";
 import {
   AreaLayout,
   AreaTab,
@@ -171,6 +172,15 @@ export function MonitorLayout() {
               isSelected={activeSection === "alerts"}
               showLabel={isNavbarOpened}
               onClick={() => trackMonitorSectionClicked("alerts")}
+            />
+          )}
+          {canAccessAlerts && (
+            <AreaTab
+              label={t`Webhooks`}
+              icon="webhook"
+              to={monitorWebhooks()}
+              isSelected={pathname.startsWith(monitorWebhooks())}
+              showLabel={isNavbarOpened}
             />
           )}
         </AreaTabGroup>

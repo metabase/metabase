@@ -12,6 +12,7 @@ import { getSetting } from "metabase/settings";
 import * as Urls from "metabase/urls";
 
 import { SettingsPageGuard } from "./settings/SettingsPageGuard";
+import { DATA_RETENTION_SETTINGS_SLUG } from "./settings/components/DataRetention/urls";
 
 /**
  * The admin settings pages, in one chunk. Every loader names it, so the section
@@ -147,6 +148,13 @@ const publicSharingSettings = () =>
     Component: PublicSharingSettingsPage,
   }));
 
+const dataRetentionSettings = () =>
+  import(
+    /* webpackChunkName: "admin-settings" */ "./settings/components/DataRetention"
+  ).then(({ DataRetentionSettingsPage }) => ({
+    Component: DataRetentionSettingsPage,
+  }));
+
 const licenseSettings = () =>
   import(
     /* webpackChunkName: "admin-settings" */ "./settings/components/SettingsPages/LicenseSettingsPage"
@@ -240,6 +248,10 @@ export const getSettingsRoutes = (store: Store<State>) => {
           lazy={PLUGIN_TRANSFORMS_PYTHON.pythonRunnerSettingsPage}
         />
         <Route path="public-sharing" lazy={publicSharingSettings} />
+        <Route
+          path={DATA_RETENTION_SETTINGS_SLUG}
+          lazy={dataRetentionSettings}
+        />
         <Route path="license" lazy={licenseSettings} />
         <Route path="appearance" lazy={appearanceSettings()} />
         <Route path="whitelabel" lazy={appearanceSettings("branding")} />

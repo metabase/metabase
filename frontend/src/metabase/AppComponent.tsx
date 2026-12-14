@@ -21,6 +21,7 @@ import {
   NotFound,
   Unauthorized,
 } from "metabase/common/components/ErrorPages";
+import { PrototypeBar } from "metabase/common/components/PrototypeBar/PrototypeBar";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { ContentViewportContext } from "metabase/common/context/ContentViewportContext";
 import CS from "metabase/css/core/index.css";
@@ -163,6 +164,8 @@ export function App() {
             </Flex>
           </Flex>
           <Palette />
+          {/* PROTOTYPE: jump bar for the ui-compose test pages */}
+          <PrototypeBar />
         </AppKBarProvider>
       </ScrollToTop>
     </ErrorBoundary>
