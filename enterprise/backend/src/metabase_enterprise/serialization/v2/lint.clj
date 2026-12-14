@@ -15,13 +15,13 @@
 
 (mr/def ::rule-id
   "The rule an entity file breaks."
-  [:enum :unreadable-entity :invalid-entity :unloadable-entity])
+  [:enum :read-error :schema-error :load-error])
 
 (def ^:private error-type->rule-id
   "The rule that an entity file with an error of each type breaks."
-  {::serialization.schema/unreadable-entity-error-type :unreadable-entity
-   ::serialization.schema/invalid-entity-error-type    :invalid-entity
-   ::serialization.schema/load-error-type              :unloadable-entity})
+  {::serialization.schema/read-error-type   :read-error
+   ::serialization.schema/schema-error-type :schema-error
+   ::serialization.schema/load-error-type   :load-error})
 
 (mr/def ::error
   "The error of one entity file, at its `/`-separated `file` path relative to the export directory."

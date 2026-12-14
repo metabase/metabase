@@ -686,21 +686,21 @@
                                                         extra)))]
         (is (=? {:status  "failed"
                  :summary {:errors 4 :warnings 0 :files 5}
-                 :rules   {:unreadable-entity {:severity "error"}
-                           :invalid-entity    {:severity "error"}}
-                 :results [{:rule_id "unreadable-entity"
+                 :rules   {:read-error {:severity "error"}
+                           :schema-error    {:severity "error"}}
+                 :results [{:rule_id "read-error"
                             :file    "collections/broken.yaml"
                             :message "Failed to read file: collections/broken.yaml"
                             :detail  #"(?s)while parsing a flow sequence.*"}
-                           {:rule_id "invalid-entity"
+                           {:rule_id "schema-error"
                             :file    "collections/invalid.yaml"
                             :message #"Invalid Collection \"b{21}\": .*"
                             :detail  #".*\"name\".*"}
-                           {:rule_id "invalid-entity"
+                           {:rule_id "schema-error"
                             :file    "collections/short_id.yaml"
                             :message #"Invalid Collection \"short\": .*"
                             :detail  #".*\"entity_id\".*"}
-                           {:rule_id "unreadable-entity"
+                           {:rule_id "read-error"
                             :file    "collections/unknown.yaml"
                             :message "Failed to read file: collections/unknown.yaml"
                             :detail  #".*NoSuchModel.*"}]}
@@ -796,15 +796,15 @@
       (testing "an archive with lint errors returns them and no files"
         (is (=? {:status  "failed"
                  :summary {:errors 1 :warnings 0 :files 2}
-                 :results [{:rule_id "unreadable-entity" :file "collections/broken.yaml"}]
+                 :results [{:rule_id "read-error" :file "collections/broken.yaml"}]
                  :files   []}
                 (normalize! 200 (archive-bytes {"collections/broken.yaml" "name: [unclosed\n"
                                                 "collections/valid.yaml" (collection-yaml valid "valid")})))))
       (testing "an entity that fails to load has its error, and the entities that load have their files"
         (is (=? {:status  "failed"
                  :summary {:errors 1 :warnings 0 :files 2}
-                 :rules   {:unloadable-entity {:severity "error"}}
-                 :results [{:rule_id "unloadable-entity"
+                 :rules   {:load-error {:severity "error"}}
+                 :results [{:rule_id "load-error"
                             :file    "collections/orphan.yaml"
                             :message (str "Failed to load Collection \"" orphan "\"")
                             :detail  (str "Collection \"" missing "\" was not found")}]

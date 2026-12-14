@@ -162,7 +162,7 @@
   "Throws unless `path` is a relative path that stays inside its entity's directory."
   [path]
   (when-not (serialization.storage/resource-path? path)
-    (throw (serialization.error/invalid-resource-path path))))
+    (throw (serialization.error/read-error (format "Invalid resource file path: %s" path) path))))
 
 (defn parse-entity-yaml
   "The entity of the content `yaml` of its YAML file, without its resources: the inverse of [[entity-yaml]]."

@@ -264,20 +264,23 @@
                                       (every? (some-fn loaded stripped) deps)))
                            (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (serialization.error/circular-dependency remaining)))
+                (throw (serialization.error/load-error "Circular dependency that no stripped keys break" {:keys remaining})))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
 (defn- load-error
-  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`."
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`. Its ex-data
+  names the entity by `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
   [model entity e]
-  (serialization.error/load-error model
-                                  (serialization.entity/entity-ref model entity)
-                                  {:entity-name (when (string? (:name entity)) (:name entity))
-                                   :stripped    (:serdes/stripped entity)}
-                                  e))
+  (let [id (serialization.entity/entity-ref model entity)]
+    (serialization.error/load-error (format "Failed to load %s %s" (name model) (pr-str id))
+                                    (cond-> {:model model
+                                             :id    id
+                                             :name  (when (string? (:name entity)) (:name entity))}
+                                      (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
+                                    e)))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in

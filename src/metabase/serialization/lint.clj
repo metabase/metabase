@@ -2,7 +2,8 @@
   "Lint: the entities an import would load, checked against the schemas of their models without loading them."
   (:require
    [metabase.serialization.entity :as serialization.entity]
-   [metabase.serialization.error :as serialization.error]))
+   [metabase.serialization.error :as serialization.error]
+   [metabase.serialization.schema :as serialization.schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -15,15 +16,16 @@
       (serialization.entity/check-entity model entity)
       nil)
     (catch Exception e
-      (if (or (serialization.error/unreadable-entity? e) (serialization.error/invalid-entity? e))
+      (if (#{::serialization.schema/read-error-type ::serialization.schema/schema-error-type}
+           (serialization.error/error-type e))
         e
         (throw e)))))
 
 (defn lint-all
   "Checks the entities with the `[model ref]` keys `ks` without loading them. `read-batch` is a fn of a batch of keys
   returning their entities, as for [[metabase.serialization.load/load-all]], which throws a
-  [[serialization.error/unreadable-entity]] error for an entity that does not read. Returns that error, or the
-  [[serialization.error/invalid-entity]] error of each entity that does not match the whole schema of its model, as
-  every export is checked: its queries and references included, and with no other keys."
+  [[serialization.error/read-error]] for an entity that does not read. Returns that error, or the
+  [[serialization.error/schema-error]] of each entity that does not match the whole schema of its model, as every
+  export is checked: its queries and references included, and with no other keys."
   [ks read-batch]
   (into [] (keep #(lint-entity % read-batch)) ks))
