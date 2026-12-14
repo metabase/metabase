@@ -820,6 +820,37 @@ describe("DataSourceSelector", () => {
       expect(screen.queryByText("Our analytics")).not.toBeInTheDocument();
     });
 
+    it('should open the picked database, not stay on the databases, when joining data on a model and `entityTypes` = ["table", "question"]', async () => {
+      setup({
+        availableModels: ["table", "dataset", "card"],
+        entityTypes: ["table", "question"],
+        databases: [createSampleDatabase(), WAREHOUSE_DATABASE],
+        isJoinStep: true,
+        sourceCardType: "model",
+        selectedDatabaseId: WAREHOUSE_DATABASE.id,
+      });
+
+      await userEvent.click(await screen.findByText("Raw Data"));
+      await userEvent.click(await screen.findByText("Warehouse"));
+
+      expect(await screen.findByText("Accounting")).toBeInTheDocument();
+      expect(screen.getByText("Finance")).toBeInTheDocument();
+    });
+
+    it("should open the picked database, not stay on the databases, when the query has a database but no source", async () => {
+      setup({
+        ...setupOpts,
+        databases: [createSampleDatabase(), WAREHOUSE_DATABASE],
+        selectedDatabaseId: WAREHOUSE_DATABASE.id,
+      });
+
+      await userEvent.click(await screen.findByText("Raw Data"));
+      await userEvent.click(await screen.findByText("Warehouse"));
+
+      expect(await screen.findByText("Accounting")).toBeInTheDocument();
+      expect(screen.getByText("Finance")).toBeInTheDocument();
+    });
+
     it("should skip the bucket step and show the SavedEntityPicker right away if there is only models in the bucket step", async () => {
       setup({
         ...setupOpts,

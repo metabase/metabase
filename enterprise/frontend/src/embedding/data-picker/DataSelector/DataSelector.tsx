@@ -648,7 +648,7 @@ export class UnconnectedDataSelector extends Component<
       } else if (this.canSelectCardType(sourceCardType)) {
         await this.switchToStep(STEP_BY_CARD_TYPE[sourceCardType], {}, false);
       } else {
-        // A join stays in its source's database: never ask for the database
+        // A join can only use its source's database, so never open on the databases
         const step = this.getFallbackStep();
         await this.switchToStep(step === DATABASE_STEP ? SCHEMA_STEP : step);
       }
@@ -966,11 +966,6 @@ export class UnconnectedDataSelector extends Component<
       this.props.setDatabaseFn(database && database.id);
     }
 
-    if (this.state.selectedDatabaseId != null) {
-      // If we already had a database selected, we need to go back and clear
-      // data before advancing to the next step.
-      await this.previousStep();
-    }
     await this.nextStep({ selectedDatabaseId: database && database.id });
   };
 
