@@ -45,6 +45,7 @@ import {
   ColumnMeasureDraft,
   PillRenameInput,
 } from "./popover_create/ColumnMeasurePill";
+import { ExpressionPopover } from "./popover_create/ExpressionPopover";
 import { MeasureFormulaBar } from "./popover_create/MeasureFormulaBar";
 import {
   MeasurePopover,
@@ -175,18 +176,31 @@ export function DefinitionEditor({
   const isFormula = isV7 && measureCreateStyle === "formula";
   /** V7 custom expression: `=` at the draft's function opens the formula bar below. */
   const isInlineExpression = isV7 && measureCreateStyle === "inline-expression";
+  /** V7 custom expression 2: the same, but in a popover under the pill. */
+  const isExpressionPopover =
+    isV7 && measureCreateStyle === "expression-popover";
   /** V7 custom expression: the pill whose measure is a formula, on its table. */
   const [expressionDraft, setExpressionDraft] = useState<{
     key: string;
     table: string;
   } | null>(null);
   const expressionDraftKey = expressionDraft?.key;
+  /** V7 custom expression 2: Back from the popover reopens the draft on this table. */
+  const [resumedDraft, setResumedDraft] = useState<{
+    key: string;
+    table: string;
+  } | null>(null);
   /** Bar below: the name the formula bar gives the measure, shown in its pill. */
   const [formulaName, setFormulaName] = useState("");
   /** What was typed before New measure, as its name; V7 itself ignores it. */
   const [draftMeasureName, setDraftMeasureName] = useState("");
   const keepDraftMeasureName = (item: BarItem) => {
-    if (popoverStyle != null || isFormula || isInlineExpression) {
+    if (
+      popoverStyle != null ||
+      isFormula ||
+      isInlineExpression ||
+      isExpressionPopover
+    ) {
       setDraftMeasureName(parseNewMeasure(item.id).name);
     }
   };
@@ -500,6 +514,27 @@ export function DefinitionEditor({
     if (token.measureId === DRAFT_MEASURE_ID && pendingColumn) {
       return <ColumnMeasureDraft spec={pendingColumn} />;
     }
+    if (
+      token.measureId === DRAFT_MEASURE_ID &&
+      isExpressionPopover &&
+      expressionDraft != null &&
+      token.key === expressionDraftKey
+    ) {
+      return (
+        <ExpressionPopover
+          table={expressionDraft.table}
+          onBack={() => {
+            setResumedDraft(expressionDraft);
+            setExpressionDraft(null);
+          }}
+          onCancel={(isEscape) => {
+            removeToken(token.key);
+            setExpressionDraft(null);
+            cancel(isEscape);
+          }}
+        />
+      );
+    }
     const isFormulaPill =
       isFormula || (isInlineExpression && token.key === expressionDraftKey);
     if (token.measureId === DRAFT_MEASURE_ID && isFormulaPill) {
@@ -529,12 +564,15 @@ export function DefinitionEditor({
       return (
         <span className={cx(S.pill, S.draftPill)}>
           <DraftMeasure
+            initialTable={
+              resumedDraft?.key === token.key ? resumedDraft.table : undefined
+            }
             onCreated={(measureId) => {
               replaceToken(token.key, { ...token, measureId });
               finish();
             }}
             onExpression={
-              isInlineExpression
+              isInlineExpression || isExpressionPopover
                 ? (table) => {
                     setFormulaName("");
                     setExpressionDraft({ key: token.key, table });

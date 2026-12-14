@@ -64,13 +64,18 @@ export function DraftMeasure({
   onCreated,
   onCancel,
   onExpression,
+  initialTable,
 }: {
+  /** V7 custom expression 2: back from the popover, at the function step. */
+  initialTable?: string;
   onCreated: (measureId: string) => void;
   onCancel: (isEscape: boolean) => void;
   /** V7 custom expression: `=` at the function hands the table to a formula. */
   onExpression?: (table: string) => void;
 }) {
-  const [step, setStep] = useState<MeasureStep>({});
+  const [step, setStep] = useState<MeasureStep>(
+    initialTable != null ? { table: initialTable } : {},
+  );
   const latestStep = useLatest(step);
   const isDone = useRef(false);
   const { create } = useInlineMeasures();

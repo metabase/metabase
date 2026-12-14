@@ -12,6 +12,11 @@ export const DEFINITION_VARIANTS = [
     label: "V7 custom expression",
     iteration: 7,
   },
+  {
+    value: "v7-custom-expression-2",
+    label: "V7 custom expression 2",
+    iteration: 7,
+  },
   { value: "popover-c", label: "Popover steps", iteration: 7 },
   { value: "bar-below", label: "Bar below", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
@@ -46,6 +51,7 @@ const POPOVER_STYLES = {
   "popover-c": "drill",
   "bar-below": "formula",
   "v7-custom-expression": "inline-expression",
+  "v7-custom-expression-2": "expression-popover",
 } as const;
 
 export type MeasureCreateStyle =
@@ -119,6 +125,11 @@ export const NEW_METRIC_VARIANTS = [
   {
     value: "v7-custom-expression",
     label: "V7 custom expression",
+    iteration: 7,
+  },
+  {
+    value: "v7-custom-expression-2",
+    label: "V7 custom expression 2",
     iteration: 7,
   },
   { value: "popover-c", label: "Popover steps", iteration: 7 },
