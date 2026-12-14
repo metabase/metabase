@@ -17,9 +17,9 @@ import {
   createMockState,
 } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
+import { PaletteModals } from "metabase/palette/components/PaletteModals";
 import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
-import { useCommandPaletteBasicActions } from "metabase/palette/hooks/useCommandPaletteBasicActions";
-import { Route, useLocation, useParams } from "metabase/router";
+import { Route, useLocation } from "metabase/router";
 import { parseSearchQuery } from "metabase/utils/browser";
 import type {
   CollectionItem,
@@ -51,9 +51,7 @@ const TestComponent = ({
   isLoggedIn: boolean;
 }) => {
   const location = useLocation();
-  const params = useParams();
   const locationQuery = parseSearchQuery(location.search);
-  useCommandPaletteBasicActions({ location, params, isLoggedIn });
   const {
     searchRequestId,
     searchResults,
@@ -74,13 +72,16 @@ const TestComponent = ({
   }, [q, query]);
 
   return (
-    <PaletteResults
-      locationQuery={locationQuery}
-      searchRequestId={searchRequestId}
-      searchResults={searchResults}
-      liveSearchTerm={liveSearchTerm}
-      debouncedSearchTerm={debouncedSearchTerm}
-    />
+    <>
+      <PaletteModals isLoggedIn={isLoggedIn} />
+      <PaletteResults
+        locationQuery={locationQuery}
+        searchRequestId={searchRequestId}
+        searchResults={searchResults}
+        liveSearchTerm={liveSearchTerm}
+        debouncedSearchTerm={debouncedSearchTerm}
+      />
+    </>
   );
 };
 
