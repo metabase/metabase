@@ -54,7 +54,7 @@ The following dimensions can be used for filter- or group-by operations:
 
 {{metric_dimensions_table|safe}}
 
-Before using any field in comparisons, filters, or conditions, you should check their metadata and sample values first, using the uri `metabase://metric/{{metric_id}}/dimensions/{field_id}`.
+Before you filter on a categorical dimension, compare it with a fixed value, or choose between similar dimensions, check its sample values with the uri `metabase://metric/{{metric_id}}/dimensions/{field_id}`. A group-by alone does not need it.
 This will help avoid errors due to unexpected data types or formats.
 {% endif %}
 {% if metric_join_required_xml %}
@@ -103,7 +103,7 @@ These are business-defined filter conditions. Use them instead of creating custo
 {{table_segments_xml|safe}}
 {% endif %}
 
-Before using any field in comparisons, filters, or conditions, you should check their metadata and sample values first, using the uri `metabase://table/{{table_id}}/fields/{field_id}`.
+Before you filter on a categorical field, compare it with a fixed value, or choose between similar fields, check its sample values with the uri `metabase://table/{{table_id}}/fields/{field_id}`. A group-by alone does not need it.
 This will help avoid errors due to unexpected data types or formats.
 </table>
 {% endif %}
@@ -156,7 +156,7 @@ These are business-defined filter conditions. Use them instead of creating custo
 
 {{model_segments_xml|safe}}
 {% endif %}
-Before using any field in comparisons, filters, or conditions, you should check their metadata and sample values first, using the uri `metabase://model/{{model_id}}/fields/{field_id}`.
+Before you filter on a categorical field, compare it with a fixed value, or choose between similar fields, check its sample values with the uri `metabase://model/{{model_id}}/fields/{field_id}`. A group-by alone does not need it.
 This will help avoid errors due to unexpected data types or formats.
 </model>
 {% endif %}
