@@ -13,6 +13,9 @@ import type {
 const getItemLabel = <F>(item: ColumnItem<F>) =>
   item.type === "column" ? (item.label ?? item.column.label) : item.label;
 
+const getItemIcon = <F>(item: ColumnItem<F>) =>
+  item.type === "column" ? item.column.icon : item.icon;
+
 const toItemRow = <F>(
   key: string,
   item: ColumnItem<F>,
@@ -21,7 +24,7 @@ const toItemRow = <F>(
     type: "item",
     key,
     label: getItemLabel(item),
-    icon: item.type === "column" ? item.column.icon : item.icon,
+    icon: getItemIcon(item),
     value: item,
   };
 };

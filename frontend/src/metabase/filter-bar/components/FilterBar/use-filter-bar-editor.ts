@@ -91,7 +91,7 @@ export const useFilterBarEditor = <F>({
   const context = useMemo(
     () => ({
       formatValues: (treeIndex: number, parts: FilterParts) =>
-        extensionContext.getAdapter().tree(treeIndex).formatValues(parts),
+        adapter.tree(treeIndex).formatValues(parts),
       onNodeClick: (
         editor: Editor,
         node: PmNode,
@@ -99,7 +99,7 @@ export const useFilterBarEditor = <F>({
         event: MouseEvent,
       ) => handleNodeClick(extensionContext, editor, node, pos, event),
     }),
-    [extensionContext],
+    [adapter, extensionContext],
   );
 
   return {
