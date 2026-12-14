@@ -1,7 +1,6 @@
 (ns metabase-enterprise.serialization.api
   (:require
    [clojure.java.io :as io]
-   [clojure.set :as set]
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.serialization.v2.extract :as extract]
@@ -145,6 +144,12 @@
       (->> (.listFiles parent)
            (u/seek check-dir)))))
 
+(defn- delete-dir!
+  "Deletes the directory `dir` and everything in it, when it exists."
+  [^File dir]
+  (when (.exists dir)
+    (run! io/delete-file (reverse (file-seq dir)))))
+
 (defn- unpack!
   "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
   with the HTTP `:status` of the client error when the archive does not unpack, unpacks beyond the [[u.compress/untgz]]
@@ -152,7 +157,9 @@
   ^File [file ^File dst limits]
   (let [cnt  (try (u.compress/untgz file dst limits)
                   (catch Exception e
-                    (throw (ex-info "Cannot unpack archive" {:status 422} e))))
+                    (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
+                                    {:status 422}
+                                    e))))
         path (find-serialization-dir dst)]
     (when-not path
       (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
@@ -188,8 +195,7 @@
      :error-message (when @err
                       (u/strip-error @err nil))
      :report        report
-     :callback      #(when (.exists dst)
-                       (run! io/delete-file (reverse (file-seq dst))))}))
+     :callback      #(delete-dir! dst)}))
 
 (defn- track-export-event! [collection opts start {:keys [report success error-message]}]
   (analytics/track-event! :snowplow/serialization
@@ -349,27 +355,23 @@
       (io/delete-file (:tempfile file)))))
 
 (def ^:private lint-unpack-limits
-  "The [[u.compress/untgz]] limits of an archive to lint, which refuse a tar bomb before it fills the disk."
+  "The [[u.compress/untgz]] limits of an archive to lint, which refuse an archive that unpacks to too many files or
+  bytes, before it fills the disk."
   {:max-entries            100000
    :max-uncompressed-bytes (* 1024 1024 1024)})
 
 (def ^:private lint-rules
-  "One rule per error type of [[v2.lint/lint-dir]]."
+  "The rule of each error type of [[v2.lint/lint-dir]]."
   {:unreadable-entity {:severity    :error
-                       :description "The file does not read as an entity."}
+                       :description "The file does not parse as YAML, holds no entity, or names no model in its `serdes/meta`."}
    :invalid-entity    {:severity    :error
-                       :description "The entity is not of a serialized model, or does not match the schema of its model."}})
-
-(mr/def ::lint-rule-id
-  (into [:enum] (keys lint-rules)))
-
-(mr/def ::lint-result
-  "One error; `file` is the path of the entity file in the serialization directory of the archive."
-  [:map {:closed true}
-   [:rule_id ::lint-rule-id]
-   [:file    :string]
-   [:message :string]
-   [:detail  [:maybe :string]]])
+                       :description (str "The entity names a model that serialization does not support, is a Setting, "
+                                         "which belongs in `settings.yaml`, or does not match the schema of its model.")}
+   :missing-entity-id {:severity    :error
+                       :description (str "The entity has no `entity_id` of 21 characters, so the next import does not "
+                                         "find the entity this one creates.")}
+   :duplicate-entity  {:severity    :error
+                       :description "Another entity file holds the same entity, and an import loads only one of them."}})
 
 (mr/def ::lint-report
   [:map {:closed true}
@@ -378,28 +380,29 @@
               [:errors   nat-int?]
               [:warnings nat-int?]
               [:files    nat-int?]]]
-   [:rules   [:map-of ::lint-rule-id [:map {:closed true}
-                                      [:severity    [:enum :error :warning]]
-                                      [:description :string]]]]
-   [:results [:sequential ::lint-result]]])
+   [:rules   [:map-of ::v2.lint/rule-id [:map {:closed true}
+                                         [:severity    [:enum :error :warning]]
+                                         [:description :string]]]]
+   [:results [:sequential ::v2.lint/error]]])
 
 (mu/defn- lint-report :- ::lint-report
   "The report of what [[v2.lint/lint-dir]] returns."
-  [{:keys [files errors]} :- [:map {:closed true}
-                              [:files  nat-int?]
-                              [:errors [:sequential ::v2.lint/error]]]]
-  (let [results (mapv #(set/rename-keys % {:type :rule_id}) errors)]
-    {:status  (if (seq results) :failed :passed)
-     :summary {:errors   (count results)
-               :warnings 0
-               :files    files}
-     :rules   (select-keys lint-rules (map :rule_id results))
-     :results results}))
+  [{:keys [files errors]} :- ::v2.lint/lint]
+  {:status  (if (seq errors) :failed :passed)
+   :summary {:errors   (count errors)
+             :warnings 0
+             :files    files}
+   :rules   (select-keys lint-rules (map :rule_id errors))
+   :results errors})
 
 (api.macros/defendpoint :post "/lint" :- ::lint-report
-  "Lint report of an archive generated by /export, without importing it. Each entry of `results` is the error an import
-  raises reading an entity file or checking its entity against the schema of its model; `summary.files` counts the
-  entity files checked.
+  "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
+  error of one entity file: the file does not parse, holds no entity, or names no model (`unreadable-entity`); its
+  entity names a model that serialization does not support, is a Setting, or does not match the schema of its model
+  (`invalid-entity`); its entity has no `entity_id` of 21 characters (`missing-entity-id`); or another file holds the
+  same entity (`duplicate-entity`). /lint does not read `settings.yaml`, does not check the entities that an import
+  skips, such as HTTP actions, and checks schemas even when `MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION` makes /import
+  skip them. `summary.files` counts the entity files checked.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -416,8 +419,7 @@
                                        (catch ExceptionInfo e
                                          (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e))))))
       (finally
-        (when (.exists dst)
-          (run! io/delete-file (reverse (file-seq dst))))
+        (delete-dir! dst)
         (io/delete-file (:tempfile file) true)))))
 
 (def ^{:arglists '([request respond raise])} routes

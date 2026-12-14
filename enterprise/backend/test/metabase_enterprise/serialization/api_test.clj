@@ -575,41 +575,36 @@
              (.getName ^File (#'api.serialization/find-serialization-dir dst))))
       (run! io/delete-file (reverse (file-seq dst))))))
 
-(defn- archive!
+(defn- archive-bytes
   "Byte array of an archive whose `serdes` directory holds `files`, a map from a path in it to the file's content."
   [files]
-  (let [dir (io/file (System/getProperty "java.io.tmpdir") (str "serdes-archive-" (u.random/random-name)))]
-    (try
-      (doseq [[path content] files]
-        (let [file (io/file dir "serdes" path)]
-          (io/make-parents file)
-          (spit file content)))
-      (let [tgz (io/file dir "payload.tar.gz")]
-        (u.compress/tgz (io/file dir "serdes") tgz)
-        (#'api.serialization/ba-copy (io/input-stream tgz)))
-      (finally
-        (run! io/delete-file (reverse (file-seq dir)))))))
+  (u.compress/tgz-bytes (into {} (map (fn [[path content]] [(str "serdes/" path) (.getBytes ^String content "UTF-8")])) files)))
+
+(defn- post-archive
+  "The response to a POST of the archive `ba` to the serialization endpoint `endpoint`, expecting the HTTP `status`."
+  [endpoint status ba & params]
+  (apply mt/user-http-request :crowberto :post status (str "ee/serialization/" endpoint)
+         {:request-options {:headers {"content-type" "multipart/form-data"}}}
+         {:file ba}
+         params))
 
 (defn- database-archive!
   "Byte array of an import archive holding a single hand-written Database YAML."
   [db-name engine extra]
-  (archive! {(str "databases/" db-name "/" db-name ".yaml")
-             (u.yaml/generate-string
-              (merge {"name"                        db-name
-                      "engine"                      (name engine)
-                      "created_at"                  "2025-01-01T00:00:00.000000Z"
-                      "metadata_sync_schedule"      "0 0 0 1 1 ? 2099"
-                      "cache_field_values_schedule" "0 0 0 1 1 ? 2099"
-                      "serdes/meta"                 [{"id" db-name "model" "Database"}]}
-                     extra))}))
+  (archive-bytes {(str "databases/" db-name "/" db-name ".yaml")
+                  (u.yaml/generate-string
+                   (merge {"name"                        db-name
+                           "engine"                      (name engine)
+                           "created_at"                  "2025-01-01T00:00:00.000000Z"
+                           "metadata_sync_schedule"      "0 0 0 1 1 ? 2099"
+                           "cache_field_values_schedule" "0 0 0 1 1 ? 2099"
+                           "serdes/meta"                 [{"id" db-name "model" "Database"}]}
+                          extra))}))
 
 (defn- import-archive!
   "Import `ba` with continue_on_error, returning the import log as a string."
   [ba]
-  (-> (mt/user-http-request :crowberto :post 200 "ee/serialization/import"
-                            {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                            {:file ba}
-                            :continue_on_error true)
+  (-> (post-archive "import" 200 ba :continue_on_error true)
       io/input-stream
       slurp))
 
@@ -661,9 +656,7 @@
 (defn- lint!
   "The lint report of the archive `ba`, expecting the HTTP `status`."
   [status ba]
-  (mt/user-http-request :crowberto :post status "ee/serialization/lint"
-                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                        {:file ba}))
+  (post-archive "lint" status ba))
 
 (deftest lint-export-test
   (testing "an export lints clean without importing anything or leaving files behind"
@@ -696,30 +689,62 @@
                             :detail  "{\"display\":\"should be a keyword\"}"}
                            {:rule_id "unreadable-entity"
                             :file    "collections/empty.yaml"
-                            :message "The entity is empty"
+                            :message "The file holds no entity: it is empty or holds only comments"
                             :detail  nil}
                            {:rule_id "invalid-entity"
                             :file    "collections/unknown.yaml"
-                            :message "No serialization spec defined for model :model/NoSuchModel"
+                            :message "serdes/meta names the model NoSuchModel, which serialization does not support"
                             :detail  nil}]}
-                (lint! 200 (archive! {"collections/valid.yaml"   card
-                                      "collections/card.yaml"    (str/replace card #"(?m)^display: table$" "display: 42")
-                                      "collections/broken.yaml"  "name: [unclosed\n"
-                                      "collections/empty.yaml"   "# no entity\n"
-                                      "collections/unknown.yaml" (u.yaml/generate-string
-                                                                  {"name" "unknown" "serdes/meta" [{"model" "NoSuchModel"}]})}))))))))
+                (lint! 200 (archive-bytes {"collections/valid.yaml"   card
+                                           "collections/card.yaml"    (str/replace card #"(?m)^display: table$" "display: 42")
+                                           "collections/broken.yaml"  "name: [unclosed\n"
+                                           "collections/empty.yaml"   "# no entity\n"
+                                           "collections/unknown.yaml" (u.yaml/generate-string
+                                                                       {"name" "unknown" "serdes/meta" [{"model" "NoSuchModel"}]})}))))))))
 
 (deftest lint-invalid-archive-test
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
     (mt/with-premium-features #{:serialization}
-      (is (= "Cannot unpack archive" (lint! 422 (.getBytes "not an archive" "UTF-8"))))
-      (is (re-find #"No source dir detected" (lint! 400 (archive! {"other/file.txt" "text"}))))))
-  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422, leaving no files behind"
+      (is (= "Cannot unpack archive: Input is not in the .gz format." (lint! 422 (.getBytes "not an archive" "UTF-8"))))
+      (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"}))))))
+  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit, leaving no files behind"
     (mt/with-premium-features #{:serialization}
       (let [known-files (set (.list (io/file api.serialization/parent-dir)))
-            ba          (archive! {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
-        (with-redefs [api.serialization/lint-unpack-limits {:max-entries 2}]
-          (is (= "Cannot unpack archive" (lint! 422 ba))))
+            ba          (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
+        (with-redefs [api.serialization/lint-unpack-limits {:max-entries 1}]
+          (is (= "Cannot unpack archive: Archive exceeds max entries (1)" (lint! 422 ba))))
         (with-redefs [api.serialization/lint-unpack-limits {:max-uncompressed-bytes 6}]
-          (is (= "Cannot unpack archive" (lint! 422 ba))))
+          (is (= "Cannot unpack archive: Archive expands beyond max uncompressed bytes (6)" (lint! 422 ba))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
+
+(deftest lint-reports-duplicate-and-unidentified-entities-test
+  (testing "each file whose entity another file also holds, that has no entity_id, or that holds a Setting has one error"
+    (mt/with-premium-features #{:serialization}
+      (let [collection (fn [extra]
+                         (u.yaml/generate-string (merge {"name" "Linted" "serdes/meta" [{"model" "Collection"}]} extra)))
+            eid        (apply str (repeat 21 \l))]
+        (is (=? {:status  "failed"
+                 :summary {:errors 4 :warnings 0 :files 5}
+                 :rules   {:duplicate-entity  {:severity "error" :description string?}
+                           :missing-entity-id {:severity "error" :description string?}
+                           :invalid-entity    {:severity "error" :description string?}}
+                 :results [{:rule_id "duplicate-entity"
+                            :file    "collections/a.yaml"
+                            :message #"The entity is also in collections/b\.yaml: .*"}
+                           {:rule_id "duplicate-entity"
+                            :file    "collections/b.yaml"
+                            :message #"The entity is also in collections/a\.yaml: .*"}
+                           {:rule_id "missing-entity-id"
+                            :file    "collections/no_id.yaml"
+                            :message #"The entity has no entity_id: .*"}
+                           {:rule_id "invalid-entity"
+                            :file    "collections/setting.yaml"
+                            :message #"A Setting belongs in settings\.yaml: .*"}]}
+                (lint! 200 (archive-bytes {"collections/a.yaml"       (collection {"entity_id" eid})
+                                           "collections/b.yaml"       (collection {"entity_id" eid})
+                                           "collections/c.yaml"       (collection {"entity_id" (apply str (repeat 21 \m))})
+                                           "collections/no_id.yaml"   (collection {})
+                                           "collections/setting.yaml" (u.yaml/generate-string
+                                                                       {"serdes/meta" [{"model" "Setting"}]
+                                                                        "key"         "site-name"
+                                                                        "value"       "Linted"})}))))))))

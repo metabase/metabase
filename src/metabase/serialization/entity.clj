@@ -79,8 +79,8 @@
         (serialization.spec/transforms model)))
 
 (defn check-import
-  "`entity`, an entity of `model`, as [[check-entity]] returns its [[external-entity]] without the query keys, which
-  an import validates later."
+  "`entity`, an entity of `model`, checked as an import checks it before loading: its [[external-entity]] without its
+  query keys, normalized and checked by [[check-entity]]. The import checks the queries later, when it loads them."
   [model entity]
   (let [query-keys (query-keys model)]
     (check-entity model (apply dissoc (external-entity model entity) query-keys) query-keys)))
