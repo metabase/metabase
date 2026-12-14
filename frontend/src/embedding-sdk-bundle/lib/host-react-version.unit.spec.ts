@@ -22,25 +22,34 @@ describe("isHostReactVersionSupported", () => {
   it.each([
     "18.3.1",
     "19.0.0",
+    "19.1.0",
     "19.1.1",
+    "19.1.0-canary-abc",
     // The React canary that Next.js 15 bundles, which lacks useEffectEvent.
     "19.2.0-canary-0bdb9206-20250818",
+    "19.2.0-rc.1",
   ])("does not support React %s", (version) => {
     mockReactVersion = version;
 
     expect(isHostReactVersionSupported()).toBe(false);
   });
 
-  it.each(["19.2.0", "19.2.3", "19.3.0-canary-abc", "19.3.1", "20.0.0"])(
-    "supports React %s",
-    (version) => {
-      mockReactVersion = version;
+  it.each([
+    "19.2.0",
+    "19.2.1",
+    "19.2.3",
+    "19.2.1-canary-abc",
+    "19.3.0-canary-abc",
+    "19.3.1",
+    "19.10.0",
+    "20.0.0",
+  ])("supports React %s", (version) => {
+    mockReactVersion = version;
 
-      expect(isHostReactVersionSupported()).toBe(true);
-    },
-  );
+    expect(isHostReactVersionSupported()).toBe(true);
+  });
 
-  it.each([undefined, "", "not-a-version"])(
+  it.each([undefined, "", "19", "19.1", "not-a-version"])(
     "treats an unknown host React version (%p) as supported",
     (version) => {
       mockReactVersion = version;

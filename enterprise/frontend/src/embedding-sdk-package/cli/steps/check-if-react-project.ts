@@ -18,14 +18,17 @@ const SUPPORTED_REACT_RANGE = "^19.2.0";
 
 // `version` is the installed version, or the package.json range when React
 // isn't installed yet. An installed prerelease, like the 19.2 canary that
-// Next.js 15 bundles, is checked as is, so it doesn't pass as 19.2.0.
+// Next.js 15 bundles, is checked as is, so it doesn't pass as 19.2.0. A later
+// prerelease, like a 19.3 canary, passes, as it does in the SDK's own check.
 export const isReactVersionSupported = (version: string) => {
   const comparableVersion =
     semver.valid(version) ?? semver.coerce(version)?.version;
 
   return (
     comparableVersion !== undefined &&
-    semver.satisfies(comparableVersion, SUPPORTED_REACT_RANGE)
+    semver.satisfies(comparableVersion, SUPPORTED_REACT_RANGE, {
+      includePrerelease: true,
+    })
   );
 };
 
