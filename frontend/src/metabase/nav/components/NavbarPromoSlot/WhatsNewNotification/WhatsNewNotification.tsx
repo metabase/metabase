@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { NavbarPromoCard } from "../NavbarPromoCard";
+import { NavbarPromoCard } from "../../NavbarPromoCard";
 
 import { useWhatsNewNotification } from "./hooks";
 import Sparkles from "./sparkles.svg?component";

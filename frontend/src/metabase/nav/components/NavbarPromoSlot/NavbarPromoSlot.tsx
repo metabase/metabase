@@ -1,7 +1,7 @@
-import { WhatsNewNotification } from "metabase/nav/components/WhatsNewNotification";
 import { PLUGIN_SECURITY_CENTER } from "metabase/plugins";
 
 import S from "./NavbarPromoSlot.module.css";
+import { WhatsNewNotification } from "./WhatsNewNotification";
 
 export function NavbarPromoSlot() {
   const { SecurityCenterPromoCard } = PLUGIN_SECURITY_CENTER;

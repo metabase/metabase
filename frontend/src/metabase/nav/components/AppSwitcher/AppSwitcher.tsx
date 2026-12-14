@@ -11,8 +11,7 @@ import { useLocation } from "metabase/router";
 import { Avatar, Box, Group, Menu, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { AboutModal } from "../AboutModal";
-
+import { AboutModal } from "./AboutModal";
 import { AppLinksSection } from "./AppLinksSection";
 import { AppSwitcherTarget } from "./AppSwitcherTarget";
 import { HelpMenuSection } from "./HelpMenuSection";

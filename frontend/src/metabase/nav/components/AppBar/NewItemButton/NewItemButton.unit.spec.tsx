@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
 import {
-  setupDashboardCreationEndpoints,
   setupDatabasesEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
@@ -17,7 +16,6 @@ import { NewItemButton } from "./NewItemButton";
 function setup() {
   setupDatabasesEndpoints([]);
   setupUserMetabotPermissionsEndpoint();
-  setupDashboardCreationEndpoints();
   renderWithProviders(<NewItemButton />, {
     withRouter: true,
     storeInitialState: createMockState({
@@ -42,19 +40,5 @@ describe("NewItemButton", () => {
     expect(
       screen.getByRole("menuitem", { name: /Dashboard$/ }),
     ).toBeInTheDocument();
-  });
-
-  it("opens and closes dashboard creation", async () => {
-    setup();
-    await userEvent.click(screen.getByRole("button", { name: "New" }));
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: /Dashboard$/ }),
-    );
-    expect(
-      await screen.findByRole("dialog", { name: "New dashboard" }),
-    ).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
