@@ -232,6 +232,28 @@ describe("TransformTestOverviewPage", () => {
     ).toBeDisabled();
   });
 
+  it("disables running when the database refuses every run, and says why", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        can_run: false,
+        database_refusal: {
+          message: "Data tests on this database require a writable connection.",
+          "error-code": "transform-test.shared-write-login",
+          "database-id": 1,
+        },
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
+      "Data tests on this database require a writable connection.",
+    );
+  });
+
   it("shows the time the transform reads as the current time", async () => {
     setup({
       test: createMockTransformTest({

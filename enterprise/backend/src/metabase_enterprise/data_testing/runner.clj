@@ -607,7 +607,7 @@
   (try
     (check-database subject-type db-id)
     (catch clojure.lang.ExceptionInfo e
-      (or (run-refusal subject-type e)
+      (or (some-> (run-refusal subject-type e) (assoc :database-id db-id))
           (throw e)))))
 
 (mu/defn run-test! :- ::data-testing.schema/run-result

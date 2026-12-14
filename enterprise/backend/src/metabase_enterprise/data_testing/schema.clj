@@ -749,8 +749,9 @@
   "The refusal that every run of a test on a Database gets from the app-DB checks of the Database: the message, and the
   `:error-code` naming the refusal."
   [:map {:closed true}
-   [:message    :string]
-   [:error-code :string]])
+   [:message     :string]
+   [:error-code  :string]
+   [:database-id ::lib.schema.id/database]])
 
 (mr/def ::run-refusal
   "A run refused after it started: the message, and the `:error-code` naming the refusal."
