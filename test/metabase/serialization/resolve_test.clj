@@ -47,7 +47,7 @@
     :field    (fn [id] ["DB" nil "T" (str "F" id)])}))
 
 (deftest ^:parallel row-refs-test
-  (testing "resolves ids to references by model, leaving out missing rows but Users and Databases, which are nil"
+  (testing "resolves ids to references by model, leaving out missing rows but Users, which are nil"
     (let [store (recording-store (atom []))]
       (is (= {1 "Card_1" 2 "Card_2"} (resolve/row-refs store :model/Card #{1 2 404})))
       (is (= {7 "user7@example.com" 404 nil} (resolve/row-refs store :model/User #{7 404})))

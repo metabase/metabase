@@ -100,10 +100,11 @@
   (common/disallowed-keys {:field-id ":field-id is only allowed for :type :dimension and :temporal-unit template tags"}))
 
 (defn- dimension->field-id
+  "The Field a legacy or MBQL 5 field ref points to, or nil when the ref names a column."
   [[_tag x y]]
-  (cond
-    (pos-int? x) x
-    (pos-int? y) y))
+  (let [field-id (if (map? x) y x)]
+    (when-not (string? field-id)
+      field-id)))
 
 (defn normalize-dimension
   "Replace the legacy `:dimension` field ref of a template tag with the `:field-id` it points to."

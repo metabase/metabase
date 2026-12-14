@@ -8,7 +8,7 @@
   |-------------------|------------------------------------|------------------------------------|
   | `:model/Table`    | `[db schema table]`                | `[db schema table]`                |
   | `:model/Field`    | `[db schema table field & nested]` | `[db schema table field & nested]` |
-  | `:model/Database` | its name, or nil                   | its name                           |
+  | `:model/Database` | its name                           | its name                           |
   | `:model/User`     | its email, or nil                  | its email                          |
   | any other model   | its entity id                      | its entity id                      |"
   (:require
@@ -98,9 +98,9 @@
   (into {} (filter val) (column-values store model :entity_id ids)))
 
 (defn database-refs
-  "The map from each of `ids` to the name of its Database, nil for a missing Database."
+  "The map from each of `ids` to the name of its Database, leaving out the ids with no Database."
   [store ids]
-  (merge (zipmap ids (repeat nil)) (column-values store :model/Database :name ids)))
+  (column-values store :model/Database :name ids))
 
 (defn user-refs
   "The map from each of `ids` to the email of its User, nil for a missing User."
@@ -112,7 +112,7 @@
   with no Table."
   [store table-ids]
   (let [tables   (protocol/select-by-pks store :model/Table table-ids [:id :db_id :schema :name])
-        db-names (column-values store :model/Database :name (into #{} (map :db_id) tables))]
+        db-names (database-refs store (into #{} (map :db_id) tables))]
     (into {}
           (map (fn [{:keys [id db_id schema name]}] [id [(db-names db_id) schema name]]))
           tables)))
@@ -150,7 +150,7 @@
 
 (defn row-refs
   "The map from each of `ids` to the reference of its `model` row (see the table of this namespace),
-  leaving out the ids with no row but those of Databases and Users, which resolve to nil."
+  leaving out the ids with no row but those of Users, which resolve to nil."
   [store model ids]
   (case model
     :model/Table    (table-refs store ids)

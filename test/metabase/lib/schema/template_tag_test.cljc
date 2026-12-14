@@ -3,6 +3,7 @@
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [are deftest is testing]]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]))
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
@@ -28,6 +29,16 @@
     [:field 100 nil]
     ["field" 100 {"base-type" "type/Integer"}]
     [:field {:lib/uuid "eef18794-7d5f-409c-8017-00d306f9aec3"} 100]))
+
+(deftest ^:parallel normalize-external-dimension-to-field-id-test
+  (testing "the Field path SerDes writes in place of an id is kept"
+    (let [path     ["DB" "SCHEMA" "TABLE" "FIELD"]
+          tag      {:type :dimension, :name "x", :display-name "X", :widget-type :number/=}
+          external [:schema {:registry lib.schema/external-registry} [:ref ::lib.schema.template-tag/template-tag]]]
+      (are [dimension] (= (assoc tag :field-id path)
+                          (lib/normalize external (assoc tag :dimension dimension) {:throw? true}))
+        [:field path nil]
+        ["field" {"base-type" "type/Integer"} path]))))
 
 (deftest ^:parallel normalize-dimension-without-field-id-test
   (testing "a name-based :dimension ref has no field id to keep"
