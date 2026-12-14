@@ -448,6 +448,74 @@ describe("LLM call rows", () => {
     ]);
   });
 
+  it.each([
+    { linkA: 1, linkB: 2 },
+    { linkA: null, linkB: 2 },
+    { linkA: 1, linkB: null },
+    { linkA: null, linkB: null },
+  ])(
+    "starts a step at a tool call of the next iteration with no text before it (links $linkA and $linkB)",
+    ({ linkA, linkB }) => {
+      const { keys } = setupReply({
+        parts: [toolCall("call-a"), toolCall("call-b"), text("text-1")],
+        timing: {
+          llm_calls: [
+            llmCallTiming(1, 1, { started_at: "2026-01-01T00:00:01Z" }),
+            llmCallTiming(2, 2, { started_at: "2026-01-01T00:00:09Z" }),
+            llmCallTiming(3, 3, { started_at: "2026-01-01T00:00:14Z" }),
+          ],
+          tool_calls: [
+            toolCallTiming("call-a", "2026-01-01T00:00:05Z", linkA),
+            toolCallTiming("call-b", "2026-01-01T00:00:12Z", linkB),
+          ],
+        },
+      });
+
+      expect(keys).toEqual([
+        "u1",
+        llmKey(1),
+        partKey("call-a"),
+        llmKey(2),
+        partKey("call-b"),
+        llmKey(3),
+        partKey("text-1"),
+        partKey(),
+      ]);
+    },
+  );
+
+  it.each([
+    { linkA: 1, linkB: null },
+    { linkA: null, linkB: null },
+  ])(
+    "keeps the tool calls of one iteration in one step (links $linkA and $linkB)",
+    ({ linkA, linkB }) => {
+      const { keys } = setupReply({
+        parts: [toolCall("call-a"), toolCall("call-b"), text("text-1")],
+        timing: {
+          llm_calls: [
+            llmCallTiming(1, 1, { started_at: "2026-01-01T00:00:01Z" }),
+            llmCallTiming(2, 2, { started_at: "2026-01-01T00:00:09Z" }),
+          ],
+          tool_calls: [
+            toolCallTiming("call-a", "2026-01-01T00:00:05Z", linkA),
+            toolCallTiming("call-b", "2026-01-01T00:00:06Z", linkB),
+          ],
+        },
+      });
+
+      expect(keys).toEqual([
+        "u1",
+        llmKey(1),
+        partKey("call-a"),
+        partKey("call-b"),
+        llmKey(2),
+        partKey("text-1"),
+        partKey(),
+      ]);
+    },
+  );
+
   it("starts a step at a chain of thought after a tool call", () => {
     const { getCallIds } = setupReply({
       parts: [

@@ -7,6 +7,7 @@ import type {
   ConversationDetail,
   LlmCallTiming,
   MessageTiming,
+  ToolCallTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 
 export type TimelineMarkerKind = "user" | "llm" | "tool" | "reply";
@@ -55,7 +56,7 @@ type ReplyStep = {
   toolCallIds: string[];
   /** The LLM call attempts that asked for the tool calls of the step. */
   llmCallIds: Set<number>;
-  /** The iteration of the step, or null when it has no tool calls. */
+  /** The iteration of the tool calls of the step, or null when it has none. */
   iteration: number | null;
 };
 
@@ -68,30 +69,23 @@ function isLlmOutputPart(part: MetabotMessagePart): boolean {
 }
 
 /**
- * The iteration of a step with tool calls: the iteration of the attempt that
- * asked for them, or, when no tool call links to an attempt, the iteration of
- * the last attempt that started before the first tool call of the step.
+ * The iteration of a tool call: the iteration of the attempt that asked for
+ * it, or, with no link, the iteration of the last attempt that started before
+ * the tool call.
  */
-function getStepIteration(
-  step: ReplyStep,
-  timing: MessageTiming,
-  llmCallById: Map<number, LlmCallTiming>,
+function getToolCallIteration(
+  toolCall: ToolCallTiming | undefined,
+  llmCalls: LlmCallTiming[],
 ): number | null {
-  const linkedIteration = [...step.llmCallIds]
-    .map((llmCallId) => llmCallById.get(llmCallId)?.iteration)
-    .find((iteration) => iteration != null);
-  if (linkedIteration != null) {
-    return linkedIteration;
-  }
-
-  const firstToolCall = timing.tool_calls.find(
-    (toolCall) => toolCall.call_id === step.toolCallIds[0],
-  );
-  if (firstToolCall == null) {
+  if (toolCall == null) {
     return null;
   }
-  const toolCallTime = Date.parse(firstToolCall.created_at);
-  const lastStarted = timing.llm_calls
+  if (toolCall.llm_call_id != null) {
+    const linked = llmCalls.find(({ id }) => id === toolCall.llm_call_id);
+    return linked?.iteration ?? null;
+  }
+  const toolCallTime = Date.parse(toolCall.created_at);
+  const lastStarted = llmCalls
     .filter((call) => Date.parse(call.started_at) <= toolCallTime)
     .reduce<LlmCallTiming | null>(
       (last, call) =>
@@ -108,7 +102,7 @@ function getStepIteration(
  * The steps of a reply. An LLM call writes texts and then asks for tool calls,
  * so a step is a run of parts that ends with its tool calls and their data
  * parts. The next step starts at the next part that an LLM call writes, or at
- * a tool call that another LLM call asked for.
+ * a tool call of another iteration.
  */
 function getReplySteps(
   message: MetabotMessage,
@@ -117,22 +111,20 @@ function getReplySteps(
   const toolCallById = new Map(
     timing.tool_calls.map((toolCall) => [toolCall.call_id, toolCall]),
   );
-  const llmCallById = new Map(timing.llm_calls.map((call) => [call.id, call]));
   const steps: ReplyStep[] = [];
 
   for (const part of message.parts) {
     const current = steps.at(-1);
-    const llmCallId =
-      part.type === "tool_call"
-        ? toolCallById.get(part.id)?.llm_call_id
-        : undefined;
+    const toolCall =
+      part.type === "tool_call" ? toolCallById.get(part.id) : undefined;
+    const iteration = getToolCallIteration(toolCall, timing.llm_calls);
     const isNewStep =
       current == null ||
       (current.toolCallIds.length > 0 && isLlmOutputPart(part)) ||
-      // a tool call that another LLM call asked for, with no text before it
-      (llmCallId != null &&
-        current.llmCallIds.size > 0 &&
-        !current.llmCallIds.has(llmCallId));
+      // a tool call of another iteration, with no text before it
+      (iteration != null &&
+        current.iteration != null &&
+        iteration !== current.iteration);
     if (isNewStep) {
       steps.push({
         rowKey: getTimelineRowKey(message.id, part.id),
@@ -144,15 +136,13 @@ function getReplySteps(
     const step = steps[steps.length - 1];
     if (part.type === "tool_call") {
       step.toolCallIds.push(part.id);
+      step.iteration ??= iteration;
     }
-    if (llmCallId != null) {
-      step.llmCallIds.add(llmCallId);
+    if (toolCall?.llm_call_id != null) {
+      step.llmCallIds.add(toolCall.llm_call_id);
     }
   }
-  return steps.map((step) => ({
-    ...step,
-    iteration: getStepIteration(step, timing, llmCallById),
-  }));
+  return steps;
 }
 
 /**
