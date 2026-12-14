@@ -1,10 +1,9 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
   "A repository that is the folder on the disk of the server at the file URL in `git-sync-url`, read as it is at each
-  call: the files under the top-level folders of an export that git would see, except hidden ones, with the line
-  endings that git would commit. It has no branches: the version of any branch is the version of the files of the
-  folder, and nothing is written to it. Like the index of git, it keeps the blob id of a file for up to an hour by the
-  file's path, its line-ending conversion and its [[stat-attributes]], unless the file changed less than [[racy-ms]]
-  ago."
+  call: the files under the top-level folders of an export that git would see, except hidden ones, with their bytes
+  unchanged. It has no branches: the version of any branch is the version of the files of the folder, and nothing is
+  written to it. Like the index of git, it keeps the blob id of a file for up to an hour by the file's path and its
+  [[stat-attributes]], unless the file changed less than [[racy-ms]] ago."
   (:require
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
@@ -16,19 +15,18 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
-   (java.io InputStream OutputStream)
+   (java.io InputStream)
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)
    (java.nio.file FileSystems Files LinkOption OpenOption Path Paths)
    (java.nio.file.attribute FileTime)
    (java.util Collection)
-   (org.eclipse.jgit.lib Config CoreConfig$EolStreamType FileMode ObjectReader Repository)
+   (org.eclipse.jgit.lib Config FileMode ObjectReader Repository)
    (org.eclipse.jgit.storage.file FileRepositoryBuilder)
-   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk TreeWalk$OperationType
+   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk
                               WorkingTreeOptions)
    (org.eclipse.jgit.treewalk.filter AndTreeFilter NotIgnoredFilter PathFilterGroup TreeFilter)
-   (org.eclipse.jgit.util FS)
-   (org.eclipse.jgit.util.io EolStreamTypeUtil)))
+   (org.eclipse.jgit.util FS)))
 
 (set! *warn-on-reflection* true)
 
@@ -67,7 +65,7 @@
   "The entries of the regular files under the top-level folders of an export in the folder `root`, by path relative to
   `root`, that `walk` finds, where `root` is under the folders named `prefix` of the top of the walk: without the files
   and folders that git ignores, `.git` folders and symbolic links, and, unlike git, without hidden files. An entry is a
-  map of the `:file` and its `:eol`, how git converts the file's line endings when it commits the file."
+  map of the `:file`."
   [^Path root ^TreeWalk walk prefix]
   (let [base (str/join (map #(str % "/") prefix))]
     (.setRecursive walk true)
@@ -81,14 +79,12 @@
         (let [path (subs (.getPathString walk) (count base))]
           (recur (cond-> entries
                    (= FileMode/TYPE_FILE (bit-and (.getRawMode walk 0) FileMode/TYPE_MASK))
-                   (assoc path {:file (.resolve root path)
-                                :eol  (or (.getEolStreamType walk TreeWalk$OperationType/CHECKIN_OP)
-                                          CoreConfig$EolStreamType/DIRECT)}))))
+                   (assoc path {:file (.resolve root path)}))))
         entries))))
 
 (defn- folder-entries
   "The entries of the folder `root`, as [[walk-entries]] gives them, when no git repository holds `root`: only the
-  ignore files in `root` apply, and no line endings are converted."
+  ignore files in `root` apply."
   [^Path root]
   (let [^ObjectReader no-reader nil]
     (with-open [walk (TreeWalk. no-reader)]
@@ -105,8 +101,8 @@
 
 (defn- repository-entries
   "The entries of the folder `root`, as [[walk-entries]] gives them, in the working tree of the git repository that
-  `builder` builds, by that repository's ignore files, attributes and configuration. A folder that is a git working tree
-  of its own under `root` is read as a plain folder."
+  `builder` builds, by that repository's ignore files. A folder that is a git working tree of its own under `root` is
+  read as a plain folder."
   [^Path root ^FileRepositoryBuilder builder]
   (with-open [^Repository repo (.build builder)
               walk             (TreeWalk. repo)]
@@ -123,10 +119,9 @@
     (folder-entries root)))
 
 (defn- open-content
-  "The stream of the content of the file of `entry`, not read through a symbolic link, with its line endings converted
-  as git converts them when it commits the file."
-  ^InputStream [{:keys [^Path file eol]}]
-  (EolStreamTypeUtil/wrapInputStream (Files/newInputStream file no-follow-file-option) eol))
+  "The stream of the unchanged bytes of the file of `entry`, not read through a symbolic link."
+  ^InputStream [{:keys [^Path file]}]
+  (Files/newInputStream file no-follow-file-option))
 
 (defn- read-content
   "The content of the file of `entry`, as [[open-content]] reads it."
@@ -135,15 +130,10 @@
     (.readAllBytes in)))
 
 (defn- content-id
-  "The blob id of the content of the file of `entry`, as [[open-content]] reads it, where the file has `size` bytes. A
-  file whose line endings git converts is read twice: once to find the size of its content, once to hash it."
+  "The blob id of the content of the file of `entry`, as [[open-content]] reads it, where the file has `size` bytes."
   [entry size]
-  (let [size (if (= CoreConfig$EolStreamType/DIRECT (:eol entry))
-               size
-               (with-open [in (open-content entry)]
-                 (.transferTo in (OutputStream/nullOutputStream))))]
-    (with-open [in (open-content entry)]
-      (serialization/blob-id in size))))
+  (with-open [in (open-content entry)]
+    (serialization/blob-id in size)))
 
 (def ^:private ^String stat-attributes
   "The attributes that the blob id of a file is kept by, as the index of git keeps them: its size, its modification and

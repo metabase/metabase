@@ -103,20 +103,21 @@
   (mt/test-driver :motherduck
     (let [mp         (mt/metadata-provider)
           venue-name (lib.metadata/field mp (mt/id :venues :name))
-          extract    (fn [pattern]
-                       (let [query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                                       (lib/expression "extracted" (lib/regex-match-first venue-name pattern))
-                                       (lib/filter (lib/= venue-name "Red Medicine")))]
-                         (->> (lib/with-fields query [(lib/expression-ref query "extracted")])
-                              qp/process-query
-                              mt/rows)))]
-      (are [pattern expected] (= [[expected]] (extract pattern))
-        "^Red (\\w+)$"     "Medicine"     ; capturing group, not the whole match
-        "^Red \\w+$"       "Red Medicine" ; no group: the whole match
-        "^(?:Red) (\\w+)$" "Medicine"     ; non-capturing groups don't count
-        "(?P<w>Med\\w+)"   "Medicine"     ; RE2 named group
-        "^(?P<first_word>\\w+) Medicine$" "Red" ; a name Java rejects
-        "^Blue"            nil))))        ; no match: NULL, not ''
+          cases      [["capture"       "^Red (\\w+)$"                    "Medicine"]
+                      ["whole_match"   "^Red \\w+$"                      "Red Medicine"]
+                      ["non_capturing" "^(?:Red) (\\w+)$"                "Medicine"]
+                      ["named"         "(?P<w>Med\\w+)"                  "Medicine"]
+                      ["re2_name"      "^(?P<first_word>\\w+) Medicine$" "Red"]
+                      ["no_match"      "^Blue"                           nil]]
+          query      (reduce (fn [q [alias pattern]]
+                               (lib/expression q alias (lib/regex-match-first venue-name pattern)))
+                             (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                             cases)
+          result     (-> query
+                         (lib/filter (lib/= venue-name "Red Medicine"))
+                         (lib/with-fields (mapv #(lib/expression-ref query (first %)) cases))
+                         qp/process-query)]
+      (is (= [(mapv last cases)] (mt/rows result))))))
 
 ;; The inherited Postgres methods derive these units by dividing, and DuckDB's `/` returns a DOUBLE. The shared
 ;; datetime-diff tests read results through `int`, which hides fractions, so check for whole numbers here. Each

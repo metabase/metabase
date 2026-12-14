@@ -1,20 +1,42 @@
-import { t } from "ttag";
+import { useFormikContext } from "formik";
+import { jt, t } from "ttag";
 
+import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { useDocsUrl } from "metabase/common/hooks";
 import { FormRadioGroup } from "metabase/forms";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
-import { Radio, Stack } from "metabase/ui";
+import { useSetting } from "metabase/settings";
+import { Alert, Icon, Radio, Stack } from "metabase/ui";
+
+import type { SettingsFormValues } from "../../../types";
+
+import { getHasOverwriteWarning } from "./utils";
 
 type SyncTypeRadioGroupProps = {
   label?: string;
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
 };
 
 export function SyncTypeRadioGroup({
   label,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
 }: SyncTypeRadioGroupProps) {
   const applicationName = useSelector(getApplicationName);
+  const { values } = useFormikContext<SettingsFormValues>();
+  const savedType = useSetting("git-sync-type");
+  const isEnabled = useSetting("git-sync-enabled");
+  const hasOverwriteWarning = getHasOverwriteWarning({
+    type: values.type,
+    savedType,
+    isEnabled,
+    hasSyncedContent,
+  });
+  const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
+    "data-modeling/semantic-layer/remote-sync",
+  );
 
   return (
     <FormRadioGroup name="type" label={label}>
@@ -33,6 +55,21 @@ export function SyncTypeRadioGroup({
           label={t`Pull and push changes`}
           description={t`Edit synced content in ${applicationName} and push your changes to the repository. Best for development.`}
         />
+        {hasOverwriteWarning && (
+          <Alert
+            color="warning"
+            icon={<Icon name="warning" />}
+            title={t`Existing content may be overwritten`}
+          >
+            {jt`Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted. ${
+              showMetabaseLinks && (
+                <ExternalLink key="docs" href={docsUrl}>
+                  {t`Learn more`}
+                </ExternalLink>
+              )
+            }`}
+          </Alert>
+        )}
       </Stack>
     </FormRadioGroup>
   );

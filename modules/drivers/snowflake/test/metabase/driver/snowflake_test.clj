@@ -2508,3 +2508,14 @@
             4
             [{:name "temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}
              {:name "temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}])))))
+
+(deftest ^:parallel leftover-objects-test
+  (testing "GC keeps the tables of the dataset and takes all other rows"
+    (is (= [{:table_name "example_csv_file_20261209", :table_type "BASE TABLE"}
+            {:table_name "some_view", :table_type "VIEW"}]
+           (#'test.data.snowflake/leftover-objects
+            {:table-definitions [{:table-name "venues"} {:table-name "checkins"}]}
+            [{:table_name "venues", :table_type "BASE TABLE"}
+             {:table_name "example_csv_file_20261209", :table_type "BASE TABLE"}
+             {:table_name "checkins", :table_type "BASE TABLE"}
+             {:table_name "some_view", :table_type "VIEW"}])))))

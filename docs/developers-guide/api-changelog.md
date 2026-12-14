@@ -16,6 +16,19 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
+  To get a collection's ancestors, use `GET /api/collection/:id`.
+
+- Search endpoints no longer accept `ids` or `display_type`. Requests that include either parameter return
+  `400 Bad Request`. To look up known items, use their resource endpoints, such as `GET /api/card/:id`,
+  `GET /api/dashboard/:id`, or `GET /api/apps/:slug` from the host page for a Data App.
+
+- `GET /api/search` has a `curated=true` filter, for verified items, items in official or remote-synced collections,
+  and Library content. Use `verified=true` for verified items only.
+
+- The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
+  for Before (`~<date>`) and After (`<date>~`).
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
@@ -33,6 +46,23 @@ summary: Breaking changes to the Metabase API, listed by release.
     ranges of tables that it describes in full, and each of its entries has a `hash`.
   - `POST /api/warehouse/metadata/apply` returns `more` and `progress` in place of `next`.
 
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
+  and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
+  list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
+  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. A list that one of
+  those readers stored before this release stays stored. Use `GET /api/metric/:id` to get the dimensions of a Metric
+  whether it stores a list or not.
+
+- For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
+  default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
+  joins in its query, with no default dimension. Before, such a Metric created before 0.64 also had a dimension for
+  every column reachable through a foreign key, and, as its default dimension, the column of its first breakout that
+  maps to a dimension. Those columns can still be added with `POST /api/metric/:id/dimension/add`.
+
+- The `addable` columns of `GET /api/metric/:id/dimension?with-addable=true` leave out the columns the current user
+  may not see: those of hidden fields, of tables without unrestricted view-data permission, and those a sandbox
+  excludes. Before, `addable` listed them for every user who can read the Metric.
+
 - Responses of `/api/ee/workspace-manager` and `/api/ee/workspace-instance` no longer carry the
   `X-Metabase-Workspaces-Version` header, and `Access-Control-Expose-Headers` no longer lists it. To find out what a
   Metabase supports, read its release in `X-Metabase-Version`, which every API response carries.
@@ -42,6 +72,16 @@ summary: Breaking changes to the Metabase API, listed by release.
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
 ## Metabase 0.66.0
+
+- `POST /api/ee/transform-test`, `POST /api/ee/card-test`, `POST /api/ee/segment-test`, `POST /api/ee/measure-test`
+  and `POST /api/ee/action-test` return `400 Bad Request` when another test of the same transform, card, segment,
+  measure or action has the same name. The response has the error code `<type>-test.duplicate-name`, for example
+  `card-test.duplicate-name`, and a message that names the other test and gives its id. `PUT /api/ee/<type>-test/:id`
+  returns the same error when the update changes the test's name or its entity, and another test of the resulting
+  entity has the same name. `POST /api/revision/revert` returns it when the reverted test would have the same name as
+  another test of its entity. Tests that already share a name are kept, and an update that leaves their name and entity
+  unchanged is accepted. A client that gets this error must choose another name, or rename or delete the other test
+  first. There is no deprecation period.
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
   without it. Before, the Official collections feature alone was also accepted.
