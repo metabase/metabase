@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
@@ -214,6 +215,40 @@
       (is (= {:status "success"}
              (mt/user-http-request :crowberto :post 200 "ee/remote-sync/test-connection"
                                    {:git-sync-url url :remote-sync-url (str url "-missing")}))))))
+
+(defn- with-schema-version
+  "The YAML `yaml` of an entity of `model`, such as `Card`, with the schema version `version` in its `serdes/meta`, or
+  unchanged when `version` is nil."
+  [yaml model version]
+  (cond-> yaml
+    version (str/replace (re-pattern (str "(?m)^(- model: " model ")$")) (str "$1\n  schema_version: " version))))
+
+(deftest change-list-leaves-out-local-edit-of-held-test-test
+  (doseq [[description version expected-edits expected-push]
+          [["a local edit of a data test whose file changed at the tip is listed, and a push stops on the remote change"
+            nil [{:sync_status "update"}] {:status "conflict" :outcome {:kind "remote-changed"}}]
+           ["a local edit of a data test whose file became too new at the tip is not listed, and a push writes nothing"
+            1 [] {:status "successful" :outcome {:kind "push-skipped"}}]]]
+    (testing description
+      (remote-sync.tu/with-repository [url]
+        (remote-sync.tu/with-remote-sync [url :read-write]
+          (mt/with-model-cleanup [:model/RemoteSyncTask]
+            (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                           :model/Card       card      {:name "Synced card" :collection_id (:id synced)}
+                           :model/CardTest   card-test {:card_id (:id card) :name "Synced card test"}]
+              (push!)
+              (let [path        (remote-sync.tu/entity-path! url "main" card-test)
+                    local-edits #(filterv (comp #{"Local edit"} :name)
+                                          (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))]
+                (remote-sync.tu/commit! url "main" {path (-> (remote-sync.tu/read-file! url "main" path)
+                                                             (str/replace "name: Synced card test" "name: Remote edit")
+                                                             (with-schema-version "CardTest" version))})
+                (data-testing.models.card-test/update-card-tests! [{:id (:id card-test) :name "Local edit"}])
+                (is (=? expected-edits (local-edits)))
+                (is (= {:is_dirty (boolean (seq expected-edits))}
+                       (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
+                (is (=? expected-push (push!)))
+                (is (=? expected-edits (local-edits)))))))))))
 
 (deftest only-pull-and-push-log-skipped-files-test
   (remote-sync.tu/with-repository [url]

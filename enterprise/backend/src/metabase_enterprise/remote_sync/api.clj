@@ -21,6 +21,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
@@ -55,22 +56,30 @@
 
 (defn- compare-local-documents
   "Calls `f` with three arguments: `repo`, the documents of the tree of the last sync (none when `repo` lacks the
-  version of the last sync), and the documents of the synced content of the app DB, both without the entities whose
-  files that tree skips as [[serialization/too-new?]] for this instance. Returns what `f` returns."
+  version of the last sync), and the documents of the synced content of the app DB, both without the held entities:
+  those whose files that tree, or the tree at the tip of the branch, skips as [[serialization/too-new?]] for this
+  instance, the tip as last fetched when a fetch fails. Returns what `f` returns."
   [repo f]
-  (let [base-version (tasks/base-version)
-        known?       #(protocol/has-version? repo base-version)]
-    (when (and base-version (not (known?)))
-      (protocol/fetch! repo))
+  (let [base-version (tasks/base-version)]
+    (try
+      (protocol/fetch! repo)
+      (catch Exception e
+        (log/warn e "Comparing with the branch as last fetched, since fetching it failed")))
     (sync/retry-when-changed
      #(let [ours    (content/local-documents)
-            base    (content/tree-documents repo (when (and base-version (known?)) base-version) ours)
-            skipped (content/skipped-keys base)]
+            base    (content/tree-documents repo (when (and base-version (protocol/has-version? repo base-version))
+                                                   base-version)
+                                            ours)
+            tip     (protocol/version repo (remote-sync.settings/branch))
+            at-tip  (if (= tip base-version)
+                      base
+                      (content/tree-documents repo tip (merge ours (:documents base))))
+            skipped (content/skipped-keys base at-tip)]
         (f repo (apply dissoc (:documents base) skipped) (apply dissoc ours skipped))))))
 
 (defn- dirty?
-  "Whether the synced content of the app DB changed since the last sync; always false when the repository keeps no
-  history."
+  "Whether the synced content of the app DB changed since the last sync, leaving out the held entities (see
+  [[compare-local-documents]]); always false when the repository keeps no history."
   []
   (with-open [repo (remote-sync.settings/repository)]
     (and (protocol/keeps-history? repo)
@@ -78,7 +87,8 @@
 
 (defn- local-changes
   "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
-  of the last sync; none when the repository keeps no history."
+  of the last sync, leaving out the held entities (see [[compare-local-documents]]); none when the repository keeps no
+  history."
   []
   (with-open [repo (remote-sync.settings/repository)]
     (if (protocol/keeps-history? repo)
