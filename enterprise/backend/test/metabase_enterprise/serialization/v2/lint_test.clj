@@ -65,7 +65,7 @@
         (let [[{job-id :id :as job}] (transform-job/create-transform-jobs! [{:name     (mt/random-name)
                                                                              :schedule "0 0 0 1 1 ? 2098"}])]
           (is (= [] (:errors (normalize-entities! [(assoc (export-one :model/TransformJob job)
-                                                         :schedule "0 0 0 1 1 ? 2099")]))))
+                                                          :schedule "0 0 0 1 1 ? 2099")]))))
           (is (= (t2/select-one-fn :schedule :model/TransformJob :id job-id)
                  (:schedule (transforms.schedule/existing-trigger job-id)))))))
     (testing "normalizing a Database with another sync schedule leaves its trigger on the schedule of its row"
@@ -79,9 +79,9 @@
               trigger-schedule     #(get-in (quartz-tasks) [:triggers (str "metabase.task.sync-and-analyze.trigger." db-id)])]
           (is (= "0 0 0 1 1 ? 2098" (trigger-schedule)))
           (is (= [] (:errors (normalize-entities! [(assoc (export-one :model/Database db)
-                                                         :details                     details
-                                                         :metadata_sync_schedule      "0 0 0 1 1 ? 2099"
-                                                         :cache_field_values_schedule "0 0 0 1 1 ? 2098")]))))
+                                                          :details                     details
+                                                          :metadata_sync_schedule      "0 0 0 1 1 ? 2099"
+                                                          :cache_field_values_schedule "0 0 0 1 1 ? 2098")]))))
           (is (= (t2/select-one-fn :metadata_sync_schedule :model/Database :id db-id)
                  (trigger-schedule))))))))
 
@@ -91,17 +91,17 @@
     (testing "normalizing a new TransformJob leaves the Quartz jobs and triggers as they are"
       (let [before (quartz-tasks)]
         (is (= [] (:errors (normalize-entities! [{:serdes/meta     [{:model "TransformJob"}]
-                                                 :entity_id       (apply str (repeat 21 "j"))
-                                                 :name            "Normalized job"
-                                                 :schedule        "0 0 0 1 1 ? 2099"
-                                                 :ui_display_type "cron/builder"}]))))
+                                                  :entity_id       (apply str (repeat 21 "j"))
+                                                  :name            "Normalized job"
+                                                  :schedule        "0 0 0 1 1 ? 2099"
+                                                  :ui_display_type "cron/builder"}]))))
         (is (= before (quartz-tasks)))))
     (testing "normalizing a new Database leaves the Quartz jobs and triggers as they are"
       (let [before (quartz-tasks)]
         (is (= [] (:errors (normalize-entities! [{:serdes/meta                 [{:model "Database" :id "normalized_db"}]
-                                                 :name                        "normalized_db"
-                                                 :engine                      "postgres"
-                                                 :details                     {:let-user-control-scheduling true}
-                                                 :metadata_sync_schedule      "0 0 0 1 1 ? 2099"
-                                                 :cache_field_values_schedule "0 0 0 1 1 ? 2099"}]))))
+                                                  :name                        "normalized_db"
+                                                  :engine                      "postgres"
+                                                  :details                     {:let-user-control-scheduling true}
+                                                  :metadata_sync_schedule      "0 0 0 1 1 ? 2099"
+                                                  :cache_field_values_schedule "0 0 0 1 1 ? 2099"}]))))
         (is (= before (quartz-tasks)))))))
