@@ -72,6 +72,7 @@ export type TransformTest = {
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  can_run: boolean;
   transform?: Transform;
 };
 
@@ -177,6 +178,7 @@ export type ActionTest = {
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  can_run: boolean;
   action?: WritebackAction;
 };
 

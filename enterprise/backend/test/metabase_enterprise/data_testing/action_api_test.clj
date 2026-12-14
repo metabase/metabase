@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.suite :as data-testing.suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.workspaces.core :as ws]
@@ -95,7 +96,8 @@
                                          :error-code "action-test.duplicate-name"}
                                         (mt/user-http-request :crowberto :post 400 "ee/action-test" (body action-id)))))
                                (testing "GET returns the test with its newest run"
-                                 (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+                                 (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                                        (mt/user-http-request :crowberto :get 200 path))))
                                (testing "GET / filters by action"
                                  (is (= [(:id created)]
                                         (map :id (mt/user-http-request :crowberto :get 200 "ee/action-test" :action-id action-id))))
@@ -763,3 +765,59 @@
          (is (=? {:error-code "action-test.shared-write-login"}
                  (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
          (is (not (t2/exists? :model/ActionTest :action_id action-id))))))))
+
+;;; ------------------------------------- What the read endpoints say about a run --------------------------------------
+
+(defn- read-answers
+  "What the read endpoints, by id and in the list of the action's tests, say about a run of the action test `test-id`,
+  and the error code a run of it gets."
+  [action-id test-id]
+  (let [one    (mt/user-http-request :crowberto :get 200 (str "ee/action-test/" test-id))
+        listed (m/find-first #(= test-id (:id %))
+                             (mt/user-http-request :crowberto :get 200 "ee/action-test" :action-id action-id))]
+    {:can-run  [(:can_run one) (:can_run listed)]
+     :refusals [(:error-code (:database_refusal one)) (:error-code (:database_refusal listed))]
+     :run      (:error-code (mt/user-http-request :crowberto :post (str "ee/action-test/" test-id "/run")))}))
+
+(defn- refused
+  "The [[read-answers]] of an action test whose database refuses every run with `error-type`."
+  [error-type]
+  (let [code (str "action-test." error-type)]
+    {:can-run [false false] :refusals [code code] :run code}))
+
+(deftest the-read-endpoints-give-the-refusal-a-run-of-an-action-test-gets-for-its-database-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (mt/with-model-cleanup [:model/DataTestRun]
+           (testing "control: with a writable connection and actions turned on, a run can happen and passes"
+             (is (= {:can-run [true true] :refusals [nil nil] :run nil} (read-answers action-id test-id)))))
+         (testing "with actions turned off"
+           (mt/with-actions-disabled
+             (is (= (refused "actions-disabled") (read-answers action-id test-id))))))))))
+
+(deftest the-read-endpoints-give-the-refusal-a-run-gives-first-test
+  (mt/with-premium-features #{:transforms-testing :writable-connection}
+    (do-with-action-and-no-writable-connection!
+     nil
+     (constantly {})
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (testing "with no writable connection"
+           (is (= (refused "shared-write-login") (read-answers action-id test-id))))
+         (testing "with no writable connection and actions turned off, a run is refused first for the actions"
+           (mt/with-actions-disabled
+             (is (= (refused "actions-disabled") (read-answers action-id test-id))))))))))
+
+(deftest can-run-is-false-for-a-test-of-an-action-that-is-not-a-query-action-test
+  ;; The API refuses to save a test of an implicit action; an import can store one.
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil
+     (constantly {:type :implicit :kind "row/update"})
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (is (= {:can-run [false false] :refusals [nil nil] :run "action-test.unsupported-action"}
+                (read-answers action-id test-id))))))))

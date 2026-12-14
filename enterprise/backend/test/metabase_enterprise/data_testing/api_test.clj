@@ -125,7 +125,8 @@
                                             :inputs       inputs
                                             :expectations expectations}))))
             (testing "GET returns the test"
-              (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                     (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by transform"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/transform-test" :transform-id transform-id))))

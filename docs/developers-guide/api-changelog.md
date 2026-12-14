@@ -91,12 +91,14 @@ summary: Breaking changes to the Metabase API, listed by release.
   on the database of the test's subject when they change the test's `now` or `parameters`, as they already did when
   they change its `inputs` or `expectations`.
 
-- The tests that `GET /api/ee/card-test`, `GET /api/ee/segment-test` and `GET /api/ee/measure-test`, and their
-  `GET /:id` endpoints, return carry a new key, `database_refusal`. Its value is `null`, or the `message` and
-  `error-code` that every run of the test gets because of how its subject's database is configured: no writable
-  connection of its own, database routing, or a driver that does not run data tests. `can_run` is `false` whenever
+- The tests that `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` return, for every type, carry a new key,
+  `database_refusal`. Its value is `null`, or the `message` and `error-code` that every run of the test gets because
+  of how its subject's database is configured: no writable connection of its own, database routing, a driver that
+  does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
   `database_refusal` is not `null`. Neither reads the default login's table privileges, so a run can still be refused
-  with `<type>-test.writable-default-login`.
+  with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
+  meaning it has on card, segment and measure tests; on an action test it is also `false` when the action is not a
+  query action.
 
 - `POST /api/ee/transform-test`, `POST /api/ee/card-test`, `POST /api/ee/segment-test`, `POST /api/ee/measure-test`
   and `POST /api/ee/action-test` return `400 Bad Request` when another test of the same transform, card, segment,

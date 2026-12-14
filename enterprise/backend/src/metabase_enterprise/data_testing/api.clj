@@ -32,14 +32,14 @@
                               [:transform-id {:optional true} [:maybe ms/PositiveInt]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/transform-tests {:transform-id transform-id}))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :database_refusal :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/transform-test.response
   "Get a transform test with its newest run. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (-> (api/read-check :model/TransformTest (eid-translation/->id-or-404 :model/TransformTest id))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :database_refusal :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."

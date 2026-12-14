@@ -580,12 +580,14 @@
 
 (mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]
   "The refusal that every run of a test of `subject-type` on the Database with `db-id` gets from the checks of the
-  Database that read only the app DB, or nil when it passes them: a driver that runs tests, no database routing, and a
-  writable connection of its own or a workspace schema. The default login's table privileges are not read."
+  Database that read only the app DB, or nil when it passes them: a driver that runs tests, no database routing,
+  [[data-testing.subject/check-database]] of `subject-type`, and a writable connection of its own or a workspace
+  schema. The default login's table privileges are not read."
   [subject-type :- ::data-testing.subject/subject-type
    db-id        :- ::lib.schema.id/database]
   (try
     (let [database (data-testing.subject/testable-database db-id)]
+      (data-testing.subject/check-database subject-type db-id)
       (when-not (data-testing.subject/workspace-database? db-id)
         (check-own-write-connection database))
       nil)

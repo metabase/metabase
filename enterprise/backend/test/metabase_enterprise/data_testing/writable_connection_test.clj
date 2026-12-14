@@ -353,7 +353,7 @@
     (mt/test-driver :postgres
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}]
-                (select-keys (subjects) ["card" "segment" "measure"])]
+                (select-keys (subjects) ["card" "transform" "segment" "measure"])]
           (testing test-type
             (mt/with-temp [subject-model {subject-id :id} subject
                            test-model    {test-id :id}    {subject-key   subject-id

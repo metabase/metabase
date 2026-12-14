@@ -562,11 +562,14 @@
    [:total  :int]])
 
 (mr/def ::transform-test.response
-  "A transform test as the read endpoints return it, with its newest run."
+  "A transform test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a transform what `::card-test.response` says they mean for a card."
   [:merge
    ::transform-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::card-test.response
   "A card test as the read endpoints return it, with its newest run, `database_refusal`: the refusal that every run
@@ -582,11 +585,15 @@
     [:can_run          :boolean]]])
 
 (mr/def ::action-test.response
-  "An action test as the read endpoints return it, with its newest run."
+  "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a
+  database with actions turned off, and `can_run` is also false for an action that is not a query action."
   [:merge
    ::action-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::segment-test.response
   "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean

@@ -111,6 +111,17 @@
   (fn [subject-type _subject _definition]
     subject-type))
 
+(defmulti check-database
+  "Throws the typed refusal that every test of a `subject-type` gets on the Database with `db-id` for how the Database
+  is configured, beyond the refusals of [[testable-database]]; nil when it has none. Reads only the app DB."
+  {:arglists '([subject-type db-id])}
+  (fn [subject-type _db-id]
+    subject-type))
+
+(defmethod check-database :default
+  [_subject-type _db-id]
+  nil)
+
 (mu/defn ensure-no-parameters :- :nil
   "Throw `::data-testing.errors/parameters-not-taken`, naming `subject-type` and the parameters, when `definition`
   sets a parameter value."

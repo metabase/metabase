@@ -50,9 +50,11 @@
                  (f id))
     :segment   (mt/with-temp [:model/Segment {id :id} (data-testing.test-util/from-google-segment)] (f id))
     :measure   (mt/with-temp [:model/Measure {id :id} (data-testing.test-util/from-google-measure)] (f id))
-    :action    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
-                                 {:keys [action-id]} {}]
-                 (f action-id))))
+    ;; Actions are on: a test of an action on a database with actions off cannot run.
+    :action    (mt/with-actions-enabled
+                 (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                                   {:keys [action-id]} {}]
+                   (f action-id)))))
 
 (defn- do-with-subjects!
   "Call `f` with the ids of `n` new subjects of `test-type`."
