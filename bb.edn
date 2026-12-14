@@ -122,6 +122,85 @@
                                       :description "Files or directories to fix unused requires in"}]]
    :task (task! (fix/fix-files parsed))}
 
+  find-var-usages
+  {:group "Find usages"
+   :doc "Find every use of a var in the backend, and of what uses it, from the parsed code"
+   :examples [["./bin/mage find-var-usages metabase.segments.models.segment/create-segments!" "Everything that calls a function, directly or not"]
+              ["./bin/mage find-var-usages --hops 1 metabase.events.core/publish-event! metabase.events.core/derive!" "The direct uses of two functions"]]
+   :options [["-n" "--hops N" "Stop after N hops; all of them by default" :parse-fn parse-long]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A var with its full namespace"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/find! :var parsed))}
+
+  find-model-usages
+  {:group "Find usages"
+   :doc "Find every read, write and hook of a Toucan model in the backend"
+   :examples [["./bin/mage find-model-usages :model/Segment" "Every place that selects, updates or hooks into segments"]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A :model/... keyword"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/find! :model parsed))}
+
+  find-event-usages
+  {:group "Find usages"
+   :doc "Find what publishes and what handles an event in the backend"
+   :examples [["./bin/mage find-event-usages :event/segment-create" "The publishers and the handlers of an event"]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "An :event/... keyword"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/find! :event parsed))}
+
+  find-schema-usages
+  {:group "Find usages"
+   :doc "Find every use of a registered Malli schema in the backend, and of the schemas that contain it"
+   :examples [["./bin/mage find-schema-usages :metabase.segments.schema/segment" "Everything that a change to the shape of a segment can break"]]
+   :options [["-n" "--hops N" "Stop after N hops; all of them by default" :parse-fn parse-long]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A schema keyword with its full namespace"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/find! :schema parsed))}
+
+  changed-vars
+  {:group "Find usages"
+   :doc "Name the vars that a diff changes, with the multimethods and protocol methods it implements"
+   :examples [["./bin/mage changed-vars HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage find-var-usages $(./bin/mage changed-vars $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
+   :arg-schema [:tuple
+                [:string {:name "before", :description "The commit before the change"}]
+                [:string {:name "after", :description "The commit after it"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/changed! :vars parsed))}
+
+  changed-models
+  {:group "Find usages"
+   :doc "Name the Toucan models that a diff reads, writes or hooks into"
+   :examples [["./bin/mage changed-models HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage find-model-usages $(./bin/mage changed-models $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
+   :arg-schema [:tuple
+                [:string {:name "before", :description "The commit before the change"}]
+                [:string {:name "after", :description "The commit after it"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/changed! :models parsed))}
+
+  changed-events
+  {:group "Find usages"
+   :doc "Name the events that a diff publishes or derives"
+   :examples [["./bin/mage changed-events HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage find-event-usages $(./bin/mage changed-events $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
+   :arg-schema [:tuple
+                [:string {:name "before", :description "The commit before the change"}]
+                [:string {:name "after", :description "The commit after it"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/changed! :events parsed))}
+
+  changed-schemas
+  {:group "Find usages"
+   :doc "Name the registered Malli schemas that a diff changes"
+   :examples [["./bin/mage changed-schemas HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage find-schema-usages $(./bin/mage changed-schemas $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
+   :arg-schema [:tuple
+                [:string {:name "before", :description "The commit before the change"}]
+                [:string {:name "after", :description "The commit after it"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/changed! :schemas parsed))}
+
   load-namespaces
   {:group "Tests & checks"
    :doc "Checks that every shipped namespace loads without :dev dependencies (and finds circular dependencies)"

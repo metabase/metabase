@@ -175,7 +175,7 @@
 
 (def task-groups
   "Display order for the `:group` of public tasks in bb.edn."
-  ["Format & lint" "Tests & checks" "Modules" "Ratchets" "Migrations" "Local dev" "CI" "Analytics" "Mage"])
+  ["Format & lint" "Tests & checks" "Find usages" "Modules" "Ratchets" "Migrations" "Local dev" "CI" "Analytics" "Mage"])
 
 (defn- one-line
   "First sentence of `doc`, cut to `width` chars."
