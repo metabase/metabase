@@ -1,19 +1,11 @@
 import { useMemo } from "react";
 
 import { useListDatabasesQuery } from "metabase/api";
-import { type AttachedDwhInfo, getHasAttachedDwh } from "metabase/common/hooks";
+import { getHasAttachedDwh } from "metabase/common/hooks";
 import { canAccessSettings, getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 
 import { getCanUploadToDatabase } from "./utils";
-
-interface AddDataState extends AttachedDwhInfo {
-  areDatabasesLoading: boolean;
-  areUploadsEnabled: boolean;
-  canUploadToDatabase: boolean;
-  canManageUploads: boolean;
-  isAdmin: boolean;
-}
 
 /**
  * The upload facts the Add data modal derives from, in one place so the tabs,
@@ -23,7 +15,7 @@ interface AddDataState extends AttachedDwhInfo {
  * which only updates when session properties are refetched and so goes stale as
  * soon as the upload target changes.
  */
-export function useAddDataState(): AddDataState {
+export function useAddDataState() {
   const { data: databasesResponse, isLoading: areDatabasesLoading } =
     useListDatabasesQuery();
   const canManageUploads = useSelector(canAccessSettings);

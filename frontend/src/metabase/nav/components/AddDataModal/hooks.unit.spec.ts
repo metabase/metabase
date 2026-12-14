@@ -5,7 +5,7 @@ import { createMockEntitiesState } from "__support__/store";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
 import { createMockDatabase, createMockUser } from "metabase-types/api/mocks";
 
-import { useAddDataState } from "./use-add-data-state";
+import { useAddDataState } from "./hooks";
 
 function setup({
   canUpload = false,

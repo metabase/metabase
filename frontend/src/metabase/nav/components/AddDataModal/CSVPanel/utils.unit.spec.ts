@@ -1,11 +1,11 @@
 import {
   type CsvPanelState,
-  type CsvPanelStateInput,
+  type GetCsvPanelStateOpts,
   getCsvPanelState,
-} from "./csv-panel-state";
+} from "./utils";
 
 // A settled OSS instance where the user can upload, with no storage flags set.
-const BASE: CsvPanelStateInput = {
+const BASE: GetCsvPanelStateOpts = {
   areDatabasesLoading: false,
   areUploadsEnabled: true,
   canUploadToDatabase: true,
@@ -18,7 +18,7 @@ const BASE: CsvPanelStateInput = {
   canPurchaseStorage: false,
 };
 
-const state = (overrides: Partial<CsvPanelStateInput>): CsvPanelState =>
+const state = (overrides: Partial<GetCsvPanelStateOpts>): CsvPanelState =>
   getCsvPanelState({ ...BASE, ...overrides });
 
 describe("getCsvPanelState", () => {

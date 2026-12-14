@@ -17,13 +17,13 @@ import {
   useStoreUrl,
 } from "metabase/common/hooks";
 import { getUserIsAdmin } from "metabase/current-user";
+import { ContactAdminAlert } from "metabase/nav/components/AddDataModal/ContactAdminAlert";
+import { PanelLoadingState } from "metabase/nav/components/AddDataModal/PanelLoadingState";
 import {
   CONTENT_MAX_WIDTH,
-  ContactAdminAlert,
   INNER_WIDTH,
-  PanelLoadingState,
-  getStorageNotProvisionedSubtitle,
-} from "metabase/nav/components/AddDataModal/Panels/AddDataModalEmptyStates";
+} from "metabase/nav/components/AddDataModal/constants";
+import { getStorageNotProvisionedSubtitle } from "metabase/nav/components/AddDataModal/utils";
 import { useSelector } from "metabase/redux";
 import type { ButtonProps } from "metabase/ui";
 import {
@@ -112,11 +112,11 @@ const ConnectionDetails = ({
   );
 };
 
-export const GdriveAddDataPanel = ({
-  onAddDataModalClose,
-}: {
-  onAddDataModalClose: () => void;
-}) => {
+type GdriveAddDataPanelProps = {
+  onClose: () => void;
+};
+
+export const GdriveAddDataPanel = ({ onClose }: GdriveAddDataPanelProps) => {
   const [
     areConnectionDetailsShown,
     { open: showConnectionDetails, close: closeConnectionDetails },
@@ -248,7 +248,7 @@ export const GdriveAddDataPanel = ({
             // we want the child to close both itself and the parent. In all other cases (when a
             // user manually closes it), we want it to only close itself.
             if (success) {
-              onAddDataModalClose();
+              onClose();
             }
 
             closeConnectionModal();
