@@ -1685,8 +1685,8 @@
         (if-let [new-parent (move-target collection changes)]
           (can-move-to? collection new-parent)
           true)
-        (or (not (api/column-will-change? (:is_remote_synced collection)
-                                          (get changes :is_remote_synced ::api/not-provided)))
+        (or (not (contains? changes :is_remote_synced))
+            (= (:is_remote_synced changes) (:is_remote_synced collection))
             (can-set-remote-synced? (merge collection changes)))
         (archive-subtree-writable? collection changes)
         (archive-followers-updatable? collection changes))))

@@ -25,13 +25,6 @@
     (api/check-superuser))
   coll)
 
-(defn- check-remote-sync-feature
-  "Throws a 402 when `coll` sets `is_remote_synced` without the `:remote-sync` feature."
-  [{remote-synced? :is_remote_synced :as coll}]
-  (when (some? remote-synced?)
-    (premium-features/assert-has-feature :remote-sync (tru "Remote Sync")))
-  coll)
-
 (def ^:private CreateCollectionArguments
   "The arguments to a create-collection call — what the public API surface accepts."
   [:map {:closed true}
@@ -65,7 +58,6 @@
   (api/create-check :model/Collection coll-data)
   (u/prog1 (first (collection/create-collections!
                    [(->> (-> (apply-defaults-to-collection coll-data)
-                             write-check-authority-level
-                             check-remote-sync-feature)
+                             write-check-authority-level)
                          (lib/normalize ::collections.schema/collection.create))]))
     (events/publish-event! :event/collection-touch {:collection-id (:id <>) :user-id api/*current-user-id*})))

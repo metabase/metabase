@@ -93,10 +93,7 @@
         (testing "no synced collection is created on a read-only instance"
           (remote-sync.tu/with-remote-sync [url :read-only]
             (create! :crowberto 200 {})
-            (create! :crowberto 403 {:is_remote_synced true}))))
-      (testing "a synced collection needs the remote sync feature"
-        (mt/with-premium-features #{}
-          (create! :crowberto 402 {:is_remote_synced true}))))))
+            (create! :crowberto 403 {:is_remote_synced true})))))))
 
 (deftest update-synced-flag-test
   (mt/with-temp [:model/Collection collection {:name "Unsynced" :is_remote_synced false :location "/"}]
