@@ -30,10 +30,19 @@ const testRunPage = () =>
     Component: TransformTestRunPage,
   }));
 
+const testEditPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/TransformTestEditPage"
+  ).then(({ TransformTestEditPage }) => ({
+    Component: TransformTestEditPage,
+  }));
+
 export function getTransformTestRoutes() {
   return (
     <>
       <Route path=":transformId/tests" lazy={testListPage} />
+      <Route path=":transformId/tests/new" lazy={testEditPage} />
+      <Route path=":transformId/tests/:testId/edit" lazy={testEditPage} />
       <Route path=":transformId/tests/:testId" lazy={testOverviewPage} />
       <Route path=":transformId/tests/:testId/runs" lazy={testRunsPage} />
       <Route path=":transformId/tests/:testId/runs/:runId" lazy={testRunPage} />
@@ -69,10 +78,19 @@ const cardTestRunPage = () =>
     }),
   );
 
+const cardTestEditPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/CardTestEditPage"
+  ).then(({ CardTestEditPage }) => ({
+    Component: CardTestEditPage,
+  }));
+
 export function getMetricTestRoutes() {
   return (
     <>
       <Route path=":cardId/tests" lazy={cardTestListPage} />
+      <Route path=":cardId/tests/new" lazy={cardTestEditPage} />
+      <Route path=":cardId/tests/:testId/edit" lazy={cardTestEditPage} />
       <Route path=":cardId/tests/:testId" lazy={cardTestOverviewPage} />
       <Route path=":cardId/tests/:testId/runs" lazy={cardTestRunsPage} />
       <Route path=":cardId/tests/:testId/runs/:runId" lazy={cardTestRunPage} />
@@ -115,10 +133,18 @@ const segmentTestRunPage = () =>
     Component: SegmentTestRunPage,
   }));
 
+const segmentTestEditPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/SegmentTestEditPage"
+  ).then(({ SegmentTestEditPage }) => ({
+    Component: SegmentTestEditPage,
+  }));
+
 type LazyPage = ComponentProps<typeof Route>["lazy"];
 
 type TableItemTestPages = {
   readonly listPage: LazyPage;
+  readonly editPage: LazyPage;
   readonly overviewPage: LazyPage;
   readonly runsPage: LazyPage;
   readonly runPage: LazyPage;
@@ -126,11 +152,13 @@ type TableItemTestPages = {
 
 function getTableItemTestRoutes(
   testsPath: string,
-  { listPage, overviewPage, runsPage, runPage }: TableItemTestPages,
+  { listPage, editPage, overviewPage, runsPage, runPage }: TableItemTestPages,
 ) {
   return (
     <>
       <Route path={testsPath} lazy={listPage} />
+      <Route path={`${testsPath}/new`} lazy={editPage} />
+      <Route path={`${testsPath}/:testId/edit`} lazy={editPage} />
       <Route path={`${testsPath}/:testId`} lazy={overviewPage} />
       <Route path={`${testsPath}/:testId/runs`} lazy={runsPage} />
       <Route path={`${testsPath}/:testId/runs/:runId`} lazy={runPage} />
@@ -141,6 +169,7 @@ function getTableItemTestRoutes(
 export function getPublishedTableSegmentTestRoutes() {
   return getTableItemTestRoutes(":tableId/segments/:segmentId/tests", {
     listPage: publishedTableSegmentTestListPage,
+    editPage: segmentTestEditPage,
     overviewPage: segmentTestOverviewPage,
     runsPage: segmentTestRunsPage,
     runPage: segmentTestRunPage,
@@ -152,6 +181,7 @@ export function getDataModelSegmentTestRoutes() {
     "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests",
     {
       listPage: dataModelSegmentTestListPage,
+      editPage: segmentTestEditPage,
       overviewPage: segmentTestOverviewPage,
       runsPage: segmentTestRunsPage,
       runPage: segmentTestRunPage,
@@ -187,10 +217,19 @@ const actionTestRunPage = () =>
     Component: ActionTestRunPage,
   }));
 
+const actionTestEditPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/ActionTestEditPage"
+  ).then(({ ActionTestEditPage }) => ({
+    Component: ActionTestEditPage,
+  }));
+
 export function getActionTestRoutes() {
   return (
     <>
       <Route path=":actionId/tests" lazy={actionTestListPage} />
+      <Route path=":actionId/tests/new" lazy={actionTestEditPage} />
+      <Route path=":actionId/tests/:testId/edit" lazy={actionTestEditPage} />
       <Route path=":actionId/tests/:testId" lazy={actionTestOverviewPage} />
       <Route path=":actionId/tests/:testId/runs" lazy={actionTestRunsPage} />
       <Route
@@ -236,9 +275,17 @@ const measureTestRunPage = () =>
     Component: MeasureTestRunPage,
   }));
 
+const measureTestEditPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/MeasureTestEditPage"
+  ).then(({ MeasureTestEditPage }) => ({
+    Component: MeasureTestEditPage,
+  }));
+
 export function getPublishedTableMeasureTestRoutes() {
   return getTableItemTestRoutes(":tableId/measures/:measureId/tests", {
     listPage: publishedTableMeasureTestListPage,
+    editPage: measureTestEditPage,
     overviewPage: measureTestOverviewPage,
     runsPage: measureTestRunsPage,
     runPage: measureTestRunPage,
@@ -250,6 +297,7 @@ export function getDataModelMeasureTestRoutes() {
     "database/:databaseId/schema/:schemaId/table/:tableId/measures/:measureId/tests",
     {
       listPage: dataModelMeasureTestListPage,
+      editPage: measureTestEditPage,
       overviewPage: measureTestOverviewPage,
       runsPage: measureTestRunsPage,
       runPage: measureTestRunPage,

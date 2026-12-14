@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionByIdEndpoint,
+  setupDatabasesEndpoints,
   setupListDataTestsEndpoint,
   setupListDataTestsEndpointError,
   setupMeasureEndpoint,
@@ -104,6 +105,7 @@ function setup({
     collections: [createMockCollection({ id: "root" })],
   });
   setupSchemaEndpoints(database);
+  setupDatabasesEndpoints([database]);
   setupTableEndpoints(table);
   setupMeasureEndpoint(
     createMockMeasure({

@@ -11,15 +11,16 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import type { DataTestRun, DataTestType } from "metabase-types/api";
 
-import type { DataTest, DataTestTab } from "../../types";
+import type { DataTestByType, DataTestTab } from "../../types";
+import { DataTestActionsMenu } from "../DataTestActionsMenu";
 import {
   DataTestRunTitle,
   getDataTestRunBreadcrumbs,
 } from "../DataTestRunTitle";
 
-type DataTestHeaderProps = {
-  readonly testType: DataTestType;
-  readonly test: DataTest;
+type DataTestHeaderProps<K extends DataTestType> = {
+  readonly testType: K;
+  readonly test: DataTestByType[K];
   readonly testUrl: string;
   readonly runsUrl: string;
   readonly selectedTab: DataTestTab;
@@ -27,7 +28,7 @@ type DataTestHeaderProps = {
   readonly renderBreadcrumbs: (testBreadcrumbs: ReactNode) => ReactNode;
 };
 
-export function DataTestHeader({
+export function DataTestHeader<K extends DataTestType>({
   testType,
   test,
   testUrl,
@@ -35,7 +36,7 @@ export function DataTestHeader({
   selectedTab,
   run,
   renderBreadcrumbs,
-}: DataTestHeaderProps) {
+}: DataTestHeaderProps<K>) {
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
@@ -62,6 +63,11 @@ export function DataTestHeader({
       }
       icon="test_tube"
       tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
+      actions={
+        run === undefined ? (
+          <DataTestActionsMenu testType={testType} test={test} />
+        ) : undefined
+      }
       breadcrumbs={renderBreadcrumbs(
         run !== undefined
           ? getDataTestRunBreadcrumbs({

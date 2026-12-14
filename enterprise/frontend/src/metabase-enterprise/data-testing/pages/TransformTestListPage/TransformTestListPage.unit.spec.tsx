@@ -156,10 +156,30 @@ describe("TransformTestListPage", () => {
       screen.getAllByText(
         (_content, element) =>
           element?.textContent ===
-          "Create tests with the mb CLI or with git integration.",
+          "Create one here, or with the mb CLI or git integration.",
       ),
     ).not.toHaveLength(0);
     expect(screen.getByText("mb", { selector: "code" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /New test/ })).toHaveAttribute(
+      "href",
+      "/data-studio/transforms/1/tests/new",
+    );
+  });
+
+  it("doesn't offer to create a test to users who can't edit the transform", async () => {
+    setup({ tests: [], canWrite: false });
+
+    expect(await screen.findByText("No tests yet")).toBeInTheDocument();
+    expect(
+      screen.getAllByText(
+        (_content, element) =>
+          element?.textContent ===
+          "Create tests with the mb CLI or with git integration.",
+      ),
+    ).not.toHaveLength(0);
+    expect(
+      screen.queryByRole("link", { name: /New test/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("filters the tests by name", async () => {

@@ -1,0 +1,1 @@
+export { DataTestDeleteModal } from "./DataTestDeleteModal";

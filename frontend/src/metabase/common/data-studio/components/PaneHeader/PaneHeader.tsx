@@ -88,6 +88,7 @@ export function PanelHeaderTitle({ children }: PaneHeaderTitleProps) {
 }
 
 type PaneHeaderInputProps = {
+  inputLabel?: string;
   initialValue?: string;
   placeholder?: string;
   maxLength?: number;
@@ -99,6 +100,7 @@ type PaneHeaderInputProps = {
 };
 
 export function PaneHeaderInput({
+  inputLabel,
   initialValue,
   placeholder = t`Name`,
   maxLength,
@@ -110,6 +112,7 @@ export function PaneHeaderInput({
 }: PaneHeaderInputProps) {
   return (
     <EditableText
+      inputLabel={inputLabel}
       initialValue={initialValue}
       placeholder={placeholder}
       maxLength={maxLength}

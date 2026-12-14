@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 
 import {
   setupCollectionByIdEndpoint,
+  setupDatabasesEndpoints,
   setupForbiddenMeasureEndpoint,
   setupForbiddenSegmentEndpoint,
   setupMeasureEndpoint,
@@ -190,6 +191,7 @@ export function setupTableItemEndpoints(
     collections: [createMockCollection({ id: "root" })],
   });
   setupSchemaEndpoints(database);
+  setupDatabasesEndpoints([database]);
   if (tableMetadataError) {
     setupTableQueryMetadataEndpointError(TABLE_ID, tableMetadataError);
   }

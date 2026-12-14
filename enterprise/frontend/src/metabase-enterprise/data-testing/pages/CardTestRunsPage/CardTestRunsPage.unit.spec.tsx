@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
+  setupDatabasesEndpoints,
   setupGetDataTestEndpoint,
   setupGetDataTestEndpointError,
   setupGetDataTestEndpointWithResponse,
@@ -29,6 +30,7 @@ import {
   createMockDataTestRun,
   createMockDataTestRunUser,
   createMockDataTestRunWithUser,
+  createMockDatabase,
   createMockListDataTestRunsResponse,
 } from "metabase-types/api/mocks";
 
@@ -63,6 +65,7 @@ function setup({
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupGetDataTestEndpointWithResponse("card", test.id, () => currentTest);
   setupGetDataTestEndpointError("card", MISSING_TEST_ID, {
     status: 404,
