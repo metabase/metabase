@@ -143,12 +143,13 @@ const renderExternalEditor = (
 };
 
 export const createQueryAdapter = (
-  sourceQuery: Lib.Query,
-): FilterBarAdapter<Lib.FilterClause> => {
-  const query = Lib.ensureFilterStage(sourceQuery);
-  return {
-    tree: (stageIndex) => ({
-      columnGroups: () => getColumnGroups(query, stageIndex),
+  query: Lib.Query,
+  stageIndexes: number[],
+): FilterBarAdapter<Lib.FilterClause> => ({
+  tree: (treeIndex) => {
+    const stageIndex = stageIndexes[treeIndex];
+    return {
+      columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
       operators: ({ value: column }) =>
         Lib.isColumnMetadata(column) ? getOperators(column) : [],
       toFilter: (parts) => toFilter(query, stageIndex, parts),
@@ -157,6 +158,6 @@ export const createQueryAdapter = (
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, props),
       renderValuePicker: (props) => renderValuePicker(query, props),
-    }),
-  };
-};
+    };
+  },
+});

@@ -1,7 +1,11 @@
-import type { FilterTree, FilterTrees } from "metabase/filter-bar";
+import {
+  type FilterTree,
+  type FilterTrees,
+  emptyTree,
+} from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
-import { clearFilters } from "./query-to-trees";
+import { replaceFilters } from "./query-to-trees";
 
 const treeToClause = (
   tree: FilterTree<Lib.FilterClause>,
@@ -25,20 +29,15 @@ const treeToClauses = (tree: FilterTree<Lib.FilterClause>) => {
 
 export const treesToQuery = (
   query: Lib.Query,
+  stageIndexes: number[],
   trees: FilterTrees<Lib.FilterClause>,
 ): Lib.Query => {
-  const filterQuery = Lib.ensureFilterStage(query);
-  const emptyQuery = Lib.stageIndexes(filterQuery).reduce(
-    clearFilters,
-    filterQuery,
-  );
-  const nextQuery = trees.reduce(
-    (query, tree, stageIndex) =>
-      treeToClauses(tree).reduce(
-        (query, clause) => Lib.filter(query, stageIndex, clause),
-        query,
-      ),
-    emptyQuery,
-  );
+  // The bar returns the trees in the order it got them from queryToTrees, so a tree belongs to the stage at the same position in stageIndexes.
+  // The position is not the stage index: for stageIndexes [1] the tree at 0 holds the filters of stage 1.
+  // It can return fewer trees than it got, e.g. none after Clear. A stage without a tree has no filters.
+  const nextQuery = stageIndexes.reduce((query, stageIndex, index) => {
+    const tree = trees.at(index) ?? emptyTree();
+    return replaceFilters(query, stageIndex, treeToClauses(tree));
+  }, query);
   return Lib.dropEmptyStages(nextQuery);
 };

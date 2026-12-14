@@ -52,7 +52,7 @@ export const PillNodeView = (props: NodeViewProps) => {
       <PillFrame
         isSelected={selected}
         hasError={hasErrorDecoration(decorations)}
-        pl={isOpaque ? "sm" : "xxs"}
+        isOpaqueContent={isOpaque}
         onRemove={deleteNode}
       >
         <Flex
@@ -64,7 +64,7 @@ export const PillNodeView = (props: NodeViewProps) => {
           {match(content)
             .with(P.when(isOpaquePillContent), ({ displayName, icon }) => (
               <>
-                <FixedSizeIcon name={icon} size={10} c="core-filter-strong" />
+                <FixedSizeIcon className={PartsS.icon} name={icon} size={10} />
                 <PillPart variant="value">{displayName}</PillPart>
               </>
             ))

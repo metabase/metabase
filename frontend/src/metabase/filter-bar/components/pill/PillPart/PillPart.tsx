@@ -14,12 +14,22 @@ type PillPartVariant =
   | "value"
   | "expression";
 
+const FONT_SIZE = "var(--filter-bar-font-size, var(--mantine-font-size-sm))";
+
 const VARIANT_PROPS: Record<PillPartVariant, TextProps> = {
-  column: { c: "text-primary", fw: "bold", maw: "13.875rem" },
-  operator: { c: "text-secondary" },
-  operatorSymbol: { c: "text-secondary", ff: "monospace" },
-  value: { c: "core-filter-strong", fw: "bold", maw: "12.1875rem" },
-  expression: { c: "text-primary", ff: "monospace", fw: 500 },
+  column: { fw: "bold", maw: "13.875rem" },
+  operator: {},
+  operatorSymbol: { ff: "monospace" },
+  value: { fw: "bold", maw: "12.1875rem" },
+  expression: { ff: "monospace", fw: 500 },
+};
+
+const VARIANT_CLASS_NAMES: Record<PillPartVariant, string> = {
+  column: S.column,
+  operator: S.operator,
+  operatorSymbol: S.operator,
+  value: S.value,
+  expression: S.expression,
 };
 
 type PillPartProps = {
@@ -40,9 +50,10 @@ export const PillPart = ({
   children,
 }: PillPartProps) => (
   <Ellipsified
-    className={cx(S.part, { [S.column]: variant === "column" })}
+    className={cx(S.part, VARIANT_CLASS_NAMES[variant])}
     span
-    fz="sm"
+    c={undefined}
+    fz={FONT_SIZE}
     lh={1.15}
     tooltip={tooltip}
     alwaysShowTooltip={alwaysShowTooltip}
