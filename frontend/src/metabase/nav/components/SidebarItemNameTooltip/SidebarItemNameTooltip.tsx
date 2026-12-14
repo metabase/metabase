@@ -4,10 +4,10 @@ import { Tooltip } from "metabase/ui";
 
 import { isLongSidebarItemName } from "../../utils";
 
-interface SidebarItemNameTooltipProps {
+type SidebarItemNameTooltipProps = {
   itemName: string;
   children: ReactElement<{ "aria-describedby"?: string }>;
-}
+};
 
 /**
  * Shows the full name of an item with a long name, which `SidebarItemName`

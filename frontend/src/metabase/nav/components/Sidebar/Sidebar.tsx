@@ -12,13 +12,13 @@ type SidebarCssVariables = CSSProperties & {
 };
 
 type SidebarProps = {
-  isOpen: boolean;
   side: "left" | "right";
   width?: string;
+  children?: ReactNode;
+  isOpen: boolean;
   "aria-hidden"?: boolean;
   "data-testid"?: string;
   "data-element-id"?: string;
-  children?: ReactNode;
 };
 
 export function Sidebar({

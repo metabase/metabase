@@ -49,7 +49,7 @@ export function AreaLayout({
   isNavbarOpened,
   onNavbarToggle,
 }: AreaLayoutProps) {
-  useAreaLayoutShortcuts(isNavbarOpened, onNavbarToggle);
+  useAreaLayoutShortcuts({ isNavbarOpened, onNavbarToggle });
 
   if (isLoading) {
     return (

@@ -14,39 +14,6 @@ import S from "../../sidebar-links.module.css";
 import { SidebarItemName } from "../SidebarItemName";
 import { SidebarItemNameTooltip } from "../SidebarItemNameTooltip";
 
-function disableImageDragging(e: MouseEvent) {
-  // https://www.redips.net/firefox/disable-image-dragging/
-
-  // Also seems to prevent other hickups when dragging items
-  // right after having dragged other items
-  e.preventDefault();
-}
-
-interface SidebarLinkIconProps {
-  icon: IconName | IconData;
-}
-
-function SidebarLinkIcon({ icon }: SidebarLinkIconProps) {
-  const iconProps = typeof icon === "string" ? { name: icon } : icon;
-  const hasIconUrl = "iconUrl" in iconProps && iconProps.iconUrl;
-
-  return (
-    <TreeNode.IconContainer transparent={false} c="core-brand">
-      {hasIconUrl ? (
-        <EntityIcon
-          name={iconProps.name}
-          iconUrl={iconProps.iconUrl}
-          size="1rem"
-          color="core-brand"
-          aria-hidden
-        />
-      ) : (
-        <Icon name={iconProps.name} color={iconProps.color} aria-hidden />
-      )}
-    </TreeNode.IconContainer>
-  );
-}
-
 type SidebarLinkProps = {
   children: string;
   url?: string;
@@ -63,8 +30,8 @@ type SidebarLinkProps = {
 
 export function SidebarLink({
   children,
-  icon,
   url,
+  icon,
   left = null,
   right = null,
   target,
@@ -127,4 +94,37 @@ export function SidebarLink({
       {isValidElement(right) && <div>{right}</div>}
     </TreeNode.Root>
   );
+}
+
+type SidebarLinkIconProps = {
+  icon: IconName | IconData;
+};
+
+function SidebarLinkIcon({ icon }: SidebarLinkIconProps) {
+  const iconProps = typeof icon === "string" ? { name: icon } : icon;
+  const hasIconUrl = "iconUrl" in iconProps && iconProps.iconUrl;
+
+  return (
+    <TreeNode.IconContainer transparent={false} c="core-brand">
+      {hasIconUrl ? (
+        <EntityIcon
+          name={iconProps.name}
+          iconUrl={iconProps.iconUrl}
+          size="1rem"
+          color="core-brand"
+          aria-hidden
+        />
+      ) : (
+        <Icon name={iconProps.name} color={iconProps.color} aria-hidden />
+      )}
+    </TreeNode.IconContainer>
+  );
+}
+
+function disableImageDragging(e: MouseEvent) {
+  // https://www.redips.net/firefox/disable-image-dragging/
+
+  // Also seems to prevent other hickups when dragging items
+  // right after having dragged other items
+  e.preventDefault();
 }
