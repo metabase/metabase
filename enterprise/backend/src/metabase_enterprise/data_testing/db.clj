@@ -412,29 +412,30 @@
    ids            :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select [model :id :name subject-column] :id [:in %]) ids))
 
+(mu/defn- inputs-containing-any-clause :- [:fn vector?]
+  "A `:where` clause matching the saved tests whose stored inputs contain one of `texts`, and possibly more: a text is
+  a `LIKE` pattern, in which `%` matches any characters and `_` any one character, and on an app DB whose collation
+  ignores case, a letter also matches the same letter in the other case."
+  [texts :- [:sequential :string]]
+  ;; A `:where` clause, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
+  (into [:or] (for [text texts] [:like :inputs (str "%" text "%")])))
+
 (mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
                                                              [:id ms/PositiveInt]
                                                              [:name :string]
                                                              [:inputs ::data-testing.schema/inputs]]]
-  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: a `_` in `text` matches
-  any one character, and on an app DB whose collation ignores case, a letter also matches the same letter in the
-  other case."
+  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more, as
+  [[inputs-containing-any-clause]] matches."
   [model :- saved-test-model
    text  :- :string]
-  ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
-  (t2/select model {:where [:like :inputs (str "%" text "%")]}))
+  (t2/select model {:where (inputs-containing-any-clause [text])}))
 
 (mu/defn saved-test-ids-with-inputs-containing-any :- [:sequential ms/PositiveInt]
-  "The ids of the saved tests of `model` whose stored inputs contain one of `texts`. The match also returns a test
-  whose inputs only resemble a text: a `_` in a text matches any one character, and on an app DB whose collation
-  ignores case, a letter matches the same letter in the other case."
+  "The ids of the saved tests of `model` whose stored inputs contain one of `texts`, and possibly more, as
+  [[inputs-containing-any-clause]] matches."
   [model :- saved-test-model
    texts :- [:sequential :string]]
-  (app-db/select-batched (fn [batch]
-                           (t2/select-pks-vec model {:where (into [:or]
-                                                                  (for [text batch]
-                                                                    [:like :inputs (str "%" text "%")]))}))
-                         texts))
+  (app-db/select-batched #(t2/select-pks-vec model {:where (inputs-containing-any-clause %)}) texts))
 
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."
@@ -880,11 +881,15 @@
 
 ;;; ------------------------------------------------- Dependencies -------------------------------------------------
 
-(mu/defn active-tables-named :- [:sequential [:map {:closed true}
-                                              [:id     ::lib.schema.id/table]
-                                              [:db_id  ::lib.schema.id/database]
-                                              [:schema [:maybe :string]]
-                                              [:name   :string]]]
+(mr/def ::active-table
+  "A Table as [[active-tables-named]] returns it."
+  [:map {:closed true}
+   [:id     ::lib.schema.id/table]
+   [:db_id  ::lib.schema.id/database]
+   [:schema [:maybe :string]]
+   [:name   :string]])
+
+(mu/defn active-tables-named :- [:sequential ::active-table]
   "Given `db-ids`, returns those Databases' active Tables whose lower-cased names are among `folded-names`."
   [db-ids       :- [:sequential {:min 1} ::lib.schema.id/database]
    folded-names :- [:sequential {:min 1} :string]]

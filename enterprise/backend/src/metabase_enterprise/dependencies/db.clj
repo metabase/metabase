@@ -79,8 +79,9 @@
    visible           :- ::dependencies.schema/visible-opts
    entity-types      :- [:maybe [:set ::dependencies.schema/entity-type]]]
   (let [opts       (visible-items-opts visible)
+        type-names (some->> entity-types (into #{} (map name)))
         conditions (keep (fn [[entity-type model]]
-                           (when (or (nil? entity-types) (contains? entity-types entity-type))
+                           (when (or (nil? type-names) (contains? type-names (name entity-type)))
                              (when-let [items (items-query model opts)]
                                [:and
                                 [:= entity-type-field (name entity-type)]
@@ -128,8 +129,8 @@
 (mu/defn- edge-restriction-expr :- [:maybe ::funnysql.schema/expr]
   "The combined `:where` fragment for `restriction-spec` (nil for no filter), which may include `:visible` (opts for
   [[visible-entities-expr]]), `:broken?` (restrict to [[broken-entities-expr]]), `:types` (restrict to
-  [[allowed-entity-types-expr]], or with `:visible` to the readable entities of those types), or `:entity-type` +
-  `:ids` (restrict to [[entity-ids-expr]]). Combinable fragments are AND-ed together."
+  [[allowed-entity-types-expr]]; when `:visible` is also given, to the readable entities of those types), or
+  `:entity-type` + `:ids` (restrict to [[entity-ids-expr]]). Combinable fragments are AND-ed together."
   [entity-type-field                              :- Column
    entity-id-field                                :- Column
    {:keys [visible broken? types entity-type ids]} :- ::dependencies.schema/edge-restriction]
@@ -203,11 +204,7 @@
    [:sort-column {:optional true} [:maybe [:enum :name :location :dependents-errors :dependents-with-errors]]]
    [:user-id ::lib.schema.id/user]
    [:is-superuser? {:optional true} [:maybe :boolean]]
-   [:is-data-analyst? {:optional true} [:maybe :boolean]]
-   [:use-types
-    {:description (str "By the entity type of an item, the types whose edges to the item count as its uses in the "
-                       "`:unreferenced` list.")}
-    [:map-of ::deps.dependency-types/dependency-types [:set ::deps.dependency-types/dependency-types]]]])
+   [:is-data-analyst? {:optional true} [:maybe :boolean]]])
 
 (mr/def ::dependency-item-page-params
   "[[::dependency-item-filter-params]] plus the sort direction and page bounds for [[dependency-item-ids]]."
@@ -319,7 +316,7 @@
   selected as `:sort_key`, or nil when the user reads no entity of the type. Throws when `user-id` is missing, since the visibility restriction must always
   be applied."
   [{:keys [query-type entity-type sort-column user-id is-superuser? is-data-analyst? card-types search-text
-           include-personal-collections? use-types]}
+           include-personal-collections?]}
    :- DependencyItemSelectParams]
   (when-not user-id
     (throw (ex-info "dependency-item-select requires a user-id so the visibility restriction is always applied"
@@ -337,7 +334,7 @@
                                                  :is-superuser?    is-superuser?
                                                  :is-data-analyst? is-data-analyst?}}
           {:keys [join join-filter]}  (item-query-join query-type entity-type default-visible-restriction
-                                                       (use-types entity-type))]
+                                                       (deps.dependency-types/use-types entity-type))]
       ^:allow-subquery
       {(if (= query-type :breaking) :select-distinct :select)
        [[[:literal (name entity-type)] :entity_type]
@@ -365,7 +362,7 @@
   `:dependents-with-errors`) in `sort-direction`, skipping `offset` and returning up to `limit`. Entities are
   restricted to those visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`; throws
   when `user-id` is missing. For `:unreferenced`, an edge to an item counts as a use only when it comes from a type
-  that `use-types` gives for the item's entity type."
+  that [[deps.dependency-types/use-types]] gives for the item's entity type."
   [{:keys [entity-types sort-direction offset limit] :as params} :- ::dependency-item-page-params]
   (if-let [union-query (dependency-item-union entity-types (dissoc params :sort-direction :offset :limit))]
     (->> (t2/query (assoc union-query
@@ -679,15 +676,11 @@
   "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on one of the entities
   `entity-type` `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. With `via-type`, mark instead those that
   directly depend on an entity of `via-type` that directly depends on one of the entities `entity-ids`."
-  ([dependent-type :- ::dependencies.schema/entity-type
-    entity-type    :- ::dependencies.schema/entity-type
-    entity-ids     :- [:set ms/PositiveInt]]
-   (mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
-  ([dependent-type :- ::dependencies.schema/entity-type
-    entity-type    :- ::dependencies.schema/entity-type
-    entity-ids     :- [:set ms/PositiveInt]
-    via-type       :- [:maybe ::dependencies.schema/entity-type]]
-   (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type via-type)))
+  [dependent-type :- ::dependencies.schema/entity-type
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]
+   via-type       :- [:maybe ::dependencies.schema/entity-type]]
+  (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type via-type))
 
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with

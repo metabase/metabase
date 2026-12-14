@@ -7,18 +7,17 @@
   - `:type`, the entity type the graph stores the model's rows under, which makes the model an entity.
   - `:inlined?`, true for an entity that its dependents expand inline, such as a snippet or a measure, so that its
     dependents are all its transitive dependents, and the job computes its type first; false by default.
-  - `:dependent-only?`, true for an entity that nothing depends on, such as a test. The list of unreferenced entities
-    leaves it out unless the request names its type.
+  - `:dependent-only?`, true for an entity that nothing depends on. The list of unreferenced entities leaves it out
+    unless the request names its type.
   - `:counts-as-use-of`, the entity types to which an edge from the entity counts as a use in the list of
     unreferenced entities. Without it, every edge from the entity counts.
-  - `:subject-hydration-key`, for an entity that has a subject, such as a test: the key that hydrates a row's subject.
-  - `:items`, a fn that takes the options of a dependency list (`:metabase.dependencies.items/items-opts`) and
-    returns a HoneySQL query, or nil. The query selects one row for each entity of the model that the user is allowed
-    to see in the dependency graph: `{:keys [entity_id name location]}`. The fn returns nil when the user is
-    allowed to see none of them. The dependency graph shows no entity of a model whose spec has no `:items`.
-    - `items-opts`: `{:keys [user-id is-superuser? is-data-analyst? include-archived include-personal-collections?
-      include-internal? include-sample-databases? card-types]}`
-    - `location`: the name of what holds the entity, such as its collection.
+  - `:subject-hydration-key`, for an entity that has a subject, another entity that it is about: the key that hydrates
+    a row's subject. The graph responses take the entity's location, and whether it is in a personal collection, from
+    its subject, and also hydrate `:creator` and `:last_run` on its rows, which the model must support.
+  - `:items`, a fn of the `:metabase.dependencies.items/items-opts` returning the full HoneySQL query of the entities
+    the dependencies lists hold for them, as `entity_id`, `name` and `location`, which reads the user's permissions
+    itself, or nil when the user reads none; the lists and the visibility of the graph hold no entity of a model
+    without it.
   - `:hydrate`, a fn of a vector of rows returning them with what `:dependencies` needs, loaded in bulk.
   - `:dependencies`, a pure fn of a hydrated row returning its dependencies as `{entity-type #{entity-id}}`, which
     makes the job compute the entity's dependencies.
@@ -38,7 +37,7 @@
     dependents whose edges to the entity no longer hold, which the job drops after it stores the dependencies.
 
   The consumer that marks the statuses a write makes stale reads the writes of every model with a spec, through these
-  plain data keys:
+  keys:
 
   - `:dependency-columns`, the columns whose update has the dependency job compute the entity's dependencies again.
   - `:dependency-column-values`, for some of those columns, a fn of the column's value returning what the dependencies

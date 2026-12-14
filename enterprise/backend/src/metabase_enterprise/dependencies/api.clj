@@ -352,7 +352,7 @@
 
 (mu/defn- readable-graph-dependents :- ::graph/graph
   "The downstream dependents graph, restricted to the entities the current user can see, to broken ones when `broken`,
-  and to the dependents of `types` when given."
+  and, when `types` is given, to dependents whose type is one of `types`."
   ([]
    (readable-graph-dependents nil))
   ([{:keys [include-archived-items broken types] :or {include-archived-items :exclude}}
@@ -385,7 +385,8 @@
         (group-by first nodes)))
 
 (mu/defn- node-usages :- ::node->usages
-  "Calculates the count of direct dependents for all nodes in `nodes`, based on `graph`."
+  "The number of direct dependents in `graph` of each of `nodes`, by the group that [[usage-groups]] gives each
+  dependent."
   [graph :- ::graph/graph
    nodes :- [:sequential ::deps.schema/node]]
   (let [children-map (into {}
@@ -450,7 +451,6 @@
       (:table subject)      (assoc :table (select-keys (:table subject) [:id :db_id :schema])))))
 
 (defn- subject-hydration-key
-  "The key that hydrates the subject of an entity of `entity-type`, or nil for a type whose entities have no subject."
   [entity-type]
   (:subject-hydration-key (dependencies/entity-spec entity-type)))
 
@@ -556,8 +556,9 @@
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
-  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency. On a
-  node whose scheduler is disabled, the dependencies awaiting computation are computed first."
+  depends on the node type), and a map :dependents_count of the number of its direct dependents per entity type, with
+  cards, and card tests, split by card type. Each edge is a :model/Dependency. On a node whose scheduler is disabled,
+  the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
@@ -759,8 +760,7 @@
             :card-types (if (sequential? card-types) card-types [card-types])
             :search-text query
             :include-personal-collections? include-personal-collections
-            :sort-column sort-column
-            :use-types (u/index-by identity deps.dependency-types/use-types selected-types)})))
+            :sort-column sort-column})))
 
 (mu/defn- dependency-item-page-ids
   "A page of [[dependencies.db/dependency-item-ids]] for `item-params`, sorted in the request's `sort-direction`

@@ -17,6 +17,7 @@
    [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
@@ -28,22 +29,15 @@
    :measure   :measure-test
    :action    :action-test})
 
-(def ^:private SavedTests
+(mr/def ::saved-tests
   [:sequential ::data-testing.schema/saved-test])
-
-(def ^:private Table
-  [:map {:closed true}
-   [:id     ::lib.schema.id/table]
-   [:db_id  ::lib.schema.id/database]
-   [:schema [:maybe :string]]
-   [:name   :string]])
 
 (mu/defn- input-table-ids :- [:set ::lib.schema.id/table]
   "The ids of the tables among `tables`, active Tables of one Database whose default schema is `default-schema`, that
   the inputs `inputs` stand in for. An input without a schema stands in for the table of that name in the default
   schema."
   [inputs         :- ::data-testing.schema/inputs
-   tables         :- [:sequential Table]
+   tables         :- [:sequential ::data-testing.db/active-table]
    default-schema :- [:maybe :string]]
   (let [key->ids (u/group-by #(data-testing.util/table-key nil %) :id conj #{} tables)]
     (into #{}
@@ -100,12 +94,11 @@
         (when database
           (sql-input-dependencies inputs metadata-provider)))))))
 
-(mu/defn- hydrate :- SavedTests
-  "The saved tests `saved-tests`, of the model whose saved-test spec is `test-spec`. Each test has in its metadata its
-  dependencies, or the exception that computing them threw; [[saved-test-dependencies]] reads them there. A fixture
-  that this instance lacks gives no edge."
+(mu/defn- hydrate :- ::saved-tests
+  "The saved tests `saved-tests`, of the model whose saved-test spec is `test-spec`, each carrying its dependencies or
+  the exception that computing them threw. A fixture that this instance lacks gives no edge."
   [{:keys [subject-key database-id] :as test-spec} :- :map
-   saved-tests                                     :- SavedTests]
+   saved-tests                                     :- ::saved-tests]
   (let [id->subject (subjects-by-id test-spec saved-tests)
         test-db-id  #(some-> (id->subject (subject-key %)) database-id)
         db-id->mp   (metadata-providers-by-database-id (into #{} (keep test-db-id) saved-tests))
@@ -119,14 +112,13 @@
                              saved-test))))))
 
 (mu/defn- saved-test-dependencies :- :metabase.dependencies.schema/dependencies
-  "The dependencies of the saved test `saved-test`, which [[hydrate]] put in its metadata. Throws the exception that
-  computing them threw."
+  "The dependencies of the hydrated saved test `saved-test`. Throws the exception that computing them threw."
   [saved-test :- ::data-testing.schema/saved-test]
   (dependencies/row-value saved-test ::dependencies))
 
 (mu/defn- items :- [:maybe :map]
-  "Returns the query of the saved tests of `model` whose subject the dependencies lists hold for `opts` without its
-  `:card-types`."
+  "The query of the saved tests of `model` whose subject the `:items` of the subject's spec selects for `opts`. The
+  card-type filter of `opts` does not apply to subjects."
   [model                           :- :keyword
    {:keys [test-type subject-key]} :- :map
    opts                            :- :metabase.dependencies.items/items-opts]

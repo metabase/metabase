@@ -36,6 +36,31 @@
           (is (= 3 (mt/with-partition-size 2 (dependencies.db/delete-dependencies-for-entities! :card card-ids))))
           (is (= [] (dependencies.db/dependencies-from-entities :card card-ids))))))))
 
+(deftest ^:synchronized visible-dependents-of-types-named-by-strings-test
+  (mt/with-temp [:model/Card {card-id :id} {}]
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (t2/insert! :model/Dependency {:from_entity_type :card :from_entity_id card-id
+                                     :to_entity_type   :table :to_entity_id (mt/id :venues)})
+      (let [card-dependents (fn [types]
+                              (->> (dependencies.db/dependency-edges
+                                    {:src-type                :to_entity_type
+                                     :src-id                  :to_entity_id
+                                     :dst-type                :from_entity_type
+                                     :dst-id                  :from_entity_id
+                                     :entity-type             :table
+                                     :entity-ids              [(mt/id :venues)]
+                                     :destination-restriction {:visible {:user-id       (mt/user->id :crowberto)
+                                                                         :is-superuser? true}
+                                                               :types   types}
+                                     :source-restriction      nil})
+                                   (filter #(= card-id (:from_entity_id %)))
+                                   (map (juxt :from_entity_type :from_entity_id))
+                                   set))]
+        (testing "a readable dependent of a type named by a keyword"
+          (is (= #{[:card card-id]} (card-dependents #{:card}))))
+        (testing "a readable dependent of a type named by a string"
+          (is (= #{[:card card-id]} (card-dependents #{"card"}))))))))
+
 (deftest ^:synchronized card-states-lock-in-id-order-test
   (mt/with-temp [:model/Card {card1 :id} {}
                  :model/Card {card2 :id} {}

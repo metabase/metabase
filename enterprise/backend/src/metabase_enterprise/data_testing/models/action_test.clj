@@ -215,8 +215,7 @@
   (update-action-tests! [(assoc snapshot :id id)] {:writer :revert}))
 
 (defn- action-ids-of-databases
-  "The ids of the Actions that run against one of the Databases with `database-ids`: query Actions by their query,
-  and implicit Actions by their Table or their model."
+  "The ids of the Actions that run against one of the Databases with `database-ids`."
   [database-ids]
   (vec (into (set (actions.models/action-ids-of-databases database-ids))
              (data-testing.db/model-implicit-action-ids-of-databases database-ids))))

@@ -124,7 +124,7 @@
           {}
           (dependencies/entity-types)))
 
-(mu/defn- lookups :- Lookups
+(mu/defn- load-lookups :- Lookups
   "Load what marking the row `events` needs, with a number of queries that does not grow with the events."
   [events :- [:sequential [:map]]]
   (let [via-ids   (reduce (fn [acc {:keys [model] :as event}]
@@ -339,8 +339,9 @@
   - what reads the entity's output, when the output changes;
   - its part owners before and after the update, and what reads a Field's remaps, when a part column changes;
   - the data apps of the collections that a Card or an Action leaves and enters;
-  - its direct dependents whose specs name a changed column or, if the entity is written with its parts, its type;
-    and its dependents through an entity of a third type, when their specs name a changed column;
+  - its direct dependents whose specs name the updated entity's type with a changed column, or with any column when
+    the entity is written with its parts; and its dependents through an entity of a third type, when their specs name
+    a changed column;
   - the analysis of its dependents at any depth whose specs name a changed column as one their analysis compiles
     through;
   - what reads a Database's default schema, when the default schema changes, and the entities on a Database whose
@@ -434,7 +435,7 @@
     (models.dependency-status/mark-data-app-dependency-statuses-stale! (vec data-app-collections)))
   (doseq [[dependent-type type->ids] dependents-of-changes
           [entity-type entity-ids]   type->ids]
-    (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids))
+    (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
   (doseq [[[dependent-type via-type] type->ids] dependents-via-changes
           [entity-type entity-ids]             type->ids]
     (models.dependency-status/mark-dependents-dependency-statuses-stale!
@@ -535,7 +536,7 @@
   "Mark what the row `events`, one batch of a lifecycle event, make stale, once per entity, with a number of statements
   that does not grow with the events, and return whether any marked something the jobs read."
   [events]
-  (let [lookups (lookups events)
+  (let [lookups (load-lookups events)
         batched (atom {})
         marked? (some true? (doall (map #(mark-event! batched lookups %) events)))]
     (flush-marks! @batched)

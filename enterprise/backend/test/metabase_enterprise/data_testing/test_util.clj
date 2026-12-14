@@ -537,7 +537,7 @@
   [db-id]
   (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "ORDERS" :active true})
         mp       (lib-be/application-database-metadata-provider db-id)
-        native   {:database db-id :type :native :native {:query "SELECT * FROM ORDERS"}}
+        native   (lib/native-query mp "SELECT * FROM ORDERS")
         card!    #(t2/insert-returning-pk! :model/Card (merge (mt/with-temp-defaults :model/Card)
                                                               {:database_id db-id :dataset_query native}
                                                               %))
@@ -551,8 +551,7 @@
         by-model (action! {:type :implicit :model_id model-id})]
     (t2/insert! :model/QueryAction {:action_id     query
                                     :database_id   db-id
-                                    :dataset_query {:database db-id :type :native
-                                                    :native   {:query "UPDATE ORDERS SET ID = 1"}}})
+                                    :dataset_query (lib/native-query mp "UPDATE ORDERS SET ID = 1")})
     (t2/insert! :model/ImplicitAction [{:action_id by-table :kind "row/create" :table_id table-id}
                                        {:action_id by-model :kind "row/create"}])
     {:model        model-id
