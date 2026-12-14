@@ -238,7 +238,7 @@
           emailed (atom nil)]
       (sandboxed
        (mt/with-dynamic-fn-redefs [messages/send-you-unsubscribed-notification-card-email!
-                     (fn [notification _emails] (reset! emailed notification))]
+                                   (fn [notification _emails] (reset! emailed notification))]
          (mt/user-http-request :rasta :post 204 (str "notification/" id "/unsubscribe"))))
       (testing "the hidden recipients are still stored, and only the caller left"
         (is (= {:users #{(mt/user->id :crowberto)} :groups #{group-id} :raw #{"outside@example.com"}}
