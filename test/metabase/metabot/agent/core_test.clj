@@ -88,6 +88,25 @@
     (is (#'agent/has-tool-calls? [{:type :text :text "hi"}
                                   {:type :tool-input :id "t1"}]))))
 
+(deftest ^:parallel json-retry-feedback-test
+  (let [failed-tools (volatile! #{})
+        feedback-xf  (#'agent/json-retry-feedback-xf failed-tools)
+        invalid      {:type :tool-output :function "construct_notebook_query"
+                      :result {:output "Invalid JSON. Retry." :error {:class :validation :code :invalid-json}}}
+        other-tool   (assoc invalid :function "search")
+        valid        (assoc invalid :result {:output "OK"})]
+    (testing "first failures are unchanged and tracked by tool across reductions"
+      (is (= [invalid] (into [] feedback-xf [invalid])))
+      (is (= [other-tool] (into [] feedback-xf [other-tool]))))
+    (testing "a repeat changes the feedback and keeps its validation code"
+      (is (=? [{:result {:output #".*Try a smaller JSON object that still meets the request.*"
+                         :error {:class :validation :code :invalid-json}}}]
+              (into [] feedback-xf [invalid]))))
+    (testing "a parsed call resets just that tool's retry feedback"
+      (is (= [valid invalid] (into [] feedback-xf [valid invalid])))
+      (is (=? [{:result {:output #".*received invalid JSON more than once.*"}}]
+              (into [] feedback-xf [other-tool]))))))
+
 (deftest step-parts-test
   (testing "memory keeps each text block as one part, blank text too: the request builder drops the blank text"
     (let [tool-input {:type :tool-input :id "c1" :function "search" :arguments {}}]
