@@ -10,7 +10,7 @@ redirect_from:
 
 # Metabase documentation
 
-![Metabase dashboard](./images/metabase-product-screenshot.png)
+![Metabase dashboard](https://cdn.metabase.com/docs/b6425f1eb36010d85845ce6b69f84a947262002069a8531de23efb3697e38620/metabase-product-screenshot.png)
 
 Metabase is an open-source business intelligence platform. You can use Metabase to ask questions about your data, or embed Metabase in your app to let your customers explore their data on their own.
 
@@ -110,9 +110,15 @@ Metabase's reference documentation.
 - [Sankey chart](./questions/visualizations/sankey.md)
 - [Scatterplot or bubble chart](./questions/visualizations/scatterplot-or-bubble-chart.md)
 - [Table](./questions/visualizations/table.md)
-- [Tooltips](./questions/visualizations/tooltips.md)
 - [Trend](./questions/visualizations/trend.md)
 - [Waterfall chart](./questions/visualizations/waterfall-chart.md)
+- [Formatting values on a chart](./questions/visualizations/visualization-settings/formatting.md)
+- [Chart axes](./questions/visualizations/visualization-settings/axes.md)
+- [Chart legends](./questions/visualizations/visualization-settings/legend.md)
+- [Series and display settings](./questions/visualizations/visualization-settings/series.md)
+- [Goal lines](./questions/visualizations/visualization-settings/goal-lines.md)
+- [Trend lines](./questions/visualizations/visualization-settings/trend-lines.md)
+- [Tooltips](./questions/visualizations/visualization-settings/tooltips.md)
 
 ### Dashboards
 

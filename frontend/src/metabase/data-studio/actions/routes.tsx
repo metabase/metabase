@@ -1,11 +1,12 @@
 import type { ComponentType } from "react";
 
 import { ActionsSectionLayout } from "metabase/data-studio/app/pages/ActionsSectionLayout";
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
- * The action pages, in one chunk, so moving between an action's tabs costs no fetch.
+ * The action pages, in one chunk, so moving between an action's tabs costs no fetch. The Tests tab's pages live in
+ * the `data-testing` chunk.
  */
 const actionsPage = () =>
   import(/* webpackChunkName: "data-actions" */ "./pages/ActionListPage").then(
@@ -70,6 +71,7 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
         </Route>
       )}
       <Route path=":actionId/settings" lazy={actionSettingsPage} />
+      {PLUGIN_DATA_TESTING.getActionTestRoutes()}
     </Route>
   );
 }

@@ -165,8 +165,8 @@ describe("Remote Sync", () => {
       cy.intercept("POST", "/api/transform").as("createTransform");
     });
 
-    it("sets up git sync from scratch, creating Library and syncing it with transforms", () => {
-      cy.visit("/admin/settings/remote-sync");
+    it("sets up git sync, then creates a Library and syncs it with transforms", () => {
+      cy.visit("/admin/settings/git-sync");
       cy.findByLabelText(/repository url/i)
         .should("be.visible")
         .clear()
@@ -174,6 +174,9 @@ describe("Remote Sync", () => {
       cy.findByLabelText("Use git-backed version control").click();
       cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
+
+      cy.log("Create a Library after setting up git sync");
+      H.createLibrary();
       assertLibrarySynced();
 
       cy.log("Publish a table to the Library");
@@ -217,7 +220,7 @@ describe("Remote Sync", () => {
       });
     });
 
-    it("sets up git sync from Data Studio modal, creating Library and syncing it with transforms", () => {
+    it("sets up git sync from Data Studio", () => {
       H.DataModel.visitDataStudio();
       cy.findByRole("button", { name: "Set up git integration" }).click();
       H.modal().within(() => {
@@ -229,7 +232,6 @@ describe("Remote Sync", () => {
       });
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
       H.modal().should("not.exist");
-      assertLibrarySynced();
     });
   });
 

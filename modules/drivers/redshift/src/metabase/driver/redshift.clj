@@ -282,6 +282,17 @@
                       {}
                       e)))))
 
+(defn- primary-key-filter [schema-names table-names]
+  (let [primary-key [:= :tc.constraint_type [:inline "PRIMARY KEY"]]]
+    (if (= 1 (count schema-names) (count table-names))
+      ;; Redshift can use these filters to rule out keys on other tables during a single-table sync.
+      (let [schema (u/lower-case-en (first schema-names))
+            table  (u/lower-case-en (first table-names))]
+        [:and primary-key
+         [:= :tc.table_schema schema] [:= :tc.table_name table]
+         [:= :kc.table_schema schema] [:= :kc.table_name table]])
+      primary-key)))
+
 (defmethod sql-jdbc.sync/describe-fields-sql :redshift
   ;; The implementation is based on `getColumns` in https://github.com/aws/amazon-redshift-jdbc-driver/blob/master/src/main/java/com/amazon/redshift/jdbc/RedshiftDatabaseMetaData.java
   ;; The `database-is-auto-increment` and `database-required` columns are currently missing because they are only
@@ -305,7 +316,7 @@
                                      [:= :tc.constraint_name :kc.constraint_name]
                                      [:= :tc.table_schema :kc.table_schema]
                                      [:= :tc.table_name :kc.table_name]]]
-                             :where [:= :tc.constraint_type [:inline "PRIMARY KEY"]]}
+                             :where (primary-key-filter schema-names table-names)}
                             :pk]
                            [:and
                             [:= :c.table_schema :pk.table_schema]
@@ -613,6 +624,16 @@
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc) driver database f))
 
+;; Not the Postgres impls, which set `standard_conforming_strings` before each statement. Redshift has no such
+;; parameter and refuses the `SET`.
+(defmethod driver/execute-on-connection! :redshift
+  [driver conn query]
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :redshift
+  [driver conn query opts]
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
+
 (defn- prepare-statement ^PreparedStatement [^Connection conn sql]
   (.prepareStatement conn
                      sql
@@ -792,7 +813,8 @@
     {:classname                     "com.amazon.redshift.jdbc42.Driver"
      ;; https://docs.aws.amazon.com/redshift/latest/mgmt/jdbc20-configure-authentication-ssl.html#jdbc20-configure-iam-authentication
      :subprotocol                   (if (and (string? auth-mode)
-                                             (re-find #"^iam" auth-mode))
+                                             (re-find #"^iam" auth-mode)
+                                             (not (driver-api/is-hosted?)))
                                       "redshift:iam"
                                       "redshift")
      :subname                       (str "//" host ":" port "/" (or db dbname))

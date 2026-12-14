@@ -24,7 +24,7 @@ Select **+ New** in the main nav bar. If you have the [permissions](../../permis
 
 After clicking **SQL query**, you'll see an editor where you can write and run queries in SQL (or your database's native querying language).
 
-![SQL editor](../images/SQLInterface.png)
+![SQL editor](https://cdn.metabase.com/docs/97605a59a31cbe07824437453a74a34065f4468e98900ef5da37a47467377920/SQLInterface.png)
 
 To try it out, make sure you've selected the [Sample Database][sample-database-gloss], then paste in this short SQL query:
 
@@ -83,7 +83,7 @@ The formatter works only for SQL queries, and isn’t available for SQLite and S
 
 If you or someone else wrote a SQL query that includes [variables][variable-gloss], that question might have filter widgets at the top of the screen above the editor. Filter widgets let you modify the SQL query before it's run, changing the results you might get.
 
-![SQL filter](../images/SQL-filter-widget.png)
+![SQL filter](https://cdn.metabase.com/docs/f13261b37d9197e47720549aa0ac1c5845b867268fbd21b68f067ba025f3e30c/SQL-filter-widget.png)
 
 Writing SQL queries that use variables or parameters can be powerful, but it's also a bit more advanced, so that topic has its own page if you'd like to [learn more](./sql-parameters.md).
 
@@ -117,7 +117,7 @@ See [History](../../exploration-and-organization/history.md).
 
 On saved SQL questions without [parameters](./sql-parameters.md), you'll get the **Explore results** button. It will create a new Query Builder question that uses the SQL question results as a data source.
 
-![Explore results button](../images/explore-results.png)
+![Explore results button](https://cdn.metabase.com/docs/219b36a693f992c562e4d6c737643f5b9c475cce6cf7e35560943fee0d17950a/explore-results.png)
 
 ## Drill-through in SQL questions
 

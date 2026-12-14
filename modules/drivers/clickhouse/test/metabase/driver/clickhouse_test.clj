@@ -39,7 +39,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :clickhouse
     (let [base-details (:details (mt/db))
           db-name      (or (:dbname base-details) (:db base-details))]
@@ -446,7 +446,7 @@
             :clickhouse
             {})))))
 
-(deftest clickhouse-tls
+(deftest ^:parallel clickhouse-tls
   (mt/test-driver :clickhouse
     (let [working-dir        (System/getProperty "user.dir")
           cert-path          (str working-dir "/modules/drivers/clickhouse/.docker/clickhouse/single_node_tls/certificates/ca.crt")
@@ -532,7 +532,7 @@
                     (jdbc/query spec)
                     first)))))))
 
-(deftest clickhouse-qp-extract-datetime-timezone
+(deftest ^:parallel clickhouse-qp-extract-datetime-timezone
   (mt/test-driver :clickhouse
     (is (= "utc" (#'clickhouse-qp/extract-datetime-timezone "datetime('utc')")))
     (is (= "utc" (#'clickhouse-qp/extract-datetime-timezone "datetime64(3, 'utc')")))
@@ -646,6 +646,22 @@
                 {:query "-- foo
                          /* comment */
                          select 1;"}))))))))
+
+(deftest ^:parallel empty-line-comment-field-filter-test
+  (mt/test-driver :clickhouse
+    (testing "a query with an empty line comment runs with a field filter (#87105)"
+      (let [query (-> (lib/native-query (mt/metadata-provider)
+                                        "--\nSELECT count(*) FROM `test_data`.`checkins` WHERE 1 = 1 [[AND {{date}}]]")
+                      (lib/with-template-tags {"date" {:name         "date"
+                                                       :display-name "Date"
+                                                       :type         :dimension
+                                                       :field-id     (mt/id :checkins :date)
+                                                       :widget-type  :date/all-options}})
+                      (assoc :parameters [{:type   :date/all-options
+                                           :target [:dimension [:template-tag "date"]]
+                                           :value  "2015-04-01~2015-04-30"}]))]
+        (is (= [[27]]
+               (mt/formatted-rows [int] (qp/process-query query))))))))
 
 (deftest ^:parallel subquery-with-cte-test
   (mt/test-driver :clickhouse
@@ -994,7 +1010,7 @@
                (finally
                  (driver/destroy-workspace-isolation! :clickhouse database workspace))))))))))
 
-(deftest workspace-sqls-test
+(deftest ^:parallel workspace-sqls-test
   (testing "init creates the database and user with plain CREATEs, and never resets an existing user's password"
     (let [sqls (#'clickhouse/init-workspace-sqls "mb_iso_db" "mb_iso_user" "pw''d" "canon")]
       (is (= ["CREATE DATABASE `mb_iso_db`"
@@ -1823,7 +1839,7 @@
             (is (= [["next-year"]]
                    (mt/rows (qp/process-query query))))))))))
 
-(deftest features-of-unreachable-database-need-no-connection-test
+(deftest ^:parallel features-of-unreachable-database-need-no-connection-test
   (testing "Checking the features of a ClickHouse database that cannot be reached does not wait on connections (#52188)"
     (let [database {:lib/type     :metadata/database
                     :id           1

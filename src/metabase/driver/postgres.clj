@@ -322,23 +322,27 @@
   [{driver :engine :as database}]
   (reify clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (sql-jdbc.execute/do-with-connection-with-options
+      (driver/do-with-resilient-connection
        driver
        database
-       nil
-       (fn [^Connection conn]
-         (reduce
-          rf
-          init
-          (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
-            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
-              (eduction
-               (comp (filter #(have-privilege-fn % :select))
-                     (map (fn [table]
-                            (-> table
-                                (dissoc :type)
-                                (assoc :is_writable (have-privilege-fn table :write))))))
-               (get-tables database syncable-schemas nil))))))))))
+       (fn [driver database]
+         (sql-jdbc.execute/do-with-connection-with-options
+          driver
+          database
+          nil
+          (fn [^Connection conn]
+            (reduce
+             rf
+             init
+             (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
+               (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
+                 (eduction
+                  (comp (filter #(have-privilege-fn % :select))
+                        (map (fn [table]
+                               (-> table
+                                   (dissoc :type)
+                                   (assoc :is_writable (have-privilege-fn table :write))))))
+                  (into [] (get-tables {:engine driver :connection conn} syncable-schemas nil)))))))))))))
 
 (defmethod driver/describe-database* :postgres
   [_driver database]
@@ -1166,6 +1170,16 @@
                            :type   driver-api/qp.error-type.invalid-query}))
           (throw e))))))
 
+(defn- standard-conforming-strings-on!
+  "Turns `standard_conforming_strings` on until the current transaction of `conn` ends.
+
+  A data test finds the tables its SQL reads with a parser that reads string literals as Postgres does with the
+  setting on, its default. With it off, a backslash escapes a quote, so a literal can end where the parser did not see
+  it end, and a table named in text the parser took for a literal is read as it is, not replaced by the test's table."
+  [^Connection conn]
+  (with-open [stmt (.createStatement conn)]
+    (.execute stmt "SET LOCAL standard_conforming_strings = on")))
+
 (defmethod driver/do-with-test-connection :postgres
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc)
@@ -1177,11 +1191,24 @@
      ;; the statement fails, so the statements after it run, and the temp tables created before it remain.
      (let [^PgConnection pg-conn (.unwrap conn PgConnection)
            autosave              (.getAutosave pg-conn)]
+       (standard-conforming-strings-on! conn)
        (.setAutosave pg-conn AutoSave/ALWAYS)
        (try
          (f conn)
          (finally
            (.setAutosave pg-conn autosave)))))))
+
+;; The test's own SQL can turn `standard_conforming_strings` off, or end the transaction that `SET LOCAL` lasts for,
+;; so each statement of a data test sets it again.
+(defmethod driver/execute-on-connection! :postgres
+  [driver conn query]
+  (standard-conforming-strings-on! conn)
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :postgres
+  [driver conn query opts]
+  (standard-conforming-strings-on! conn)
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
 
 (defmulti ^:private type->database-type
   "Internal type->database-type multimethod for Postgres that dispatches on type."

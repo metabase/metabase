@@ -1,4 +1,4 @@
-(ns metabase.queries.db
+(ns ^{:instrument/args true} metabase.queries.db
   "Application database queries for the queries module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration
   methods."
@@ -245,15 +245,45 @@
                                   :group-by [:card_id]})
                       card-ids))
 
+(mu/defn card-summary
+  "The name, kind, database, table and trash state of the Card with `card-id`, or nil. It reads none of the query
+  columns, so the card schema upgrade does not run."
+  [card-id :- ::lib.schema.id/card]
+  (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :archived] :id card-id))
+
 (def ^:private referenced-run-contexts
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
   ["dynamic-goal"])
 
-(defn not-referenced-run
+(mu/defn not-referenced-run
   "Where-clause that leaves out runs of a Card made to feed another entity. `context-column` is the
   `query_execution.context` column, qualified as the query needs."
-  [context-column]
+  [context-column :- :keyword]
   [:or [:= context-column nil] [:not-in context-column referenced-run-contexts]])
+
+(mu/defn card-newest-runs
+  "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, the
+  `:database_id` that it ran on, whether database routing chose that database (`:is_db_routed`), and its `:error`,
+  which is nil for a run that succeeded. The `:database_id` is not the database of the Card when the run was routed to
+  a destination database, or when the Card moved to another database after the run. Runs in `referenced-run-contexts`
+  don't count."
+  [card-id :- ::lib.schema.id/card
+   limit   :- ms/PositiveInt]
+  (t2/select [:model/QueryExecution :started_at :context :database_id :is_db_routed :error]
+             {:where    [:and [:= :card_id card-id] (not-referenced-run :context)]
+              :order-by [[:started_at :desc]]
+              :limit    limit}))
+
+(mu/defn card-newest-success-started-at
+  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil. Runs in
+  `referenced-run-contexts` don't count."
+  [card-id :- ::lib.schema.id/card]
+  ;; The order and the limit, not `max`, let the database walk the `(card_id, started_at)` index back and stop at the
+  ;; first success.
+  (t2/select-one-fn :started_at [:model/QueryExecution :started_at]
+                    {:where    [:and [:= :card_id card-id] [:= :error nil] (not-referenced-run :context)]
+                     :order-by [[:started_at :desc]]
+                     :limit    1}))
 
 (defn- own-uncached-runs
   "Where-clause for the uncached executions of `card-ids`. Runs in `referenced-run-contexts` don't count."
@@ -383,6 +413,21 @@
   "The DashboardCards showing the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard :card_id [:in %]) card-ids))
+
+(mu/defn dashcards-showing-cards
+  "The DashboardCards that have one of the Cards with `card-ids` as their card, or as a series when they have no card:
+  a series Card draws its goals only there."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched #(t2/select :model/DashboardCard
+                                  {:where [:or
+                                           [:in :card_id %]
+                                           [:and
+                                            [:= :card_id nil]
+                                            [:in :id ^:allow-subquery
+                                             {:select [:dashboardcard_id]
+                                              :from   [(t2/table-name :model/DashboardCardSeries)]
+                                              :where  [:in :card_id %]}]]]})
+                      card-ids))
 
 (mu/defn dashcard-series-for-cards
   "The `:id`, `:card_id` and `:dashboard_id` of each DashboardCardSeries showing one of the Cards with `card-ids`, with
@@ -930,3 +975,33 @@
    cutoff      :- ms/TemporalInstant
    batch-size  :- ms/PositiveInt]
   (mdb/delete-oldest-rows! :model/QueryExecution time-column cutoff batch-size))
+
+(defn personal-collection-card-ids
+  "The IDs of the given Cards in personal collections, including descendants."
+  [cards]
+  (into #{} (keep (fn [{:keys [id collection]}] (when (:is_personal collection) id)))
+        (t2/hydrate cards [:collection :is_personal])))
+
+(mu/defn card-curation-rows
+  "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :archived :document_id] :id [:in %]) ids))
+
+(mu/defn verified-item-ids
+  "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."
+  [item-ids :- [:sequential ms/PositiveInt]
+   item-type :- :string]
+  (mdb/select-batched-set #(t2/select-fn-set :moderated_item_id :model/ModerationReview
+                                             :moderated_item_id   [:in %]
+                                             :moderated_item_type item-type
+                                             :most_recent         true
+                                             :status              "verified")
+                          item-ids))
+
+(mu/defn collection-curation-info-by-id
+  "A map of ID to the ID, authority level, remote-synced flag, location, and type of the Collections with
+  `collection-ids`."
+  [collection-ids :- [:set ::lib.schema.id/collection]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :is_remote_synced :location :type]
+                                             :id [:in %])
+                          collection-ids))

@@ -277,10 +277,46 @@
   running out of memory) comes back `:verdict :unknown` rather than parsed in a collapsed form and vouched for in its
   original one. Only `:verdict :allowed` is permission to proceed.
 
-  See [[metabase.sql-parsing.core/validate-executable-stmt]] for the verdict shape, and [[classify-stmt]]
-  for the same question asked by a caller that only needs a verdict."
+  See [[metabase.sql-parsing.core/validate-executable-stmt]] for the verdict shape and the checks the `:sql` itself
+  must pass, and [[classify-stmt]] for the same question asked by a caller that only needs a verdict."
   [driver sql stmt-type]
   (sql-parsing/validate-executable-stmt (sqlglot-parser) (sqlglot/driver->dialect driver) sql stmt-type))
+
+(mu/defn swap-tables :- [:or
+                         [:map {:closed true} [:sql :string]]
+                         [:map {:closed true} [:reason :string] [:detail [:maybe :string]]]]
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
+  its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
+  a reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
+  reasons."
+  [driver :- :keyword
+   sql    :- :string
+   tables :- [:map-of ::table-spec ::table-replacement-value]]
+  (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql {:tables (vec tables)}))
+
+(mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
+  "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.
+  See [[metabase.sql-parsing.core/ambiguous-comment]] for the forms, and for which of them `driver`'s dialect has."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/ambiguous-comment (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
+(mu/defn unparsed-commands :- [:sequential :string]
+  "The command word of each statement, or part of one, in `sql` that the SQL parser keeps as text and lists no table
+  for, in order; empty when `sql` holds none. See [[metabase.sql-parsing.core/unparsed-commands]]."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/unparsed-commands (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
+(mu/defn referenced-tables-raw-with-catalog :- [:sequential ::table-spec]
+  "The table references in `sql-str`, each with the catalog written before its schema under `:db`, nil when none is
+  written. Names are as written, as [[referenced-tables-raw]] gives them. Parses with sqlglot whatever the parser
+  backend, and throws when `sql-str` does not parse."
+  [driver  :- :keyword
+   sql-str :- :string]
+  (mapv (fn [[catalog schema table]]
+          {:db catalog :schema schema :table table})
+        (sql-parsing/referenced-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql-str)))
 
 (defn classify-stmt
   "Whether `sql` is a single statement of `stmt-type` for `driver`'s dialect, for a caller that only reads

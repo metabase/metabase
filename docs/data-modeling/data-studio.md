@@ -9,7 +9,7 @@ redirect_from:
 
 # Data Studio
 
-![Data Studio](./images/data-studio.png)
+![Data Studio](https://cdn.metabase.com/docs/3c93b07621aa8d7cca5317971fd3557b2e60abae3654fab2d180e0513824e45e/data-studio.png)
 
 Use Data Studio to:
 

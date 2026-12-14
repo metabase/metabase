@@ -3,16 +3,14 @@ import { t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/containers/MainNavbar/Sidebar";
-import { SidebarLink } from "metabase/nav/containers/MainNavbar/SidebarItems";
+import { SidebarHeading } from "metabase/nav/components/SidebarHeading";
+import { SidebarLink } from "metabase/nav/components/SidebarLink";
+import { SidebarSection } from "metabase/nav/components/SidebarSection";
 import { useSelector } from "metabase/redux";
 import { matchPath, useLocation } from "metabase/router";
 import { Box } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { useListDataAppsQuery } from "metabase-enterprise/api";
+import type { DataApp } from "metabase-types/api";
 
 import { useCrossOriginDataAppHref } from "../host/lib/get-cross-origin-data-app-href";
 import { isDataAppOpenable } from "../utils";
@@ -24,21 +22,19 @@ import {
   trackDataAppGuideOpened,
 } from "./analytics";
 
-export function DataAppsNavbarSection({
-  onItemSelect,
-}: {
+type DataAppsNavbarSectionProps = {
+  dataApps: DataApp[];
   onItemSelect: () => void;
-}) {
+};
+
+export function DataAppsNavbarSection({
+  dataApps: allDataApps,
+  onItemSelect,
+}: DataAppsNavbarSectionProps) {
   const isAdmin = useSelector(getUserIsAdmin);
   const { pathname } = useLocation();
-  const { data: allDataApps = [], isLoading } = useListDataAppsQuery();
   const dataApps = allDataApps.filter(isDataAppOpenable);
   const getCrossOriginHref = useCrossOriginDataAppHref();
-
-  if (isLoading) {
-    return null;
-  }
-
   const hasDataApps = dataApps.length > 0;
 
   if (!hasDataApps && !isAdmin) {

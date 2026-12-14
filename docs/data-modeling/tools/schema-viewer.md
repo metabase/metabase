@@ -13,7 +13,7 @@ _Data Studio > Schema viewer_
 
 The schema viewer helps you understand relationships between tables in your database.
 
-![Schema viewer](../images/schema-viewer.png)
+![Schema viewer](https://cdn.metabase.com/docs/be8fc6d0926b0e1a31ac8161f311a5d3576b303b544e57098b74f28da1cf43db/schema-viewer.png)
 
 If you're looking for a visual representation of dependencies between _Metabase entities_ (questions, metrics etc) and their underlying tables, check out the [dependency graph](graph.md) instead.
 

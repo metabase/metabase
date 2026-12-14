@@ -25,7 +25,7 @@ export const useMetabotAgent = (agentId: MetabotAgentId = "omnibot") => {
   const conversationId = useSelector((state) =>
     getMetabotConversationId(state, agentId),
   );
-  const conversation = useMetabotConversation(conversationId);
+  const conversation = useMetabotConversation(conversationId, agentId);
   const visible = useSelector((state) => getMetabotVisible(state, agentId));
 
   const setVisible = useCallback(

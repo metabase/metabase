@@ -8,14 +8,14 @@
    [clojure.string :as str]
    [metabase.sql-parsing.sqlglot-java.ast :as ast])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Between Expressions$Binary Expressions$Boolean
-                             Expressions$Case Expressions$Column Expressions$DataType Expressions$Exists
-                             Expressions$Func Expressions$Group Expressions$Identifier Expressions$In
-                             Expressions$Interval Expressions$Literal Expressions$Order Expressions$Ordered
-                             Expressions$Select Expressions$Star
-                             Expressions$Subquery Expressions$Table Expressions$UDTF Expressions$Unary
-                             Expressions$Union Expressions$Window)
-   (com.metabase.sqlglot.reference ParseError)))
+   (com.metabase.sqlglot ParseError)
+   (com.metabase.sqlglot.expressions Expressions$Alias Expressions$Between Expressions$Binary Expressions$Boolean
+                                     Expressions$Case Expressions$Column Expressions$DataType Expressions$Exists
+                                     Expressions$Func Expressions$Group Expressions$Identifier Expressions$In
+                                     Expressions$Interval Expressions$Literal Expressions$Order Expressions$Ordered
+                                     Expressions$Select Expressions$Star
+                                     Expressions$Subquery Expressions$Table Expressions$UDTF Expressions$Unary
+                                     Expressions$Union Expressions$Window)))
 
 (set! *warn-on-reflection* true)
 
@@ -320,12 +320,50 @@
     (assoc (process-query (ast/this source-expr) outside-sources withs)
            :names (when (seq (ast/node-alias source-expr)) {:table_alias (ast/node-alias source-expr)}))))
 
+(defn- parenthesized-join
+  "The node inside the parentheses when `source-expr` is a parenthesized join without an alias, `(a JOIN b ON ...)`,
+  or one table in parentheses, `(a)`, else nil. The node is the first item inside and holds the JOINs. An alias on the
+  parentheses hides the names of the tables inside, so such a join is not one of these.
+  Port of `FieldReferenceWalker._parenthesized_join`."
+  [source-expr]
+  (when (and (instance? Expressions$Subquery source-expr)
+             (empty? (ast/node-alias source-expr))
+             (or (instance? Expressions$Table (ast/this source-expr))
+                 (instance? Expressions$Subquery (ast/this source-expr))))
+    (ast/this source-expr)))
+
+(defn- source-items
+  "The tables and subqueries a query can name through `source-expr`, the item of a FROM or JOIN: the item itself, or
+  the items inside it when it is a parenthesized join without an alias, its JOINs first.
+  Port of `FieldReferenceWalker._source_items`."
+  [source-expr]
+  (if-let [inner (parenthesized-join source-expr)]
+    (concat (mapcat (comp source-items ast/this) (ast/arg inner "joins"))
+            (source-items inner))
+    [source-expr]))
+
+(defn- inner-joins
+  "The JOINs inside `source-expr`, at any depth, when it is a parenthesized join without an alias, else none.
+  Port of `FieldReferenceWalker._inner_joins`."
+  [source-expr]
+  (when-let [inner (parenthesized-join source-expr)]
+    (concat (mapcat (fn [join] (cons join (inner-joins (ast/this join)))) (ast/arg inner "joins"))
+            (inner-joins inner))))
+
+(defn- joins
+  "The JOINs of `select-expr`, those inside its parenthesized joins included.
+  Port of `FieldReferenceWalker._joins`."
+  [select-expr]
+  (concat (mapcat (fn [join] (cons join (inner-joins (ast/this join)))) (ast/arg select-expr "joins"))
+          (some-> (ast/arg select-expr "from_") ast/this inner-joins)))
+
 (defn- build-sources
   "The sources of `select-expr`: its JOINs, then its FROM, the order Macaw expands wildcards in.
   Port of `FieldReferenceWalker._build_sources`."
   [select-expr outside-sources withs]
   (into []
-        (keep #(process-source % outside-sources withs))
+        (comp (mapcat source-items)
+              (keep #(process-source % outside-sources withs)))
         (concat (map ast/this (ast/arg select-expr "joins"))
                 (some-> (ast/arg select-expr "from_") ast/this vector))))
 
@@ -371,7 +409,7 @@
                                   (mapcat #(find-used-fields % combined-sources local-withs) (ast/expressions select-expr))
                                   (mapcat #(find-used-fields % sources-with-select local-withs)
                                           (concat [(ast/arg select-expr "where")]
-                                                  (map #(ast/arg % "on") (ast/arg select-expr "joins"))
+                                                  (map #(ast/arg % "on") (joins select-expr))
                                                   [(ast/arg select-expr "group")
                                                    (ast/arg select-expr "order")
                                                    (ast/arg select-expr "having")])))]

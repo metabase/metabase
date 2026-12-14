@@ -312,7 +312,7 @@
      [3 "Log entry 4"]
      [3 "Log entry 5"]]]])
 
-(deftest coerced-field-via-implicit-join-test
+(deftest ^:parallel coerced-field-via-implicit-join-test
   (testing "Filtering/aggregating on a coerced UNIX field via implicit join should apply coercion (#67704)"
     (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
       (mt/dataset unix-timestamp-fk-dataset
@@ -346,7 +346,7 @@
                 (is (= 3
                        (count (mt/rows (qp/process-query query)))))))))))))
 
-(deftest coerced-field-via-explicit-join-test
+(deftest ^:parallel coerced-field-via-explicit-join-test
   (testing "Coerced fields via explicit joins should also work correctly (sanity check for #67704 fix)"
     (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
       (mt/dataset unix-timestamp-fk-dataset

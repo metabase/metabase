@@ -149,7 +149,8 @@
                     (is (= [{:model "card" :id card-id}]
                            (->> (mt/with-test-user :crowberto
                                   (semantic.pgvector-api/query pgvector index-metadata
-                                                               {:search-string "puppy" :archived? false}))
+                                                               {:search-string "puppy"
+                                                                :archived?     false}))
                                 :results
                                 (filter (comp #{"card"} :model))
                                 (mapv #(select-keys % [:model :id]))))))
@@ -226,7 +227,7 @@
                                (mt/with-test-user :crowberto
                                  (semantic.pgvector-api/query pgvector index-metadata
                                                               {:search-string "puppy"
-                                                               :vector-search-strategy :brute-force})))
+                                                               :vector-search {:strategy :brute-force}})))
                              :results
                              first
                              (select-keys [:model :id])))))))

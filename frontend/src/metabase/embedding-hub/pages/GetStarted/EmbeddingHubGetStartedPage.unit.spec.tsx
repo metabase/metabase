@@ -15,7 +15,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import type { SetupGuideChecklist } from "metabase/embedding/setup-guide/api/setup-guide";
 import { Route } from "metabase/router";
 import {
@@ -298,7 +298,7 @@ describe("EmbeddingHubGetStartedPage", () => {
       await screen.findByText(SSO_CARD);
 
       expect(screen.getByText(PRODUCTION_CARD)).toBeInTheDocument();
-      expect(isLocked(PRODUCTION_CARD)).toBe(false);
+      await waitFor(() => expect(isLocked(PRODUCTION_CARD)).toBe(false));
       expect(
         screen.queryByText("Set up SSO to unlock"),
       ).not.toBeInTheDocument();

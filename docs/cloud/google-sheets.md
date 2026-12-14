@@ -13,7 +13,7 @@ layout: new-docs
 
 > Syncing Google Sheets is only available for Metabase Cloud instances with the [Metabase Cloud Storage](https://www.metabase.com/docs/latest/cloud/storage) add-on.
 
-![Sync Google Sheets](./images/connect-google-sheets.png)
+![Sync Google Sheets](https://cdn.metabase.com/docs/16d0a206b294be81dddd6cabeb94975d7032932aef95f723e9d8b52cab2f54f4/connect-google-sheets.png)
 
 Currently, you can't sync Google Sheets to your own database.
 
@@ -43,7 +43,7 @@ You can find your synced Google Sheets in Metabase by clicking on **Databases** 
 
 ## Disconnecting from a Google Drive folder or sheet
 
-![Disconnecting Google Sheets](./images/disconnect-from-google-sheets.png)
+![Disconnecting Google Sheets](https://cdn.metabase.com/docs/faf1304f3bf72c0cb40d39a59c122c5107da05081094ae59bf2fd4b1fdba1549/disconnect-from-google-sheets.png)
 
 To disconnect your Google Drive connection to a folder or sheet:
 

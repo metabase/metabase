@@ -66,7 +66,15 @@ export type CollectionEssentials = Pick<
   Collection,
   "id" | "name" | "authority_level" | "type" | "archived"
 > &
-  Partial<Pick<Collection, "effective_ancestors">>;
+  Partial<
+    Pick<
+      Collection,
+      | "personal_owner_id"
+      | "is_personal"
+      | "is_remote_synced"
+      | "is_library_root"
+    >
+  >;
 
 export type SearchResultId =
   | CollectionId
@@ -154,7 +162,6 @@ export type SearchRequest = {
   archived?: boolean;
   table_db_id?: DatabaseId;
   models?: SearchModel[];
-  ids?: SearchResultId[];
   filter_items_in_personal_collection?:
     | "all"
     | "only"
@@ -168,11 +175,10 @@ export type SearchRequest = {
   last_edited_by?: UserId[];
   search_native_query?: boolean | null;
   verified?: boolean | null;
-  model_ancestors?: boolean | null;
+  curated?: boolean | null;
   include_dashboard_questions?: boolean | null;
   include_metadata?: boolean | null;
   search_engine?: "appdb" | "in-place" | "semantic" | null;
-  display_type?: string[] | null;
 
   // this should be in ListCollectionItemsRequest but legacy code expects them here
   collection?: CollectionId;

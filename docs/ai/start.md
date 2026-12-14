@@ -35,7 +35,7 @@ Add standing instructions for Metabot's tools.
 
 ## [Agent API](./agent-api.md)
 
-A REST API for building headless, agentic BI applications on top of Metabase's semantic layer.
+A deprecated REST API for building headless, agentic BI applications on top of Metabase's semantic layer. Use the MCP server instead.
 
 ## [MCP server](./mcp.md)
 

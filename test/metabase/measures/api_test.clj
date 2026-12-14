@@ -480,3 +480,24 @@
         (let [after (t2/select-one :model/Measure :id id)]
           (is (seq (:dimensions after)))
           (is (= (:updated_at before) (:updated_at after))))))))
+
+(deftest measure-entity-id-test
+  (testing "GET and PUT /api/measure/:id accept an entity id"
+    (mt/with-temp [:model/Measure {measure-id :id entity-id :entity_id} {:name "Entity id measure"}]
+      (testing "GET"
+        (is (=? {:id measure-id :name "Entity id measure"}
+                (mt/user-http-request :crowberto :get 200 (str "measure/" entity-id)))))
+      (testing "PUT"
+        (is (=? {:id measure-id :name "Renamed by entity id"}
+                (mt/user-http-request :crowberto :put 200 (str "measure/" entity-id)
+                                      {:name "Renamed by entity id" :revision_message "rename"}))))
+      (testing "an unknown entity id is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "measure/aaaaaaaaaaaaaaaaaaaaa")))))))
+
+(deftest fetch-measure-table-test
+  (testing "GET /api/measure/:id includes the Table of the Measure, with what its address needs"
+    (mt/with-temp [:model/Measure {measure-id :id table-id :table_id} {}]
+      (let [{:keys [db_id schema name]} (t2/select-one :model/Table :id table-id)]
+        (is (=? {:table {:id table-id :db_id db_id :schema schema :name name}}
+                (mt/user-http-request :crowberto :get 200 (str "measure/" measure-id))))))))

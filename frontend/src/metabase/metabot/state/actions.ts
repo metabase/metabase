@@ -67,6 +67,7 @@ import {
   getMessageIdToRewind,
   getMessages,
   getMetabotConversationId,
+  getMetabotSuggestedCodeEdits,
   getPromptText,
   getUserPromptMessage,
 } from "./selectors";
@@ -79,6 +80,7 @@ import type {
   SlashCommand,
 } from "./types";
 import {
+  SERVER_MESSAGE_ERROR_CODES,
   createMessageId,
   getServerErrorDisplay,
   parseSlashCommand,
@@ -206,10 +208,13 @@ const handleResponseError = (
     .with(
       {
         status: P.number,
-        data: { "error-code": "ai_usage_limit_reached", message: P.string },
+        data: {
+          "error-code": P.union(...SERVER_MESSAGE_ERROR_CODES),
+          message: P.string,
+        },
       },
-      ({ data: { message } }) => ({
-        error: { type: "ai_usage_limit_reached", message },
+      ({ data: { "error-code": type, message } }) => ({
+        error: { type, message },
         display: { type: "message" as const, message },
       }),
     )
@@ -257,13 +262,19 @@ export const setVisible =
     dispatch(metabot.actions.setVisible(payload));
   };
 
+/**
+ * Runs a slash command. Resolves to `false` when no command has this name, so
+ * that the caller sends the text as an ordinary message: a message can start
+ * with a path, such as "/api/card/12 times out".
+ */
 export const executeSlashCommand = createAsyncThunk<
-  void,
+  boolean,
   { command: SlashCommand; conversationId: string }
 >(
   "metabase/metabot/executeSlashCommand",
-  async ({ command, conversationId }, { dispatch, getState }) => {
+  async ({ command, conversationId }, { dispatch, getState }) =>
     match(command)
+      .returnType<boolean>()
       .with({ cmd: "profile" }, ({ args }) => {
         if (args.length <= 1) {
           // cast allows custom overrides for development purposes; the backend validates
@@ -277,6 +288,7 @@ export const executeSlashCommand = createAsyncThunk<
         } else {
           dispatch(addUndo({ message: "/profile <name>" }));
         }
+        return true;
       })
       .with({ cmd: "metabot" }, ({ args }) => {
         if (args.length <= 1) {
@@ -284,6 +296,7 @@ export const executeSlashCommand = createAsyncThunk<
         } else {
           dispatch(addUndo({ message: "/metabot <name>" }));
         }
+        return true;
       })
       .with({ cmd: "debug" }, () => {
         const currentDebugMode = getDebugMode(getState());
@@ -296,19 +309,16 @@ export const executeSlashCommand = createAsyncThunk<
               : "Debug mode disabled",
           }),
         );
+        return true;
       })
-      .otherwise(() => {
-        const handled = PLUGIN_METABOT_SLASH_COMMANDS.handleSlashCommand({
+      .otherwise(() =>
+        PLUGIN_METABOT_SLASH_COMMANDS.handleSlashCommand({
           command,
           conversationId,
           dispatch,
           getState,
-        });
-        if (!handled) {
-          dispatch(addUndo({ message: "Unknown command" }));
-        }
-      });
-  },
+        }),
+      ),
 );
 
 export type MetabotPromptSubmissionResult =
@@ -384,13 +394,15 @@ export const submitInput = createAsyncThunk<
 
       const command = parseSlashCommand(prompt);
       if (command) {
-        await dispatch(
+        const isCommandHandled = await dispatch(
           executeSlashCommand({
             command,
             conversationId,
           }),
-        );
-        return { prompt, success: true };
+        ).unwrap();
+        if (isCommandHandled) {
+          return { prompt, success: true };
+        }
       }
 
       // it's important that we get the current metadata containing the history before
@@ -553,7 +565,8 @@ type SavedDashboardDestination = {
  * It leaves the user where they are when:
  * - they moved while the turn ran, or are moving now;
  * - they already see the saved dashboard;
- * - leaving would discard unsaved work.
+ * - leaving would discard unsaved work;
+ * - a code edit is waiting for the user in the open editor.
  */
 const openTurnDestination =
   (
@@ -561,7 +574,7 @@ const openTurnDestination =
     savedDashboard: SavedDashboardDestination | undefined,
     startUrl: string | undefined,
   ) =>
-  (dispatch: Dispatch) => {
+  (dispatch: Dispatch, getState: () => State) => {
     const viewedDashboardId = getViewedDashboardId();
     const isChartWhileOnDashboard =
       proposal.type === "generated-entity" &&
@@ -577,8 +590,14 @@ const openTurnDestination =
     const isViewingDestination =
       destination.type === "saved-dashboard" &&
       destination.dashboardId === viewedDashboardId;
+    const hasPendingCodeEdit = Object.values(
+      getMetabotSuggestedCodeEdits(getState()),
+    ).some((edit) => edit?.active);
     const shouldStay =
-      hasUserMoved || isViewingDestination || hasUnsavedChanges();
+      hasUserMoved ||
+      isViewingDestination ||
+      hasPendingCodeEdit ||
+      hasUnsavedChanges();
     if (shouldStay) {
       return;
     }
