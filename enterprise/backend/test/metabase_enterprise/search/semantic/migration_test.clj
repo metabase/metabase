@@ -14,6 +14,7 @@
    [metabase-enterprise.search.semantic.index-metadata :as semantic.index-metadata]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase-enterprise.search.semantic.util :as semantic.util]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.test :as mt]
@@ -635,6 +636,38 @@
                                                      :where  [:in :model_id (mapv second rows)]}
                                                     :quoted true)
                                         {:builder-fn jdbc.rs/as-unqualified-maps}))))))))))
+
+(deftest migration-5-counts-every-official-signal-test
+  (testing "migration 5 stores curated from every official signal, although synced content is official while it runs"
+    (mt/with-premium-features #{:semantic-search :remote-sync}
+      (semantic.tu/with-test-db! {:mode :mock-initialized}
+        (let [pgvector       (semantic.env/get-pgvector-datasource!)
+              index-metadata (semantic.env/get-index-metadata)
+              meta-tbl       (keyword (:metadata-table-name index-metadata))
+              kw-tbl         (keyword (active-index-table-name! pgvector index-metadata))
+              rows           [["999991" {:verified [:inline true]}]
+                              ["999992" {:official_collection [:inline true]}]
+                              ["999993" {}]]]
+          (doseq [[model-id signals] rows]
+            (insert-index-row! pgvector kw-tbl (merge {:model    [:inline "card"]
+                                                       :model_id [:inline model-id]}
+                                                      signals)))
+          (jdbc/execute! pgvector (sql/format {:update meta-tbl :set {:index_version 4}}))
+          (mt/with-temporary-setting-values [git-sync-url           "https://example.com/repo.git"
+                                             git-sync-mark-official true]
+            (is (= #{:is_remote_synced} (collections.curation/official-signals)))
+            (semantic.core/init! (semantic.tu/mock-documents) nil))
+          (is (= {"999991" true
+                  "999992" true
+                  "999993" false}
+                 (into {}
+                       (map (juxt :model_id :curated))
+                       (jdbc/execute! pgvector
+                                      (sql/format {:select [:model_id :curated]
+                                                   :from   [kw-tbl]
+                                                   :where  [:in :model_id (mapv first rows)]}
+                                                  :quoted true)
+                                      {:builder-fn jdbc.rs/as-unqualified-maps})))))))))
 
 (deftest official-collection-dashboard-ids-test
   (testing "Migration 5 backfills official-only dashboards (official_collection is new on the spec, so

@@ -174,6 +174,12 @@
                                                        :report report})))))]
       {:status :success :task_id (:id task)})))
 
+(api.macros/defendpoint :get "/has-synced-content" :- ::remote-sync.schema/has-synced-content-response
+  "Whether the app DB holds any content in the scope of a Git sync pull, even when Git sync is not configured."
+  []
+  (api/check-superuser)
+  {:has_synced_content (sync/has-synced-content?)})
+
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
   "Whether the synced content of this instance changed since the last sync; always false in the `folder` mode, whose
   folder keeps no history."
@@ -306,8 +312,8 @@
    (remote-sync.settings/git-sync-branch-read-only)])
 
 (api.macros/defendpoint :put "/settings" :- ::remote-sync.schema/settings-update-response
-  "Update the remote sync settings, and which collections are synced. Each `git-sync-*` key is also accepted under its
-  `remote-sync-*` name, which loses to the `git-sync-*` key when both are given."
+  "Update the remote sync settings, and which collections are synced. A `git-sync-*` key of a setting that was renamed
+  from `remote-sync-*` is also accepted under its old name, which loses to the `git-sync-*` key when both are given."
   [_route-params
    _query-params
    body
@@ -318,6 +324,7 @@
        [:git-sync-branch {:optional true} [:maybe :string]]
        [:git-sync-auto-import {:optional true} [:maybe :boolean]]
        [:git-sync-branch-read-only {:optional true} [:maybe :boolean]]
+       [:git-sync-mark-official {:optional true} [:maybe :boolean]]
        [:remote-sync-url {:optional true} [:maybe :string]]
        [:remote-sync-token {:optional true} [:maybe :string]]
        [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]

@@ -17,12 +17,14 @@
    [metabase-enterprise.search.semantic.settings :as semantic-settings]
    [metabase-enterprise.search.semantic.util :as semantic.util]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.filter :as search.filter]
    [metabase.search.impl :as search.impl]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -32,11 +34,11 @@
    [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2])
   (:import
-   [com.mchange.v2.c3p0 PooledDataSource]
-   [java.nio.charset StandardCharsets]
-   [java.time Instant LocalDate OffsetDateTime ZonedDateTime]
-   [java.util.concurrent ArrayBlockingQueue RejectedExecutionHandler RejectedExecutionException TimeUnit ThreadPoolExecutor]
-   [org.postgresql.util PGobject]))
+   (com.mchange.v2.c3p0 PooledDataSource)
+   (java.nio.charset StandardCharsets)
+   (java.time Instant OffsetDateTime ZonedDateTime)
+   (java.util.concurrent ArrayBlockingQueue RejectedExecutionHandler RejectedExecutionException TimeUnit ThreadPoolExecutor)
+   (org.postgresql.util PGobject)))
 
 (set! *warn-on-reflection* true)
 
@@ -652,38 +654,22 @@
      [:not= :root_collection_type collection/instance-analytics-collection-type]]))
 
 (defn- filter-conditions
-  "Ordered `[filter-key where-condition]` pairs for the structural filters implied by `search-context`. The
-  search query ANDs these together (see [[search-filters]]); the search debug API uses the keys to attribute
-  which specific filter excludes a given row."
-  [{:keys [archived? verified curated? models created-at created-by last-edited-at last-edited-by
-           table-db-id ids display-type] :as search-context}]
-  (keep
-   (fn [[k clause]] (when clause [k clause]))
-   [[:personal-collection (personal-collection-filter search-context)]
-    [:analytics-cards     (analytics-cards-filter search-context)]
-    [:archived?           (when (some? archived?) [:= :archived archived?])]
-    [:verified            (when (some? verified) [:= :verified verified])]
-    ;; "Verified or curated content" — precomputed flag (collections.curation/curated?)
-    [:curated             (when (some? curated?) [:= :curated curated?])]
-    ;; search.impl sets :models to the applicable models; an empty (but present) set means filters left no
-    ;; applicable model (e.g. curated + non-curatable entity-types), so match nothing rather than omitting the
-    ;; predicate (= all models)
-    [:models              (cond
-                            (seq models)   [:in :model models]
-                            (some? models) [:= [:inline 1] [:inline 0]])]
-    [:created-by          (when (seq created-by) [:in :creator_id created-by])]
-    [:last-edited-by      (when (seq last-edited-by) [:in :last_editor_id last-edited-by])]
-    [:table-db-id         (when table-db-id [:= :database_id table-db-id])]
-    [:ids                 (when (seq ids) [:in :model_id (map str ids)])]
-    [:display-type        (when (seq display-type) [:in :display_type display-type])]
-    [:created-at          (when (and created-at (:start created-at) (:end created-at))
-                            [:between :model_created_at
-                             (LocalDate/parse (:start created-at))
-                             (LocalDate/parse (:end created-at))])]
-    [:last-edited-at      (when (and last-edited-at (:start last-edited-at) (:end last-edited-at))
-                            [:between :model_updated_at
-                             (LocalDate/parse (:start last-edited-at))
-                             (LocalDate/parse (:end last-edited-at))])]]))
+  "Named predicates for structural filters in semantic search. Collection hierarchy is checked after hydration."
+  [{:keys [models], :as search-context}]
+  (concat
+   (keep (fn [[k clause]] (when clause [k clause]))
+         [[:personal-collection (personal-collection-filter search-context)]
+          [:analytics-cards (analytics-cards-filter search-context)]
+          [:curated (when (get-in search-context [:filters :curated])
+                      (collections.curation/curated-index-honeysql identity (collections.curation/official-signals)))]
+          [:models (cond
+                     (seq models) [:in :model models]
+                     (some? models) [:= [:inline 1] [:inline 0]])]])
+   (for [[k value] (dissoc (search.filter/filter-values search-context) :collection-id :native-query :curated)
+         :let [column (if (= k :last-edited-at)
+                        :model_updated_at
+                        (keyword (get-in search.config/filters [k :field])))]]
+     [k (search.filter/filter-clause k column value)])))
 
 (defn- search-filters
   "Generate WHERE conditions based on search context filters."
@@ -844,7 +830,7 @@
 (defn- vector-search-strategy
   "Resolve the vector-search strategy for `search-context`, falling back to the configured default setting."
   [search-context]
-  (or (:vector-search-strategy search-context)
+  (or (get-in search-context [:vector-search :strategy])
       (semantic-settings/semantic-search-vector-strategy)))
 
 (def ^:private iterative-strategy->guc
@@ -855,8 +841,9 @@
 
 (defn- semantic-search-query
   "Build the semantic vector subquery, dispatching on the resolved [[vector-search-strategy]].
+  The default strategy comes from the `semantic-search-vector-strategy` setting.
   `:brute-force` is exact and filter-first; the `:hnsw-iterative-*` strategies are index-backed with inline
-  filters and an iterative scan; `:hnsw` (the default) is approximate, index-backed and post-filters."
+  filters and an iterative scan; `:hnsw` is approximate, index-backed and post-filters."
   [index embedding search-context]
   (let [filters           (search-filters search-context)
         embedding-literal (format-embedding embedding)
@@ -873,8 +860,8 @@
   "Whether to run the gated EXPLAIN (ANALYZE) instrumentation for `search-context`, falling back to the
   configured default setting."
   [search-context]
-  (if (contains? search-context :vector-search-explain?)
-    (boolean (:vector-search-explain? search-context))
+  (if (contains? (:vector-search search-context) :explain?)
+    (boolean (get-in search-context [:vector-search :explain?]))
     (semantic-settings/semantic-search-explain)))
 
 (defn- vector-session-settings
@@ -895,15 +882,15 @@
       iterative-guc
       (conj [(str "SET LOCAL hnsw.iterative_scan = " iterative-guc)]
             [(format "SET LOCAL hnsw.ef_search = %d"
-                     (clamp (or (:vector-search-ef-search search-context)
+                     (clamp (or (get-in search-context [:vector-search :ef-search])
                                 (semantic-settings/semantic-search-ef-search))
                             1 1000))]
             [(format "SET LOCAL hnsw.max_scan_tuples = %d"
-                     (clamp (or (:vector-search-max-scan-tuples search-context)
+                     (clamp (or (get-in search-context [:vector-search :max-scan-tuples])
                                 (semantic-settings/semantic-search-max-scan-tuples))
                             1 Integer/MAX_VALUE))])
 
-      (:vector-search-force-index? search-context)
+      (get-in search-context [:vector-search :force-index?])
       (conj ["SET LOCAL enable_seqscan = off"]))))
 
 (defn- run-in-vector-session!
@@ -983,7 +970,11 @@
         {:keys [ctes query]} (flatten-ctes hybrid-query)
         all-ctes (conj ctes [:hybrid_results query])
         full-query {:with all-ctes
-                    :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank]
+                    :select [:id :model_id :model :content :verified :legacy_input
+                             :semantic_rank :semantic_distance :keyword_rank
+                             [(collections.curation/curated-index-honeysql identity
+                                                                           (collections.curation/official-signals))
+                              :is_curated]]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
     (cond-> (scoring/with-scores search-context scorers full-query)
@@ -999,10 +990,11 @@
                                %)))))
 
 (defn- legacy-input-with-score
-  "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches the total score
-  plus per-scorer breakdown."
+  "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches whether the row is curated, the total
+  score and the per-scorer breakdown."
   [weights scorers row]
   (assoc (:legacy_input row)
+         :curated (collections.curation/as-bool (:is_curated row))
          :score (:total_score row 1.0)
          :all-scores (scoring/all-scores weights scorers row)
          ;; Read by [[select-vector-hits]], which removes them.
@@ -1079,7 +1071,7 @@
 (defn- apply-collection-id-filter
   "Apply collection ID filtering with logging."
   [search-context docs]
-  (let [collection-id (:collection search-context)]
+  (let [collection-id (get-in search-context [:filters :collection-id])]
     (if (nil? collection-id)
       docs
       (let [timer (u/start-timer)
@@ -1152,7 +1144,7 @@
 ;; ----------------------------------------------------------------------------------------------------------
 ;; Gated vector-search instrumentation
 ;;
-;; When `vector-search-explain?` is set (per-request) or `semantic-search-explain` (setting) is on, we
+;; When `[:vector-search :explain?]` is set (per-request) or `semantic-search-explain` (setting) is on, we
 ;; re-run the inner vector subquery under EXPLAIN (ANALYZE) to measure how the chosen strategy actually
 ;; behaves: which plan the index-table scan got, how many tuples it visited, how long the inner query took,
 ;; and how that compares to a filter-first scan's candidate pool.
@@ -1276,18 +1268,17 @@
                                          (vector-search-strategy search-context))
                           (semantic.util/index-state db index-name))
             search-context (cond-> search-context
-                             (= :building index-state) (assoc :vector-search-strategy :brute-force))]
-        ;; `:vector-search-allow-missing-index?` is a deliberate opt-out for callers that want the inner
+                             (= :building index-state) (assoc-in [:vector-search :strategy] :brute-force))]
+        ;; `[:vector-search :allow-missing-index?]` is a deliberate opt-out for callers that want the inner
         ;; query to run without the HNSW index (e.g. the strategy matrix test probing the exact seq-scan
         ;; path). A concurrent build also uses that exact path until PostgreSQL marks the index ready; an
         ;; absent or abandoned invalid index fails fast.
         (when (and (contains? search.config/hnsw-index-backed-strategies (vector-search-strategy search-context))
-                   (not (:vector-search-allow-missing-index? search-context))
+                   (not (get-in search-context [:vector-search :allow-missing-index?]))
                    (contains? #{nil :invalid} index-state))
           (throw (ex-info (str "HNSW-index-backed vector-search strategy requested but no usable HNSW index exists. "
                                "The index is absent or was abandoned invalid. It will be rebuilt by the next "
-                               "maintenance pass; retry shortly, or pass :vector-search-allow-missing-index? true "
-                               "to bypass this check.")
+                               "maintenance pass; retry shortly.")
                           {:table-name (:table-name index)
                            :strategy   (vector-search-strategy search-context)})))
         (let [timer (u/start-timer)
