@@ -358,6 +358,37 @@
                   :table-query-ids #{(meta/id :orders) (meta/id :products)}}
                  (query-perms/query->source-ids query))))))))
 
+(deftest ^:parallel bare-card-run?-top-level-ctes-test
+  (testing "a stage with only :source-card is a bare Card run"
+    (is (true? (#'query-perms.impl/bare-card-run?
+                {:stages [{:lib/type :mbql.stage/mbql, :source-card 1}]}))))
+  (testing "top-level :ctes mean this is not a bare Card run"
+    (is (false? (#'query-perms.impl/bare-card-run?
+                 {:stages [{:lib/type :mbql.stage/mbql, :source-card 1}]
+                  :ctes   [{:lib/type :mbql/cte, :cte-name "x"
+                            :query    (lib.tu/venues-query)}]})))))
+
+(deftest ^:parallel query->source-ids-native-in-cte-and-set-operation-test
+  (testing "a native stage inside a CTE body needs native permissions"
+    (is (= {:native? true}
+           (query-perms/query->source-ids
+            (lib/wrap-as-cte (native-orders-query) "orders_cte")))))
+  (testing "a native branch of a set-operation needs native permissions, with any sibling branch's tables kept"
+    (let [native  (-> (lib/native-query meta/metadata-provider "SELECT id FROM orders")
+                      (assoc-in [:stages 0 :lib/stage-metadata]
+                                {:lib/type :metadata/results
+                                 :columns  [{:lib/type       :metadata/column
+                                             :name           "id"
+                                             :display-name   "ID"
+                                             :base-type      :type/BigInteger
+                                             :effective-type :type/BigInteger}]}))
+          just-id (-> (lib/query meta/metadata-provider (meta/table-metadata :products))
+                      (lib/with-fields [(lib/ref (meta/field-metadata :products :id))]))]
+      (is (= {:native?         true
+              :table-ids       #{(meta/id :products)}
+              :table-query-ids #{(meta/id :products)}}
+             (query-perms/query->source-ids (lib/union-all [native just-id])))))))
+
 (deftest ^:parallel query->source-ids-card-test
   (testing "a stage of a Card is read with the permissions of the Card"
     (testing "and so is a join inside it"
