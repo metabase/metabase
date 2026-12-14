@@ -19,6 +19,7 @@ import type {
   SdkBrowserCollectionId,
 } from "embedding-sdk-bundle/types/collection";
 import type { CommonStylingProps } from "embedding-sdk-bundle/types/props";
+import { useGetCollectionQuery } from "metabase/api";
 import { COLLECTION_PAGE_SIZE } from "metabase/collections/components/CollectionContent";
 import { CollectionItemsTable } from "metabase/collections/components/CollectionContent/CollectionItemsTable";
 import { EmptyState } from "metabase/common/components/EmptyState";
@@ -153,6 +154,7 @@ export const CollectionBrowserInner = ({
 
   const {
     baseCollectionId,
+    internalCollectionId,
     effectiveCollectionId,
     collection,
     isFetchingCollection,
@@ -190,6 +192,11 @@ export const CollectionBrowserInner = ({
   useEffect(() => {
     setInternalCollectionId(baseCollectionId);
   }, [baseCollectionId, setInternalCollectionId]);
+
+  const { data: breadcrumbCollection } = useGetCollectionQuery(
+    { id: internalCollectionId ?? "root" },
+    { skip: isAllMode || isGlobalBreadcrumbEnabled },
+  );
 
   useEffect(() => {
     if (!isGlobalBreadcrumbEnabled || isFetchingCollection) {
@@ -263,12 +270,10 @@ export const CollectionBrowserInner = ({
     .map((entityType) => ENTITY_NAME_MAP[entityType])
     .filter(isNotNull);
 
-  const collectionCrumbs = collection
+  const collectionCrumbs = breadcrumbCollection
     ? collectionToCrumbs({
-        collection,
-        baseCollectionId: isAllMode
-          ? getAllModeBaseCollectionId(collection)
-          : baseCollectionId,
+        collection: breadcrumbCollection,
+        baseCollectionId,
         onClick: (item) => setInternalCollectionId(item.id),
       })
     : [];
@@ -284,7 +289,13 @@ export const CollectionBrowserInner = ({
         setInternalCollectionId(undefined);
       },
     },
-    ...collectionCrumbs,
+    ...(collection
+      ? collectionToCrumbs({
+          collection,
+          baseCollectionId: getAllModeBaseCollectionId(collection),
+          onClick: (item) => setInternalCollectionId(item.id),
+        })
+      : []),
   ];
 
   // api keys don't have a personal collection, so the root could be empty
