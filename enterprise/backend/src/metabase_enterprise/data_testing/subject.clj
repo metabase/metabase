@@ -2,6 +2,7 @@
   "What a test run needs from the entity it tests, its subject: [[subject-plan]], one method per subject type."
   (:require
    [clojure.string :as str]
+   [malli.util :as mut]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
@@ -50,7 +51,7 @@
 (mr/def ::segment
   "A saved Segment a test can run, with its MBQL 5 definition."
   [:merge
-   ::segments.schema/segment
+   (mut/dissoc ::segments.schema/segment :definition)
    [:map {:closed true}
     [:name       :string]
     [:definition ::lib.schema/query]]])
@@ -58,7 +59,7 @@
 (mr/def ::measure
   "A saved Measure a test can run, with its MBQL 5 definition."
   [:merge
-   ::measures.schema/measure
+   (mut/dissoc ::measures.schema/measure :definition)
    [:map {:closed true}
     [:name       :string]
     [:definition ::lib.schema/query]]])
