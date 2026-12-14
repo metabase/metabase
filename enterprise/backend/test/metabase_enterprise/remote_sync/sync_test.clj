@@ -2,6 +2,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.protocol :as protocol]
@@ -116,6 +118,35 @@
             (is (= "Renamed remotely" (t2/select-one-fn :name :model/Card :id (:id card))))
             (is (not (t2/exists? :model/Card :id (:id gone))))))))))
 
+(defn- with-schema-version
+  "The YAML `yaml` of a CardTest with the schema version `version` in its `serdes/meta`."
+  [yaml version]
+  (str/replace yaml #"(?m)^(- model: CardTest)$" (str "$1\n  schema_version: " version)))
+
+(defn- card-test-yaml
+  "The YAML of the CardTest `template` with the entity id `entity-id` and the name `test-name`, and of the card `card`
+  when given."
+  ([template entity-id test-name]
+   (-> template
+       (str/replace #"(?m)^entity_id: .*$" (str "entity_id: " entity-id))
+       (str/replace #"(?m)^name: .*$" (str "name: " test-name))))
+  ([template entity-id test-name card]
+   (-> (card-test-yaml template entity-id test-name)
+       (str/replace #"(?m)^card_id: .*$" (str "card_id: " (:entity_id card))))))
+
+(defn- paths-holding!
+  "The paths of the files at the tip of `main` of the repository of `url` that hold `entity_id: entity-id`."
+  [url entity-id]
+  (set (filter #(str/includes? (remote-sync.tu/read-file! url "main" %) (str "entity_id: " entity-id))
+               (remote-sync.tu/files! url "main"))))
+
+(defn- card-test-template!
+  "The YAML file of a CardTest of the card `card`, pushed to the repository of `url` and deleted from the app DB."
+  [url card]
+  (mt/with-temp [:model/CardTest card-test {:card_id (:id card) :name "Template test"}]
+    (remote-sync.tu/push! url nil)
+    (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" card-test))))
+
 (deftest pull-and-push-leave-files-too-new-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -129,21 +160,22 @@
                              (str "entity_id: newernewernewernewer0\nname: Newer\n"
                                   "serdes/meta:\n- model: CardTest\n  schema_version: 1\n")}
               v2            (remote-sync.tu/commit! url "main" newer)]
-          (testing "a pull skips the entities newer than this instance reads"
-            (is (=? {:status :success} (remote-sync.tu/pull! url v1))))
+          (testing "a pull skips the entities newer than this instance reads, with a warning that names each file"
+            (mt/with-log-messages-for-level [messages [metabase-enterprise.remote-sync.content :warn]]
+              (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+              (is (not (t2/exists? :model/CardTest :entity_id "newernewernewernewer0")))
+              (is (= #{"\"collections/main/synced/future.yaml\"" "\"collections/main/synced/newer.yaml\""}
+                     (into #{}
+                           (keep #(second (re-find #"^Skipping (\S+): it is " (str (:message %)))))
+                           (messages))))))
           (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "a push leaves their files as they are"
             (is (=? {:status :success :outcome {:kind "pushed"}} (remote-sync.tu/push! url v2)))
             (is (= newer (into {} (map (juxt key #(remote-sync.tu/read-file! url "main" (key %)))) newer)))))))))
 
-(defn- with-schema-version
-  "The YAML `yaml` of a CardTest with the schema version `version` in its `serdes/meta`."
-  [yaml version]
-  (str/replace yaml #"(?m)^(- model: CardTest)$" (str "$1\n  schema_version: " version)))
-
 (deftest pull-and-push-keep-held-entity-whose-file-is-too-new-test
   (doseq [[description rewrite expected-name too-new?]
-          [["a pull updates a held data test whose file changed at the same schema version"
+          [["a pull updates a data test whose file changed at the same schema version"
             #(str/replace % "name: Synced card test" "name: Renamed remotely")
             "Renamed remotely"
             false]
@@ -159,7 +191,7 @@
                          :model/CardTest    card-test {:card_id (:id card) :name "Synced card test"}
                          :model/DataTestRun run       {:test_type  :card
                                                        :test_id    (:id card-test)
-                                                       :start_time (java.time.OffsetDateTime/now)}]
+                                                       :start_time (t/offset-date-time)}]
             (let [{v1 :version} (remote-sync.tu/push! url nil)
                   path          (remote-sync.tu/entity-path! url "main" card-test)
                   rewritten     (rewrite (remote-sync.tu/read-file! url "main" path))
@@ -177,7 +209,7 @@
   (let [malformed "collections/main/synced/malformed.yaml"]
     (doseq [[description schema-version]
             [["a pull of a file without schema_version loads it and the other files" nil]
-             ["a pull of a file whose schema_version is a string fails naming that file" "\"2\""]]]
+             ["a pull of a file whose schema_version is a string fails naming that file, and loads nothing" "\"2\""]]]
       (testing description
         (remote-sync.tu/with-repository [url]
           (remote-sync.tu/with-remote-sync [url :read-write]
@@ -196,28 +228,32 @@
                                                       (card-yaml "validvalidvalidvalid0" "Valid" nil)
                                                       malformed
                                                       (card-yaml "malformedmalformedmal" "Malformed" schema-version)})
-                  (let [result (try (remote-sync.tu/pull! url v1)
-                                    (catch Throwable e e))]
+                  (let [result  (try (remote-sync.tu/pull! url v1)
+                                     (catch Throwable e e))
+                        message (str (ex-message result) (:message result))]
                     (if schema-version
-                      (is (str/includes? (str (ex-message result) (:message result)) malformed))
+                      (do (is (str/includes? message malformed))
+                          (is (str/includes? message "not a positive integer"))
+                          (is (not (t2/exists? :model/Card :entity_id "validvalidvalidvalid0"))))
                       (is (and (t2/exists? :model/Card :entity_id "validvalidvalidvalid0")
                                (t2/exists? :model/Card :entity_id "malformedmalformedmal"))))))))))))))
 
 (deftest push-keeps-too-new-file-at-path-of-local-entity-test
-  (let [newer-path "collections/main/synced/newer.yaml"
-        newer-yaml (str "entity_id: newernewernewernewer0\nname: Newer\n"
-                        "serdes/meta:\n- model: CardTest\n  schema_version: 1\n")]
+  (let [newer-path "collections/main/synced/newer.yaml"]
     (doseq [[description local-name local-path]
             [["a push keeps a skipped file when a local entity's file has another path"
               "Different" "collections/main/synced/different.yaml"]
-             ["a push keeps a skipped file when a local entity's file name is the skipped file's path"
+             ["a push keeps a skipped file when a local entity's name would give it that file's path"
               "Newer" nil]]]
       (testing description
         (remote-sync.tu/with-repository [url]
           (remote-sync.tu/with-remote-sync [url :read-write]
             (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
-                           :model/Card       _      {:name "Synced card" :collection_id (:id synced)}]
-              (let [{v1 :version} (remote-sync.tu/push! url nil)
+                           :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+              (let [newer-yaml    (-> (card-test-template! url card)
+                                      (card-test-yaml "newernewernewernewer0" "Newer")
+                                      (with-schema-version 1))
+                    {v1 :version} (remote-sync.tu/push! url nil)
                     v2            (remote-sync.tu/commit! url "main" {newer-path newer-yaml})]
                 (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
                 (mt/with-temp [:model/Card local {:name local-name :collection_id (:id synced)}]
@@ -232,30 +268,48 @@
       (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Card       tested {:name "Tested card" :collection_id (:id synced)}
                      :model/Card       other  {:name "Other card" :collection_id (:id synced)}]
-        (let [{v1 :version} (remote-sync.tu/push! url nil)
+        (let [template      (card-test-template! url other)
+              {v1 :version} (remote-sync.tu/push! url nil)
               test-yaml     (fn [entity-id card]
-                              (str "card_id: " (:entity_id card) "\nentity_id: " entity-id "\nname: Newer\n"
-                                   "serdes/meta:\n- model: CardTest\n  schema_version: 1\n"))
+                              (-> template (card-test-yaml entity-id "Newer" card) (with-schema-version 1)))
               stranded      "collections/main/synced/stranded.yaml"
               kept          "collections/main/synced/kept.yaml"
               v2            (remote-sync.tu/commit! url "main" {stranded (test-yaml "strandedstrandedstran" tested)
                                                                 kept     (test-yaml "keptkeptkeptkeptkept0" other)})]
           (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
           (card/delete-cards! [(:id tested)])
-          (testing "a push deletes a skipped test file whose card it deleted, and keeps one whose card is still synced"
+          (testing "a push deletes a skipped test file whose card was deleted, and keeps one whose card is still synced"
             (is (=? {:status :success :outcome {:kind "pushed"}} (remote-sync.tu/push! url v2)))
             (is (nil? (remote-sync.tu/read-file! url "main" stranded)))
             (is (= (test-yaml "keptkeptkeptkeptkept0" other) (remote-sync.tu/read-file! url "main" kept)))))))))
 
+(deftest push-keeps-local-entity-that-depends-on-held-entity-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card      {:name "Synced card" :collection_id (:id synced)}
+                     :model/CardTest   card-test {:card_id (:id card) :name "Synced card test"}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              path          (remote-sync.tu/entity-path! url "main" card)
+              v2            (remote-sync.tu/commit! url "main"
+                                                    {path (str/replace (remote-sync.tu/read-file! url "main" path)
+                                                                       #"(?m)^(- model: Card)$"
+                                                                       "$1\n  schema_version: 1")})]
+          (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+          (data-testing.models.card-test/update-card-tests! [{:id (:id card-test) :name "Renamed locally"}])
+          (testing "a push of a data test whose card is held succeeds, and writes the test"
+            (is (=? {:status :success :outcome {:kind "pushed"}} (remote-sync.tu/push! url v2)))
+            (is (str/includes? (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" card-test))
+                               "name: Renamed locally"))))))))
+
 (defn- do-with-card-test-at-version-1
-  "Calls `f` with the spec of CardTest at schema version 1, whose version 0 reads the entities `version-0-schema`
-  matches."
-  [version-0-schema f]
+  "Calls `thunk` while the spec of CardTest is at schema version 1, with `version-0-schema` as its version 0 schema."
+  [version-0-schema thunk]
   (let [original (get-method serialization/spec :model/CardTest)]
     (.addMethod ^clojure.lang.MultiFn serialization/spec :model/CardTest
                 (fn [model] (assoc (original model) :schema-version 1 :version-schemas {0 version-0-schema})))
     (try
-      (f)
+      (thunk)
       (finally
         (.addMethod ^clojure.lang.MultiFn serialization/spec :model/CardTest original)))))
 
@@ -280,19 +334,6 @@
                (is (str/ends-with? (remote-sync.tu/read-file! url "main"
                                                               (remote-sync.tu/entity-path! url "main" card-test))
                                    expected-meta))))))))))
-
-(defn- card-test-yaml
-  "The YAML of the CardTest `template` with the entity id `entity-id` and the name `test-name`."
-  [template entity-id test-name]
-  (-> template
-      (str/replace #"(?m)^entity_id: .*$" (str "entity_id: " entity-id))
-      (str/replace #"(?m)^name: .*$" (str "name: " test-name))))
-
-(defn- paths-holding!
-  "The paths of the files at the tip of `main` of the repository of `url` that hold `entity_id: entity-id`."
-  [url entity-id]
-  (set (filter #(str/includes? (remote-sync.tu/read-file! url "main" %) (str "entity_id: " entity-id))
-               (remote-sync.tu/files! url "main"))))
 
 (deftest pull-loads-held-entity-whose-file-becomes-readable-test
   (doseq [[description base-version]
@@ -755,6 +796,22 @@
             (card/update-cards! [{:id (:id card) :name "Renamed card"}])
             (testing "a new entity is created and a changed one updated"
               (is (= #{["create" "New card"] ["update" "Renamed card"]} (changes))))))))))
+
+(deftest local-changes-leave-out-held-entity-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card      {:name "Synced card" :collection_id (:id synced)}
+                     :model/CardTest   card-test {:card_id (:id card) :name "Synced card test"}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              path          (remote-sync.tu/entity-path! url "main" card-test)
+              v2            (remote-sync.tu/commit! url "main"
+                                                    {path (-> (remote-sync.tu/read-file! url "main" path)
+                                                              (str/replace "name: Synced card test" "name: Newer test")
+                                                              (with-schema-version 1))})]
+          (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+          (testing "a data test held because its file is too new is not a local change"
+            (is (= [] (remote-sync.tu/local-changes! url v2)))))))))
 
 (deftest push-refuses-unsynced-goal-sources-test
   (remote-sync.tu/with-repository [url]

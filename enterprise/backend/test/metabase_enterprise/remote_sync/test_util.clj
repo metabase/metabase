@@ -144,9 +144,11 @@
 
 (defn local-changes!
   "The `{:key :status :doc}` of each change to the synced content of the app DB since the tree of `version` of the
-  repository of `url`."
+  repository of `url`, leaving out the entities whose files that tree skips, as the API does."
   [url version]
   (with-repository-settings [url]
     (with-open [repo (repository!)]
-      (let [ours (content/local-documents)]
-        (sync/local-changes repo (:documents (content/tree-documents repo version ours)) ours)))))
+      (let [ours    (content/local-documents)
+            base    (content/tree-documents repo version ours)
+            skipped (content/skipped-keys base)]
+        (sync/local-changes repo (apply dissoc (:documents base) skipped) (apply dissoc ours skipped))))))
