@@ -13,7 +13,7 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
   or `null`, with the keys `subject`, `attachment_only` and `include_pdf`. `attachment_only` and `include_pdf` default
   to `false`. `subject` is optional or `null`; when given, it is a single line of at most 255 characters, not blank.
-  Other keys are rejected. An update replaces `details` as a whole, so send all the keys you want to keep.
+  Other keys are ignored. An update replaces `details` as a whole, so send all the keys you want to keep.
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
