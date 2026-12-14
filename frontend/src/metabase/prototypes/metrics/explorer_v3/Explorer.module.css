@@ -2,6 +2,7 @@
    filter expression bar. Every token is the same height. */
 
 .bar {
+  --token-gap: 6px;
   --connector-margin: var(--mantine-spacing-xxs);
 
   display: flex;
@@ -24,7 +25,7 @@
 /* Click targets between tokens: clicking one puts the caret there. */
 .gap {
   align-self: stretch;
-  width: 6px;
+  width: var(--token-gap);
   flex: none;
 }
 
@@ -276,6 +277,14 @@
 
 .input.inputCaretHidden {
   caret-color: transparent;
+}
+
+.draftAfterToken {
+  margin-inline-start: var(--token-gap);
+}
+
+.draftBeforeToken {
+  margin-inline-end: var(--token-gap);
 }
 
 .caretSlot {

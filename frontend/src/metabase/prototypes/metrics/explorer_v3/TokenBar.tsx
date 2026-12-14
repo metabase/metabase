@@ -428,6 +428,7 @@ export function TokenBar<T extends { key: string }>({
   const hostIndex = tokens.findIndex((token) => token.key === inputHostKey);
   const isHosted = hostIndex !== -1;
   const isEmptyCaret = !query && !showPlaceholder && !isHosted;
+  const isStandaloneDraft = !isHosted && query !== "";
   const previousToken = tokens[clampedCaret - 1];
   const nextToken = tokens[clampedCaret];
 
@@ -489,6 +490,8 @@ export function TokenBar<T extends { key: string }>({
               [S.aiDraft]: isAiMode || isAsking,
               [S.aiDraftLoading]: isAsking,
               [S.draftSeg]: isHosted,
+              [S.draftAfterToken]: isStandaloneDraft && previousToken,
+              [S.draftBeforeToken]: isStandaloneDraft && nextToken,
               [S.gap]: isEmptyCaret,
               [S.caretSlot]: isEmptyCaret,
               [S.caretAfterConnector]:
