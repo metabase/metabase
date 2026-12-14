@@ -196,13 +196,7 @@ function CardPanel({
         isNativeDatasetQuery(dashcard.card.dataset_query)));
   // Version C: the SQL editor as the app has it, laid out for the panel
   if (isSqlCard && version === "vc") {
-    return (
-      <SqlPanel
-        dashcard={dashcard}
-        isNew={startsWithNewSql}
-        onClose={onClose}
-      />
-    );
+    return <SqlPanel dashcard={dashcard} isNew={startsWithNewSql} />;
   }
   if (isSqlCard) {
     return (
@@ -229,7 +223,6 @@ function CardPanel({
         draft={draft}
         seriesId={queryEditor.seriesId}
         onExit={() => setQueryEditor(null)}
-        onClose={onClose}
       />
     );
   }

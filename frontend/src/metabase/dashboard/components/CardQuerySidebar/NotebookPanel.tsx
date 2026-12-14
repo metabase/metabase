@@ -27,7 +27,6 @@ export function NotebookPanel({
   draft,
   seriesId,
   onExit,
-  onClose,
 }: {
   dashcard: DashboardCard;
   draft: CardDraft;
@@ -35,7 +34,6 @@ export function NotebookPanel({
   seriesId: string | null;
   /** Back to the card's own panel, from the query of one of its series */
   onExit: () => void;
-  onClose: () => void;
 }) {
   const dispatch = useDispatch();
   const isNew = seriesId == null;
@@ -55,6 +53,15 @@ export function NotebookPanel({
 
   // Back keeps the work, as "Done" does. A new card that never got a query has nothing to keep:
   // it goes away, so that no empty card is left behind.
+  // After a new card is done, the dashboard stays in editing, ready for the next card
+  const handleDone = () => {
+    if (isNew) {
+      dispatch(openAddQuestionSidebar());
+    } else {
+      onExit();
+    }
+  };
+
   const handleBack = () => {
     if (!isNew) {
       onExit();
@@ -119,7 +126,7 @@ export function NotebookPanel({
             <Button
               flex={1}
               variant="light"
-              onClick={isNew ? onClose : onExit}
+              onClick={handleDone}
             >{t`Done`}</Button>
           </Flex>
         </Box>

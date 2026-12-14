@@ -79,12 +79,10 @@ type Seed = { sql: string; tags: TemplateTag[] | null };
 export function SqlPanel({
   dashcard,
   isNew,
-  onClose,
 }: {
   dashcard: DashboardCard;
   /** The card was just made for this query, by "New > SQL query" */
   isNew: boolean;
-  onClose: () => void;
 }) {
   const dispatch = useDispatch();
   const dashcardId = dashcard.id;
@@ -210,7 +208,8 @@ export function SqlPanel({
     if (canRun && isDirty) {
       handleRun();
     }
-    onClose();
+    // the dashboard stays in editing, ready for the next card
+    dispatch(openAddQuestionSidebar());
   };
 
   const handleDismiss = () =>
