@@ -1,20 +1,11 @@
 import { msgid, ngettext, t } from "ttag";
 
-import type { SegmentedControlItem } from "metabase/ui";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
-import type {
-  HabitAnalysisValues,
-  ProductAnalysisGranularity,
-} from "metabase-types/api";
-import { isOneOf } from "metabase-types/guards";
+import type { ProductAnalysisGranularity } from "metabase-types/api";
 
-import { getTableQuery } from "../base-query";
 import { getBreakout, getBreakoutName } from "../breakout";
-import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
-import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
-import { isJsEventDefinition } from "../event-definition";
+import { HabitSetupSettings } from "../components/HabitSetupSettings";
 
-import { getCommonSettings } from "./common-settings";
 import {
   getAxisTitleSettings,
   getPercentColumnSettings,
@@ -22,19 +13,11 @@ import {
   getSeriesSettings,
 } from "./series-settings";
 import type { AnalysisConfig, CommonSettingsOptions } from "./types";
-import { withWidgetProps } from "./with-widget-props";
 
 /** The planner's result columns. */
 const PERIODS_COLUMN = "periods";
 const PEOPLE_COLUMN = "people";
 const BREAKOUT_COLUMN = "breakout";
-
-const HABIT_VALUES: readonly HabitAnalysisValues[] = ["count", "percent"];
-
-const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
-  { label: t`People`, value: "count" },
-  { label: t`Percent of total`, value: "percent" },
-];
 
 const HABIT_OPTIONS: CommonSettingsOptions = {
   counting: ["person"],
@@ -62,65 +45,39 @@ const describePeriods = (
 
 export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
   options: HABIT_OPTIONS,
-  settings: {
-    ...getCommonSettings(HABIT_OPTIONS),
-    "habit.active": withWidgetProps("habit.active", {
-      getTitle: () => t`What event counts as showing up?`,
-      widget: EventDefinitionWidget,
-      getDefault: () => null,
-      isValid: (_context, settings) =>
-        settings["habit.active"] === null ||
-        isJsEventDefinition(settings["habit.active"]),
-      getProps: ({ table, metadataProvider }) => ({
-        tableQuery: getTableQuery(metadataProvider, table.id),
-        emptyLabel: t`Any event`,
-      }),
-    }),
-    "habit.values": withWidgetProps("habit.values", {
-      getTitle: () => t`What value do you want to see?`,
-      widget: SegmentedControlWidget,
-      getDefault: (): HabitAnalysisValues => "count",
-      isValid: (_context, settings) =>
-        isOneOf(HABIT_VALUES, settings["habit.values"]),
-      getProps: () => ({ data: getHabitValuesItems() }),
-    }),
-  },
+  SetupSettings: HabitSetupSettings,
   getTitle: ({ granularity }) =>
     granularity === "week"
       ? t`How many weeks did people show up?`
       : t`How many days did people show up?`,
   getDisplay: () => "bar",
-  getVizSettings: (settings) => {
-    const isPercent = settings["habit.values"] === "percent";
+  getVizSettings: (info) => {
+    const isPercent = info["habit.values"] === "percent";
     return {
       "graph.dimensions":
-        settings.breakout !== null
+        info.breakout !== null
           ? [PERIODS_COLUMN, BREAKOUT_COLUMN]
           : [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
-      ...getSeriesSettings(
-        PEOPLE_COLUMN,
-        t`People`,
-        settings["display.colors"],
-      ),
+      ...getSeriesSettings(PEOPLE_COLUMN, t`People`, info["display.colors"]),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
-        x: getPeriodsTitle(settings.granularity),
+        x: getPeriodsTitle(info.granularity),
         y: isPercent ? t`Percent of total` : t`People`,
       }),
     };
   },
   // A breakout's series are its groups, which the palette colors.
-  getColorSlots: (settings) =>
-    settings.breakout !== null
-      ? []
-      : [getSeriesColorSlot(settings["display.colors"])],
+  getColorSlots: (info) =>
+    info.breakout !== null ? [] : [getSeriesColorSlot(info["display.colors"])],
   getDrillVizSettings: (
-    { granularity, breakout: storedBreakout },
-    baseQuery,
+    { granularity, breakout: breakoutClause },
+    breakoutQuery,
   ) => {
     const breakout =
-      storedBreakout !== null ? getBreakout(baseQuery, storedBreakout) : null;
+      breakoutClause !== null
+        ? getBreakout(breakoutQuery, breakoutClause)
+        : null;
     return {
       column_settings: {
         [getColumnKey({ name: PERIODS_COLUMN })]: {

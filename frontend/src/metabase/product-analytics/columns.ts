@@ -2,8 +2,6 @@ import { getColumnRoleValue } from "metabase/product-analytics-core";
 import * as Lib from "metabase-lib";
 import type { EventTableSettingKey, Table } from "metabase-types/api";
 
-import { getTableQuery } from "./base-query";
-
 const STAGE_INDEX = -1;
 
 /**
@@ -54,30 +52,4 @@ export const findTableRoleColumn = (
   return columnName !== null
     ? findReturnedColumn(query, columnName)
     : undefined;
-};
-
-type TableRoleColumnKeyOptions = {
-  table: Table;
-  metadataProvider: Lib.MetadataProvider;
-  roleKey: EventTableSettingKey;
-};
-
-/**
- * The unique key of the column the table's settings give a role. Throws when
- * the table has no column for it.
- */
-export const getTableRoleColumnKey = ({
-  table,
-  metadataProvider,
-  roleKey,
-}: TableRoleColumnKeyOptions): Lib.ColumnUniqueKey => {
-  const column = findTableRoleColumn(
-    getTableQuery(metadataProvider, table.id),
-    table,
-    roleKey,
-  );
-  if (column === undefined) {
-    throw new Error(`No column for ${roleKey} in table ${table.id}`);
-  }
-  return Lib.columnUniqueKey(column);
 };

@@ -1,0 +1,624 @@
+import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type {
+  DatetimeUnit,
+  EventTableSettings,
+  JsProductAnalysis,
+  RowValue,
+  TableId,
+} from "metabase-types/api";
+import { ORDERS_ID, PEOPLE_ID } from "metabase-types/api/mocks/presets";
+import { isJsProductAnalysis, isObject } from "metabase-types/guards";
+
+import * as LibAnalysis from "./core";
+import type {
+  Analysis,
+  AnalysisChanges,
+  AnalysisDrill,
+  AnalysisEvent,
+} from "./types";
+
+const STAGE_INDEX = -1;
+
+const ORDERS_EVENT_SETTINGS: EventTableSettings = {
+  "columns.person": "USER_ID",
+  "columns.timestamp": "CREATED_AT",
+};
+
+const PEOPLE_EVENT_SETTINGS: EventTableSettings = {
+  "columns.person": "ID",
+  "columns.timestamp": "CREATED_AT",
+};
+
+type SetupOpts = {
+  tableId?: TableId;
+  eventSettings?: EventTableSettings;
+  changes?: AnalysisChanges;
+};
+
+const setup = ({
+  tableId = ORDERS_ID,
+  eventSettings = ORDERS_EVENT_SETTINGS,
+  changes = {},
+}: SetupOpts = {}): Analysis =>
+  LibAnalysis.updateAnalysis(
+    LibAnalysis.fromTableMetadata(
+      SAMPLE_PROVIDER,
+      checkNotNull(Lib.tableMetadata(SAMPLE_PROVIDER, tableId)),
+      "habit",
+      eventSettings,
+    ),
+    changes,
+  );
+
+const findColumn = (query: Lib.Query, name: string): Lib.ColumnMetadata =>
+  checkNotNull(
+    Lib.returnedColumns(query, STAGE_INDEX).find(
+      (column) => Lib.displayInfo(query, STAGE_INDEX, column).name === name,
+    ),
+  );
+
+const getColumnKey = (query: Lib.Query, name: string): Lib.ColumnUniqueKey =>
+  Lib.columnUniqueKey(findColumn(query, name));
+
+const ORDERS_QUERY = LibAnalysis.eventQuery(setup());
+const PEOPLE_QUERY = LibAnalysis.eventQuery(
+  setup({ tableId: PEOPLE_ID, eventSettings: PEOPLE_EVENT_SETTINGS }),
+);
+
+const getFilter = (minimumTotal: number): Lib.FilterClause => {
+  const query = Lib.filter(
+    ORDERS_QUERY,
+    STAGE_INDEX,
+    Lib.numberFilterClause({
+      operator: ">",
+      column: findColumn(ORDERS_QUERY, "TOTAL"),
+      values: [minimumTotal],
+    }),
+  );
+  return checkNotNull(Lib.filters(query, STAGE_INDEX)[0]);
+};
+
+const getEvent = (minimumTotal: number): AnalysisEvent => ({
+  name: null,
+  conditions: [getFilter(minimumTotal)],
+});
+
+const getBreakout = (
+  longDisplayName: string,
+  temporalUnit?: DatetimeUnit,
+): Lib.BreakoutClause => {
+  const column = checkNotNull(
+    Lib.breakoutableColumns(ORDERS_QUERY, STAGE_INDEX).find(
+      (column) =>
+        Lib.displayInfo(ORDERS_QUERY, STAGE_INDEX, column).longDisplayName ===
+        longDisplayName,
+    ),
+  );
+  const bucket =
+    temporalUnit !== undefined
+      ? Lib.availableTemporalBuckets(ORDERS_QUERY, STAGE_INDEX, column).find(
+          (bucket) =>
+            Lib.displayInfo(ORDERS_QUERY, STAGE_INDEX, bucket).shortName ===
+            temporalUnit,
+        )
+      : undefined;
+  const query = Lib.breakout(
+    ORDERS_QUERY,
+    STAGE_INDEX,
+    bucket !== undefined ? Lib.withTemporalBucket(column, bucket) : column,
+  );
+  return checkNotNull(Lib.breakouts(query, STAGE_INDEX)[0]);
+};
+
+/** A drill into the bar for `periods` of the analysis's chart. */
+const getDrill = (
+  analysis: Analysis,
+  periods: RowValue,
+  group?: RowValue,
+): AnalysisDrill => {
+  const query = LibAnalysis.buildQuery(analysis);
+  const dimensions = [
+    { column: getColumnKey(query, "periods"), value: periods },
+  ];
+  if (group !== undefined) {
+    dimensions.push({ column: getColumnKey(query, "breakout"), value: group });
+  }
+  return { type: "actors", dimensions };
+};
+
+const getClauseNames = (
+  query: Lib.Query,
+  stageIndex: number,
+  clauses: Lib.Clause[],
+) =>
+  clauses.map(
+    (clause) => Lib.displayInfo(query, stageIndex, clause).displayName,
+  );
+
+const getFilterNames = (query: Lib.Query) =>
+  getClauseNames(query, STAGE_INDEX, Lib.filters(query, STAGE_INDEX));
+
+/** The analysis's JSON, through text and back. */
+const toJsonText = (jsAnalysis: JsProductAnalysis): JsProductAnalysis => {
+  const parsed: unknown = JSON.parse(JSON.stringify(jsAnalysis));
+  if (!isJsProductAnalysis(parsed)) {
+    throw new Error("Not an analysis");
+  }
+  return parsed;
+};
+
+/** The analysis's JSON without some of its keys. */
+const withoutKeys = (
+  jsAnalysis: JsProductAnalysis,
+  keys: string[],
+): JsProductAnalysis => {
+  const parsed: unknown = JSON.parse(JSON.stringify(jsAnalysis));
+  const value = isObject(parsed)
+    ? Object.fromEntries(
+        Object.entries(parsed).filter(([key]) => !keys.includes(key)),
+      )
+    : parsed;
+  if (!isJsProductAnalysis(value)) {
+    throw new Error("Not an analysis");
+  }
+  return value;
+};
+
+const areBuiltQueriesEqual = (analysis1: Analysis, analysis2: Analysis) =>
+  Lib.areQueriesEqual(
+    Lib.toJsQuery(LibAnalysis.buildQuery(analysis1)),
+    Lib.toJsQuery(LibAnalysis.buildQuery(analysis2)),
+  );
+
+describe("fromTableMetadata", () => {
+  it("gives every setting its default, with the table's role columns", () => {
+    expect(LibAnalysis.displayInfo(setup())).toEqual({
+      kind: "habit",
+      date_range: "past90days",
+      counting: "person",
+      granularity: "day",
+      "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID"),
+      "columns.timestamp": getColumnKey(ORDERS_QUERY, "CREATED_AT"),
+      breakout: null,
+      drill: null,
+      "display.settings": {},
+      "display.colors": {},
+      "habit.active": null,
+      "habit.values": "count",
+    });
+  });
+
+  it("gives an analysis without filters", () => {
+    expect(getFilterNames(LibAnalysis.filterQuery(setup()))).toEqual([]);
+  });
+});
+
+describe("toJsAnalysis and fromJsAnalysis", () => {
+  it("keep every setting through a round trip", () => {
+    const analysis = setup({
+      changes: {
+        granularity: "week",
+        filters: [getFilter(100)],
+        breakout: getBreakout("Product → Category"),
+        "habit.active": getEvent(200),
+        "habit.values": "percent",
+        "display.colors": { series: "#509EE3" },
+      },
+    });
+    const withDrill = LibAnalysis.updateAnalysis(analysis, {
+      drill: getDrill(analysis, 6, "Gadget"),
+    });
+    const jsAnalysis = LibAnalysis.toJsAnalysis(withDrill);
+
+    expect(
+      LibAnalysis.toJsAnalysis(
+        LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, jsAnalysis),
+      ),
+    ).toEqual(jsAnalysis);
+  });
+
+  it("give the same JSON for equal analyses", () => {
+    expect(LibAnalysis.toJsAnalysis(setup())).toEqual(
+      LibAnalysis.toJsAnalysis(setup()),
+    );
+  });
+
+  it("keep every setting through JSON text, as in a URL", () => {
+    const jsAnalysis = LibAnalysis.toJsAnalysis(
+      setup({
+        changes: {
+          filters: [getFilter(100)],
+          breakout: getBreakout("Created At", "month"),
+          "habit.active": getEvent(200),
+        },
+      }),
+    );
+
+    expect(
+      LibAnalysis.toJsAnalysis(
+        LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, toJsonText(jsAnalysis)),
+      ),
+    ).toEqual(jsAnalysis);
+  });
+
+  it("fill in the settings a saved analysis can leave out", () => {
+    const jsAnalysis = LibAnalysis.toJsAnalysis(setup());
+    // The card API drops `counting` and `drill`, and doesn't require the
+    // other settings that have a default.
+    const savedAnalysis = withoutKeys(jsAnalysis, [
+      "counting",
+      "drill",
+      "breakout",
+      "display.settings",
+      "display.colors",
+      "habit.active",
+    ]);
+
+    expect(
+      LibAnalysis.toJsAnalysis(
+        LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, savedAnalysis),
+      ),
+    ).toEqual(jsAnalysis);
+  });
+
+  it("keep the kind readable on the JSON", () => {
+    expect(LibAnalysis.toJsAnalysis(setup()).kind).toBe("habit");
+  });
+});
+
+describe("updateAnalysis", () => {
+  it("changes only the settings it's given", () => {
+    const analysis = setup();
+
+    expect(
+      LibAnalysis.displayInfo(
+        LibAnalysis.updateAnalysis(analysis, { granularity: "week" }),
+      ),
+    ).toEqual({ ...LibAnalysis.displayInfo(analysis), granularity: "week" });
+  });
+
+  it("changes several settings at once", () => {
+    const info = LibAnalysis.displayInfo(
+      setup({
+        changes: {
+          "columns.person": getColumnKey(ORDERS_QUERY, "PRODUCT_ID"),
+          "columns.timestamp": getColumnKey(ORDERS_QUERY, "CREATED_AT"),
+        },
+      }),
+    );
+
+    expect(info["columns.person"]).toBe(
+      getColumnKey(ORDERS_QUERY, "PRODUCT_ID"),
+    );
+    expect(info["columns.timestamp"]).toBe(
+      getColumnKey(ORDERS_QUERY, "CREATED_AT"),
+    );
+  });
+
+  it("doesn't change the analysis it's given", () => {
+    const analysis = setup();
+    const jsAnalysis = LibAnalysis.toJsAnalysis(analysis);
+
+    LibAnalysis.updateAnalysis(analysis, {
+      granularity: "week",
+      filters: [getFilter(100)],
+    });
+
+    expect(LibAnalysis.toJsAnalysis(analysis)).toEqual(jsAnalysis);
+  });
+
+  it("replaces the filters", () => {
+    const analysis = setup({ changes: { filters: [getFilter(100)] } });
+
+    expect(
+      getFilterNames(
+        LibAnalysis.filterQuery(
+          LibAnalysis.updateAnalysis(analysis, {
+            filters: [getFilter(200), getFilter(300)],
+          }),
+        ),
+      ),
+    ).toEqual(["Total is greater than 200", "Total is greater than 300"]);
+  });
+
+  it("takes filters edited on the filter query", () => {
+    const analysis = setup({
+      changes: { filters: [getFilter(100), getFilter(200)] },
+    });
+    const filterQuery = LibAnalysis.filterQuery(analysis);
+    const [firstFilter] = Lib.filters(filterQuery, STAGE_INDEX);
+    const newFilterQuery = Lib.filter(
+      Lib.removeClause(filterQuery, STAGE_INDEX, checkNotNull(firstFilter)),
+      STAGE_INDEX,
+      Lib.numberFilterClause({
+        operator: "<",
+        column: findColumn(filterQuery, "DISCOUNT"),
+        values: [5],
+      }),
+    );
+
+    expect(
+      getFilterNames(
+        LibAnalysis.filterQuery(
+          LibAnalysis.updateAnalysis(analysis, {
+            filters: Lib.filters(newFilterQuery, STAGE_INDEX),
+          }),
+        ),
+      ),
+    ).toEqual(["Total is greater than 200", "Discount is less than 5"]);
+  });
+
+  it.each<[string, AnalysisChanges, AnalysisChanges]>([
+    ["a filter", { filters: [getFilter(100)] }, { filters: [] }],
+    [
+      "a breakout",
+      { breakout: getBreakout("Product → Category") },
+      { breakout: null },
+    ],
+    [
+      "an active event",
+      { "habit.active": getEvent(100) },
+      { "habit.active": null },
+    ],
+  ])(
+    "gives the JSON it started with once %s is added and removed",
+    (_name, changes, undoChanges) => {
+      const analysis = setup();
+
+      expect(
+        LibAnalysis.toJsAnalysis(
+          LibAnalysis.updateAnalysis(
+            LibAnalysis.updateAnalysis(analysis, changes),
+            undoChanges,
+          ),
+        ),
+      ).toEqual(LibAnalysis.toJsAnalysis(analysis));
+    },
+  );
+
+  it("changes nothing when it's given the analysis's own values", () => {
+    const analysis = setup({
+      changes: {
+        filters: [getFilter(100)],
+        breakout: getBreakout("Created At", "month"),
+        "habit.active": getEvent(200),
+      },
+    });
+    const info = LibAnalysis.displayInfo(analysis);
+
+    expect(
+      LibAnalysis.toJsAnalysis(
+        LibAnalysis.updateAnalysis(analysis, {
+          ...info,
+          filters: Lib.filters(LibAnalysis.filterQuery(analysis), STAGE_INDEX),
+        }),
+      ),
+    ).toEqual(LibAnalysis.toJsAnalysis(analysis));
+  });
+
+  it("keeps the filters when other settings change", () => {
+    const analysis = setup({ changes: { filters: [getFilter(100)] } });
+
+    expect(
+      getFilterNames(
+        LibAnalysis.filterQuery(
+          LibAnalysis.updateAnalysis(analysis, { granularity: "week" }),
+        ),
+      ),
+    ).toEqual(["Total is greater than 100"]);
+  });
+});
+
+describe("displayInfo", () => {
+  it("gives the breakout as a clause of the breakout query", () => {
+    const analysis = setup({
+      changes: { breakout: getBreakout("Product → Category") },
+    });
+    const query = LibAnalysis.breakoutQuery(analysis);
+    const column = Lib.breakoutColumn(
+      query,
+      STAGE_INDEX,
+      checkNotNull(LibAnalysis.displayInfo(analysis).breakout),
+    );
+
+    expect(
+      Lib.displayInfo(query, STAGE_INDEX, checkNotNull(column)).longDisplayName,
+    ).toBe("Product → Category");
+  });
+
+  it("gives an event's name and conditions", () => {
+    const event = checkNotNull(
+      LibAnalysis.displayInfo(
+        setup({
+          changes: { "habit.active": { ...getEvent(100), name: "Big order" } },
+        }),
+      )["habit.active"],
+    );
+    const query = event.conditions.reduce(
+      (query, condition) => Lib.filter(query, STAGE_INDEX, condition),
+      ORDERS_QUERY,
+    );
+
+    expect(event.name).toBe("Big order");
+    expect(getFilterNames(query)).toEqual(["Total is greater than 100"]);
+  });
+});
+
+describe("eventQuery", () => {
+  it("is the event table's query, without the analysis's filters", () => {
+    const query = LibAnalysis.eventQuery(
+      setup({ changes: { filters: [getFilter(100)] } }),
+    );
+
+    const tableQuery = Lib.queryFromTableOrCardMetadata(
+      SAMPLE_PROVIDER,
+      checkNotNull(Lib.tableMetadata(SAMPLE_PROVIDER, ORDERS_ID)),
+    );
+
+    expect(getFilterNames(query)).toEqual([]);
+    expect(
+      Lib.areQueriesEqual(Lib.toJsQuery(query), Lib.toJsQuery(tableQuery)),
+    ).toBe(true);
+  });
+});
+
+describe("buildQuery", () => {
+  const byCategory = getBreakout("Product → Category");
+
+  it.each<[string, AnalysisChanges, AnalysisChanges]>([
+    [
+      "person column",
+      { "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID") },
+      { "columns.person": getColumnKey(ORDERS_QUERY, "PRODUCT_ID") },
+    ],
+    ["granularity", { granularity: "day" }, { granularity: "week" }],
+    ["date range", { date_range: "past90days" }, { date_range: "past30days" }],
+    ["filters", { filters: [getFilter(100)] }, { filters: [] }],
+    [
+      "active event",
+      { "habit.active": getEvent(100) },
+      { "habit.active": null },
+    ],
+    [
+      "active event's conditions",
+      { "habit.active": getEvent(100) },
+      { "habit.active": getEvent(200) },
+    ],
+    ["values", { "habit.values": "count" }, { "habit.values": "percent" }],
+    ["breakout", { breakout: byCategory }, { breakout: null }],
+    [
+      "breakout's column",
+      { breakout: byCategory },
+      { breakout: getBreakout("Product → Vendor") },
+    ],
+    [
+      "breakout's temporal unit",
+      { breakout: getBreakout("Created At", "month") },
+      { breakout: getBreakout("Created At", "year") },
+    ],
+  ])(
+    "builds a query that depends on the %s",
+    (_name, changes, otherChanges) => {
+      expect(areBuiltQueriesEqual(setup({ changes }), setup({ changes }))).toBe(
+        true,
+      );
+      expect(
+        areBuiltQueriesEqual(
+          setup({ changes }),
+          setup({ changes: otherChanges }),
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("builds a query that depends on the timestamp column", () => {
+    const setupPeople = (timestampColumnName: string) =>
+      setup({
+        tableId: PEOPLE_ID,
+        eventSettings: PEOPLE_EVENT_SETTINGS,
+        changes: {
+          "columns.timestamp": getColumnKey(PEOPLE_QUERY, timestampColumnName),
+        },
+      });
+
+    expect(
+      areBuiltQueriesEqual(
+        setupPeople("CREATED_AT"),
+        setupPeople("CREATED_AT"),
+      ),
+    ).toBe(true);
+    expect(
+      areBuiltQueriesEqual(
+        setupPeople("CREATED_AT"),
+        setupPeople("BIRTH_DATE"),
+      ),
+    ).toBe(false);
+  });
+
+  it("doesn't build a query that depends on the display settings", () => {
+    expect(
+      areBuiltQueriesEqual(
+        setup(),
+        setup({
+          changes: {
+            "display.settings": { "graph.show_values": true },
+            "display.colors": { series: "#509EE3" },
+          },
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("builds a query that depends on the drill", () => {
+    const analysis = setup();
+    const withDrill = (periods: number | null) =>
+      LibAnalysis.updateAnalysis(analysis, {
+        drill: periods !== null ? getDrill(analysis, periods) : null,
+      });
+
+    expect(areBuiltQueriesEqual(withDrill(6), withDrill(6))).toBe(true);
+    expect(areBuiltQueriesEqual(withDrill(6), withDrill(null))).toBe(false);
+    expect(areBuiltQueriesEqual(withDrill(6), withDrill(7))).toBe(false);
+  });
+
+  it("builds a query that depends on a broken-out drill's group", () => {
+    const analysis = setup({ changes: { breakout: byCategory } });
+    const withDrill = (group: string | null) =>
+      LibAnalysis.updateAnalysis(analysis, {
+        drill: getDrill(analysis, 6, group),
+      });
+
+    expect(areBuiltQueriesEqual(withDrill("Gadget"), withDrill("Gadget"))).toBe(
+      true,
+    );
+    expect(areBuiltQueriesEqual(withDrill("Gadget"), withDrill("Widget"))).toBe(
+      false,
+    );
+    expect(areBuiltQueriesEqual(withDrill("Gadget"), withDrill(null))).toBe(
+      false,
+    );
+  });
+
+  it("gives a query with the planner's result columns", () => {
+    const query = LibAnalysis.buildQuery(setup());
+
+    expect(
+      Lib.returnedColumns(query, STAGE_INDEX).map(
+        (column) => Lib.displayInfo(query, STAGE_INDEX, column).name,
+      ),
+    ).toEqual(["periods", "people"]);
+  });
+
+  it("filters events to the date range, after the analysis's filters", () => {
+    const query = LibAnalysis.buildQuery(
+      setup({ changes: { filters: [getFilter(100)] } }),
+    );
+
+    expect(getClauseNames(query, 0, Lib.filters(query, 0))).toEqual([
+      "Total is greater than 100",
+      "Created At is in the previous 90 days",
+    ]);
+  });
+
+  it("throws when the date range isn't one the date picker can produce", () => {
+    expect(() =>
+      LibAnalysis.buildQuery(
+        setup({ changes: { date_range: "not a date range" } }),
+      ),
+    ).toThrow("Invalid date range");
+  });
+
+  it("throws when the event table lacks the timestamp column", () => {
+    expect(() =>
+      LibAnalysis.buildQuery(
+        setup({
+          changes: {
+            "columns.timestamp": getColumnKey(PEOPLE_QUERY, "BIRTH_DATE"),
+          },
+        }),
+      ),
+    ).toThrow("Couldn't find the Event time column");
+  });
+});

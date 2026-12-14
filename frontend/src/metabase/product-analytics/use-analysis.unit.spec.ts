@@ -1,4 +1,5 @@
 import fetchMock from "fetch-mock";
+import { useMemo } from "react";
 
 import {
   setupAdhocQueryEndpoint,
@@ -12,23 +13,28 @@ import { idTag } from "metabase/api/tags";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { CardId, Dataset, RawSeries, Table } from "metabase-types/api";
+import type { CardId, Dataset, RawSeries } from "metabase-types/api";
 import {
   createMockCard,
   createMockDataset,
   createMockHabitDatasetData,
 } from "metabase-types/api/mocks";
 import {
-  ORDERS,
   ORDERS_ID,
-  PRODUCTS_ID,
+  PEOPLE_ID,
   createOrdersTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getTableQuery } from "./base-query";
-import { getColumnUniqueKey, getHabitDrill } from "./test-utils";
+import {
+  createHabitAnalysis,
+  createJsHabitAnalysis,
+  getColumnUniqueKey,
+  getHabitDrill,
+  getTableQuery,
+} from "./test-utils";
 import { useAnalysis } from "./use-analysis";
 
 const EVENT_TABLE = createOrdersTable({
@@ -50,47 +56,57 @@ const CARD_DATASET: Dataset = createMockDataset({
 });
 
 type SetupOpts = {
-  table?: Table;
   isTableLoaded?: boolean;
   dataset?: Parameters<typeof setupAdhocQueryEndpoint>[0];
   cardDataset?: Dataset | Promise<Dataset>;
-  storedSettings?: Record<string, unknown>;
+  changes?: LibAnalysis.AnalysisChanges;
   cardId?: CardId;
 };
 
 type HookProps = {
-  table?: Table;
-  storedSettings: Record<string, unknown>;
+  /** The analysis's changes from a new one. Without them, there's no analysis. */
+  changes?: LibAnalysis.AnalysisChanges;
   cardId?: CardId;
 };
 
 const setup = ({
-  table = EVENT_TABLE,
   isTableLoaded = true,
   dataset = HABIT_DATASET,
   cardDataset = CARD_DATASET,
-  storedSettings = {},
+  changes = {},
   cardId,
 }: SetupOpts) => {
   setupAdhocQueryEndpoint(dataset);
   setupCardQueryEndpoints(createMockCard({ id: CARD_ID }), cardDataset);
   const initialProps: HookProps = {
-    table: isTableLoaded ? table : undefined,
-    storedSettings,
+    changes: isTableLoaded ? changes : undefined,
     cardId,
   };
   // Every render's result, including the ones `rerender` doesn't return.
   const renders: ReturnType<typeof useAnalysis>[] = [];
   const view = renderHookWithProviders(
     (props: HookProps) => {
-      const analysis = useAnalysis({
-        kind: "habit",
-        table: props.table,
-        storedSettings: props.storedSettings,
+      const analysis = useMemo(
+        () =>
+          props.changes !== undefined
+            ? createHabitAnalysis(EVENT_TABLE, SAMPLE_PROVIDER, props.changes)
+            : undefined,
+        [props.changes],
+      );
+      const analysisInfo = useMemo(
+        () =>
+          analysis !== undefined
+            ? LibAnalysis.displayInfo(analysis)
+            : undefined,
+        [analysis],
+      );
+      const result = useAnalysis({
+        analysis,
+        analysisInfo,
         cardId: props.cardId,
       });
-      renders.push(analysis);
-      return analysis;
+      renders.push(result);
+      return result;
     },
     {
       initialProps,
@@ -128,21 +144,14 @@ describe("useAnalysis", () => {
     });
   });
 
-  it("gives the analysis to save, with the table's role columns and no drill", () => {
-    const { result } = setup({ storedSettings: { granularity: "week" } });
+  it("gives the analysis to save", () => {
+    const { result } = setup({ changes: { granularity: "week" } });
 
-    const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
-    const { drill: _drill, ...settings } = checkNotNull(
-      result.current.settings,
+    expect(result.current.productAnalysis).toEqual(
+      createJsHabitAnalysis(EVENT_TABLE, SAMPLE_PROVIDER, {
+        granularity: "week",
+      }),
     );
-    expect(result.current.productAnalysis).toEqual({
-      kind: "habit",
-      ...settings,
-    });
-    expect(result.current.productAnalysis).toMatchObject({
-      "columns.person": getColumnUniqueKey(tableQuery, "USER_ID"),
-      "columns.timestamp": getColumnUniqueKey(tableQuery, "CREATED_AT"),
-    });
   });
 
   it("runs the card it's given instead, and shows its result as the card", async () => {
@@ -167,7 +176,10 @@ describe("useAnalysis", () => {
     expect(result.current.rawSeries).toBeNull();
     expect(result.current.dataset).toBeUndefined();
 
-    rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
+    rerender({
+      changes: {},
+      cardId: CARD_ID,
+    });
 
     await waitFor(() =>
       expect(getRows(result.current.rawSeries)).toEqual([[2, 20]]),
@@ -182,7 +194,10 @@ describe("useAnalysis", () => {
       expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]),
     );
 
-    rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
+    rerender({
+      changes: {},
+      cardId: CARD_ID,
+    });
 
     expect(result.current.isRunning).toBe(false);
     expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]);
@@ -198,8 +213,7 @@ describe("useAnalysis", () => {
     );
 
     rerender({
-      table: EVENT_TABLE,
-      storedSettings: { granularity: "week" },
+      changes: { granularity: "week" },
     });
 
     expect(result.current.isRunning).toBe(true);
@@ -209,7 +223,10 @@ describe("useAnalysis", () => {
     );
     expect(getRunRequests()).toHaveLength(1);
 
-    rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
+    rerender({
+      changes: {},
+      cardId: CARD_ID,
+    });
 
     await waitFor(() =>
       expect(getRows(result.current.rawSeries)).toEqual([[2, 20]]),
@@ -244,8 +261,7 @@ describe("useAnalysis", () => {
     const rendersBefore = renders.length;
 
     rerender({
-      table: EVENT_TABLE,
-      storedSettings: { granularity: "week" },
+      changes: { granularity: "week" },
     });
 
     const rendersAfter = renders.slice(rendersBefore);
@@ -271,8 +287,7 @@ describe("useAnalysis", () => {
     await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));
 
     rerender({
-      table: EVENT_TABLE,
-      storedSettings: { granularity: "week" },
+      changes: { granularity: "week" },
     });
     await waitFor(() => expect(getRunRequests()).toHaveLength(1));
 
@@ -288,25 +303,11 @@ describe("useAnalysis", () => {
     expect(result.current.isRunning).toBe(false);
   });
 
-  it("computes the settings from the stored ones, and runs with them", async () => {
+  it("runs with the analysis's settings", async () => {
     const { result } = setup({
-      storedSettings: { granularity: "week" },
+      changes: { granularity: "week" },
     });
 
-    expect(result.current.settings).toEqual({
-      base_query: expect.anything(),
-      "columns.person": expect.any(String),
-      "columns.timestamp": expect.any(String),
-      date_range: "past90days",
-      counting: "person",
-      granularity: "week",
-      "display.settings": {},
-      "display.colors": {},
-      drill: null,
-      "habit.active": null,
-      "habit.values": "count",
-      breakout: null,
-    });
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
     expect(result.current.rawSeries?.[0].card.name).toBe(
       "How many weeks did people show up?",
@@ -315,8 +316,8 @@ describe("useAnalysis", () => {
     expect(JSON.stringify(request)).toContain('"temporal-unit":"week"');
   });
 
-  it("runs with the stored base query's filters, and gives it as a query", async () => {
-    const baseQuery = Lib.createTestQuery(SAMPLE_PROVIDER, {
+  it("gives the analysis's filters in its filter query, and none in its event query", () => {
+    const filteredQuery = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
         {
           source: { type: "table", id: ORDERS_ID },
@@ -334,38 +335,22 @@ describe("useAnalysis", () => {
       ],
     });
     const { result } = setup({
-      storedSettings: { base_query: Lib.toJsQuery(baseQuery) },
+      changes: { filters: Lib.filters(filteredQuery, -1) },
     });
 
-    expect(result.current.settings?.base_query).toEqual(
-      Lib.toJsQuery(baseQuery),
-    );
-    const resultBaseQuery = result.current.baseQuery;
+    const filterQuery = checkNotNull(result.current.filterQuery);
+    const eventQuery = checkNotNull(result.current.eventQuery);
     expect(
-      resultBaseQuery &&
-        Lib.filters(resultBaseQuery, -1).map(
-          (filter) => Lib.displayInfo(resultBaseQuery, -1, filter).displayName,
-        ),
+      Lib.filters(filterQuery, -1).map(
+        (filter) => Lib.displayInfo(filterQuery, -1, filter).displayName,
+      ),
     ).toEqual(["Total is greater than 100"]);
-    await waitFor(() => expect(getRunRequests()).toHaveLength(1));
-    const request: unknown = await getRunRequests()[0].request?.json();
-    // The stored filter, then the date range's.
-    expect(request).toMatchObject({
-      stages: [
-        {
-          filters: [
-            [">", {}, ["field", {}, ORDERS.TOTAL], 100],
-            expect.anything(),
-          ],
-        },
-        {},
-      ],
-    });
+    expect(Lib.filters(eventQuery, -1)).toHaveLength(0);
   });
 
   it("draws the chart with the user's display settings, and keeps the settings it derives", async () => {
     const { result } = setup({
-      storedSettings: {
+      changes: {
         "display.settings": {
           "graph.show_values": true,
           // Settings the analysis derives, as a crafted link could give them.
@@ -391,7 +376,7 @@ describe("useAnalysis", () => {
 
   it("derives the chart settings with the picked colors, and gives the color slots", () => {
     const { result } = setup({
-      storedSettings: { "display.colors": { series: "#EF8C8C" } },
+      changes: { "display.colors": { series: "#EF8C8C" } },
     });
 
     expect(
@@ -411,8 +396,7 @@ describe("useAnalysis", () => {
     const query = result.current.query;
 
     rerender({
-      table: EVENT_TABLE,
-      storedSettings: { "display.settings": { "graph.show_values": true } },
+      changes: { "display.settings": { "graph.show_values": true } },
     });
 
     expect(result.current.query).toBe(query);
@@ -425,7 +409,7 @@ describe("useAnalysis", () => {
 
   it("saves the user's display changes with the analysis", () => {
     const { result } = setup({
-      storedSettings: {
+      changes: {
         "display.settings": { "graph.show_values": true },
         "display.colors": { series: "#EF8C8C" },
       },
@@ -443,8 +427,7 @@ describe("useAnalysis", () => {
     const query = checkNotNull(result.current.query);
 
     rerender({
-      table: EVENT_TABLE,
-      storedSettings: { drill: getHabitDrill(query, 6) },
+      changes: { drill: getHabitDrill(query, 6) },
     });
 
     expect(result.current.query).toBe(query);
@@ -485,22 +468,18 @@ describe("useAnalysis", () => {
   });
 
   it("gives an error, without running, when the query can't be built", () => {
-    const personColumnKey = getColumnUniqueKey(
-      getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
-      "CATEGORY",
+    const timestampColumnKey = getColumnUniqueKey(
+      getTableQuery(SAMPLE_PROVIDER, PEOPLE_ID),
+      "BIRTH_DATE",
     );
     const { result } = setup({
-      storedSettings: { "columns.person": personColumnKey },
+      changes: { "columns.timestamp": timestampColumnKey },
     });
 
     expect(result.current.query).toBeUndefined();
     expect(result.current.title).toBeUndefined();
-    expect(result.current.settings).toMatchObject({
-      "columns.person": personColumnKey,
-      granularity: "day",
-    });
     expect(result.current.isRunning).toBe(false);
-    expect(result.current.error).toBe("Couldn't find the Person column");
+    expect(result.current.error).toBe("Couldn't find the Event time column");
     expect(getRunRequests()).toHaveLength(0);
   });
 });

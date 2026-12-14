@@ -5,11 +5,9 @@ import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { JsBreakoutClause } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { getTableQuery } from "../../base-query";
-import { getJsBreakout } from "../../test-utils";
+import { getBreakoutClause, getTableQuery } from "../../test-utils";
 
 import { BreakoutButton } from "./BreakoutButton";
 
@@ -18,26 +16,24 @@ const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 const MISSING_FIELD_ID = 999999;
 
 /** A breakout by a field the table's metadata doesn't have. */
-const MISSING_COLUMN_BREAKOUT = Lib.toJsBreakoutClause(
-  checkNotNull(
-    Lib.fromJsBreakoutClause([
-      "field",
-      {
-        "lib/uuid": "00000000-0000-0000-0000-000000000000",
-        "base-type": "type/Text",
-      },
-      MISSING_FIELD_ID,
-    ]),
-  ),
+const MISSING_COLUMN_BREAKOUT = checkNotNull(
+  Lib.fromJsBreakoutClause([
+    "field",
+    {
+      "lib/uuid": "00000000-0000-0000-0000-000000000000",
+      "base-type": "type/Text",
+    },
+    MISSING_FIELD_ID,
+  ]),
 );
 
 type SetupOpts = {
   query?: Lib.Query;
-  value?: JsBreakoutClause | null;
+  value?: Lib.BreakoutClause | null;
 };
 
 const setup = ({ query = TABLE_QUERY, value = null }: SetupOpts = {}) => {
-  const onChange = jest.fn<void, [JsBreakoutClause | null]>();
+  const onChange = jest.fn<void, [Lib.BreakoutClause | null]>();
 
   const StatefulBreakoutButton = () => {
     const [breakout, setBreakout] = useState(value);
@@ -72,7 +68,7 @@ describe("BreakoutButton", () => {
   });
 
   it("shows the column of a stored breakout, with its bucket", () => {
-    setup({ value: getJsBreakout(TABLE_QUERY, "Created At", "month") });
+    setup({ value: getBreakoutClause(TABLE_QUERY, "Created At", "month") });
 
     expect(
       screen.getByRole("button", { name: "By Created At: Month" }),
@@ -80,7 +76,7 @@ describe("BreakoutButton", () => {
   });
 
   it("checks the stored breakout's column in the picker", async () => {
-    setup({ value: getJsBreakout(TABLE_QUERY, "Tax") });
+    setup({ value: getBreakoutClause(TABLE_QUERY, "Tax") });
 
     await userEvent.click(screen.getByRole("button", { name: "By Tax" }));
 
@@ -103,7 +99,7 @@ describe("BreakoutButton", () => {
     );
     setup({
       query: Lib.breakout(TABLE_QUERY, -1, taxColumn),
-      value: getJsBreakout(TABLE_QUERY, "Total"),
+      value: getBreakoutClause(TABLE_QUERY, "Total"),
     });
 
     await userEvent.click(screen.getByRole("button", { name: "By Total" }));
@@ -118,7 +114,9 @@ describe("BreakoutButton", () => {
   });
 
   it("closes the picker when the stored breakout's column is picked again", async () => {
-    const { onChange } = setup({ value: getJsBreakout(TABLE_QUERY, "Tax") });
+    const { onChange } = setup({
+      value: getBreakoutClause(TABLE_QUERY, "Tax"),
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "By Tax" }));
     await userEvent.click(await screen.findByText("Tax"));
@@ -133,7 +131,7 @@ describe("BreakoutButton", () => {
 
   it("removes the breakout", async () => {
     const { onChange } = setup({
-      value: getJsBreakout(TABLE_QUERY, "Product → Category"),
+      value: getBreakoutClause(TABLE_QUERY, "Product → Category"),
     });
 
     await userEvent.click(

@@ -1,34 +1,34 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import { Box } from "metabase/ui";
-import { getChartSettingLabelId } from "metabase/visualizations/components/settings/get-chart-setting-label-id";
 import type * as Lib from "metabase-lib";
-import type { ProductAnalysisEvent, SegmentId } from "metabase-types/api";
+import type { AnalysisEvent } from "metabase-lib/analysis";
+import type { SegmentId } from "metabase-types/api";
 
-import type { AnalysisSettingWidgetProps } from "../../analyses/with-widget-props";
 import {
-  type EventDefinition,
   addSegmentToEvent,
   getConditionsName,
   getEventQuery,
-  readEventDefinition,
-  toJsEventDefinition,
 } from "../../event-definition";
 import { useSegmentDropTarget } from "../../segment-drag";
+import { getSetupSettingLabelId } from "../SetupSetting";
 
 import { EventDefinitionEditor } from "./EventDefinitionEditor";
 import { EventDefinitionSummary } from "./EventDefinitionSummary";
 
-type EventDefinitionWidgetProps =
-  AnalysisSettingWidgetProps<ProductAnalysisEvent | null> & {
-    /** The event table's query, which the event's conditions filter. */
-    tableQuery: Lib.Query;
-    /** What having no event means. */
-    emptyLabel: string;
-  };
+type EventDefinitionWidgetProps = {
+  /** The setting's key. */
+  id: string;
+  value: AnalysisEvent | null;
+  onChange: (value: AnalysisEvent | null) => void;
+  /** The event table's query, which the event's conditions filter. */
+  tableQuery: Lib.Query;
+  /** What having no event means. */
+  emptyLabel: string;
+};
 
-const getEventName = (tableQuery: Lib.Query, event: EventDefinition) =>
+const getEventName = (tableQuery: Lib.Query, event: AnalysisEvent) =>
   event.name ?? getConditionsName(getEventQuery(tableQuery, event));
 
 /**
@@ -46,20 +46,19 @@ export const EventDefinitionWidget = ({
   // The value the editor opened on. Editing ends when the value changes some
   // other way, like browser back, rather than keep a draft of the old one.
   const [editing, setEditing] = useState<{
-    value: ProductAnalysisEvent | null;
+    value: AnalysisEvent | null;
   } | null>(null);
   const isEditing = editing !== null && editing.value === value;
-  const event = useMemo(() => readEventDefinition(value), [value]);
 
-  const handleSubmit = (newEvent: EventDefinition) => {
-    onChange(toJsEventDefinition(newEvent));
+  const handleSubmit = (newEvent: AnalysisEvent) => {
+    onChange(newEvent);
     setEditing(null);
   };
 
   const handleSegmentDrop = (segmentId: SegmentId) => {
-    const newEvent = addSegmentToEvent(tableQuery, event, segmentId);
+    const newEvent = addSegmentToEvent(tableQuery, value, segmentId);
     if (newEvent !== null) {
-      onChange(toJsEventDefinition(newEvent));
+      onChange(newEvent);
     }
   };
   const segmentDrop = useSegmentDropTarget({
@@ -68,10 +67,10 @@ export const EventDefinitionWidget = ({
   });
 
   return (
-    <Box role="group" aria-labelledby={getChartSettingLabelId(id)}>
+    <Box role="group" aria-labelledby={getSetupSettingLabelId(id)}>
       {isEditing ? (
         <EventDefinitionEditor
-          value={event}
+          value={value}
           tableQuery={tableQuery}
           onCancel={() => setEditing(null)}
           onSubmit={handleSubmit}
@@ -79,21 +78,21 @@ export const EventDefinitionWidget = ({
       ) : (
         <EventDefinitionSummary
           ref={segmentDrop.setNodeRef}
-          name={event !== null ? getEventName(tableQuery, event) : null}
+          name={value !== null ? getEventName(tableQuery, value) : null}
           placeholder={emptyLabel}
           drop={
             segmentDrop.isDragging
               ? {
                   isOver: segmentDrop.isOver,
                   label:
-                    event === null
+                    value === null
                       ? t`Drop to use this segment`
                       : t`Drop to add a condition`,
                 }
               : undefined
           }
           onEdit={() => setEditing({ value })}
-          onRemove={event !== null ? () => onChange(null) : undefined}
+          onRemove={value !== null ? () => onChange(null) : undefined}
         />
       )}
     </Box>

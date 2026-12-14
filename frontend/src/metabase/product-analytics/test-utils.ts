@@ -1,6 +1,7 @@
 import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
@@ -8,9 +9,10 @@ import {
 import type {
   Card,
   DatetimeUnit,
-  JsBreakoutClause,
+  JsProductAnalysis,
   RowValue,
   Table,
+  TableId,
 } from "metabase-types/api";
 import {
   createMockCard,
@@ -26,10 +28,9 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { computeAnalysisSettings } from "./analyses/config";
-import { getAnalysisState } from "./analysis-state";
 import { findReturnedColumn } from "./columns";
 import { getClickedDrill } from "./drills/drill";
+import { createNewAnalysis } from "./new-analysis";
 
 /** The sample database's Orders table, set up as an event table. */
 export const ORDERS_EVENT_TABLE = createOrdersTable({
@@ -77,6 +78,18 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
   }),
 });
 
+/** A query on the table with nothing added. Throws when the table isn't in the metadata provider. */
+export const getTableQuery = (
+  metadataProvider: Lib.MetadataProvider,
+  tableId: TableId,
+): Lib.Query => {
+  const tableMetadata = Lib.tableOrCardMetadata(metadataProvider, tableId);
+  if (tableMetadata === null) {
+    throw new Error(`No metadata for table ${tableId}`);
+  }
+  return Lib.queryFromTableOrCardMetadata(metadataProvider, tableMetadata);
+};
+
 /** The unique key of the column `query` returns with this name. */
 export function getColumnUniqueKey(
   query: Lib.Query,
@@ -86,14 +99,14 @@ export function getColumnUniqueKey(
 }
 
 /**
- * A stored breakout by the column `query` can break out by with this long
- * name, like "Product → Category", in `temporalUnit` if given.
+ * A breakout by the column `query` can break out by with this long name, like
+ * "Product → Category", in `temporalUnit` if given.
  */
-export function getJsBreakout(
+export function getBreakoutClause(
   query: Lib.Query,
   longDisplayName: string,
   temporalUnit?: DatetimeUnit,
-): JsBreakoutClause {
+): Lib.BreakoutClause {
   const column = checkNotNull(
     Lib.breakoutableColumns(query, -1).find(
       (column) =>
@@ -113,29 +126,40 @@ export function getJsBreakout(
     bucket !== undefined ? Lib.withTemporalBucket(column, bucket) : column,
   );
   const [clause] = Lib.breakouts(queryWithBreakout, -1);
-  return Lib.toJsBreakoutClause(checkNotNull(clause));
+  return checkNotNull(clause);
 }
 
-/**
- * The query of a Habit analysis of an event table, with default settings and
- * `breakout`.
- */
+/** A Habit analysis of an event table, with default settings and `changes`. */
+export function createHabitAnalysis(
+  table: Table,
+  metadataProvider: Lib.MetadataProvider,
+  changes: LibAnalysis.AnalysisChanges = {},
+): LibAnalysis.Analysis {
+  return LibAnalysis.updateAnalysis(
+    createNewAnalysis("habit", table, metadataProvider),
+    changes,
+  );
+}
+
+/** `createHabitAnalysis` as JSON, as a saved card holds it. */
+export function createJsHabitAnalysis(
+  table: Table,
+  metadataProvider: Lib.MetadataProvider,
+  changes: LibAnalysis.AnalysisChanges = {},
+): JsProductAnalysis {
+  return LibAnalysis.toJsAnalysis(
+    createHabitAnalysis(table, metadataProvider, changes),
+  );
+}
+
+/** The query of `createHabitAnalysis`. */
 export function getHabitQuery(
   table: Table,
   metadataProvider: Lib.MetadataProvider,
-  breakout: JsBreakoutClause | null = null,
+  changes: LibAnalysis.AnalysisChanges = {},
 ): Lib.Query {
-  const settings = computeAnalysisSettings(
-    "habit",
-    { table, metadataProvider },
-    { breakout },
-  );
-  return Lib.buildProductAnalyticsQuery(
-    getAnalysisState({
-      kind: "habit",
-      settings,
-      baseQuery: Lib.fromJsQuery(metadataProvider, settings.base_query),
-    }),
+  return LibAnalysis.buildQuery(
+    createHabitAnalysis(table, metadataProvider, changes),
   );
 }
 
@@ -147,7 +171,7 @@ export function getHabitDrill(
   habitQuery: Lib.Query,
   periods: RowValue,
   group?: RowValue,
-): Lib.AnalysisDrill {
+): LibAnalysis.AnalysisDrill {
   const dimensions = [
     { column: createMockColumn({ name: "periods" }), value: periods },
   ];

@@ -1,57 +1,36 @@
-import type { CompleteSettingDefinitions } from "metabase/viz-core";
+import type { ComponentType } from "react";
+
 import type * as Lib from "metabase-lib";
+import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
-  CommonProductAnalysis,
-  HabitAnalysis,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
-  Table,
   VisualizationSettings,
 } from "metabase-types/api";
 
 import type { DrillValue } from "../drills/drill";
 
-/** The facts analysis settings are computed from. Choices belong in settings. */
-export type AnalysisContext = {
-  /** The event table, with its event settings. */
-  table: Table;
-  metadataProvider: Lib.MetadataProvider;
-};
-
-/**
- * The settings every kind of analysis has: what it stores, and a drill, which
- * isn't saved.
- */
-export type CommonSettings = CommonProductAnalysis & {
-  /** A clicked cell, and what to show for it in a modal. */
-  drill: Lib.AnalysisDrill | null;
-};
-
-/**
- * The values a kind of analysis offers for each common setting. The first of
- * each is the default.
- */
-export type CommonSettingsOptions = {
-  counting: readonly [ProductAnalysisCounting, ...ProductAnalysisCounting[]];
-  granularity: readonly [
-    ProductAnalysisGranularity,
-    ...ProductAnalysisGranularity[],
-  ];
-};
-
-export type HabitSettings = CommonSettings &
-  Pick<HabitAnalysis, "habit.active" | "habit.values">;
-
-export type AnalysisSettingsByKind = {
-  habit: HabitSettings;
-};
-
-export type AnalysisSettingDefinitions<TSettings> = CompleteSettingDefinitions<
-  AnalysisContext,
-  TSettings
+/** An analysis's settings, for a kind of analysis. */
+export type AnalysisInfo<K extends ProductAnalyticsKind> = Extract<
+  LibAnalysis.AnalysisDisplayInfo,
+  { kind: K }
 >;
+
+/** The values a kind of analysis offers for each common setting. */
+export type CommonSettingsOptions = {
+  counting: readonly ProductAnalysisCounting[];
+  granularity: readonly ProductAnalysisGranularity[];
+};
+
+/** The props of the settings a kind of analysis shows in the setup panel. */
+export type SetupSettingsProps<K extends ProductAnalyticsKind> = {
+  info: AnalysisInfo<K>;
+  /** The event table's query, to build events on. */
+  eventQuery: Lib.Query;
+  onChange: (changes: LibAnalysis.AnalysisChanges) => void;
+};
 
 /** A color of the chart that the user can pick. */
 export type ColorSlot = {
@@ -64,29 +43,27 @@ export type ColorSlot = {
 
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: CommonSettingsOptions;
-  settings: AnalysisSettingDefinitions<AnalysisSettingsByKind[K]>;
-  getTitle: (settings: AnalysisSettingsByKind[K]) => string;
-  getDisplay: (settings: AnalysisSettingsByKind[K]) => CardDisplayType;
+  SetupSettings: ComponentType<SetupSettingsProps<K>>;
+  getTitle: (info: AnalysisInfo<K>) => string;
+  getDisplay: (info: AnalysisInfo<K>) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */
-  getVizSettings: (
-    settings: AnalysisSettingsByKind[K],
-  ) => VisualizationSettings;
+  getVizSettings: (info: AnalysisInfo<K>) => VisualizationSettings;
   /** The colors the user can pick, in the order the display panel lists them. */
-  getColorSlots: (settings: AnalysisSettingsByKind[K]) => ColorSlot[];
+  getColorSlots: (info: AnalysisInfo<K>) => ColorSlot[];
   /**
    * How a drill's result is shown, like titles for the analysis's own columns
-   * in it. `baseQuery` is the base query the settings were read from.
+   * in it. `breakoutQuery` is the analysis's.
    */
   getDrillVizSettings: (
-    settings: AnalysisSettingsByKind[K],
-    baseQuery: Lib.Query,
+    info: AnalysisInfo<K>,
+    breakoutQuery: Lib.Query,
   ) => VisualizationSettings;
   /**
    * A title for what a drill shows, e.g. "People active on 6 days", from the
    * drill's values by column name. Null when it can't say.
    */
   describeDrill: (
-    settings: AnalysisSettingsByKind[K],
+    info: AnalysisInfo<K>,
     values: ReadonlyMap<string, DrillValue>,
   ) => string | null;
 };

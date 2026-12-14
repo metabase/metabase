@@ -3,7 +3,7 @@ import { Flex, Stack, Text } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { Segment } from "metabase-types/api";
 
-import { readBaseQuery } from "../../base-query";
+import { readSegmentDefinition } from "../../segments";
 
 const STAGE_INDEX = -1;
 
@@ -16,7 +16,7 @@ const getConditionNames = (
   metadataProvider: Lib.MetadataProvider,
   segment: Segment,
 ): string[] => {
-  const query = readBaseQuery(metadataProvider, segment.definition);
+  const query = readSegmentDefinition(metadataProvider, segment.definition);
   return query !== null
     ? Lib.filters(query, STAGE_INDEX).map(
         (filter) => Lib.displayInfo(query, STAGE_INDEX, filter).displayName,

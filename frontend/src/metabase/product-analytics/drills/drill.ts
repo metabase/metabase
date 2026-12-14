@@ -4,38 +4,23 @@ import { formatValue } from "metabase/value-formatting";
 import type { ClickObject } from "metabase/visualizations/types";
 import { getComputedSettingsForSeries } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
+import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   ColumnSettings,
   DatasetColumn,
   RawSeries,
   RowValue,
 } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
 
 import { findReturnedColumn } from "../columns";
 
 const STAGE_INDEX = -1;
 
-const isDrillDimension = (
-  value: unknown,
-): value is Lib.AnalysisDrillDimension =>
-  isObject(value) &&
-  Lib.isColumnUniqueKey(value.column) &&
-  value.value !== undefined;
-
-/** Whether a stored value is a drill the planner can read. */
-export const isAnalysisDrill = (value: unknown): value is Lib.AnalysisDrill =>
-  isObject(value) &&
-  value.type === "actors" &&
-  Array.isArray(value.dimensions) &&
-  value.dimensions.length > 0 &&
-  value.dimensions.every(isDrillDimension);
-
 const toDrillDimension = (
   query: Lib.Query,
   column: DatasetColumn,
   value: RowValue,
-): Lib.AnalysisDrillDimension | null => {
+): LibAnalysis.AnalysisDrillDimension | null => {
   const queryColumn = findReturnedColumn(query, column.name);
   return queryColumn !== undefined
     ? { column: Lib.columnUniqueKey(queryColumn), value }
@@ -49,7 +34,7 @@ const toDrillDimension = (
 export const getClickedDrill = (
   query: Lib.Query,
   clicked: ClickObject,
-): Lib.AnalysisDrill | null => {
+): LibAnalysis.AnalysisDrill | null => {
   const dimensions = (clicked.dimensions ?? []).map(({ column, value }) =>
     toDrillDimension(query, column, value),
   );
@@ -60,7 +45,7 @@ export const getClickedDrill = (
     dimensions.length > 0 &&
     dimensions.length === breakoutCount &&
     dimensions.every(
-      (dimension): dimension is Lib.AnalysisDrillDimension =>
+      (dimension): dimension is LibAnalysis.AnalysisDrillDimension =>
         dimension !== null,
     );
   return areDimensionsValid ? { type: "actors", dimensions } : null;
@@ -85,7 +70,7 @@ const formatDrillValue = (value: RowValue, columnSettings: ColumnSettings) =>
 export const getDrillValues = (
   query: Lib.Query,
   series: RawSeries,
-  drill: Lib.AnalysisDrill,
+  drill: LibAnalysis.AnalysisDrill,
 ): Map<string, DrillValue> => {
   const columns = series[0]?.data.cols ?? [];
   const settings = getComputedSettingsForSeries(series);

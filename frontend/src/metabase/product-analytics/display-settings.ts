@@ -1,15 +1,6 @@
 import _ from "underscore";
 
 import type { VisualizationSettings } from "metabase-types/api";
-import { isRecord } from "metabase-types/guards";
-
-/** Whether a stored value can be the `display.settings` setting. */
-export const isDisplaySettings = (value: unknown): boolean => isRecord(value);
-
-/** Whether a stored value can be the `display.colors` setting. */
-export const isDisplayColors = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.values(value).every((color) => typeof color === "string");
 
 /**
  * The chart's settings: the user's display settings, with the ones the

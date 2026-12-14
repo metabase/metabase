@@ -4,7 +4,6 @@ import { t } from "ttag";
 import { QueryColumnPicker } from "metabase/querying/common/components/QueryColumnPicker";
 import { Button, Icon, Popover, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
-import type { JsBreakoutClause } from "metabase-types/api";
 
 import { getBreakout, getBreakoutName } from "../../breakout";
 
@@ -27,19 +26,19 @@ const REMOVE_BUTTON_VARS = {
 type BreakoutButtonProps = {
   /** The query the breakout's column comes from. Undefined until it's known. */
   query: Lib.Query | undefined;
-  value: JsBreakoutClause | null;
-  onChange: (value: JsBreakoutClause | null) => void;
+  value: Lib.BreakoutClause | null;
+  onChange: (value: Lib.BreakoutClause | null) => void;
 };
 
-const toJsBreakout = (
+const getBreakoutClause = (
   query: Lib.Query,
   column: Lib.ColumnMetadata,
-): JsBreakoutClause | null => {
+): Lib.BreakoutClause | null => {
   const [clause] = Lib.breakouts(
     Lib.replaceBreakouts(query, STAGE_INDEX, column),
     STAGE_INDEX,
   );
-  return clause !== undefined ? Lib.toJsBreakoutClause(clause) : null;
+  return clause ?? null;
 };
 
 /**
@@ -91,7 +90,7 @@ export const BreakoutButton = ({
               query={breakout?.query ?? query}
               breakout={breakout?.clause ?? null}
               onSelect={(column) => {
-                const newValue = toJsBreakout(query, column);
+                const newValue = getBreakoutClause(query, column);
                 if (newValue !== null) {
                   onChange(newValue);
                 }

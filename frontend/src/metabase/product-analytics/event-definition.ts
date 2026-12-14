@@ -1,56 +1,15 @@
 import { c } from "ttag";
 
 import * as Lib from "metabase-lib";
-import type { ProductAnalysisEvent, SegmentId } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
+import type { AnalysisEvent } from "metabase-lib/analysis";
+import type { SegmentId } from "metabase-types/api";
 
 const STAGE_INDEX = -1;
-
-/**
- * An event: rows of the event table that match all of its conditions. When
- * name is `null`, it's auto-generated from the conditions.
- */
-export type EventDefinition = {
-  name: string | null;
-  conditions: Lib.FilterClause[];
-};
-
-const isName = (value: unknown): value is string | null =>
-  value === null || (typeof value === "string" && value.trim() !== "");
-
-export const readEventDefinition = (value: unknown): EventDefinition | null => {
-  if (
-    !isObject(value) ||
-    !isName(value.name) ||
-    !Array.isArray(value.conditions) ||
-    value.conditions.length === 0
-  ) {
-    return null;
-  }
-  const conditions = value.conditions.map((condition: unknown) =>
-    Lib.fromJsFilterClause(condition),
-  );
-  return conditions.every((condition) => condition !== null)
-    ? { name: value.name, conditions }
-    : null;
-};
-
-export const isJsEventDefinition = (
-  value: unknown,
-): value is ProductAnalysisEvent => readEventDefinition(value) !== null;
-
-export const toJsEventDefinition = ({
-  name,
-  conditions,
-}: EventDefinition): ProductAnalysisEvent => ({
-  name,
-  conditions: conditions.map(Lib.toJsFilterClause),
-});
 
 /** The table's query, filtered by the event's conditions. */
 export const getEventQuery = (
   tableQuery: Lib.Query,
-  { conditions }: Pick<EventDefinition, "conditions">,
+  { conditions }: Pick<AnalysisEvent, "conditions">,
 ): Lib.Query =>
   conditions.reduce(
     (query, condition) => Lib.filter(query, STAGE_INDEX, condition),
@@ -61,7 +20,7 @@ export const getEventQuery = (
 export const getQueryEventDefinition = (
   query: Lib.Query,
   name: string | null,
-): EventDefinition => ({
+): AnalysisEvent => ({
   name,
   conditions: Lib.filters(query, STAGE_INDEX),
 });
@@ -73,9 +32,9 @@ export const getQueryEventDefinition = (
  */
 export const addSegmentToEvent = (
   tableQuery: Lib.Query,
-  event: EventDefinition | null,
+  event: AnalysisEvent | null,
   segmentId: SegmentId,
-): EventDefinition | null => {
+): AnalysisEvent | null => {
   const segment = Lib.segmentMetadata(tableQuery, segmentId);
   if (segment === null) {
     return null;

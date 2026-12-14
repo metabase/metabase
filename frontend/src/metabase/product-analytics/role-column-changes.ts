@@ -1,19 +1,19 @@
 import { getObjectKeys } from "metabase/utils/objects";
 import * as Lib from "metabase-lib";
+import type { AnalysisDisplayInfo } from "metabase-lib/analysis";
 import type { EventTableSettings, Table } from "metabase-types/api";
 
-import type { CommonSettings } from "./analyses/types";
 import { findColumnByUniqueKey, findTableRoleColumn } from "./columns";
 
 const STAGE_INDEX = -1;
 
 /** The analysis settings that keep a table setting, under the same key. */
 type KeptTableSettingKey = Extract<
-  keyof CommonSettings,
+  keyof AnalysisDisplayInfo,
   keyof EventTableSettings
 >;
 
-export type KeptTableSettings = Pick<CommonSettings, KeptTableSettingKey>;
+export type KeptTableSettings = Pick<AnalysisDisplayInfo, KeptTableSettingKey>;
 
 // Every kept table setting, listed so they can be compared one by one. Each
 // is shown as a change of column, so one whose value isn't a column fails to
@@ -37,7 +37,7 @@ const getColumnDisplayName = (query: Lib.Query, column: Lib.ColumnMetadata) =>
   Lib.displayInfo(query, STAGE_INDEX, column).displayName;
 
 type RoleColumnChangesOptions = {
-  /** The analysis's base query. */
+  /** The analysis's event query. */
   query: Lib.Query;
   table: Table;
   settings: KeptTableSettings;

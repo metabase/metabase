@@ -9,19 +9,19 @@ import type { AnalysisModalType } from "./types";
 
 type ManageMenuItemsProps = {
   card: Card;
-  baseQuery: Lib.Query | undefined;
+  eventQuery: Lib.Query | undefined;
   onOpenModal: (modal: AnalysisModalType) => void;
 };
 
 export const ManageMenuItems = ({
   card,
-  baseQuery,
+  eventQuery,
   onOpenModal,
 }: ManageMenuItemsProps) => {
   const moderationItems = PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(card);
   const canWrite = card.can_write;
   const canDuplicate =
-    baseQuery !== undefined && Lib.queryDisplayInfo(baseQuery).isEditable;
+    eventQuery !== undefined && Lib.queryDisplayInfo(eventQuery).isEditable;
   const canEditCaching = canWrite && PLUGIN_CACHING.isGranularCachingEnabled();
 
   return (

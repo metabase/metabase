@@ -3,7 +3,7 @@ import {
   type ClickObject,
   isCustomClickAction,
 } from "metabase/visualizations/types";
-import type * as Lib from "metabase-lib";
+import type { AnalysisDrill } from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockColumn } from "metabase-types/api/mocks";
 
@@ -28,7 +28,7 @@ const BAR_CLICK: ClickObject = {
 const BAR_DRILL = getHabitDrill(QUERY, 6);
 
 const setup = () => {
-  const onDrill = jest.fn<void, [Lib.AnalysisDrill]>();
+  const onDrill = jest.fn<void, [AnalysisDrill]>();
   const mode = getDrillMode({ query: QUERY, onDrill });
   return { mode, onDrill };
 };

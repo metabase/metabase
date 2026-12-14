@@ -28,7 +28,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import type { AnalysisCard } from "./analysis-card";
-import { getTableQuery } from "./base-query";
+import { getTableQuery } from "./test-utils";
 import {
   JUST_CREATED_STATE,
   isJustCreated,

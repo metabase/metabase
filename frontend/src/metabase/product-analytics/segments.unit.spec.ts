@@ -3,8 +3,12 @@ import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { addSegmentFilter, getTableQuery, readBaseQuery } from "./base-query";
-import { DISCOUNTED_ORDERS_SEGMENT, SEGMENTS_PROVIDER } from "./test-utils";
+import { addSegmentFilter, readSegmentDefinition } from "./segments";
+import {
+  DISCOUNTED_ORDERS_SEGMENT,
+  SEGMENTS_PROVIDER,
+  getTableQuery,
+} from "./test-utils";
 
 const FILTERED_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, {
   stages: [
@@ -29,25 +33,12 @@ const getFilterNames = (query: Lib.Query) =>
     (filter) => Lib.displayInfo(query, -1, filter).displayName,
   );
 
-describe("getTableQuery", () => {
-  it("gives a query on the table with nothing added", () => {
-    const query = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
-
-    expect(Lib.primarySourceTableId(query)).toBe(ORDERS_ID);
-    expect(Lib.stageCount(query)).toBe(1);
-    expect(Lib.filters(query, -1)).toHaveLength(0);
-  });
-
-  it("throws when the table isn't in the metadata provider", () => {
-    expect(() => getTableQuery(SAMPLE_PROVIDER, 999)).toThrow(
-      "No metadata for table 999",
-    );
-  });
-});
-
-describe("readBaseQuery", () => {
+describe("readSegmentDefinition", () => {
   it("reads a stored query with its filters", () => {
-    const query = readBaseQuery(SAMPLE_PROVIDER, Lib.toJsQuery(FILTERED_QUERY));
+    const query = readSegmentDefinition(
+      SAMPLE_PROVIDER,
+      Lib.toJsQuery(FILTERED_QUERY),
+    );
 
     expect(query).not.toBeNull();
     expect(query && getFilterNames(query)).toEqual([
@@ -62,7 +53,7 @@ describe("readBaseQuery", () => {
     ["an object that isn't a query", { foo: "bar" }],
     ["a query with two stages", Lib.toJsQuery(Lib.appendStage(FILTERED_QUERY))],
   ])("gives null for %s", (_description, value) => {
-    expect(readBaseQuery(SAMPLE_PROVIDER, value)).toBeNull();
+    expect(readSegmentDefinition(SAMPLE_PROVIDER, value)).toBeNull();
   });
 });
 

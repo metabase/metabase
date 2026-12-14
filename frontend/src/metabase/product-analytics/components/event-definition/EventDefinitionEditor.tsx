@@ -5,9 +5,9 @@ import { t } from "ttag";
 import { EditableText } from "metabase/common/components/EditableText";
 import { Box, Button, Stack } from "metabase/ui";
 import * as Lib from "metabase-lib";
+import type { AnalysisEvent } from "metabase-lib/analysis";
 
 import {
-  type EventDefinition,
   getConditionsName,
   getEventQuery,
   getQueryEventDefinition,
@@ -19,11 +19,11 @@ const STAGE_INDEX = -1;
 
 type EventDefinitionEditorProps = {
   /** The event to edit, or `null` to define a new one. */
-  value: EventDefinition | null;
+  value: AnalysisEvent | null;
   /** The event table's query, which the conditions filter. */
   tableQuery: Lib.Query;
   onCancel: () => void;
-  onSubmit: (value: EventDefinition) => void;
+  onSubmit: (value: AnalysisEvent) => void;
 };
 
 /**

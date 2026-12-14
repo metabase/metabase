@@ -1,27 +1,22 @@
 import * as Lib from "metabase-lib";
-import type { JsBreakoutClause } from "metabase-types/api";
 
 const STAGE_INDEX = -1;
 
 export type Breakout = {
-  /** The query broken out by the stored breakout. */
+  /** The query broken out by the analysis's breakout. */
   query: Lib.Query;
   clause: Lib.BreakoutClause;
 };
 
 /**
- * A stored breakout, in place of any breakouts `query` has. `null` when its
- * column isn't one `query` can break out by.
+ * An analysis's breakout, in place of any breakouts `query` has. `null` when
+ * its column isn't one `query` can break out by.
  */
 export const getBreakout = (
   query: Lib.Query,
-  value: JsBreakoutClause,
+  breakoutClause: Lib.BreakoutClause,
 ): Breakout | null => {
-  const storedClause = Lib.fromJsBreakoutClause(value);
-  const column =
-    storedClause !== null
-      ? Lib.breakoutColumn(query, STAGE_INDEX, storedClause)
-      : null;
+  const column = Lib.breakoutColumn(query, STAGE_INDEX, breakoutClause);
   if (column === null) {
     return null;
   }
