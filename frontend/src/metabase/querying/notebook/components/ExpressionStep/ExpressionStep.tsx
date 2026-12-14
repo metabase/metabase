@@ -114,6 +114,11 @@ export const ExpressionStep = ({
         return false;
       }
       if (activeEditor !== null) {
+        // a clean editor's Run shows the applied column, so its preview stays open and the
+        // rename makes it stale, instead of closing it with the discarded draft
+        if (editor !== null) {
+          draftPreview?.commit();
+        }
         closeEditor();
       }
       return true;

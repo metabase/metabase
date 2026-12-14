@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
@@ -43,6 +43,7 @@ type PreviewGridProps = {
   series: RawSeries;
   calculatedStart: number;
   labelId?: string;
+  isInert?: boolean;
 };
 
 /**
@@ -55,6 +56,7 @@ export function PreviewGrid({
   series,
   calculatedStart,
   labelId,
+  isInert = false,
 }: PreviewGridProps) {
   const theme = useMantineTheme();
   const tc = useTranslateContent();
@@ -120,6 +122,13 @@ export function PreviewGrid({
       gridRef.current?.setAttribute("aria-labelledby", labelId);
     }
   }, [gridRef, labelId]);
+
+  // inert on the rowgroups, not on the grid, so that an out-of-date grid still scrolls
+  useLayoutEffect(() => {
+    gridRef.current
+      ?.querySelectorAll("[role='rowgroup']")
+      .forEach((rowgroup) => rowgroup.toggleAttribute("inert", isInert));
+  }, [gridRef, isInert, rows]);
 
   return (
     <Box className={S.root} data-testid="custom-column-preview-table">
