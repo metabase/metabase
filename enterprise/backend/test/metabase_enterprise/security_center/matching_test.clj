@@ -548,9 +548,13 @@
                                                                               {:min "1.59.0" :fixed "1.64.8"}
                                                                               {:min "1.65.0" :fixed "1.65.6"}])
                      :model/SecurityAdvisory _ (advisory "SC-3584-THROW-IN" [{:min "1.65.0" :fixed "1.65.9"}])]
-        (with-redefs [config/mb-version-info            {:tag "v1.65.8"}
-                      matching/execute-matching-query! (fn [_] (throw (Exception. "boom")))]
-          (matching/evaluate-all-advisories!))
+        (let [evaluate-advisory! matching/evaluate-advisory!]
+          (with-redefs [config/mb-version-info       {:tag "v1.65.8"}
+                        matching/evaluate-advisory! (fn [advisory instance-version]
+                                                      (if (#{"SC-3584-THROW-OUT" "SC-3584-THROW-IN"} (:advisory_id advisory))
+                                                        (throw (Exception. "boom"))
+                                                        (evaluate-advisory! advisory instance-version)))]
+            (matching/evaluate-all-advisories!)))
         (let [status (fn [id] (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id id))]
           (testing "out of range: stored as not_affected"
             (is (= :not_affected (status "SC-3584-THROW-OUT"))))
