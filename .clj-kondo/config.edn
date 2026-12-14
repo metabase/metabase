@@ -550,6 +550,9 @@
   metabase.metabot.tools.recoverable.pipeline/defpipeline-error                         clojure.core/def
   metabase.models.json-migration/def-json-migration                                     clj-kondo.lint-as/def-catch-all
   metabase.models.util.spec-update/define-spec                                          clojure.core/def
+  metabase-enterprise.tenants.notification-api-test/with-tenant-notification!             clojure.core/fn
+  metabase.notification.api.recipients-test/with-notification                           clojure.core/fn
+  metabase.notification.api.recipients-test/with-notification-on-unreadable-card        clojure.core/fn
   metabase.notification.test-util/with-card-notification                                clojure.core/let
   metabase.notification.test-util/with-system-event-notification!                       clojure.core/let
   metabase.notification.test-util/with-temp-notification                                clojure.core/let

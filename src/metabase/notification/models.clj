@@ -140,7 +140,7 @@
 
 ;;; ---------------------------------------------- Permissions ----------------------------------------------
 
-(defn- payload-readable-fn
+(defn payload-readable-fn
   "A function of a notification, whether the current user can read its payload, with the Cards of the payloads of
   `notifications` read together."
   [notifications]

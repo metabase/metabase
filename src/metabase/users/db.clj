@@ -12,6 +12,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
+   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -153,6 +154,14 @@
   "The user id and group id of the PermissionsGroupMemberships of the Users with `user-ids`."
   [user-ids :- [:set ::lib.schema.id/user]]
   (app-db/select-batched #(t2/select [:model/PermissionsGroupMembership :user_id :group_id] :user_id [:in %]) user-ids))
+
+(mu/defn matching-user-ids :- [:set ::lib.schema.id/user]
+  "The ids of the Users among `:user-ids` of `filters` that match the rest of `filters` (see
+  [[metabase.users.schema/user-filters]]), whatever their status unless `:status` says otherwise."
+  [{:keys [user-ids] :as filters} :- ::users.schema/user-filters]
+  (or (app-db/select-batched-set #(map :id (t2/select [:model/User :id] (h2x/assert-map-or-nil! (filter-clauses (assoc (merge {:status "all"} filters) :user-ids %)))))
+                                 user-ids)
+      #{}))
 
 (mu/defn user-count
   "The number of Users."
