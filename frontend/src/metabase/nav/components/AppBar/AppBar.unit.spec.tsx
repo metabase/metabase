@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 
 import {
@@ -9,6 +10,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   createMockMediaQueryList,
   renderWithProviders,
   screen,
@@ -26,7 +28,7 @@ type SetupOpts = {
   settings?: Settings;
 };
 
-function setup({
+async function setup({
   props: overrides,
   user = createMockUser(),
   settings = createMockSettings(),
@@ -55,6 +57,7 @@ function setup({
       settings: mockSettings(settings),
     }),
   });
+  await act(() => fetchMock.callHistory.flush(true));
   return { props };
 }
 
@@ -79,8 +82,8 @@ describe("AppBar", () => {
       );
     });
 
-    it("renders the desktop app bar", () => {
-      setup({
+    it("renders the desktop app bar", async () => {
+      await setup({
         props: {
           isNavBarEnabled: true,
           isCollectionPathVisible: true,
@@ -99,7 +102,7 @@ describe("AppBar", () => {
     });
 
     it("opens the navbar when the logo is clicked", async () => {
-      const { props } = setup({
+      const { props } = await setup({
         props: {
           isNavBarEnabled: true,
           isNavBarOpen: false,
@@ -111,8 +114,8 @@ describe("AppBar", () => {
       expect(props.onOpenNavbar).toHaveBeenCalledTimes(1);
     });
 
-    it("renders the desktop app bar for saved questions and dashboards", () => {
-      setup({
+    it("renders the desktop app bar for saved questions and dashboards", async () => {
+      await setup({
         props: {
           isCollectionPathVisible: true,
         },
@@ -122,8 +125,8 @@ describe("AppBar", () => {
       expect(screen.queryByTestId("question-lineage")).not.toBeInTheDocument();
     });
 
-    it("renders the desktop app bar for unsaved questions", () => {
-      setup({
+    it("renders the desktop app bar for unsaved questions", async () => {
+      await setup({
         props: {
           isCollectionPathVisible: true,
           isQuestionLineageVisible: true,
@@ -134,8 +137,8 @@ describe("AppBar", () => {
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
     });
 
-    it("renders the search bar when embedded", () => {
-      setup({
+    it("renders the search bar when embedded", async () => {
+      await setup({
         props: {
           isNavBarEnabled: true,
           isCollectionPathVisible: true,
@@ -161,7 +164,7 @@ describe("AppBar", () => {
     });
 
     it("closes the sidebar when embedded search becomes active", async () => {
-      const { props } = setup({
+      const { props } = await setup({
         props: {
           isNavBarEnabled: true,
           isNavBarOpen: true,
@@ -174,8 +177,8 @@ describe("AppBar", () => {
       expect(props.onCloseNavbar).toHaveBeenCalledTimes(1);
     });
 
-    it("renders the mobile app bar", () => {
-      setup({
+    it("renders the mobile app bar", async () => {
+      await setup({
         props: {
           isNavBarEnabled: true,
           isCollectionPathVisible: true,
@@ -195,8 +198,8 @@ describe("AppBar", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("renders the mobile app bar for saved questions and dashboards", () => {
-      setup({
+    it("renders the mobile app bar for saved questions and dashboards", async () => {
+      await setup({
         props: {
           isCollectionPathVisible: true,
         },
@@ -206,8 +209,8 @@ describe("AppBar", () => {
       expect(screen.queryByTestId("question-lineage")).not.toBeInTheDocument();
     });
 
-    it("renders the mobile app bar for unsaved questions", () => {
-      setup({
+    it("renders the mobile app bar for unsaved questions", async () => {
+      await setup({
         props: {
           isCollectionPathVisible: true,
           isQuestionLineageVisible: true,
@@ -218,8 +221,8 @@ describe("AppBar", () => {
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
     });
 
-    it("renders the search bar when embedded", () => {
-      setup({
+    it("renders the search bar when embedded", async () => {
+      await setup({
         props: {
           isNavBarEnabled: true,
           isCollectionPathVisible: true,
