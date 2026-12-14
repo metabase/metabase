@@ -315,14 +315,16 @@ describe("draft actions", () => {
       });
     });
 
-    it("commits a kept operator with no values right away", () => {
-      const { editor, context } = setupPill(mockFilter("status", "is-empty"));
+    it("goes to the operator for a kept operator with no values", () => {
+      const { editor, context, read } = setupPill(
+        mockFilter("status", "is-empty"),
+      );
       editPill(context, editor, 0, "column");
       pickColumn(context, editor, START, SUBTOTAL, 0);
-      expect(findDraft(editor)).toBeNull();
-      expect(getTokensByTree(editor)).toEqual([
-        [mockPill(mockFilter("subtotal", "is-empty"))],
-      ]);
+      expect(read()).toMatchObject({
+        step: "operator",
+        edited: { type: "operator", operator: IS_EMPTY },
+      });
     });
   });
 

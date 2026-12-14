@@ -20,13 +20,7 @@ import {
   getDraftRange,
   readDraft,
 } from "./read";
-import type {
-  ColumnPart,
-  DraftParts,
-  DraftPos,
-  DraftState,
-  DraftStep,
-} from "./types";
+import type { ColumnPart, DraftPos, DraftState, DraftStep } from "./types";
 
 const splitList = (text: string) =>
   text
@@ -104,31 +98,14 @@ export const commitDraft = <F>(
   return true;
 };
 
-/** Places the draft at its default step, and commits it if it takes no values */
-const placeDraftParts = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  draft: DraftPos,
-  parts: DraftParts,
-) => {
-  placeDraftInput(editor, draft, parts, null);
-  const placedDraft = findDraftAt(editor.state.selection.$from);
-  const takesNoValues =
-    placedDraft !== undefined &&
-    !readDraft(placedDraft).allowedSteps.includes("value");
-  if (placedDraft && takesNoValues) {
-    commitDraft(context, editor, placedDraft);
-  }
-};
-
 export const pickColumn = <F>(
-  context: ExtensionContext<F>,
+  { getAdapter }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
   column: FilterColumn,
   targetTree: number,
 ) => {
-  const operators = context.getAdapter().tree(targetTree).operators(column);
+  const operators = getAdapter().tree(targetTree).operators(column);
   const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
@@ -140,11 +117,16 @@ export const pickColumn = <F>(
   const keepsOperator = operators
     .flat()
     .some(({ operator }) => operator === previous?.operator);
-  placeDraftParts(context, editor, draft, {
-    column: columnPart,
-    operator: keepsOperator ? parts.operator : null,
-    values: keepsOperator ? parts.values : [],
-  });
+  placeDraftInput(
+    editor,
+    draft,
+    {
+      column: columnPart,
+      operator: keepsOperator ? parts.operator : null,
+      values: keepsOperator ? parts.values : [],
+    },
+    null,
+  );
 };
 
 export const pickExternalEditor = <F>(
@@ -181,11 +163,19 @@ export const pickOperator = <F>(
   const previous = operatorPart?.operator;
   const keepsValues = previous?.valueKind === operator.valueKind;
   const values = keepsValues ? previousValues : [];
-  placeDraftParts(context, editor, draft, {
-    column,
-    operator: { type: "operator", operator },
-    values,
-  });
+  placeDraftInput(
+    editor,
+    draft,
+    { column, operator: { type: "operator", operator }, values },
+    null,
+  );
+  const placedDraft = findDraftAt(editor.state.selection.$from);
+  const takesNoValues =
+    placedDraft !== undefined &&
+    !readDraft(placedDraft).allowedSteps.includes("value");
+  if (placedDraft && takesNoValues) {
+    commitDraft(context, editor, placedDraft);
+  }
 };
 
 export const editPill = <F>(
