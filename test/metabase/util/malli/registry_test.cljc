@@ -50,6 +50,35 @@
                (mr/validate [:and {:id unique-id} [:re #"\d{3}"] :string] "1234")))
           "Calling validate multiple times with the 'same' schema does not miss cache"))))
 
+(defn- regex-schema-cache-key-entry [schema]
+  #?(:clj  (.getIfPresent ^com.google.common.cache.Cache @#'mr/regex-schema-cache-keys schema)
+     :cljs (.get @#'mr/regex-schema-cache-keys schema)))
+
+(deftest ^:parallel regex-schema-cache-key-is-walked-once-test
+  (testing "a schema with a regex gets its cache key from the weak map after the first lookup, not from a new walk"
+    (let [schema [:re {:id (rand)} #"\d{4}"]
+          k      (#'mr/memoized-schema-cache-key schema)]
+      (is (= (#'mr/schema-cache-key schema) k))
+      (is (identical? k (#'mr/memoized-schema-cache-key schema)))
+      (is (identical? k (regex-schema-cache-key-entry schema)))))
+  (testing "a schema without a regex is its own cache key and gets no weak-map entry, which would hold its own key"
+    (let [schema [:map {:id (rand)} [:x :int]]]
+      (is (= schema (#'mr/memoized-schema-cache-key schema)))
+      (is (nil? (regex-schema-cache-key-entry schema))))))
+
+(deftest definitions-state-test
+  (let [k     (keyword "metabase.util.malli.registry-test" (str (gensym "definitions-state-")))
+        state (mr/definitions-state)]
+    (testing "the first definition of a schema keeps the state"
+      (mr/register! k :int)
+      (is (identical? state (mr/definitions-state))))
+    (testing "the same definition again keeps the state"
+      (mr/register! k :int)
+      (is (identical? state (mr/definitions-state))))
+    (testing "a different definition replaces the state"
+      (mr/register! k :string)
+      (is (not (identical? state (mr/definitions-state)))))))
+
 (mr/def ::int
   :int)
 

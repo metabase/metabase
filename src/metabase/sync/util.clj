@@ -566,6 +566,7 @@
   "Step-specific stats a `sync-fn` may add to its `StepRunMetadata`, across all of the sync/analyze steps."
   [:map {:closed true}
    [:added-indexes          {:optional true} :int]
+   [:chained-ctes           {:optional true} :boolean]
    [:cloud                  {:optional true} :boolean]
    [:created                {:optional true} :int]
    [:default-schema         {:optional true} [:maybe :string]]

@@ -1,13 +1,13 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
-  setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
-  setupRemoteSyncDirtyEndpoint,
-  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncHasSyncedContentEndpointError,
   setupRemoteSyncSettingsEndpoint,
   setupRemoteSyncSettingsEndpointError,
   setupRemoteSyncTestConnectionEndpoint,
@@ -19,11 +19,11 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
   GitSyncMode,
-  RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncWorktree,
@@ -33,13 +33,12 @@ import {
   createMockCollectionItem,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
-  createMockRemoteSyncDirtyItem,
-  createMockRemoteSyncIsDirtyResponse,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
+  createMockTokenFeatures,
   createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -75,12 +74,6 @@ const UNSYNCED_DEPENDENCIES_ERROR =
     ],
   });
 
-const LIBRARY = createMockCollectionItem({
-  id: 10,
-  name: "Library",
-  model: "collection",
-  type: "library",
-});
 const MARKETING = createMockCollectionItem({
   id: 20,
   name: "Marketing",
@@ -109,11 +102,12 @@ type SetupOpts = {
   mode?: GitSyncMode;
   url?: string;
   branch?: string | null;
-  syncType?: RemoteSyncType;
-  library?: CollectionItem;
+  syncType?: RemoteSyncType | null;
   collections?: CollectionItem[];
-  dirty?: RemoteSyncDirtyItem[];
   hasWorktreesError?: boolean;
+  hasSyncedContent?: boolean;
+  hasSyncedContentError?: boolean;
+  showMetabaseLinks?: boolean;
   autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
@@ -121,6 +115,7 @@ type SetupOpts = {
   hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
+  markOfficial?: boolean;
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -137,10 +132,11 @@ function setup({
   url = REPOSITORY_URL,
   branch = "main",
   syncType = "read-write",
-  library = LIBRARY,
   collections = [MARKETING],
-  dirty = [],
   hasWorktreesError = false,
+  hasSyncedContent = false,
+  hasSyncedContentError = false,
+  showMetabaseLinks = true,
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -148,8 +144,13 @@ function setup({
   hasUnsyncedDependenciesError = false,
   worktrees = [],
   branchReadOnly = false,
+  markOfficial = true,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
+    "show-metabase-links": showMetabaseLinks,
+    "token-features": createMockTokenFeatures({
+      whitelabel: !showMetabaseLinks,
+    }),
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
     "git-sync-mode": mode,
@@ -158,6 +159,7 @@ function setup({
     "git-sync-branch": isEnabled ? branch : null,
     "git-sync-auto-import-rate": autoImportRate,
     "git-sync-branch-read-only": branchReadOnly,
+    "git-sync-mark-official": markOfficial,
   });
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
@@ -172,6 +174,7 @@ function setup({
         "git-sync-branch",
         "git-sync-auto-import",
         "git-sync-branch-read-only",
+        "git-sync-mark-official",
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
@@ -186,12 +189,14 @@ function setup({
       collectionItems: collections,
     });
   }
-  setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncCurrentTaskEndpoint();
-  setupRemoteSyncDirtyEndpoint(dirty);
-  setupRemoteSyncIsDirtyEndpoint(
-    createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
-  );
+  if (hasSyncedContentError) {
+    setupRemoteSyncHasSyncedContentEndpointError();
+  } else {
+    setupRemoteSyncHasSyncedContentEndpoint({
+      has_synced_content: hasSyncedContent,
+    });
+  }
   if (hasWorktreesError) {
     setupRemoteSyncWorktreesEndpointError();
   } else {
@@ -211,6 +216,11 @@ function setup({
     });
   }
 
+  const settingsState = mockSettings(settings);
+  if (!showMetabaseLinks) {
+    setupEnterpriseOnlyPlugin("whitelabel");
+  }
+
   renderWithProviders(
     <>
       <SessionPropertiesSubscription />
@@ -221,7 +231,7 @@ function setup({
       withUndos: true,
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: true }),
-        settings: mockSettings(settings),
+        settings: settingsState,
       }),
     },
   );
@@ -243,13 +253,86 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
-  it("sets up git integration of Library and chosen collections", async () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
+  it("keeps the warning but hides the docs link when Metabase links are disabled", async () => {
+    setup({
+      hasSyncedContent: true,
+      syncType: "read-only",
+      showMetabaseLinks: false,
+    });
+    await screen.findByRole("radio", { name: /Read-only/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+    expect(
+      within(screen.getByRole("alert")).queryByRole("link", {
+        name: "Learn more",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns about existing content below the sync type radios", async () => {
+    setup({ hasSyncedContent: true, syncType: "read-only" });
+    await screen.findByRole("radio", { name: /Read-only/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saving these settings will pull content from the repository. Existing content managed by Git sync may be replaced or deleted.",
+    );
+    expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "Learn more",
+      }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("/data-modeling/semantic-layer/remote-sync.html"),
+    );
+  });
+
+  it("shows the warning in the Data Studio form", async () => {
+    setup({
+      triggeredFrom: "data-studio",
+      hasSyncedContent: true,
+      syncType: "read-only",
+    });
+    await screen.findByRole("radio", { name: /Read-only/ });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Existing content may be overwritten",
+    );
+  });
+
+  it("loads the content check before selecting read-only", async () => {
+    setup({ isEnabled: true, syncType: "read-write" });
+    await screen.findByRole("radio", {
+      name: /Read-write/,
+    });
+    expect(
+      fetchMock.callHistory.called(
+        "path:/api/ee/remote-sync/has-synced-content",
+      ),
+    ).toBe(true);
+  });
+
+  it("shows an error when the content check cannot be loaded", async () => {
+    setup({ hasSyncedContentError: true });
+    expect(await screen.findByText("An error occurred")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: /Read-only/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sets up git integration for chosen collections without creating a Library", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     expect(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
@@ -274,8 +357,12 @@ describe("SettingsForm", () => {
       "git-sync-branch": null,
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
-      collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
+      "git-sync-mark-official": true,
+      collections: { [MARKETING.id]: true },
     });
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/library", { method: "POST" }),
+    ).toBe(false);
   });
 
   it("protects main branch of new setups when asked", async () => {
@@ -285,6 +372,7 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
@@ -306,8 +394,81 @@ describe("SettingsForm", () => {
       "git-sync-branch": null,
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": true,
+      "git-sync-mark-official": true,
       collections: null,
     });
+  });
+
+  it("stops marking synced content as official when asked", async () => {
+    const { onSaved } = setup();
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const markOfficialSwitch = await screen.findByRole("switch", {
+      name: /Mark synced content as official/,
+    });
+    expect(markOfficialSwitch).toBeChecked();
+    await userEvent.click(markOfficialSwitch);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-mark-official": false,
+    });
+  });
+
+  it("marks synced content of new setups as official whatever is stored", async () => {
+    const { onSaved } = setup({ isEnabled: false, markOfficial: false });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(
+      await screen.findByRole("switch", {
+        name: /Mark synced content as official/,
+      }),
+    ).toBeChecked();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-mark-official": true,
+    });
+  });
+
+  it("keeps synced content of existing setups unmarked as official", async () => {
+    setup({ isEnabled: true, markOfficial: false });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    expect(
+      await screen.findByRole("switch", {
+        name: /Mark synced content as official/,
+      }),
+    ).not.toBeChecked();
+  });
+
+  it("keeps synced content of existing setups marked as official", async () => {
+    setup({ isEnabled: true, markOfficial: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    expect(
+      await screen.findByRole("switch", {
+        name: /Mark synced content as official/,
+      }),
+    ).toBeChecked();
   });
 
   it("keeps main branch of existing read-write setups unprotected", async () => {
@@ -336,86 +497,27 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
-  it("warns about unpushed changes without blocking protecting main branch", async () => {
-    setup({
-      isEnabled: true,
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
-    });
+  it.each([
+    {
+      syncType: "read-write" as const,
+      radio: /Read-write/,
+    },
+    { syncType: "read-only" as const, radio: /Read-only/ },
+    { syncType: null, radio: /Read-only/ },
+  ])(
+    "preselects saved sync type, or read-only when none is saved, while git integration is off: $syncType",
+    async ({ syncType, radio }) => {
+      setup({ syncType });
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Advanced" }),
-    );
-    expect(
-      screen.queryByText("You have changes that aren't pushed yet"),
-    ).not.toBeInTheDocument();
-    await userEvent.click(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    );
-
-    expect(
-      screen.getByText("You have changes that aren't pushed yet"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Once the main branch is protected, they can't be pushed/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-  });
-
-  it("warns about unpushed changes without blocking publishing from git", async () => {
-    setup({
-      isEnabled: true,
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
-    });
-
-    await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    );
-
-    expect(
-      screen.getByText("You have changes that aren't pushed yet"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Publishing from git discards them when you save/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-  });
-
-  it("does not warn about unpushed changes when every change is pushed", async () => {
-    setup({ isEnabled: true });
-
-    await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    );
-    await userEvent.click(
-      screen.getByRole("radio", { name: /Use git-backed version control/ }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    await userEvent.click(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    );
-
-    expect(
-      screen.queryByText("You have changes that aren't pushed yet"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("sets up read-write sync by default while sync is off, whatever type is saved", async () => {
-    setup({ syncType: "read-only" });
-
-    expect(
-      await screen.findByRole("radio", {
-        name: /Use git-backed version control/,
-      }),
-    ).toBeChecked();
-  });
+      expect(await screen.findByRole("radio", { name: radio })).toBeChecked();
+    },
+  );
 
   it("saves existing read-only setups as read-only", async () => {
     const { onSaved } = setup({ isEnabled: true, syncType: "read-only" });
 
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Read-only/ }),
     ).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     const branchInput = await screen.findByLabelText("Branch");
@@ -438,25 +540,23 @@ describe("SettingsForm", () => {
     expect(screen.queryByLabelText("Repository URL")).not.toBeInTheDocument();
   });
 
-  it("sets up read-write sync after switching back from read-only", async () => {
+  it("sets up read-only sync after switching back from read-write", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
-    await userEvent.click(screen.getByLabelText(/Publish from Git/));
-    await userEvent.click(
-      screen.getByLabelText(/Use git-backed version control/),
-    );
+    await userEvent.click(screen.getByLabelText(/Read-write/));
+    await userEvent.click(screen.getByLabelText(/Read-only/));
     await userEvent.click(
       screen.getByRole("button", { name: "Set up git integration" }),
     );
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
-      "git-sync-type": "read-write",
-      "git-sync-branch-read-only": false,
+      "git-sync-type": "read-only",
+      collections: null,
     });
   });
 
@@ -510,9 +610,7 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
-    await userEvent.click(
-      screen.getByRole("radio", { name: /Publish from Git/ }),
-    );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-only/ }));
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
     expect(
@@ -539,7 +637,7 @@ describe("SettingsForm", () => {
     setup({ worktrees: [createMockRemoteSyncWorktree()] });
 
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Read-only/ }),
     ).toBeEnabled();
   });
 
@@ -552,9 +650,7 @@ describe("SettingsForm", () => {
     expect(
       await screen.findByText(/Delete the worktrees first/),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: /Publish from Git/ }),
-    ).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Read-only/ })).toBeDisabled();
   });
 
   it("keeps automatic pulls off for existing setups that turned them off", async () => {
@@ -590,9 +686,7 @@ describe("SettingsForm", () => {
       screen.getByText("Checks main for changes every 5 minutes."),
     ).toBeInTheDocument();
 
-    await userEvent.click(
-      screen.getByRole("radio", { name: /Use git-backed version control/ }),
-    );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
     expect(
       screen.getByText("Pushes and pulls changes on main when you choose to."),
     ).toBeInTheDocument();
@@ -677,7 +771,6 @@ describe("SettingsForm", () => {
   it("lists shared tenant collections and syncs the chosen ones", async () => {
     const { onSaved } = setup({
       isEnabled: true,
-      library: { ...LIBRARY, is_remote_synced: true },
       tenantCollections: [SECOND_TENANT_COLLECTION, SYNCABLE_TENANT_COLLECTION],
     });
 
@@ -796,10 +889,10 @@ describe("SettingsForm", () => {
       expect(urlInput).toBeEnabled();
       expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("radio", { name: /Publish from Git/ }),
+        screen.queryByRole("radio", { name: /Read-only/ }),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("radio", { name: /Use git-backed version control/ }),
+        screen.queryByRole("radio", { name: /Read-write/ }),
       ).not.toBeInTheDocument();
     });
 
@@ -842,6 +935,30 @@ describe("SettingsForm", () => {
       expect(
         screen.queryByRole("button", { name: "Pull changes now" }),
       ).not.toBeInTheDocument();
+    });
+
+    it("stops marking synced folder content as official when asked", async () => {
+      const { onSaved } = setup({ ...FOLDER_OPTS, isEnabled: false });
+
+      await userEvent.type(
+        await screen.findByLabelText("Folder URL"),
+        FOLDER_URL,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(
+        await screen.findByRole("switch", {
+          name: /Mark synced content as official/,
+        }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Set up git integration" }),
+      );
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      expect(await getSettingsRequestBody()).toMatchObject({
+        "git-sync-url": FOLDER_URL,
+        "git-sync-mark-official": false,
+      });
     });
 
     it("calls onSaved when folder setup is submitted", async () => {
@@ -921,7 +1038,7 @@ describe("SettingsForm", () => {
       expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
       expect(screen.queryByLabelText("Branch")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("radio", { name: /Publish from Git/ }),
+        screen.queryByRole("radio", { name: /Read-only/ }),
       ).not.toBeInTheDocument();
     });
   });

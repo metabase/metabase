@@ -610,7 +610,7 @@ describe("summary formula generator", () => {
 
     permissions.resolve(createMockUserMetabotPermissions());
     expect(await findGenerateOption("revenue per customer")).toHaveAttribute(
-      "aria-selected",
+      "data-combobox-selected",
       "true",
     );
 
