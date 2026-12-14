@@ -11,12 +11,13 @@ import { PLUGIN_UPLOAD_MANAGEMENT } from "metabase/plugins";
 import { useSetting } from "metabase/settings";
 import { Box, Flex, Icon, Modal, Tabs } from "metabase/ui";
 
+import type { AddDataTab } from "../../types";
+
 import S from "./AddDataModal.module.css";
 import { AddDataModalHeader } from "./AddDataModalHeader";
 import { CSVPanel } from "./CSVPanel";
 import { DatabasesPanel } from "./DatabasesPanel";
 import { trackAddDataTabClicked } from "./analytics";
-import type { AddDataTab } from "./types";
 
 const DEFAULT_TAB: AddDataTab = "db";
 

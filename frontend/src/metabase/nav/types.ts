@@ -16,3 +16,5 @@ type StaticBreadcrumbCrumb = {
 };
 
 export type BreadcrumbCrumb = CollectionBreadcrumbCrumb | StaticBreadcrumbCrumb;
+
+export type AddDataTab = "db" | "csv" | "gsheets";

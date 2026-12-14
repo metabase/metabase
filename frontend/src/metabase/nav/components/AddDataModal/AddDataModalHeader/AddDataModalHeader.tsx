@@ -4,8 +4,8 @@ import { Link } from "metabase/common/components/Link";
 import { Box, Flex, Group, Modal } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
+import type { AddDataTab } from "../../../types";
 import { useAddDataState } from "../hooks";
-import type { AddDataTab } from "../types";
 
 type AddDataModalHeaderProps = {
   activeTab: AddDataTab;

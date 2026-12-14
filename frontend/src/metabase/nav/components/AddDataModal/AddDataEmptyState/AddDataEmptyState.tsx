@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { Box, Stack, Text, Title } from "metabase/ui";
 
-import { CONTENT_MAX_WIDTH } from "../constants";
+import { ADD_DATA_CONTENT_MAX_WIDTH } from "../../../constants";
 
 type AddDataEmptyStateProps = {
   title: string;
@@ -20,7 +20,7 @@ export function AddDataEmptyState({
   return (
     <Stack gap="xl" align="center" justify="center" pt="2.5rem">
       {illustration}
-      <Box component="header" ta="center" maw={CONTENT_MAX_WIDTH}>
+      <Box component="header" ta="center" maw={ADD_DATA_CONTENT_MAX_WIDTH}>
         <Title order={2} size="h4" mb="xxs">
           {title}
         </Title>

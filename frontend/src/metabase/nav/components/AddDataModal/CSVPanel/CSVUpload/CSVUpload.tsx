@@ -16,12 +16,12 @@ import { MAX_UPLOAD_STRING, uploadFile } from "metabase/redux/uploads";
 import { Box, Button, Center, Group, Icon, Stack, Text } from "metabase/ui";
 import type { RegularCollectionId } from "metabase-types/api";
 
-import { trackCSVFileInputSelect } from "../../analytics";
 import IconCSV from "../illustrations/csv.svg?component";
-import IconCSVWarning from "../illustrations/csv_warning.svg?component";
 
 import S from "./CSVUpload.module.css";
+import { trackCSVFileInputSelect } from "./analytics";
 import { useCsvFile } from "./hooks";
+import IconCSVWarning from "./illustrations/csv_warning.svg?component";
 
 type CSVUploadProps = {
   onClose: () => void;

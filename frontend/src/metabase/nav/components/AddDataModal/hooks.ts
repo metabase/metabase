@@ -5,7 +5,7 @@ import { getHasAttachedDwh } from "metabase/common/hooks";
 import { canAccessSettings, getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 
-import { getCanUploadToDatabase } from "./utils";
+import { getCanUploadToDatabase } from "../../utils";
 
 /**
  * The upload facts the Add data modal derives from, in one place so the tabs,

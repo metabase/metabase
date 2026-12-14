@@ -1,4 +1,4 @@
-import type { AddDataTab } from "metabase/nav/components/AddDataModal";
+import type { AddDataTab } from "metabase/nav/types";
 
 export type SetupGuideStepId =
   | "create-test-embed"

@@ -1,1 +1,1 @@
-export { AddDataEmptyState } from "./AddDataEmptyState";
+export * from "./AddDataEmptyState";

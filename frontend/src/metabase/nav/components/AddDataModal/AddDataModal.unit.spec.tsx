@@ -28,8 +28,9 @@ import {
 } from "metabase-types/api/mocks";
 import { mockStorageCloudAddOn } from "metabase-types/api/mocks/add-ons";
 
+import type { AddDataTab } from "../../types";
+
 import { AddDataModal } from "./AddDataModal";
-import type { AddDataTab } from "./types";
 
 const ADMIN = createMockUser({ is_superuser: true });
 const REGULAR_USER = createMockUser({ is_superuser: false });

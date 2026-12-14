@@ -1,1 +1,1 @@
-export { AddDataModalHeader } from "./AddDataModalHeader";
+export * from "./AddDataModalHeader";

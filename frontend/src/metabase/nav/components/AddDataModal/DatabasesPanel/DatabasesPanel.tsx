@@ -8,9 +8,10 @@ import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import { Center } from "metabase/ui";
 
+import { ContactAdminAlert } from "../../ContactAdminAlert";
 import { AddDataEmptyState } from "../AddDataEmptyState";
-import { ContactAdminAlert } from "../ContactAdminAlert";
-import { trackDatabaseSelect } from "../analytics";
+
+import { trackDatabaseSelect } from "./analytics";
 
 type DatabasesPanelProps = {
   /** Path of the setup guide that opened this, so the flow can return there. */

@@ -11,11 +11,11 @@ import {
 import { Box, Button, Group } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
+import { ADD_DATA_INNER_WIDTH } from "../../../constants";
+import { getStorageNotProvisionedSubtitle } from "../../../utils";
+import { AddDataLoadingState } from "../../AddDataLoadingState";
+import { ContactAdminAlert } from "../../ContactAdminAlert";
 import { AddDataEmptyState } from "../AddDataEmptyState";
-import { ContactAdminAlert } from "../ContactAdminAlert";
-import { PanelLoadingState } from "../PanelLoadingState";
-import { INNER_WIDTH } from "../constants";
-import { getStorageNotProvisionedSubtitle } from "../utils";
 
 import { CSVUpload } from "./CSVUpload";
 import { useCsvPanelState } from "./hooks";
@@ -29,7 +29,7 @@ export function CSVPanel({ onClose }: CSVPanelProps) {
   const state = useCsvPanelState();
 
   return match(state)
-    .with({ type: "loading" }, () => <PanelLoadingState />)
+    .with({ type: "loading" }, () => <AddDataLoadingState />)
     .with({ type: "provisioning-storage" }, () => <StorageSetupView />)
     .with({ type: "storage-setup-failed" }, () => <StorageSetupErrorView />)
     .with({ type: "storage-not-provisioned" }, () => (
@@ -92,7 +92,7 @@ function EnableUploadsEmptyState({
       <Group gap="sm" justify="center">
         <Button
           variant="filled"
-          w={canOfferStorage ? undefined : INNER_WIDTH}
+          w={canOfferStorage ? undefined : ADD_DATA_INNER_WIDTH}
           component={Link}
           to={Urls.uploadsSettings()}
         >

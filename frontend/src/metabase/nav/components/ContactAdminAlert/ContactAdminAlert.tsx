@@ -4,7 +4,7 @@ import { c, t } from "ttag";
 import { useSetting } from "metabase/settings";
 import { Alert, Icon } from "metabase/ui";
 
-import { CONTENT_MAX_WIDTH } from "../constants";
+import { ADD_DATA_CONTENT_MAX_WIDTH } from "../../constants";
 
 type ContactAdminAlertProps = {
   reason:
@@ -79,7 +79,7 @@ export function ContactAdminAlert({ reason }: ContactAdminAlertProps) {
       size="compact"
       variant="light"
       icon={<Icon name="info" />}
-      maw={CONTENT_MAX_WIDTH}
+      maw={ADD_DATA_CONTENT_MAX_WIDTH}
     >
       {message}
     </Alert>

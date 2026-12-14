@@ -15,7 +15,7 @@ import {
   getUserCanWriteToCollections,
   getUserIsAdmin,
 } from "metabase/current-user";
-import { getCanUploadToDatabase } from "metabase/nav/components/AddDataModal";
+import { getCanUploadToDatabase } from "metabase/nav/utils";
 import { PLUGIN_DATA_APPS, PLUGIN_TENANTS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar, openNavbar } from "metabase/redux/app";

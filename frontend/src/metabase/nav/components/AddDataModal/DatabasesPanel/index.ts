@@ -1,1 +1,1 @@
-export { DatabasesPanel } from "./DatabasesPanel";
+export * from "./DatabasesPanel";

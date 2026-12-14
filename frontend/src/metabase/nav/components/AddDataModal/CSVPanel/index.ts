@@ -1,1 +1,1 @@
-export { CSVPanel } from "./CSVPanel";
+export * from "./CSVPanel";

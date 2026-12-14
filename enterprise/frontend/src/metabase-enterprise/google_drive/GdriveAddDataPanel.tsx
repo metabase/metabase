@@ -17,13 +17,13 @@ import {
   useStoreUrl,
 } from "metabase/common/hooks";
 import { getUserIsAdmin } from "metabase/current-user";
-import { ContactAdminAlert } from "metabase/nav/components/AddDataModal/ContactAdminAlert";
-import { PanelLoadingState } from "metabase/nav/components/AddDataModal/PanelLoadingState";
+import { AddDataLoadingState } from "metabase/nav/components/AddDataLoadingState";
+import { ContactAdminAlert } from "metabase/nav/components/ContactAdminAlert";
 import {
-  CONTENT_MAX_WIDTH,
-  INNER_WIDTH,
-} from "metabase/nav/components/AddDataModal/constants";
-import { getStorageNotProvisionedSubtitle } from "metabase/nav/components/AddDataModal/utils";
+  ADD_DATA_CONTENT_MAX_WIDTH,
+  ADD_DATA_INNER_WIDTH,
+} from "metabase/nav/constants";
+import { getStorageNotProvisionedSubtitle } from "metabase/nav/utils";
 import { useSelector } from "metabase/redux";
 import type { ButtonProps } from "metabase/ui";
 import {
@@ -62,7 +62,7 @@ const PanelWrapper = ({
   return (
     <Stack gap="lg" align="center" justify="center" pt="2.5rem">
       <Center component="img" src={googleSheetImage} w="3rem" />
-      <Box component="header" ta="center" maw={CONTENT_MAX_WIDTH}>
+      <Box component="header" ta="center" maw={ADD_DATA_CONTENT_MAX_WIDTH}>
         <Title order={2} size="h4" mb="sm">
           {title}
         </Title>
@@ -95,11 +95,15 @@ const ConnectionDetails = ({
           color="negative"
           loading={isDeleteInProgress}
           onClick={onDelete}
-          w={INNER_WIDTH}
+          w={ADD_DATA_INNER_WIDTH}
         >
           {disconnectButtonText}
         </Button>
-        <Button onClick={onClose} disabled={isDeleteInProgress} w={INNER_WIDTH}>
+        <Button
+          onClick={onClose}
+          disabled={isDeleteInProgress}
+          w={ADD_DATA_INNER_WIDTH}
+        >
           {connectButtonText}
         </Button>
       </Stack>
@@ -174,7 +178,7 @@ export const GdriveAddDataPanel = ({ onClose }: GdriveAddDataPanelProps) => {
   return match(state)
     .with("provisioning-storage", () => <StorageSetupView />)
     .with("storage-setup-failed", () => <StorageSetupErrorView />)
-    .with("loading", () => <PanelLoadingState />)
+    .with("loading", () => <AddDataLoadingState />)
     .with("ask-admin", () => (
       <PanelWrapper>
         <ContactAdminAlert reason="enable-google-sheets" />
@@ -230,7 +234,7 @@ export const GdriveAddDataPanel = ({ onClose }: GdriveAddDataPanelProps) => {
         <PanelWrapper>
           <Button
             variant="filled"
-            w={INNER_WIDTH}
+            w={ADD_DATA_INNER_WIDTH}
             onClick={() => {
               trackSheetConnectionClick({ from: "add-data-modal" });
               openConnectionModal();
@@ -281,7 +285,7 @@ const ConnectionDetailsButton = ({
   label,
   onClick,
   variant = "filled",
-  w = INNER_WIDTH,
+  w = ADD_DATA_INNER_WIDTH,
 }: {
   label: string;
   onClick: () => void;
