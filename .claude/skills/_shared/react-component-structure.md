@@ -28,6 +28,27 @@ nav/
 - **Import shared code from the same level or above, never from another subtree.** If `BookmarksSection` needs something from `CollectionTree/utils.ts`, move it to `MainNavbar/utils.ts`. A parent imports only the component from a child folder; a type or a helper that both need lives with the parent.
 - **Move code when its usages change.** When a second subtree starts using it, move it up. When only one is left, move it down.
 
+## Submodules
+
+A large module can be split into submodules, such as `querying/common`, `querying/parameters`, and `querying/notebook`. Each submodule follows every rule in this file on its own, as if it were a module.
+
+```
+querying/
+  constants.ts                                    used outside querying, or by several submodules
+  common/                                         shared by several submodules
+    components/
+    types.ts
+    utils.ts
+  parameters/
+    constants.ts  types.ts                        used outside parameters, or by several parameters/components/X
+    components/
+      DateRangeWidget/                            used outside parameters, or by several parameters/components/X
+```
+
+- **Treat the submodule as the module when you apply the nesting rules.** "Outside the module" then means outside the submodule, so a usage in `querying/notebook` is enough to keep a component at the top level of `querying/parameters/components`.
+- **Put code that several submodules share, and that none of them owns, in `common`.** `common` follows the same rules inside.
+- **Import only from the top level of another submodule**, never from a folder nested inside one of its components.
+
 ## Component folders
 
 - **Give a shared component its own folder.** A component used by several files has a folder with its component file, even if it's small.
