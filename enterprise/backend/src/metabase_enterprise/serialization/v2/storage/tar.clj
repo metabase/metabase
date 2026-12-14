@@ -7,9 +7,9 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   [java.io OutputStream]
-   [org.apache.commons.compress.archivers.tar TarArchiveEntry TarArchiveOutputStream]
-   [org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream GzipParameters]))
+   (java.io OutputStream)
+   (org.apache.commons.compress.archivers.tar TarArchiveEntry TarArchiveOutputStream)
+   (org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream GzipParameters)))
 
 (set! *warn-on-reflection* true)
 
