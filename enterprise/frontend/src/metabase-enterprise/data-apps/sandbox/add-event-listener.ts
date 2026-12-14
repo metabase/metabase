@@ -1,0 +1,112 @@
+import { coerceToString } from "metabase/utils/scripts-sandbox/coerce";
+import {
+  ADD_EVENT_LISTENER,
+  GLOBAL_BLOCKED_EVENT_TYPES,
+} from "metabase/utils/scripts-sandbox/distortions-event";
+
+/**
+ * Event types a data app may listen for on its own `document` and `window`.
+ * Headless UI libraries, such as Radix and Base UI under shadcn/ui, listen for
+ * them there to close an overlay on Escape, move through a menu with the arrow
+ * keys, and keep a popover open while someone types with an IME. Every other
+ * type in the shared blocklist, such as clipboard, `input` and `storage`, stays
+ * blocked.
+ */
+export const APP_DOCUMENT_EVENT_TYPES = new Set([
+  "keydown",
+  "keyup",
+  "compositionstart",
+  "compositionupdate",
+  "compositionend",
+]);
+
+const NODE_TYPE_GETTER = Object.getOwnPropertyDescriptor(
+  Node.prototype,
+  "nodeType",
+)?.get;
+
+// Any document answers the native `nodeType` getter with `DOCUMENT_NODE`, and
+// a window is the only object whose `window` property is itself.
+function isDocumentOrWindow(target: unknown): boolean {
+  if (typeof target !== "object" || target === null) {
+    return false;
+  }
+
+  try {
+    if (Reflect.get(target, "window") === target) {
+      return true;
+    }
+  } catch {
+    // Not readable: not a window.
+  }
+
+  try {
+    return NODE_TYPE_GETTER?.call(target) === Node.DOCUMENT_NODE;
+  } catch {
+    return false;
+  }
+}
+
+type AddEventListener = typeof ADD_EVENT_LISTENER;
+
+type AddEventListenerDistortionOpts = {
+  /** The data app's own window, whose document is the app's iframe document. */
+  realm: Window;
+  /** The shared sandbox distortion this one falls back to. */
+  shared: (value: object) => object;
+  /** Reports a blocked call, as the shared distortion does. */
+  reportBlocked: (message: string) => void;
+  errorPrefix: string;
+};
+
+/**
+ * Data-app `addEventListener` distortion. On the app's own `document` and
+ * `window`, it lets a guest listen for [[APP_DOCUMENT_EVENT_TYPES]]. On any
+ * other document or window, such as Metabase's page around the app, it
+ * blocks every type in the shared blocklist. Everything else goes to the shared
+ * distortion. The app's document and window belong to its iframe, so the
+ * check compares with those two objects.
+ */
+export function makeAddEventListenerDistortion(
+  value: object,
+  { realm, shared, reportBlocked, errorPrefix }: AddEventListenerDistortionOpts,
+): AddEventListener | null {
+  if (value !== ADD_EVENT_LISTENER) {
+    return null;
+  }
+
+  // A distortion callback is typed `object -> object` (the membrane erases the
+  // call signature), so restore the signature of the ref it stands in for.
+  const sharedAddEventListener = shared(value) as AddEventListener;
+  const appDocument = realm.document;
+
+  return function addEventListener(
+    this: EventTarget,
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    // Read once, so the check and the registration see the same type.
+    const eventType = coerceToString(type);
+    const isAppDocumentOrWindow = this === appDocument || this === realm;
+
+    if (isAppDocumentOrWindow && APP_DOCUMENT_EVENT_TYPES.has(eventType)) {
+      return ADD_EVENT_LISTENER.call(this, eventType, listener, options);
+    }
+
+    const isOtherDocumentOrWindow =
+      !isAppDocumentOrWindow && isDocumentOrWindow(this);
+
+    if (
+      isOtherDocumentOrWindow &&
+      GLOBAL_BLOCKED_EVENT_TYPES.has(eventType.toLowerCase())
+    ) {
+      const message = `[${errorPrefix}] blocked addEventListener for global event type: ${eventType}`;
+
+      reportBlocked(message);
+      throw new Error(message);
+    }
+
+    return sharedAddEventListener.call(this, eventType, listener, options);
+  };
+}

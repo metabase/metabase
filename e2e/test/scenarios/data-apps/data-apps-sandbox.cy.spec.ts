@@ -33,10 +33,13 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "window-open",
       "alert",
       "history",
-      "keydown-listener",
+      "paste-listener",
       "websocket",
       "sendbeacon",
     ];
+
+    // Listeners overlay libraries add to the app's own document and window.
+    const ALLOWED_PROBE_IDS = ["keydown-listener", "composition-listener"];
 
     it("blocks dangerous globals, strips innerHTML, gates XHR, and blocks cross-origin fetch but permits allowed_hosts", () => {
       // The allowed host is stubbed with a CORS header so the sandbox's real
@@ -56,6 +59,10 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
             "have.text",
             "blocked",
           );
+        });
+
+        ALLOWED_PROBE_IDS.forEach((id) => {
+          cy.findByTestId(`probe-${id}`).should("have.text", "not blocked");
         });
 
         cy.findByTestId("probe-innerhtml").should("have.text", "stripped");

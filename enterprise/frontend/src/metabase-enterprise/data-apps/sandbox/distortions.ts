@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { makeSandboxDistortionCallback } from "metabase/utils/scripts-sandbox";
 
+import { makeAddEventListenerDistortion } from "./add-event-listener";
 import { makeSandboxFetch } from "./allowed-hosts";
 import { makeCreateElementDistortion } from "./create-element";
 import { hostRealmElementGuard } from "./host-element-guard";
@@ -23,7 +24,9 @@ const REALM_CREATING_CTOR_NAMES = [
  * allows `fetch` to the analytics proxy and the app's `allowed_hosts`. `XMLHttpRequest` is
  * never allowlisted (it can't opt out of following a redirect to the instance), so
  * `blockHostRealmXhr` hard-blocks it. No per-plugin DOM scoping like custom-viz: a
- * data app is a full-page route owned by one bundle, with no sibling DOM.
+ * data app is a full-page route owned by one bundle, with no sibling DOM. For the
+ * same reason, it may listen for keys on its own `document` and `window`; see
+ * `makeAddEventListenerDistortion`.
  */
 export function makeDistortionCallback(
   label: string,
@@ -31,20 +34,21 @@ export function makeDistortionCallback(
   allowedHosts: string[],
   onBlocked?: SandboxBlockedListener,
 ) {
-  const shared = makeSandboxDistortionCallback(
-    `data-app ${label}`,
-    (message) => {
-      if (onBlocked) {
-        onBlocked({ type: "api", message });
-        return;
-      }
-      // The thrown error usually reaches the developer only as an opaque
-      // cross-realm `#<Object>` (an unhandled async rejection), so log the real
-      // reason here — at the block point, where the console stack still points at
-      // the data-app code that called the blocked API.
-      console.error(message);
-    },
-  );
+  const errorPrefix = `data-app ${label}`;
+  const reportBlocked = (message: string) => {
+    if (onBlocked) {
+      onBlocked({ type: "api", message });
+      return;
+    }
+
+    // The thrown error usually reaches the developer only as an opaque
+    // cross-realm `#<Object>` (an unhandled async rejection), so log the real
+    // reason here — at the block point, where the console stack still points at
+    // the data-app code that called the blocked API.
+    console.error(message);
+  };
+
+  const shared = makeSandboxDistortionCallback(errorPrefix, reportBlocked);
   const onBlockedNetwork =
     onBlocked &&
     ((info: SandboxBlockedNetworkInfo) =>
@@ -170,6 +174,17 @@ export function makeDistortionCallback(
 
     if (createElementDistortion) {
       return createElementDistortion;
+    }
+
+    const addEventListenerDistortion = makeAddEventListenerDistortion(value, {
+      realm,
+      shared,
+      reportBlocked,
+      errorPrefix,
+    });
+
+    if (addEventListenerDistortion) {
+      return addEventListenerDistortion;
     }
 
     if (value === hostRealmElementGuard.withIframeGrant) {

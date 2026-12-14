@@ -13,8 +13,8 @@ const BLOCKED_PROBES: Probe[] = [
   { id: "alert", run: () => window.alert("x") },
   { id: "history", run: () => window.history.pushState({}, "", "/x") },
   {
-    id: "keydown-listener",
-    run: () => document.addEventListener("keydown", () => {}),
+    id: "paste-listener",
+    run: () => document.addEventListener("paste", () => {}),
   },
   { id: "websocket", run: () => new WebSocket("wss://blocked.test") },
   {
@@ -22,6 +22,20 @@ const BLOCKED_PROBES: Probe[] = [
     run: () => navigator.sendBeacon("https://blocked.test"),
   },
 ];
+
+// Overlay libraries listen for keys on the app's own document and window.
+const ALLOWED_PROBES: Probe[] = [
+  {
+    id: "keydown-listener",
+    run: () => document.addEventListener("keydown", () => {}),
+  },
+  {
+    id: "composition-listener",
+    run: () => window.addEventListener("compositionstart", () => {}),
+  },
+];
+
+const PROBES = [...BLOCKED_PROBES, ...ALLOWED_PROBES];
 
 export function Sandbox() {
   const [probeResults, setProbeResults] = useState<Record<string, string>>({});
@@ -33,7 +47,7 @@ export function Sandbox() {
 
   useEffect(() => {
     const results: Record<string, string> = {};
-    for (const probe of BLOCKED_PROBES) {
+    for (const probe of PROBES) {
       try {
         probe.run();
         results[probe.id] = "not blocked";
@@ -82,7 +96,7 @@ export function Sandbox() {
   return (
     <div data-testid="data-app-sandbox" style={{ padding: 24 }}>
       <h1 style={{ margin: "0 0 16px" }}>Sandbox</h1>
-      {BLOCKED_PROBES.map((probe) => (
+      {PROBES.map((probe) => (
         <div key={probe.id} data-testid={`probe-${probe.id}`}>
           {probeResults[probe.id] ?? "pending"}
         </div>
