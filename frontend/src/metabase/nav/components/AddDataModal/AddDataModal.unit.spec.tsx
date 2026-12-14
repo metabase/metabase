@@ -161,6 +161,17 @@ describe("AddDataModal", () => {
       expect(getTab("Database")).toHaveAttribute("aria-selected", "true");
     });
 
+    it("returns to the initial tab when the modal is reopened with it", async () => {
+      const { rerenderWithTab } = setup({ initialTab: "db" });
+      await userEvent.click(getTab("CSV"));
+      expect(getTab("CSV")).toHaveAttribute("aria-selected", "true");
+
+      rerenderWithTab(undefined);
+      rerenderWithTab("db");
+
+      expect(getTab("Database")).toHaveAttribute("aria-selected", "true");
+    });
+
     it("does not offer Google Sheets on self-hosted instances", () => {
       setup();
 

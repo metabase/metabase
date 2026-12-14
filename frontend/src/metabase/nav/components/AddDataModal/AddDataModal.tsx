@@ -18,6 +18,8 @@ import { DatabasesPanel } from "./DatabasesPanel";
 import { trackAddDataTabClicked } from "./analytics";
 import type { AddDataTab } from "./types";
 
+const DEFAULT_TAB: AddDataTab = "db";
+
 type AddDataModalProps = {
   initialTab?: AddDataTab;
   /** Path of the setup guide that opened this, so the flow can return there. */
@@ -55,15 +57,17 @@ type AddDataModalContentProps = {
 };
 
 function AddDataModalContent({
-  initialTab = "db",
+  initialTab,
   returnToSetupGuide,
   opened,
   onClose,
 }: AddDataModalContentProps) {
   const { isPurchaseModalOpened } = useStorageSetup();
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const [activeTab, setActiveTab] = useState<AddDataTab>(
+    initialTab ?? DEFAULT_TAB,
+  );
 
-  useDidUpdate(() => setActiveTab(initialTab), [initialTab]);
+  useDidUpdate(() => setActiveTab(initialTab ?? DEFAULT_TAB), [initialTab]);
 
   const handleTabChange = (tab: AddDataTab | null) => {
     if (tab === null || tab === activeTab) {
