@@ -10,6 +10,7 @@ import type { GroupMappings } from "./group";
 import type { MetabotLimitPeriod, MetabotLimitType } from "./metabot";
 import type { NotificationRecipient } from "./notification";
 import type { UserId } from "./user";
+import type { MetabaseInfo } from "./util";
 
 export interface OidcAuthProvider {
   type: "oidc";
@@ -197,9 +198,7 @@ export interface FontFile {
 
 export type FontFormat = "woff" | "woff2" | "truetype";
 
-export interface Version {
-  tag?: string;
-}
+export type Version = Partial<MetabaseInfo["version"]>;
 
 export interface VersionInfoRecord {
   version: string; // tag

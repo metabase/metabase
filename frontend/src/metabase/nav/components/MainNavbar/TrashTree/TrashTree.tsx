@@ -1,13 +1,10 @@
 import { useMemo } from "react";
 
-import { SidebarSection } from "metabase/nav/components/Sidebar";
-import type { NavbarCollection } from "metabase/nav/types";
 import type { Collection } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
+import type { CollectionTreeSelection, NavbarCollection } from "../types";
 
 type TrashTreeProps = {
   trashCollection: Collection | undefined;

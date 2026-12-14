@@ -6,8 +6,9 @@ import {
   isRootPersonalCollection,
   isSyncedCollection,
 } from "metabase/common/collections/utils";
-import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionId } from "metabase-types/api";
+
+import type { NavbarCollection } from "../types";
 
 type GetNavbarCollectionsOpts = {
   rootCollection: NavbarCollection | undefined;

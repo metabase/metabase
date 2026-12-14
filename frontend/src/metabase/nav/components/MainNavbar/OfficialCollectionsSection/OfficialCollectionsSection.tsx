@@ -8,20 +8,16 @@ import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
 import { useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled, useUserSetting } from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import type { CollectionItem } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
 import { trackNewCollectionFromNavInitiated } from "../analytics";
+import type { CollectionTreeSelection } from "../types";
 
 import { getOfficialCollections } from "./utils";
 
