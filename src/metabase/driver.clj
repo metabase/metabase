@@ -2261,7 +2261,8 @@
    (1) role is null, corresponding to the privileges of the DB connection's current user
    (2) role is not null, corresponding to the privileges of the role
 
-   The option `:timeout-seconds`, when given, is the longest that each statement the method sends may run."
+   An implementation may honor the option `:timeout-seconds`, the longest that each statement it sends may run; the
+   Postgres, SQL Server and Oracle implementations do."
   {:added "0.48.0", :arglists '([driver database & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
