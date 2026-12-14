@@ -39,15 +39,6 @@ The database port. E.g., 3306.
 
 The name of the database you want to connect to.
 
-### Authentication method
-
-Choose how Metabase authenticates to Redshift:
-
-- **Username & password**: Metabase connects with the [username](#username) and [password](#password) that you enter. This method is the default.
-- **IAM instance profile**: Metabase connects with the AWS IAM role of the instance that runs Metabase, like an EC2 instance profile. You don't enter a username or password. In AWS, give that role access to your Redshift cluster or workgroup.
-
-If you paste a [connection string](#connection-string) that starts with `jdbc:redshift:iam://`, Metabase sets the authentication method to **IAM instance profile**.
-
 ### Schemas
 
 Here you can specify which schemas you want to sync and scan. Options are:
@@ -71,17 +62,20 @@ Let's say you have three schemas: foo, bar, and baz.
 
 Note that only the `*` wildcard is supported; you can't use other special characters or regexes.
 
+### Authentication method
+
+- **Username & password** (default): Metabase connects with the username and password you enter.
+- **IAM instance profile**: for self-hosted Metabase on AWS. Metabase connects with the IAM role of the machine it runs on, like an EC2 instance profile, so you don't enter a username or password. See [IAM authentication](https://docs.aws.amazon.com/redshift/latest/mgmt/jdbc20-configure-authentication-ssl.html#jdbc20-configure-iam-authentication) in the AWS docs.
+
+If you paste a connection string that starts with `jdbc:redshift:iam://`, Metabase selects **IAM instance profile**.
+
 ### Username
 
 > In order for sync and scan to work, make sure this database user account has access to the `information_schema`.
 
-Only for the **Username & password** [authentication method](#authentication-method).
-
 The username Metabase uses to connect to your database. Create a dedicated database user for Metabase with read-only access to the schemas and tables you want to analyze. For write operations like uploads, actions, or transforms, use a separate [writable connection](../writable-connection.md). For instructions, see [Database users, roles, and privileges](../users-roles-privileges.md). You can set up multiple connections to the same database using different user accounts, each with different sets of privileges.
 
 ### Password
-
-Only for the **Username & password** [authentication method](#authentication-method).
 
 The password for the username that you use to connect to the database.
 
