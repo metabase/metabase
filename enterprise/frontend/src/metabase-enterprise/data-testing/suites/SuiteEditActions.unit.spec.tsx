@@ -60,7 +60,7 @@ async function deleteSuite() {
     await screen.findByRole("menuitem", { name: /Delete suite/ }),
   );
   expect(
-    await screen.findByText("The tests in it aren't deleted."),
+    await screen.findByText("The tests in this suite won’t be deleted."),
   ).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 }
@@ -115,6 +115,7 @@ describe("SuiteMenu", () => {
         "The suite wasn't deleted: You don't have permissions to do that.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByText("Suite list")).not.toBeInTheDocument();
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({

@@ -1,3 +1,46 @@
+.header > :first-child {
+  flex: 1;
+  min-width: 0;
+  gap: var(--mantine-spacing-xs);
+}
+
+.name,
+.description {
+  padding: 0;
+  min-height: 0;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+
+  &:hover,
+  &:focus {
+    border-bottom-color: var(--mb-color-border-brand);
+  }
+}
+
+.name {
+  font-size: var(--mantine-h3-font-size);
+  line-height: var(--mantine-h3-line-height);
+  font-weight: bold;
+}
+
+.description {
+  color: var(--mb-color-text-secondary);
+}
+
+.labelWrapper {
+  min-width: 0;
+  flex: 1;
+}
+
+.memberRow:hover,
+.option:hover,
+.option:focus-within {
+  background-color: var(--mb-color-background_surface-primary-hover);
+}
+
 .memberRow {
   border-bottom: 1px solid var(--mb-color-border-neutral);
   cursor: grab;

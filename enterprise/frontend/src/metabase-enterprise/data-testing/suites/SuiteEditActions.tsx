@@ -1,4 +1,5 @@
 import { useDisclosure } from "@mantine/hooks";
+import { useState } from "react";
 import { t } from "ttag";
 
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
@@ -44,7 +45,8 @@ export function SuiteMenu({ suite }: { suite: TestSuite }) {
     isDeleteModalOpened,
     { open: openDeleteModal, close: closeDeleteModal },
   ] = useDisclosure(false);
-  const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
+  const [deleteError, setDeleteError] = useState<string>();
+  const { sendSuccessToast } = useMetadataToasts();
 
   if (!canEdit) {
     return null;
@@ -52,13 +54,13 @@ export function SuiteMenu({ suite }: { suite: TestSuite }) {
 
   const handleDelete = async () => {
     const { error } = await deleteSuite(suite.id);
-    closeDeleteModal();
     if (error !== undefined) {
       trackDataTestSuiteDeleted({ suiteId: suite.id, result: "failure" });
-      sendErrorToast(getSuiteDeleteErrorMessage(error));
+      setDeleteError(getSuiteDeleteErrorMessage(error));
       return;
     }
     trackDataTestSuiteDeleted({ suiteId: suite.id, result: "success" });
+    closeDeleteModal();
     sendSuccessToast(t`Suite deleted`);
     navigate(Urls.dataStudioTestSuites());
   };
@@ -88,10 +90,14 @@ export function SuiteMenu({ suite }: { suite: TestSuite }) {
       <ConfirmModal
         opened={isDeleteModalOpened}
         title={t`Delete ${suite.name}?`}
-        message={t`The tests in it aren't deleted.`}
+        message={t`The tests in this suite won’t be deleted.`}
         confirmButtonText={t`Delete`}
         onConfirm={handleDelete}
-        onClose={closeDeleteModal}
+        errorMessage={deleteError}
+        onClose={() => {
+          setDeleteError(undefined);
+          closeDeleteModal();
+        }}
       />
     </>
   );

@@ -1,7 +1,9 @@
 import { KeyboardSensor, PointerSensor, useSensor } from "@dnd-kit/core";
-import { useDisclosure } from "@mantine/hooks";
+import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { useHotkeys } from "@mantine/hooks";
 import { useMemo, useState } from "react";
 import { msgid, ngettext, t } from "ttag";
+import _ from "underscore";
 
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -10,21 +12,21 @@ import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/Da
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
   PaneHeader,
-  PanelHeaderTitle,
+  PaneHeaderActions,
 } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useNavigate, useParams } from "metabase/router";
 import {
   ActionIcon,
-  Button,
+  Box,
   Card,
   Checkbox,
+  Divider,
   FixedSizeIcon,
+  Flex,
   Group,
   Icon,
-  Modal,
-  ScrollArea,
   Stack,
   Text,
   TextInput,
@@ -59,6 +61,7 @@ import {
 } from "./use-suite-test-catalog";
 import {
   getSuiteSaveErrorMessage,
+  getTestTypeIcon,
   getTestTypeLabel,
   getUnavailableTestName,
 } from "./utils";
@@ -170,7 +173,9 @@ function SuiteEditor({
   suite: TestSuite | undefined;
   catalog: SuiteTestCatalog;
 }) {
-  const [draft, setDraft] = useState(() => getInitialDraft(suite));
+  const [initialDraft] = useState(() => getInitialDraft(suite));
+  const [draft, setDraft] = useState(initialDraft);
+  const isDirty = !_.isEqual(draft, initialDraft);
   const { save, isSaving } = useSaveSuite(suite);
   const navigate = useNavigate();
 
@@ -184,47 +189,69 @@ function SuiteEditor({
   const setMembers = (members: DraftMember[]) =>
     setDraft((current) => ({ ...current, members }));
 
-  const header = (
-    <EditorHeader
-      title={suite === undefined ? t`New suite` : t`Edit ${suite.name}`}
-      canSave={draft.name.trim().length > 0 && !isSaving}
-      onSave={() => save(draft)}
-      onCancel={handleCancel}
-    />
-  );
-
-  const details = (
-    <Stack gap="md">
-      <TextInput
-        label={t`Name`}
-        placeholder={t`Nightly revenue checks`}
-        value={draft.name}
-        onChange={(event) => {
-          const name = event.target.value;
-          setDraft((current) => ({ ...current, name }));
-        }}
-      />
-      <Textarea
-        label={t`Description`}
-        placeholder={t`What this suite checks`}
-        autosize
-        minRows={2}
-        value={draft.description}
-        onChange={(event) => {
-          const description = event.target.value;
-          setDraft((current) => ({ ...current, description }));
-        }}
-      />
-    </Stack>
-  );
+  const isValid = draft.name.trim().length > 0;
+  const handleSave = () => {
+    if (isDirty && isValid && !isSaving) {
+      save(draft);
+    }
+  };
+  useHotkeys([["mod+s", handleSave]], []);
 
   return (
-    <Stack gap="lg" maw={880}>
-      {header}
-      <Card withBorder p="lg">
-        {details}
-      </Card>
-      <MemberListWithPicker
+    <Stack gap="xl" h="100%" mih={440}>
+      <PaneHeader
+        breadcrumbs={
+          <DataStudioBreadcrumbs>
+            <Link to={Urls.dataStudioTestSuites()}>{t`Test suites`}</Link>
+            {suite === undefined ? t`New suite` : t`Edit ${suite.name}`}
+          </DataStudioBreadcrumbs>
+        }
+        title={
+          <TextInput
+            flex={1}
+            miw={0}
+            aria-label={t`Name`}
+            placeholder={t`Suite name`}
+            autoFocus={suite === undefined}
+            variant="unstyled"
+            classNames={{ input: S.name }}
+            value={draft.name}
+            onChange={(event) => {
+              const name = event.target.value;
+              setDraft((current) => ({ ...current, name }));
+            }}
+          />
+        }
+        tabs={
+          <Textarea
+            aria-label={t`Description`}
+            placeholder={t`Add a description`}
+            variant="unstyled"
+            autosize
+            minRows={1}
+            maxRows={4}
+            classNames={{ input: S.description }}
+            value={draft.description}
+            onChange={(event) => {
+              const description = event.target.value;
+              setDraft((current) => ({ ...current, description }));
+            }}
+          />
+        }
+        icon="test_tube"
+        className={S.header}
+        actions={
+          <PaneHeaderActions
+            isDirty={isDirty}
+            alwaysVisible
+            isValid={isValid}
+            isSaving={isSaving}
+            onSave={handleSave}
+            onCancel={handleCancel}
+          />
+        }
+      />
+      <SuiteTests
         members={draft.members}
         catalog={catalog}
         onChange={setMembers}
@@ -233,61 +260,58 @@ function SuiteEditor({
   );
 }
 
-function EditorHeader({
-  title,
-  canSave,
-  onSave,
-  onCancel,
-}: {
-  title: string;
-  canSave: boolean;
-  onSave: () => void;
-  onCancel: () => void;
-}) {
-  const actions = (
-    <Group gap="sm" wrap="nowrap">
-      <Button onClick={onCancel}>{t`Cancel`}</Button>
-      <Button variant="filled" disabled={!canSave} onClick={onSave}>
-        {t`Save`}
-      </Button>
-    </Group>
-  );
-
-  return (
-    <PaneHeader
-      breadcrumbs={
-        <DataStudioBreadcrumbs>
-          <Link to={Urls.dataStudioTestSuites()}>{t`Test suites`}</Link>
-          {title}
-        </DataStudioBreadcrumbs>
-      }
-      title={<PanelHeaderTitle>{title}</PanelHeaderTitle>}
-      icon="test_tube"
-      actions={actions}
-    />
-  );
-}
-
-function SortableMembers({
-  members,
-  catalog,
-  onChange,
-  emptyLabel,
-}: {
+type SuiteTestsProps = {
   members: DraftMember[];
   catalog: SuiteTestCatalog;
   onChange: (members: DraftMember[]) => void;
-  emptyLabel: string;
-}) {
+};
+
+function SuiteTests({ members, catalog, onChange }: SuiteTestsProps) {
+  return (
+    <Card withBorder p={0} flex={1} mih={0}>
+      <Flex h="100%">
+        <TestPicker members={members} catalog={catalog} onChange={onChange} />
+        <Divider orientation="vertical" />
+        <Stack gap={0} flex={1} miw={0}>
+          <Stack gap={2} px="lg" py="md">
+            <Text fw="bold" aria-live="polite">
+              {ngettext(
+                msgid`Run order (${members.length} test)`,
+                `Run order (${members.length} tests)`,
+                members.length,
+              )}
+            </Text>
+            <Text
+              fz="sm"
+              c="text-secondary"
+            >{t`Drag to reorder, or use Space and the arrow keys.`}</Text>
+          </Stack>
+          <Divider />
+          <Box flex={1} style={{ overflow: "auto" }}>
+            <SortableMembers
+              members={members}
+              catalog={catalog}
+              onChange={onChange}
+            />
+          </Box>
+        </Stack>
+      </Flex>
+    </Card>
+  );
+}
+
+function SortableMembers({ members, catalog, onChange }: SuiteTestsProps) {
   const pointerSensor = useSensor(PointerSensor, {
     activationConstraint: { distance: 5 },
   });
-  const keyboardSensor = useSensor(KeyboardSensor);
+  const keyboardSensor = useSensor(KeyboardSensor, {
+    coordinateGetter: sortableKeyboardCoordinates,
+  });
 
   if (members.length === 0) {
     return (
       <Text c="text-secondary" ta="center" py="xl">
-        {emptyLabel}
+        {t`Select tests to add them to this suite.`}
       </Text>
     );
   }
@@ -333,23 +357,26 @@ function MemberRow({
 }) {
   return (
     <Group
-      gap="md"
+      gap="sm"
       px="sm"
-      py="sm"
+      py="xs"
       wrap="nowrap"
       bg="background_page-primary"
       className={S.memberRow}
     >
       <FixedSizeIcon name="grabber" c="text-secondary" />
-      <Text c="text-secondary" w={20}>
+      <Text c="text-secondary" miw={16}>
         {index + 1}
       </Text>
+      <FixedSizeIcon name={getTestTypeIcon(member.test_type)} c="core-brand" />
       <Stack gap={2} flex={1} miw={0}>
-        <Text fw="bold" truncate>
+        <Text lh="md" fw="bold" truncate title={member.name}>
           {member.name ?? getUnavailableTestName(member.status)}
         </Text>
         {catalogTest !== undefined ? (
-          <SuiteTestSubject catalogTest={catalogTest} />
+          <Box c="text-secondary" fz="sm">
+            <SuiteTestSubject catalogTest={catalogTest} />
+          </Box>
         ) : (
           <Text fz="sm" c="text-secondary">
             {getTestTypeLabel(member.test_type)}
@@ -359,6 +386,7 @@ function MemberRow({
       <ActionIcon
         variant="subtle"
         aria-label={t`Remove`}
+        aria-description={member.name ?? getUnavailableTestName(member.status)}
         onClick={onRemove}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -372,67 +400,8 @@ function MemberRow({
   );
 }
 
-function MemberListWithPicker({
-  members,
-  catalog,
-  onChange,
-}: {
-  members: DraftMember[];
-  catalog: SuiteTestCatalog;
-  onChange: (members: DraftMember[]) => void;
-}) {
-  const [isPickerOpened, { open: openPicker, close: closePicker }] =
-    useDisclosure(false);
-
-  return (
-    <Stack gap="sm">
-      <Group justify="space-between">
-        <Stack gap={0}>
-          <Text fw="bold" fz="lg">{t`Tests`}</Text>
-          <Text c="text-secondary" fz="sm">
-            {t`They run in this order. Drag to reorder.`}
-          </Text>
-        </Stack>
-        <Button leftSection={<Icon name="add" />} onClick={openPicker}>
-          {t`Add tests`}
-        </Button>
-      </Group>
-      <Card withBorder p={0}>
-        <SortableMembers
-          members={members}
-          catalog={catalog}
-          onChange={onChange}
-          emptyLabel={t`No tests yet.`}
-        />
-      </Card>
-      {isPickerOpened && (
-        <TestPickerModal
-          members={members}
-          catalog={catalog}
-          onAdd={(added) => {
-            onChange([...members, ...added]);
-            closePicker();
-          }}
-          onClose={closePicker}
-        />
-      )}
-    </Stack>
-  );
-}
-
-function TestPickerModal({
-  members,
-  catalog,
-  onAdd,
-  onClose,
-}: {
-  members: DraftMember[];
-  catalog: SuiteTestCatalog;
-  onAdd: (members: DraftMember[]) => void;
-  onClose: () => void;
-}) {
+function TestPicker({ members, catalog, onChange }: SuiteTestsProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const memberKeys = useMemo(
     () => new Set(members.map((member) => member.key)),
     [members],
@@ -441,76 +410,50 @@ function TestPickerModal({
     matchesSearch(catalogTest, searchQuery),
   );
 
-  const toggle = (key: string) =>
-    setSelectedKeys((current) => {
-      const next = new Set(current);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
-
-  const handleAdd = () =>
-    onAdd(
-      catalog.tests
-        .map(toDraftMember)
-        .filter((member) => selectedKeys.has(member.key)),
+  const toggle = (test: SuiteCatalogTest) => {
+    const member = toDraftMember(test);
+    onChange(
+      memberKeys.has(member.key)
+        ? members.filter((item) => item.key !== member.key)
+        : [...members, member],
     );
+  };
 
   return (
-    <Modal opened size="lg" title={t`Add tests`} onClose={onClose}>
-      <Stack gap="md">
+    <Stack w="44%" gap={0} miw={0}>
+      <Box p="md">
         <TextInput
           aria-label={t`Search tests`}
           placeholder={t`Search tests…`}
           leftSection={<Icon name="search" />}
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          autoFocus
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setSearchQuery("");
+            }
+          }}
         />
-        <ScrollArea.Autosize mah={420}>
-          <Stack gap="lg">
-            {DATA_TEST_TYPES.map((testType) => (
-              <TestTypeOptions
-                key={testType}
-                testType={testType}
-                tests={visibleTests.filter(
-                  (catalogTest) => catalogTest.testType === testType,
-                )}
-                memberKeys={memberKeys}
-                selectedKeys={selectedKeys}
-                onToggle={toggle}
-              />
-            ))}
-            {visibleTests.length === 0 && (
-              <Text
-                c="text-secondary"
-                ta="center"
-                py="lg"
-              >{t`No tests found`}</Text>
-            )}
-          </Stack>
-        </ScrollArea.Autosize>
-        <Group justify="flex-end">
-          <Button onClick={onClose}>{t`Cancel`}</Button>
-          <Button
-            variant="filled"
-            disabled={selectedKeys.size === 0}
-            onClick={handleAdd}
-          >
-            {selectedKeys.size === 0
-              ? t`Add tests`
-              : ngettext(
-                  msgid`Add ${selectedKeys.size} test`,
-                  `Add ${selectedKeys.size} tests`,
-                  selectedKeys.size,
-                )}
-          </Button>
-        </Group>
+      </Box>
+      <Stack gap="md" pb="md" style={{ overflow: "auto" }}>
+        {DATA_TEST_TYPES.map((testType) => (
+          <TestTypeOptions
+            key={testType}
+            testType={testType}
+            tests={visibleTests.filter((test) => test.testType === testType)}
+            memberKeys={memberKeys}
+            onToggle={toggle}
+          />
+        ))}
+        {visibleTests.length === 0 && (
+          <Text
+            c="text-secondary"
+            ta="center"
+            py="lg"
+          >{t`No tests found`}</Text>
+        )}
       </Stack>
-    </Modal>
+    </Stack>
   );
 }
 
@@ -518,22 +461,20 @@ function TestTypeOptions({
   testType,
   tests,
   memberKeys,
-  selectedKeys,
   onToggle,
 }: {
   testType: DataTestType;
   tests: SuiteCatalogTest[];
   memberKeys: Set<string>;
-  selectedKeys: Set<string>;
-  onToggle: (key: string) => void;
+  onToggle: (test: SuiteCatalogTest) => void;
 }) {
   const definition = getDataTestTypeDefinition(testType);
   if (tests.length === 0) {
     return null;
   }
   return (
-    <Stack gap="xs">
-      <Group gap="xs">
+    <Stack gap={0}>
+      <Group gap="xs" px="md" mb="xs">
         <FixedSizeIcon name={definition.icon} c="text-secondary" />
         <Text fw="bold" c="text-secondary" fz="sm">
           {definition.getTypePluralLabel()}
@@ -544,20 +485,24 @@ function TestTypeOptions({
           catalogTest.testType,
           catalogTest.test.entity_id,
         );
-        const isMember = memberKeys.has(key);
         return (
           <Checkbox
             key={key}
-            disabled={isMember}
-            checked={isMember || selectedKeys.has(key)}
-            onChange={() => onToggle(key)}
+            px="md"
+            py="xs"
+            classNames={{ root: S.option, labelWrapper: S.labelWrapper }}
+            checked={memberKeys.has(key)}
+            onChange={() => onToggle(catalogTest)}
             label={
-              <Group gap="sm" wrap="nowrap">
-                <Text>{catalogTest.test.name}</Text>
-                <SuiteTestSubject catalogTest={catalogTest} />
-              </Group>
+              <Stack gap={2}>
+                <Text lh="md" truncate title={catalogTest.test.name}>
+                  {catalogTest.test.name}
+                </Text>
+                <Box c="text-secondary" fz="sm">
+                  <SuiteTestSubject catalogTest={catalogTest} />
+                </Box>
+              </Stack>
             }
-            description={isMember ? t`Already in this suite` : undefined}
           />
         );
       })}

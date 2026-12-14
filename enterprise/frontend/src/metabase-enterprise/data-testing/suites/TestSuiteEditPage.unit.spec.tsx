@@ -93,18 +93,11 @@ const SUITE = createMockTestSuite({
 });
 
 async function addTests(testNames: string[]) {
-  await userEvent.click(screen.getByRole("button", { name: /Add tests/ }));
   for (const testName of testNames) {
     await userEvent.click(
       await screen.findByRole("checkbox", { name: new RegExp(testName) }),
     );
   }
-  await userEvent.click(
-    screen.getByRole("button", {
-      name:
-        testNames.length === 1 ? "Add 1 test" : `Add ${testNames.length} tests`,
-    }),
-  );
 }
 
 describe("TestSuiteEditPage", () => {
@@ -144,26 +137,19 @@ describe("TestSuiteEditPage", () => {
     });
   });
 
-  it("names how many tests the picker will add", async () => {
+  it("keeps the run order visible while filtering and clearing the catalog", async () => {
     setup();
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Add tests/ }),
-    );
-    await userEvent.click(
-      await screen.findByRole("checkbox", {
-        name: new RegExp(PAID_ORDERS_TEST.name),
-      }),
-    );
+    await addTests([PAID_ORDERS_TEST.name]);
+    expect(screen.getByText("Run order (1 test)")).toBeInTheDocument();
+    const search = screen.getByLabelText("Search tests");
+    await userEvent.type(search, "refunds");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByText(PAID_ORDERS_TEST.name)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(search).toHaveValue("");
     expect(
-      screen.getByRole("button", { name: "Add 1 test" }),
-    ).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("checkbox", { name: new RegExp(REFUNDS_TEST.name) }),
-    );
-    expect(
-      screen.getByRole("button", { name: "Add 2 tests" }),
-    ).toBeInTheDocument();
+      screen.getByRole("checkbox", { name: /Keeps only paid orders/ }),
+    ).toBeChecked();
   });
 
   it("saves an edited suite without the removed test", async () => {
@@ -178,7 +164,7 @@ describe("TestSuiteEditPage", () => {
 
     expect(await screen.findByLabelText("Name")).toHaveValue(SUITE.name);
     await userEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.keyboard("{Control>}s{/Control}");
 
     expect(await screen.findByText("Suite page")).toBeInTheDocument();
     expect(
@@ -233,24 +219,22 @@ describe("TestSuiteEditPage", () => {
       await screen.findByLabelText("Description"),
       "Runs every night",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.keyboard("{Meta>}s{/Meta}");
 
     expect(await screen.findByText("Suite page")).toBeInTheDocument();
   });
 
-  it("doesn't let a test already in the suite be picked again", async () => {
+  it("can uncheck a member in the catalog and add it back once", async () => {
     setup({ suite: SUITE });
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Add tests/ }),
-    );
-
-    expect(
-      await screen.findByRole("checkbox", {
-        name: new RegExp(PAID_ORDERS_TEST.name),
-      }),
-    ).toBeDisabled();
-    expect(screen.getAllByText("Already in this suite")).toHaveLength(2);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /Keeps only paid orders/,
+    });
+    expect(checkbox).toBeChecked();
+    await userEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    await userEvent.click(checkbox);
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
   });
 
   it("names a member whose test is gone apart from one the reader can't see", async () => {
@@ -284,7 +268,9 @@ describe("TestSuiteEditPage", () => {
     setup({ suite: SUITE });
     setupUpdateTestSuiteEndpointError(SUITE.id, 500, {});
 
-    await screen.findByLabelText("Name");
+    const name = await screen.findByLabelText("Name");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.type(name, " updated");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(
@@ -306,7 +292,9 @@ describe("TestSuiteEditPage", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
-    expect(screen.queryByText(PAID_ORDERS_TEST.name)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: /Keeps only paid orders/ }),
+    ).not.toBeChecked();
   });
 
   it("removes a test with the space key", async () => {
