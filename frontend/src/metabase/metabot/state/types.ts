@@ -220,6 +220,7 @@ export const fixedMetabotAgentIds = [
   "sql",
   "ask",
   "explorations",
+  "doctor",
 ] as const;
 type FixedMetabotAgentId = (typeof fixedMetabotAgentIds)[number];
 

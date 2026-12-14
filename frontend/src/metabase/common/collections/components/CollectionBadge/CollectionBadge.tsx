@@ -4,7 +4,7 @@ import { Breadcrumb } from "metabase/common/components/Breadcrumb";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { modelToUrl } from "metabase/urls/modelToUrl";
 import { getName } from "metabase/utils/name";
 import type {
@@ -34,14 +34,14 @@ const CollectionBadgeInner = ({
 }: CollectionBadgeInnerProps) => {
   const tc = useTranslateContent();
   const getIcon = useGetIcon();
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   if (!collection) {
     return null;
   }
 
   const isRegular = isRegularCollection(collection, {
-    isRemoteSyncEnabled,
+    isSyncedContentOfficial,
   });
   const icon = {
     ...getIcon({ ...collection, model: "collection" }),

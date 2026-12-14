@@ -37,17 +37,17 @@ export function getActivityTimelineEvents({
   revisions,
   moderationReviews = [],
   currentUser,
-  isRemoteSyncEnabled,
+  isSyncedContentOfficial,
 }: {
   revisions: Revision[] | undefined;
   moderationReviews?: ModerationReview[];
   currentUser: User | null;
-  isRemoteSyncEnabled: boolean;
+  isSyncedContentOfficial: boolean;
 }): RevisionOrModerationEvent[] {
   return [
     ...getTimelineEvents({ revisions, currentUser }),
     ...getModerationTimelineEvents(moderationReviews, currentUser, {
-      isRemoteSyncEnabled,
+      isSyncedContentOfficial,
     }),
   ].sort(
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
