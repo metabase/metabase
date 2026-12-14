@@ -10,6 +10,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 - New endpoint `GET /api/channel/form-input` returns the same body as `GET /api/pulse/form_input`: the channel types (email, Slack, HTTP), whether each is configured, and the Slack channels and users to post to. It needs the `subscription` application permission and omits Slack for sandboxed, impersonated and tenant users. `GET /api/pulse/form_input` still works, and the pulse API will go in a later release.
 - `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.
 - `POST /api/pulse/test` ignores the alert fields `alert_condition`, `alert_first_only` and `alert_above_goal`, which have no effect, and it requires `dashboard_id`: it only sends a test of a dashboard subscription, and returns `400 Bad Request` without `dashboard_id`. To test an alert, use `POST /api/notification/send`.
+- Notification handlers in the request bodies and responses of `/api/notification` have `subject`, `attachment_only`
+  and `include_pdf`. `attachment_only` and `include_pdf` default to `false`. `subject` is optional or `null`; when
+  given, it is a single line of at most 255 characters, not blank.
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
