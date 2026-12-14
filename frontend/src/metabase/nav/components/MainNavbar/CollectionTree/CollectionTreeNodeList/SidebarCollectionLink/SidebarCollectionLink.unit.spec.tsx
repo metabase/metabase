@@ -16,6 +16,7 @@ import { SidebarCollectionLink } from "./SidebarCollectionLink";
 type SetupOpts = {
   collection?: Collection;
   settings?: Settings;
+  isSelected?: boolean;
 };
 
 function setup({
@@ -25,18 +26,20 @@ function setup({
     "git-sync-enabled": true,
     "git-sync-mark-official": false,
   }),
+  isSelected = false,
 }: SetupOpts = {}) {
   const settingsState = mockSettings(settings);
   setupEnterpriseOnlyPlugin("official_collections");
+  const onToggleExpand = jest.fn<void, []>();
   renderWithProviders(
     <SidebarCollectionLink
       collection={collection}
       depth={0}
       hasChildren
       isExpanded={false}
-      isSelected={false}
+      isSelected={isSelected}
       onSelect={jest.fn<void, []>()}
-      onToggleExpand={jest.fn<void, []>()}
+      onToggleExpand={onToggleExpand}
     />,
     {
       withDND: true,
@@ -44,9 +47,22 @@ function setup({
       storeInitialState: createMockState({ settings: settingsState }),
     },
   );
+
+  return { onToggleExpand };
 }
 
 describe("SidebarCollectionLink", () => {
+  it.each([{ isSelected: false }, { isSelected: true }])(
+    "toggles collection once with chevron when isSelected is $isSelected",
+    async ({ isSelected }) => {
+      const { onToggleExpand } = setup({ isSelected });
+
+      await userEvent.click(screen.getByRole("button", { name: "Expand" }));
+
+      expect(onToggleExpand).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("shows the full name of a long collection on hover", async () => {
     const name = "Fifth collection with a very long name";
     setup({ collection: createMockCollection({ name }) });
