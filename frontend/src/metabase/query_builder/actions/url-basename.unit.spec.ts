@@ -4,6 +4,7 @@
 // These run the same scenarios with and without a basename, against a real
 // router, to show the comparisons agree in both.
 
+import { setupBasename } from "__support__/basename";
 import { createMockMetadataFromState } from "__support__/metadata";
 import {
   createMockQueryBuilderState,
@@ -18,7 +19,6 @@ import {
   getPendingNavigationPath,
   navigate,
 } from "metabase/router";
-import { setBasename } from "metabase/utils/basename";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -90,14 +90,14 @@ async function runUpdateUrl(
 }
 
 describe.each(["", "/metabase"])("updateUrl with basename %j", (basename) => {
+  setupBasename(basename);
+
   beforeEach(() => {
-    setBasename(basename);
     jest.mocked(navigate).mockClear();
     jest.spyOn(console, "warn").mockImplementation(() => {});
   });
 
   afterEach(() => {
-    setBasename("");
     jest.restoreAllMocks();
   });
 
