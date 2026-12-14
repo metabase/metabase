@@ -1,6 +1,9 @@
+import cx from "classnames";
 import { t } from "ttag";
 
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
+
+import S from "./PreviewRefreshButton.module.css";
 
 type PreviewRefreshButtonProps = {
   className?: string;
@@ -16,7 +19,7 @@ export function PreviewRefreshButton({
   return (
     <Tooltip label={t`Refresh`} disabled={isLoading}>
       <ActionIcon
-        className={className}
+        className={cx(S.root, className)}
         variant="filled"
         color="brand"
         size="lg"
@@ -25,7 +28,7 @@ export function PreviewRefreshButton({
         aria-label={t`Refresh`}
         onClick={onClick}
       >
-        <Icon name="play" />
+        <Icon name="play_outlined" className={S.icon} />
       </ActionIcon>
     </Tooltip>
   );

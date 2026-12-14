@@ -1,4 +1,3 @@
-import cx from "classnames";
 import { t } from "ttag";
 
 import { Box, Center, Text } from "metabase/ui";
@@ -19,9 +18,9 @@ type PreviewResultFrameProps = {
 };
 
 /**
- * Shows a result in every state at the same place in the tree, so that the table keeps its
- * scroll position when it becomes out of date. An out-of-date result is dimmed and inert,
- * under a button that refreshes it.
+ * Shows the current, stale and loading results at the same place in the tree, so that the
+ * table keeps its scroll position when it becomes out of date. An out-of-date result is
+ * dimmed and inert, under the Refresh button, which spins while the refresh loads.
  */
 export function PreviewResultFrame({
   result,
@@ -32,12 +31,13 @@ export function PreviewResultFrame({
   const isOutdated = state !== "current";
   return (
     <Box
-      className={cx(S.root, { [S.empty]: result === null })}
+      pos="relative"
+      mih={result === null ? "5rem" : undefined}
       aria-busy={state === "loading"}
       data-testid={isOutdated ? "custom-column-preview-outdated" : undefined}
     >
       {result !== null && (
-        <Box className={cx({ [S.dimmed]: isOutdated })}>
+        <Box opacity={isOutdated ? 0.5 : undefined}>
           <PreviewResultView
             result={result}
             labelId={labelId}

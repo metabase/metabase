@@ -48,6 +48,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 import { isObject } from "metabase-types/guards";
 
+import * as customColumnPreviewModule from "../../NotebookStep/NotebookStepPreview/CustomColumnPreview/custom-column-preview";
 import { Notebook } from "../Notebook";
 
 registerVisualizations();
@@ -816,7 +817,11 @@ describe("Notebook > custom column preview > refresh", () => {
       ),
     );
     await responses.respond(0, createOrdersPreviewDataset(1));
-    await userEvent.click(screen.getByText("Double subtotal"));
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Double subtotal" })).getByText(
+        "Double subtotal",
+      ),
+    );
     await runFormula("[Tax plus one] * 3");
     await responses.respond(1, createOrdersPreviewDataset(101));
     await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
@@ -847,7 +852,11 @@ describe("Notebook > custom column preview > refresh", () => {
 
     await userEvent.click(getPreviewButton());
     await responses.respond(0, createOrdersPreviewDataset(1));
-    await userEvent.click(screen.getByText("Double subtotal"));
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Double subtotal" })).getByText(
+        "Double subtotal",
+      ),
+    );
     await runFormula("[Tax plus one] * 3");
     await responses.respond(1, createOrdersPreviewDataset(101));
     await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
@@ -1073,5 +1082,82 @@ describe("Notebook > custom column preview > refresh", () => {
 
     await waitFor(() => expect(getShownIds()).toEqual(["101", "102", "103"]));
     expect(await getPreviewHeaders()).toContain("Tax plus one v2");
+  });
+});
+
+describe("Notebook > step preview > recovery", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("should offer Refresh on a filter preview after an earlier step changes, and load the changed query", async () => {
+    const query = Lib.filter(
+      createOrdersQuery(),
+      0,
+      Lib.expressionClause(">", [Lib.expressionClause("+", [1, 1]), 1]),
+    );
+    setup({ query, getDataset: () => createMockDataset() });
+
+    await userEvent.click(
+      within(screen.getByTestId("step-filter-0-0")).getByTestId(
+        "step-preview-button",
+      ),
+    );
+    await waitFor(() => expect(getPreviewQueries()).toHaveLength(1));
+    await userEvent.dblClick(
+      within(screen.getByRole("group", { name: "Tax plus one" })).getByText(
+        "Tax plus one",
+      ),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename Tax plus one" }),
+      " v2{Enter}",
+    );
+    const refreshButton = await within(
+      screen.getByTestId("preview-root"),
+    ).findByRole("button", { name: "Refresh" });
+    expect(getPreviewQueries()).toHaveLength(1);
+
+    await userEvent.click(refreshButton);
+
+    await waitFor(() => expect(getPreviewQueries()).toHaveLength(2));
+    const refreshedQuery = getPreviewQueries()[1];
+    expect(
+      Lib.expressions(refreshedQuery, 0).map(
+        (clause) => Lib.displayInfo(refreshedQuery, 0, clause).displayName,
+      ),
+    ).toContain("Tax plus one v2");
+    expect(
+      within(screen.getByTestId("preview-root")).queryByRole("button", {
+        name: "Refresh",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should show an error for a preview that crashes, and the rows of the next run", async () => {
+    fetchMock.post("path:/api/frontend-errors", 200);
+    // React and the error boundary log the crash
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const crash = jest
+      .spyOn(customColumnPreviewModule, "getCustomColumnPreviewData")
+      .mockImplementation(() => {
+        throw new Error("Preview crash");
+      });
+    setup({
+      query: createOrdersQuery(),
+      getDataset: () => createOrdersPreviewDataset(1),
+    });
+
+    await userEvent.click(screen.getByText("Double subtotal"));
+    await runFormula("[Tax plus one] * 3");
+    // the crash replaces the loading preview, so the error is looked up in the document
+    expect(
+      await screen.findByText("Could not fetch preview"),
+    ).toBeInTheDocument();
+
+    crash.mockRestore();
+    await runFormula("[Tax plus one] * 4");
+
+    await waitFor(() => expect(getShownIds()).toEqual(["1", "2", "3"]));
   });
 });

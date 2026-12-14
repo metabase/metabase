@@ -28,7 +28,7 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string;
-  customName: string | undefined;
+  customName?: string;
   suggestedName?: string;
   previewQuery: Lib.Query | null;
 };

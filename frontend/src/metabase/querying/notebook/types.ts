@@ -73,8 +73,9 @@ export interface NotebookStepDraftPreview {
   /** Opens the preview on `query`. The same query again keeps the loaded rows. */
   show: (query: Lib.Query) => void;
   /**
-   * Drops the draft query, and puts the preview back as it was before `show`.
-   * Does nothing after `commit`.
+   * Drops the draft query. The preview keeps the visibility that the user chose last, or
+   * the one it had before `show`, and an open preview loads the step's query again. Does
+   * nothing after `commit`.
    */
   discard: () => void;
   /** Drops the draft query once the question has it, and keeps the preview open. */

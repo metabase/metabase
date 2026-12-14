@@ -82,10 +82,8 @@ const getCustomColumnPreviewForStep = (step: NotebookStep) => {
 
 type NotebookStepPreviewProps = {
   step: NotebookStep;
-  /** A new id shows the step's query as it is now, without Refresh. */
   runId: number;
-  /** Set while the shown rows are out of date for a draft that Refresh runs. */
-  onRefreshDraft?: () => void;
+  onRefreshDraft: (() => void) | null;
   onClose: () => void;
 };
 
@@ -112,7 +110,7 @@ export const NotebookStepPreview = ({
     () => activeRun.question.isDirtyComparedTo(stepRun.question),
     [activeRun, stepRun],
   );
-  const isStale = onRefreshDraft !== undefined || isStepChanged;
+  const isStale = onRefreshDraft !== null || isStepChanged;
   const refresh = onRefreshDraft ?? (() => setActiveRun(stepRun));
   // a preview that opens with an edited draft shows that draft, not the applied formula
   useMount(() => onRefreshDraft?.());

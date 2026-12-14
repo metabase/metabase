@@ -11,12 +11,19 @@ import {
 } from "./custom-column-preview";
 import type { LoadedContent, PreviewContent, PreviewResult } from "./types";
 
-export function getContent(
-  isStale: boolean,
-  isFetching: boolean,
-  loadedContent: LoadedContent | null,
-  lastResult: PreviewResult | null,
-): PreviewContent {
+type GetContentOptions = {
+  isStale: boolean;
+  isFetching: boolean;
+  loadedContent: LoadedContent | null;
+  lastResult: PreviewResult | null;
+};
+
+export function getContent({
+  isStale,
+  isFetching,
+  loadedContent,
+  lastResult,
+}: GetContentOptions): PreviewContent {
   if (isStale) {
     return { type: "stale", lastResult };
   }
@@ -26,7 +33,7 @@ export function getContent(
   return loadedContent;
 }
 
-/** Null until the query has a result. */
+/** Null until the query has a result or an error. */
 export function getLoadedContent(
   preview: CustomColumnPreviewSpec,
   question: Question,

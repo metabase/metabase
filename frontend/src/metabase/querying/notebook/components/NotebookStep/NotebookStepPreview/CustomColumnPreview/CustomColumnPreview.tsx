@@ -74,7 +74,12 @@ export function CustomColumnPreview({
     setResultKey(resultKey + 1);
   }
 
-  const content = getContent(isStale, isFetching, loadedContent, lastResult);
+  const content = getContent({
+    isStale,
+    isFetching,
+    loadedContent,
+    lastResult,
+  });
   const isBusy = content.type === "loading" || content.type === "stale";
   const boxRef = useRef<HTMLDivElement>(null);
   // the refresh and retry buttons go away when the rows load, which drops their focus
@@ -148,13 +153,15 @@ function PreviewBox({ ref, status, children }: PreviewBoxProps) {
   );
 }
 
-function getStatusText(content: PreviewContent) {
+function getStatusText(content: PreviewContent): string {
   switch (content.type) {
     case "stale":
       return t`The preview is out of date`;
     case "loading":
       return t`Loading…`;
-    default:
+    case "error":
+    case "empty":
+    case "table":
       return "";
   }
 }
