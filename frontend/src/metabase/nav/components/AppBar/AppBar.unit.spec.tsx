@@ -1,46 +1,29 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupUserMetabotPermissionsEndpoint } from "__support__/server-mocks";
+import {
+  setupDatabasesEndpoints,
+  setupRecentViewsAndSelectionsEndpoints,
+  setupUserMetabotPermissionsEndpoint,
+} from "__support__/server-mocks";
 import {
   createMockMediaQueryList,
   renderWithProviders,
   screen,
 } from "__support__/ui";
-import { createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockUser,
+  createMockUserPermissions,
+} from "metabase-types/api/mocks";
 
 import { AppBar, type AppBarProps } from "./AppBar";
-
-function NewItemButtonMock() {
-  return <div data-testid="new-button" />;
-}
-
-function SearchBarMock() {
-  return <div data-testid="search-bar" />;
-}
-
-function SearchButton() {
-  return <div data-testid="search-button" />;
-}
-
-function BreadcrumbsMock() {
-  return <div data-testid="collection-path" />;
-}
-
-function QuestionLineageMock() {
-  return <div data-testid="question-lineage" />;
-}
-
-jest.mock("./NewItemButton", () => ({
-  NewItemButton: NewItemButtonMock,
-}));
-jest.mock("../search/SearchBar/SearchBar", () => SearchBarMock);
-jest.mock("../search/SearchButton/SearchButton", () => ({ SearchButton }));
 
 describe("AppBar", () => {
   let matchMediaSpy: jest.SpyInstance;
 
   beforeEach(() => {
     setupUserMetabotPermissionsEndpoint();
+    setupDatabasesEndpoints([]);
+    setupRecentViewsAndSelectionsEndpoints([]);
     matchMediaSpy = jest.spyOn(window, "matchMedia");
   });
 
@@ -64,12 +47,17 @@ describe("AppBar", () => {
         isLogoVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
       expect(screen.getByTestId("main-logo")).toBeInTheDocument();
       expect(screen.getByTestId("sidebar-toggle")).toBeInTheDocument();
-      expect(screen.getByTestId("search-button")).toBeInTheDocument();
-      expect(screen.getByTestId("new-button")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Search" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
     });
 
     it("should open the navbar when the logo is clicked", async () => {
@@ -79,7 +67,10 @@ describe("AppBar", () => {
         isLogoVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
       await userEvent.click(screen.getByTestId("main-logo-link"));
 
       expect(props.onOpenNavbar).toHaveBeenCalledTimes(1);
@@ -90,7 +81,10 @@ describe("AppBar", () => {
         isCollectionPathVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
       expect(screen.getByTestId("collection-path")).toBeInTheDocument();
       expect(screen.queryByTestId("question-lineage")).not.toBeInTheDocument();
@@ -102,7 +96,10 @@ describe("AppBar", () => {
         isQuestionLineageVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
       expect(screen.getByTestId("question-lineage")).toBeInTheDocument();
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
@@ -118,10 +115,15 @@ describe("AppBar", () => {
         isLogoVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
-      expect(screen.getByTestId("search-bar")).toBeInTheDocument();
-      expect(screen.queryByTestId("search-button")).not.toBeInTheDocument();
+      expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Search" }),
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -141,12 +143,19 @@ describe("AppBar", () => {
         isLogoVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
       expect(screen.getByTestId("main-logo")).toBeInTheDocument();
       expect(screen.getByTestId("sidebar-toggle")).toBeInTheDocument();
-      expect(screen.getByTestId("search-button")).toBeInTheDocument();
-      expect(screen.queryByTestId("new-button")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Search" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "New" }),
+      ).not.toBeInTheDocument();
     });
 
     it("should render the mobile app bar for saved questions and dashboards", () => {
@@ -154,7 +163,10 @@ describe("AppBar", () => {
         isCollectionPathVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
       expect(screen.getByTestId("collection-path")).toBeInTheDocument();
       expect(screen.queryByTestId("question-lineage")).not.toBeInTheDocument();
@@ -166,7 +178,10 @@ describe("AppBar", () => {
         isQuestionLineageVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
       expect(screen.getByTestId("question-lineage")).toBeInTheDocument();
       expect(screen.queryByTestId("collection-path")).not.toBeInTheDocument();
@@ -182,21 +197,30 @@ describe("AppBar", () => {
         isLogoVisible: true,
       });
 
-      renderWithProviders(<AppBar {...props} />);
+      renderWithProviders(<AppBar {...props} />, {
+        withRouter: true,
+        withKBar: true,
+      });
 
-      expect(screen.getByTestId("search-bar")).toBeInTheDocument();
-      expect(screen.queryByTestId("search-button")).not.toBeInTheDocument();
+      expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Search" }),
+      ).not.toBeInTheDocument();
     });
   });
 });
 
 const getProps = (opts?: Partial<AppBarProps>): AppBarProps => ({
   detailView: null,
-  currentUser: createMockUser(),
-  collectionBreadcrumbs: <BreadcrumbsMock />,
-  questionLineage: <QuestionLineageMock />,
-  onToggleNavbar: jest.fn(),
-  onOpenNavbar: jest.fn(),
-  onCloseNavbar: jest.fn(),
+  currentUser: createMockUser({
+    permissions: createMockUserPermissions({ can_create_queries: true }),
+  }),
+  collectionBreadcrumbs: (
+    <span data-testid="collection-path">Collection breadcrumb</span>
+  ),
+  questionLineage: <span data-testid="question-lineage">Question lineage</span>,
+  onToggleNavbar: jest.fn<void, []>(),
+  onOpenNavbar: jest.fn<void, []>(),
+  onCloseNavbar: jest.fn<void, []>(),
   ...opts,
 });
