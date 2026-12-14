@@ -6,15 +6,20 @@
 
 (set! *warn-on-reflection* true)
 
+(defn spit-file!
+  "Writes the string `content` to filename and creates parent directories if necessary."
+  [filename content]
+  (io/make-parents filename)
+  (try
+    (spit filename content)
+    (catch Exception e
+      (if-not (.canWrite (.getParentFile (io/file filename)))
+        (throw (ex-info (format "Destination path is not writeable: %s" filename) {:filename filename}))
+        (throw e)))))
+
 (defn spit-yaml!
   "Writes obj to filename and creates parent directories if necessary.
 
   Writes (even nested) yaml keys in a deterministic fashion."
   [filename obj]
-  (io/make-parents filename)
-  (try
-    (spit filename (serialization/yaml-content obj))
-    (catch Exception e
-      (if-not (.canWrite (.getParentFile (io/file filename)))
-        (throw (ex-info (format "Destination path is not writeable: %s" filename) {:filename filename}))
-        (throw e)))))
+  (spit-file! filename (serialization/yaml-content obj)))

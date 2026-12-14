@@ -5065,6 +5065,7 @@
            server
            settings
            setup
+           task
            util}
    :model-imports :bypass}
 

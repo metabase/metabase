@@ -5,6 +5,7 @@
   (:require
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase.serialization.core :as serialization]
+   [metabase.task.core :as task]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -49,14 +50,19 @@
   [^File root-dir]
   (into (sorted-map) (v2.ingest/entity-files root-dir)))
 
+(defn- lint-files
+  "The errors [[serialization/lint-all]] finds in `files`, a map from path to entity file sorted by path, in its order."
+  [files]
+  (mapv file-error
+        (serialization/lint-all (keys files) (fn [batch] (mapv (comp v2.ingest/read-entity files) batch)))))
+
 (mu/defn lint-dir :- ::lint
   "The number of entity `:files` under the export directory `root-dir`, and their `:errors` by
   [[serialization/lint-all]], at most one per file, sorted by file."
   [root-dir :- (ms/InstanceOfClass File)]
   (let [files (entity-files root-dir)]
     {:files  (count files)
-     :errors (mapv file-error
-                   (serialization/lint-all (keys files) (fn [batch] (mapv (comp v2.ingest/read-entity files) batch))))}))
+     :errors (lint-files files)}))
 
 (mr/def ::normalized-file
   "A file an export writes at `path`, with its `content`, for the entity of the entity file at `source`."
@@ -65,23 +71,26 @@
    [:path    :string]
    [:content :string]])
 
-(mu/defn normalize-dir :- [:map {:closed true}
-                           [:files      nat-int?]
-                           [:errors     [:sequential ::error]]
-                           [:normalized [:sequential ::normalized-file]]]
+(mr/def ::normalize
+  "The [[::lint]] of an export directory, and the files an export writes for its entities."
+  [:merge ::lint [:map [:normalized [:sequential ::normalized-file]]]])
+
+(mu/defn normalize-dir :- ::normalize
   "The number of entity `:files` under the export directory `root-dir` with the errors [[lint-dir]] finds, and no
   files, when it finds any. Otherwise the files an export writes for their entities once this instance imports them
   (see [[serialization/normalize-all]]), each with the entity file of its entity, and the error of each entity file
-  whose entity fails to load."
+  whose entity fails to load or that the import skips, sorted by file. The import runs with no Quartz scheduler, as its
+  rollback would not undo what it schedules or unschedules: an alert or a sync schedule it changes keeps its trigger."
   [root-dir :- (ms/InstanceOfClass File)]
-  (let [{:keys [errors] :as lint} (lint-dir root-dir)]
+  (let [files  (entity-files root-dir)
+        errors (lint-files files)]
     (if (seq errors)
-      (assoc lint :normalized [])
-      (let [files   (entity-files root-dir)
-            path-of (into {} (map (fn [[path file]] [(serialization/key-of (v2.ingest/read-entity file)) path])) files)
-            read    (fn [ks] (mapv (comp v2.ingest/read-entity files path-of) ks))
-            result  (serialization/normalize-all (keys path-of) read)]
+      {:files (count files) :errors errors :normalized []}
+      (let [ks      (mapv (comp serialization/key-of v2.ingest/read-entity) (vals files))
+            path-of (zipmap ks (keys files))
+            read    (fn [batch] (mapv (comp v2.ingest/read-entity files path-of) batch))
+            result  (task/do-without-scheduler #(serialization/normalize-all ks read))]
         {:files      (count files)
-         :errors     (vec (sort-by :file (map #(file-error (update % :key path-of)) (:errors result))))
+         :errors     (mapv #(file-error (update % :key path-of)) (:errors result))
          :normalized (mapv (fn [{k :key, :keys [path content]}] {:source (path-of k) :path path :content content})
                            (:files result))}))))

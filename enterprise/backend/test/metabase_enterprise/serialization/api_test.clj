@@ -3,12 +3,14 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase-enterprise.serialization.api :as api.serialization]
    [metabase-enterprise.serialization.v2.extract :as v2.extract]
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
+   [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -720,37 +722,41 @@
           (is (= "Cannot unpack archive: Archive expands beyond max uncompressed bytes (6)" (lint! 422 ba))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
 
+(defn- duplicate-and-unidentified-entities-archive
+  "An archive of two files of one Collection, a Collection with no entity_id, a Setting and a valid Collection."
+  []
+  (let [collection (fn [extra]
+                     (u.yaml/generate-string (merge {"name" "Linted" "serdes/meta" [{"model" "Collection"}]} extra)))
+        eid        (apply str (repeat 21 \l))]
+    (archive-bytes {"collections/a.yaml"       (collection {"entity_id" eid})
+                    "collections/b.yaml"       (collection {"entity_id" eid})
+                    "collections/c.yaml"       (collection {"entity_id" (apply str (repeat 21 \m))})
+                    "collections/no_id.yaml"   (collection {})
+                    "collections/setting.yaml" (u.yaml/generate-string {"serdes/meta" [{"model" "Setting"}]
+                                                                        "key"         "site-name"
+                                                                        "value"       "Linted"})})))
+
 (deftest lint-reports-duplicate-and-unidentified-entities-test
   (testing "each file whose entity another file also holds, that has no entity_id, or that holds a Setting has one error"
     (mt/with-premium-features #{:serialization}
-      (let [collection (fn [extra]
-                         (u.yaml/generate-string (merge {"name" "Linted" "serdes/meta" [{"model" "Collection"}]} extra)))
-            eid        (apply str (repeat 21 \l))]
-        (is (=? {:status  "failed"
-                 :summary {:errors 4 :warnings 0 :files 5}
-                 :rules   {:duplicate-entity  {:severity "error" :description string?}
-                           :missing-entity-id {:severity "error" :description string?}
-                           :invalid-entity    {:severity "error" :description string?}}
-                 :results [{:rule_id "duplicate-entity"
-                            :file    "collections/a.yaml"
-                            :message #"The entity is also in collections/b\.yaml: .*"}
-                           {:rule_id "duplicate-entity"
-                            :file    "collections/b.yaml"
-                            :message #"The entity is also in collections/a\.yaml: .*"}
-                           {:rule_id "missing-entity-id"
-                            :file    "collections/no_id.yaml"
-                            :message #"The entity has no entity_id: .*"}
-                           {:rule_id "invalid-entity"
-                            :file    "collections/setting.yaml"
-                            :message #"A Setting belongs in settings\.yaml: .*"}]}
-                (lint! 200 (archive-bytes {"collections/a.yaml"       (collection {"entity_id" eid})
-                                           "collections/b.yaml"       (collection {"entity_id" eid})
-                                           "collections/c.yaml"       (collection {"entity_id" (apply str (repeat 21 \m))})
-                                           "collections/no_id.yaml"   (collection {})
-                                           "collections/setting.yaml" (u.yaml/generate-string
-                                                                       {"serdes/meta" [{"model" "Setting"}]
-                                                                        "key"         "site-name"
-                                                                        "value"       "Linted"})}))))))))
+      (is (=? {:status  "failed"
+               :summary {:errors 4 :warnings 0 :files 5}
+               :rules   {:duplicate-entity  {:severity "error" :description string?}
+                         :missing-entity-id {:severity "error" :description string?}
+                         :invalid-entity    {:severity "error" :description string?}}
+               :results [{:rule_id "duplicate-entity"
+                          :file    "collections/a.yaml"
+                          :message #"The entity is also in collections/b\.yaml: .*"}
+                         {:rule_id "duplicate-entity"
+                          :file    "collections/b.yaml"
+                          :message #"The entity is also in collections/a\.yaml: .*"}
+                         {:rule_id "missing-entity-id"
+                          :file    "collections/no_id.yaml"
+                          :message #"The entity has no entity_id: .*"}
+                         {:rule_id "invalid-entity"
+                          :file    "collections/setting.yaml"
+                          :message #"A Setting belongs in settings\.yaml: .*"}]}
+              (lint! 200 (duplicate-and-unidentified-entities-archive)))))))
 
 (defn- normalize!
   "The normalize report of the archive `ba`, expecting the HTTP `status`."
@@ -826,6 +832,10 @@
                  :files   []}
                 (normalize! 200 (archive-bytes {"collections/empty.yaml" ""
                                                 "collections/valid.yaml" (collection-yaml valid "valid")})))))
+      (testing (str "entity files of one entity, with no entity_id, or of a Setting get the errors of /lint, and no file "
+                    "is left without a result")
+        (let [ba (duplicate-and-unidentified-entities-archive)]
+          (is (= (assoc (lint! 200 ba) :files []) (normalize! 200 ba)))))
       (testing "an entity that fails to load has its error, and the entities that load have their files"
         (is (=? {:status  "failed"
                  :summary {:errors 1 :warnings 0 :files 2}
@@ -843,3 +853,134 @@
                (mt/user-http-request :rasta :post 403 "ee/serialization/normalize"
                                      {:request-options {:headers {"content-type" "multipart/form-data"}}}
                                      {:file (byte-array 0)})))))))
+
+(defn- paths-by-entity-id
+  "The path of each YAML file of `files`, `{path content}`, by the `entity_id` of its entity."
+  [files]
+  (into {}
+        (keep (fn [[path content]]
+                (when-let [entity-id (and (str/ends-with? path ".yaml") (:entity_id (u.yaml/parse-string content)))]
+                  [entity-id path])))
+        files))
+
+(deftest normalize-names-same-named-entities-as-remote-sync-test
+  (testing (str "entities of different models that share a name in one collection get the paths remote sync gives "
+                "them, also in an archive of more than 8 models")
+    (search.tu/with-temp-index-table
+      (mt/with-premium-features #{:serialization}
+        (let [{:keys [files remote-sync-paths]}
+              (mt/with-temp [:model/Collection {coll :id :as parent} {:name "Shared names"}
+                             :model/Collection child     {:name "Same" :location (format "/%d/" coll)}
+                             :model/Card       card      {:name "Same" :collection_id coll}
+                             :model/Dashboard  dashboard {:name "Same" :collection_id coll}
+                             :model/Document   document  {:name "Same" :collection_id coll}
+                             :model/Timeline   timeline  {:name "Same" :collection_id coll}]
+                (let [docs (into {}
+                                 (for [[model row] [[:model/Collection parent] [:model/Collection child]
+                                                    [:model/Card card] [:model/Dashboard dashboard]
+                                                    [:model/Document document] [:model/Timeline timeline]]
+                                       :let        [[entity] (into [] (serialization/export model [row]))]]
+                                   [(serialization/key-of entity) {:row [model (:id row)] :entity entity}]))]
+                  {:files             (into {}
+                                            (filter #(str/starts-with? (key %) "collections/"))
+                                            (archive-files (do-export coll)))
+                   :remote-sync-paths (update-vals (update-keys (remote-sync.content/assoc-paths docs) second) :path)}))
+              other-models {"glossary/normalized_term.yaml"
+                            (u.yaml/generate-string {"term"        "Normalized term"
+                                                     "definition"  "A term"
+                                                     "creator_id"  "crowberto@metabase.com"
+                                                     "entity_id"   (apply str (repeat 21 "g"))
+                                                     "serdes/meta" [{"model" "Glossary"}]})
+                            "snippets/normalized_snippet.yaml"
+                            (u.yaml/generate-string {"name"        "Normalized snippet"
+                                                     "content"     "1 = 1"
+                                                     "creator_id"  "crowberto@metabase.com"
+                                                     "entity_id"   (apply str (repeat 21 "n"))
+                                                     "serdes/meta" [{"model" "NativeQuerySnippet"}]})
+                            "transforms/transform_tags/normalized_tag.yaml"
+                            (u.yaml/generate-string {"name"        "Normalized tag"
+                                                     "entity_id"   (apply str (repeat 21 "t"))
+                                                     "serdes/meta" [{"model" "TransformTag"}]})
+                            "embedding_themes/normalized_theme.yaml"
+                            (u.yaml/generate-string {"name"        "Normalized theme"
+                                                     "settings"    {}
+                                                     "entity_id"   (apply str (repeat 21 "e"))
+                                                     "serdes/meta" [{"model" "EmbeddingTheme"}]})}
+              report       (normalize! 200 (archive-bytes (merge files other-models)))]
+          (is (= "passed" (:status report)))
+          (is (= remote-sync-paths
+                 (select-keys (paths-by-entity-id (into {} (map (juxt :path :content)) (:files report)))
+                              (keys remote-sync-paths)))))))))
+
+(deftest normalize-returns-data-app-bundle-test
+  (testing "a data app's bundle is among the files, at the path and with the content /export gives it"
+    (search.tu/with-temp-index-table
+      (mt/with-premium-features #{:serialization :data-apps}
+        (let [coll      (apply str (repeat 21 "r"))
+              app       (apply str (repeat 21 "a"))
+              ba        (archive-bytes {"collections/data_apps/app.yaml"
+                                        (u.yaml/generate-string {"name"        "Normalized app collection"
+                                                                 "entity_id"   coll
+                                                                 "namespace"   "data-apps"
+                                                                 "serdes/meta" [{"model" "Collection" "id" coll}]})
+                                        "data_apps/normalized-app/data_app.yaml"
+                                        (u.yaml/generate-string {"name"        "Normalized app"
+                                                                 "slug"        "normalized-app"
+                                                                 "entity_id"   app
+                                                                 "collection"  coll
+                                                                 "path"        "dist/index.js"
+                                                                 "serdes/meta" [{"model" "DataApp" "id" app}]})
+                                        "data_apps/normalized-app/dist/index.js"
+                                        "console.log('normalized');"})
+              app-files #(into {} (filter (fn [[path]] (str/starts-with? path "data_apps/normalized-app/"))) %)
+              report    (normalize! 200 ba)]
+          (try
+            (import-archive! ba)
+            (is (= (app-files (archive-files (do-export (t2/select-one-pk :model/Collection :entity_id coll))))
+                   (app-files (into {} (map (juxt :path :content)) (:files report)))))
+            (finally
+              (t2/delete! :model/DataApp :entity_id app)
+              (t2/delete! :model/Collection :entity_id coll))))))))
+
+(defn- card-yaml
+  "The YAML of a hand-written Card outside any collection whose query uses the Card `source` as its source."
+  [entity-id card-name source]
+  (u.yaml/generate-string {"name"                   card-name
+                           "entity_id"              entity-id
+                           "type"                   "question"
+                           "display"                "table"
+                           "creator_id"             "crowberto@metabase.com"
+                           "collection_id"          nil
+                           "database_id"            "test-data (h2)"
+                           "visualization_settings" {}
+                           "dataset_query"          {"database" "test-data (h2)"
+                                                     "type"     "query"
+                                                     "query"    {"source-table" source}}
+                           "serdes/meta"            [{"model" "Card" "id" entity-id}]}))
+
+(deftest normalize-reports-load-order-failure-by-file-test
+  (testing "cards that use each other as their source each have an error, and the other entities their files"
+    (mt/with-premium-features #{:serialization}
+      (let [x     (apply str (repeat 21 "x"))
+            y     (apply str (repeat 21 "y"))
+            valid (apply str (repeat 21 "v"))]
+        (is (=? {:status  "failed"
+                 :results [{:rule_id "unloadable-entity"
+                            :file    "collections/x.yaml"
+                            :message (str "An import fails on this entity: it is in a dependency cycle that an import "
+                                          "cannot break, or depends on an entity that is")}
+                           {:rule_id "unloadable-entity" :file "collections/y.yaml"}]
+                 :files   [{:source "collections/valid.yaml" :path "collections/main/valid.yaml"}]}
+                (normalize! 200 (archive-bytes {"collections/x.yaml"     (card-yaml x "Uses y" y)
+                                                "collections/y.yaml"     (card-yaml y "Uses x" x)
+                                                "collections/valid.yaml" (collection-yaml valid "valid")}))))))))
+
+(deftest normalize-unpack-limits-test
+  (testing "/normalize refuses an archive beyond its own limits, which are smaller than those of /lint"
+    (mt/with-premium-features #{:serialization}
+      (let [ba (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
+        (with-redefs [api.serialization/normalize-unpack-limits {:max-entries 1}]
+          (is (= "Cannot unpack archive: Archive exceeds max entries (1)" (normalize! 422 ba)))
+          (is (= "failed" (:status (lint! 200 ba))))))
+      (is (every? (fn [[k limit]] (< limit (get @#'api.serialization/lint-unpack-limits k)))
+                  @#'api.serialization/normalize-unpack-limits)))))

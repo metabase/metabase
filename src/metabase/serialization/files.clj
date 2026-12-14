@@ -125,7 +125,7 @@
   [namer entities]
   (mapv yaml-file-path (resolve-storage-paths namer entities)))
 
-(defn without-resources
+(defn- without-resources
   "The `entity` as written to its YAML file: [[serialization.storage/storable]], without its `:serdes/resources`."
   [entity]
   (serialization.storage/storable (dissoc entity :serdes/resources)))
@@ -135,11 +135,13 @@
   [entity]
   (yaml-content (without-resources entity)))
 
-(defn resource-files
-  "Each of `entity`'s `:serdes/resources` as `[path-segments content]`, next to its YAML file at `resolved`."
+(defn entity-files
+  "The `[path content]` of the YAML file of the extracted `entity`, at the `resolved` storage path, and of each of its
+  `:serdes/resources` beside it, with `/`-separated paths relative to the export root."
   [resolved entity]
-  (for [[path content] (sort-by key (:serdes/resources entity))]
-    [(into (vec (drop-last resolved)) (serialization.storage/resource-path-segments path)) content]))
+  (cons [(yaml-file-path resolved) (entity-yaml entity)]
+        (for [[path content] (sort-by key (:serdes/resources entity))]
+          [(str/join "/" (concat (drop-last resolved) (serialization.storage/resource-path-segments path))) content])))
 
 (defn- read-timestamps
   "The parsed `entity` with its `:last_analyzed` and `*_at` values parsed as timestamps."

@@ -88,16 +88,15 @@
   blob-id
   entity-file-path?
   entity-file-paths
+  entity-files
   entity-yaml
   file-namer
   legal-top-level-paths
   parse-entity-yaml
   read-resources
   resolve-storage-paths
-  resource-files
   serialization-sorted-map
   slugify-name
-  without-resources
   yaml-content
   yaml-file-path]
  [serialization.storage

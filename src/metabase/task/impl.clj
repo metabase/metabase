@@ -24,6 +24,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.app-db.quartz]
    [metabase.classloader.core :as classloader]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.task.job-factory :as job-factory]
@@ -63,6 +64,16 @@
   "The Quartz scheduler this thread sees, or nil before [[init-scheduler!]] and after [[stop-scheduler!]]."
   ^Scheduler []
   @scheduler-component)
+
+(defn do-without-scheduler
+  "Calls `thunk` with no Quartz scheduler on this thread and the threads that inherit its bindings, so the Quartz jobs
+  and triggers stay as they are whatever it schedules or unschedules. Quartz stores them on connections of its own, so
+  a transaction that rolls back does not undo them."
+  [thunk]
+  ;; A production binding: the functions here that schedule or unschedule skip their work when this thread sees no
+  ;; scheduler, which is the point of calling this outside tests.
+  #_{:clj-kondo/ignore [:discouraged-var]}
+  (mc/with-bindings* {scheduler-component nil} thunk))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            FINDING & LOADING TASKS                                             |

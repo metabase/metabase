@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.load :as serialization.load]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -17,11 +18,13 @@
 (defn- export-all [model objects]
   (into [] (serialization/export model objects)))
 
+(defn- read-batch
+  "A `read-batch` that returns the entity of each key among `entities`."
+  [entities]
+  (partial mapv (into {} (map (juxt serialization/key-of identity)) entities)))
+
 (defn- load-all [entities & opts]
-  (apply serialization/load-all
-         (map serialization/key-of entities)
-         (partial mapv (into {} (map (juxt serialization/key-of identity)) entities))
-         opts))
+  (apply serialization/load-all (map serialization/key-of entities) (read-batch entities) opts))
 
 (defn- eid [c]
   (apply str (repeat 21 c)))
@@ -190,8 +193,7 @@
       (is (not (contains? (.get cache serialization.spec/spec) model))))))
 
 (defn- normalize-all [entities]
-  (serialization/normalize-all (map serialization/key-of entities)
-                               (partial mapv (into {} (map (juxt serialization/key-of identity)) entities))))
+  (serialization/normalize-all (map serialization/key-of entities) (read-batch entities)))
 
 (defn- file-contents [files]
   (into {} (map (juxt :path :content)) files))
@@ -228,13 +230,24 @@
                          :type  :unloadable-entity
                          :error #(re-find #"Collection \"x+\" was not found" (ex-message (ex-cause %)))}]}
               (normalize-all [orphan])))))
-  (testing "returns an error for each entity the import leaves out"
-    (let [http-action {:serdes/meta [{:model "Action"}] :entity_id (eid \h) :type "http" :name "left out"}]
+  (testing "returns an error for each entity the import skips"
+    (let [http-action {:serdes/meta [{:model "Action"}] :entity_id (eid \h) :type "http" :name "skipped"}]
       (is (=? {:files  []
                :errors [{:key   [:model/Action (eid \h)]
                          :type  :unloadable-entity
-                         :error #(= "The import leaves the entity out" (ex-message %))}]}
-              (normalize-all [http-action]))))))
+                         :error #(= (str "The import skips this entity, so there is no file for it: this version of "
+                                         "Metabase does not load entities of this kind, such as HTTP actions")
+                                    (ex-message %))}]}
+              (normalize-all [http-action])))))
+  (testing "returns an error for each entity that loads without a row to export"
+    (let [coll {:serdes/meta [{:model "Collection"}] :entity_id (eid \n) :name "no row"}]
+      (mt/with-dynamic-fn-redefs [serialization.load/export-loaded (constantly [])]
+        (is (=? {:files  []
+                 :errors [{:key   [:model/Collection (eid \n)]
+                           :type  :unloadable-entity
+                           :error #(= "The import finds no row for this entity once it loads it, so there is no file for it"
+                                      (ex-message %))}]}
+                (normalize-all [coll])))))))
 
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"

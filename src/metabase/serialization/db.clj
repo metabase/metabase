@@ -150,7 +150,7 @@
 
 (defn do-in-rollback-only-transaction
   "Calls `thunk` in a transaction of the app DB, or in a savepoint of the one already open, that rolls back when `thunk`
-  returns, discarding the callbacks registered in it."
+  returns: the after-commit callbacks registered in it never run, and its after-rollback callbacks do."
   [thunk]
   (t2/with-transaction [_conn nil {:rollback-only true}]
     (thunk)))
