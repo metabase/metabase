@@ -5,6 +5,7 @@ import {
   createMockMetabotToolCallPart,
   createMockParentedMessage,
 } from "__support__/server-mocks";
+import type { MetabotAgentDataPartMessage } from "metabase/metabot/state/types";
 import type {
   ConversationMessage,
   LlmCallTiming,
@@ -472,11 +473,8 @@ describe("LLM call rows", () => {
     expect(getCallIds(partKey("text-1"))).toEqual([3]);
   });
 
-  it("keeps a data part of a tool call in the step of the tool call, and puts the next attempt after it", () => {
-    const chart = createMockMetabotGeneratedCardPart({
-      id: "chart-1",
-      toolCallId: "call-1",
-    });
+  it("keeps a data part in the step of the tool call before it, and puts the next attempt after it", () => {
+    const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
     const { keys, getCallIds } = setupReply({
       parts: [toolCall("call-1"), chart, text("text-1")],
       timing: {
@@ -497,11 +495,8 @@ describe("LLM call rows", () => {
     ]);
   });
 
-  it("keeps a data part of a tool call in its step when a tool call of the next attempt follows", () => {
-    const chart = createMockMetabotGeneratedCardPart({
-      id: "chart-1",
-      toolCallId: "call-1",
-    });
+  it("keeps a data part in the step of the tool call before it when a tool call of the next attempt follows", () => {
+    const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
     const { keys } = setupReply({
       parts: [toolCall("call-1"), chart, toolCall("call-2"), text("text-1")],
       timing: {
@@ -530,51 +525,34 @@ describe("LLM call rows", () => {
     ]);
   });
 
-  it("starts a step at a data part that no tool call of the step made, and puts the last attempt before it", () => {
-    const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
-    const { keys, getCallIds } = setupReply({
-      parts: [toolCall("call-1"), chart, text("text-1")],
+  it("keeps a data part with array data in the step of the tool call before it", () => {
+    const todoList: MetabotAgentDataPartMessage = {
+      id: "todo-1",
+      role: "agent",
+      type: "data_part",
+      part: { type: "data-todo_list", data: [] },
+    };
+    const { keys } = setupReply({
+      parts: [toolCall("call-1"), todoList, text("text-1")],
       timing: {
         llm_calls: [llmCallTiming(1, 1), llmCallTiming(2, 2)],
         tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 1)],
       },
     });
 
-    expect(getCallIds(partKey("chart-1"))).toEqual([2]);
     expect(keys).toEqual([
       "u1",
       llmKey(1),
       partKey("call-1"),
+      partKey("todo-1"),
       llmKey(2),
-      partKey("chart-1"),
       partKey("text-1"),
       partKey(),
     ]);
   });
 
-  it("puts the attempt of a step that starts at a data part before the data part", () => {
-    const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
-    const { getCallIds } = setupReply({
-      parts: [toolCall("call-1"), chart, toolCall("call-2"), text("text-1")],
-      timing: {
-        llm_calls: [
-          llmCallTiming(1, 1),
-          llmCallTiming(2, 2),
-          llmCallTiming(3, 3),
-        ],
-        tool_calls: [
-          toolCallTiming("call-1", FIRST_CALL_TIME, 1),
-          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
-        ],
-      },
-    });
-
-    expect(getCallIds(partKey("chart-1"))).toEqual([2]);
-    expect(getCallIds(partKey("text-1"))).toEqual([3]);
-  });
-
-  it("puts the attempts of tool calls with no link by their iteration, before the next linked step", () => {
-    const { getCallIds } = setupReply({
+  it("gives a step whose tool calls have no link the iteration of the last attempt that started before them", () => {
+    const { keys } = setupReply({
       parts: [
         toolCall("call-1"),
         text("text-1"),
@@ -583,9 +561,9 @@ describe("LLM call rows", () => {
       ],
       timing: {
         llm_calls: [
-          llmCallTiming(1, 1),
-          llmCallTiming(2, 2),
-          llmCallTiming(3, 3),
+          llmCallTiming(1, 1, { started_at: "2026-01-01T00:00:01Z" }),
+          llmCallTiming(2, 2, { started_at: "2026-01-01T00:00:06Z" }),
+          llmCallTiming(3, 3, { started_at: "2026-01-01T00:00:09Z" }),
         ],
         tool_calls: [
           toolCallTiming("call-1", FIRST_CALL_TIME, null),
@@ -594,8 +572,17 @@ describe("LLM call rows", () => {
       },
     });
 
-    expect(getCallIds(partKey("text-1"))).toEqual([1, 2]);
-    expect(getCallIds(partKey("text-2"))).toEqual([3]);
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("text-1"),
+      partKey("call-2"),
+      llmKey(3),
+      partKey("text-2"),
+      partKey(),
+    ]);
   });
 
   it("joins the LLM call rows to the line", () => {

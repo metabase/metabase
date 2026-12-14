@@ -52,33 +52,63 @@ type ReplyStep = {
   /** The key of the row of the first part of the step. */
   rowKey: string;
   /** The ids of the tool calls of the step. */
-  toolCallIds: Set<string>;
+  toolCallIds: string[];
   /** The LLM call attempts that asked for the tool calls of the step. */
   llmCallIds: Set<number>;
-  /** The iteration of those attempts, or null when no tool call has one. */
+  /** The iteration of the step, or null when it has no tool calls. */
   iteration: number | null;
 };
 
-/** The tool call that made a data part, as the stream stamps it on the data. */
-function getDataPartToolCallId(part: MetabotMessagePart): string | undefined {
-  if (part.type !== "data_part") {
-    return undefined;
+/**
+ * A part that an LLM call writes. Tool calls and data parts are not: a data
+ * part is the result of a tool call, so it stays in the step of the tool call.
+ */
+function isLlmOutputPart(part: MetabotMessagePart): boolean {
+  return part.type === "text" || part.type === "chain_of_thought";
+}
+
+/**
+ * The iteration of a step with tool calls: the iteration of the attempt that
+ * asked for them, or, when no tool call links to an attempt, the iteration of
+ * the last attempt that started before the first tool call of the step.
+ */
+function getStepIteration(
+  step: ReplyStep,
+  timing: MessageTiming,
+  llmCallById: Map<number, LlmCallTiming>,
+): number | null {
+  const linkedIteration = [...step.llmCallIds]
+    .map((llmCallId) => llmCallById.get(llmCallId)?.iteration)
+    .find((iteration) => iteration != null);
+  if (linkedIteration != null) {
+    return linkedIteration;
   }
-  const { data } = part.part;
-  const hasToolCallId =
-    typeof data === "object" &&
-    data != null &&
-    !Array.isArray(data) &&
-    "tool_call_id" in data &&
-    typeof data.tool_call_id === "string";
-  return hasToolCallId ? data.tool_call_id : undefined;
+
+  const firstToolCall = timing.tool_calls.find(
+    (toolCall) => toolCall.call_id === step.toolCallIds[0],
+  );
+  if (firstToolCall == null) {
+    return null;
+  }
+  const toolCallTime = Date.parse(firstToolCall.created_at);
+  const lastStarted = timing.llm_calls
+    .filter((call) => Date.parse(call.started_at) <= toolCallTime)
+    .reduce<LlmCallTiming | null>(
+      (last, call) =>
+        last == null ||
+        Date.parse(call.started_at) >= Date.parse(last.started_at)
+          ? call
+          : last,
+      null,
+    );
+  return lastStarted?.iteration ?? null;
 }
 
 /**
  * The steps of a reply. An LLM call writes texts and then asks for tool calls,
- * so a step is a run of parts that ends with its tool calls and the data parts
- * those tool calls made. The next step starts at the next other part, or at a
- * tool call that another LLM call asked for.
+ * so a step is a run of parts that ends with its tool calls and their data
+ * parts. The next step starts at the next part that an LLM call writes, or at
+ * a tool call that another LLM call asked for.
  */
 function getReplySteps(
   message: MetabotMessage,
@@ -96,15 +126,9 @@ function getReplySteps(
       part.type === "tool_call"
         ? toolCallById.get(part.id)?.llm_call_id
         : undefined;
-    const dataToolCallId = getDataPartToolCallId(part);
-    const isOfCurrentToolCalls =
-      part.type === "tool_call" ||
-      (dataToolCallId != null &&
-        current != null &&
-        current.toolCallIds.has(dataToolCallId));
     const isNewStep =
       current == null ||
-      (current.toolCallIds.size > 0 && !isOfCurrentToolCalls) ||
+      (current.toolCallIds.length > 0 && isLlmOutputPart(part)) ||
       // a tool call that another LLM call asked for, with no text before it
       (llmCallId != null &&
         current.llmCallIds.size > 0 &&
@@ -112,21 +136,23 @@ function getReplySteps(
     if (isNewStep) {
       steps.push({
         rowKey: getTimelineRowKey(message.id, part.id),
-        toolCallIds: new Set(),
+        toolCallIds: [],
         llmCallIds: new Set(),
         iteration: null,
       });
     }
     const step = steps[steps.length - 1];
     if (part.type === "tool_call") {
-      step.toolCallIds.add(part.id);
+      step.toolCallIds.push(part.id);
     }
     if (llmCallId != null) {
       step.llmCallIds.add(llmCallId);
-      step.iteration ??= llmCallById.get(llmCallId)?.iteration ?? null;
     }
   }
-  return steps;
+  return steps.map((step) => ({
+    ...step,
+    iteration: getStepIteration(step, timing, llmCallById),
+  }));
 }
 
 /**
@@ -139,7 +165,7 @@ function getReplyFinalRowKey(
   steps: ReplyStep[],
 ): string {
   const lastStep = steps.at(-1);
-  if (lastStep != null && lastStep.toolCallIds.size === 0) {
+  if (lastStep != null && lastStep.toolCallIds.length === 0) {
     return lastStep.rowKey;
   }
   return hasMessageStatusRow(message.status, message.parts.length)
