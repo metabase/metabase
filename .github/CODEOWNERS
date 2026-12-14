@@ -70,6 +70,12 @@ enterprise/frontend/src/metabase-enterprise/metabot @metabase/metabot
 frontend/src/metabase/metabot @metabase/metabot
 modules/embedder @metabase/metabot
 
+# Unit specs can change without a Metabot review.
+enterprise/frontend/src/metabase-enterprise/metabot/**/*.unit.spec.ts
+enterprise/frontend/src/metabase-enterprise/metabot/**/*.unit.spec.tsx
+frontend/src/metabase/metabot/**/*.unit.spec.ts
+frontend/src/metabase/metabot/**/*.unit.spec.tsx
+
 # @metabase/gadget
 # Not enforced: uncomment these lines once the team agrees to review these paths.
 # bin/custom-viz @metabase/gadget
