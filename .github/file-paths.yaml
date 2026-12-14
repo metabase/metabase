@@ -190,10 +190,19 @@ backend_all: &backend_all
 
 # Shared backend dependency manifests: bumps here may change JDBC or DB client packages, so PRs
 # touching them run all DB versions across app-db, semantic-search, and driver suites.
-backend_deps:
+backend_deps: &backend_deps
   - "deps.edn"
   - "modules/drivers/deps.edn"
   - "modules/embedder/deps.edn"
+
+driver_all_versions:
+  - *backend_deps
+  - "src/metabase/driver.clj"
+  - "src/metabase/driver/**"
+  - "modules/drivers/**"
+  - "test/metabase/driver/{h2,mysql,postgres,sqlite}_test.clj"
+  - "test/metabase/driver/{h2,mysql,postgres,sqlite}/**"
+  - "test/metabase/test/data/{h2,mysql,postgres,sqlite}.clj"
 
 cljfmt_config:
   - ".cljfmt.edn"

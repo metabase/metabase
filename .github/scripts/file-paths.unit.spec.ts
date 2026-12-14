@@ -422,6 +422,30 @@ describe("file-paths.yaml", () => {
     expect(matches("backend_deps", file)).toBe(false);
   });
 
+  it.each([
+    ["src/metabase/driver.clj", ["driver_all_versions"]],
+    ["src/metabase/driver/postgres.clj", ["driver_all_versions"]],
+    ["src/metabase/driver/sql_jdbc/execute.clj", ["driver_all_versions"]],
+    ["modules/drivers/oracle/deps.edn", ["driver_all_versions"]],
+    ["modules/drivers/hive-like/deps.edn", ["driver_all_versions"]],
+    ["test/metabase/driver/h2_test.clj", ["driver_all_versions"]],
+    [
+      "test/metabase/driver/postgres/workspace_test.clj",
+      ["driver_all_versions"],
+    ],
+    ["test/metabase/test/data/mysql.clj", ["driver_all_versions"]],
+    ["deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["modules/drivers/deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["modules/embedder/deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["src/metabase/api/card.clj", []],
+    ["src/metabase/app_db/liquibase/mysql.clj", []],
+  ])("selects the DB version filters for %s", (file, expected) => {
+    const versionFilters = ["backend_deps", "driver_all_versions"];
+    expect(
+      versionFilters.filter((name) => name in filters && matches(name, file)),
+    ).toEqual(expected);
+  });
+
   it("runs host-app tests, required builds, and CI-script tests when run-host-app-e2e action changes", () => {
     const file = ".github/actions/run-host-app-e2e/action.yml";
     expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
