@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Loader } from "metabase/ui";
 
@@ -18,7 +18,7 @@ export function ColumnMeasureDraft({ spec }: { spec: ColumnMeasure }) {
   );
 }
 
-/** Bar below: the measure's name, edited in its pill. */
+/** V7 and later: the measure's name, edited in its pill. */
 export function PillRenameInput({
   name,
   onCommit,
@@ -29,7 +29,13 @@ export function PillRenameInput({
   onCancel: () => void;
 }) {
   const [value, setValue] = useState(name);
+  // Enter and Esc move focus away: the blur that follows changes nothing.
+  const isDone = useRef(false);
   const commit = () => {
+    if (isDone.current) {
+      return;
+    }
+    isDone.current = true;
     const next = value.trim();
     if (next !== "" && next !== name) {
       onCommit(next);
@@ -53,8 +59,9 @@ export function PillRenameInput({
           event.preventDefault();
           commit();
         }
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !isDone.current) {
           event.preventDefault();
+          isDone.current = true;
           onCancel();
         }
       }}

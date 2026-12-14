@@ -331,9 +331,31 @@ export function useInlineMeasures() {
     return true;
   };
 
+  /** V7 and later: a measure renamed from its pill in the bar. */
+  const rename = async (
+    measureId: string,
+    oldName: string,
+    name: string,
+  ): Promise<boolean> => {
+    const result = await updateMeasure({
+      id: Number(measureId.slice("measure:".length)),
+      name,
+      revision_message: "Renamed in the metric definition",
+    });
+    if (result.error) {
+      return false;
+    }
+    // The faked catalogue finds a measure's table by its name.
+    if (oldName in MEASURE_TABLES) {
+      MEASURE_TABLES[name] = MEASURE_TABLES[oldName];
+    }
+    return true;
+  };
+
   return {
     create,
     update,
+    rename,
     queryFor,
     createFromClause,
     databaseId: sample?.id,

@@ -39,6 +39,7 @@ import {
   DRAFT_MEASURE_ID,
   DRAFT_SEGMENT_ID,
   type InlineSegments,
+  useInlineMeasures,
 } from "./inlineCreate";
 import {
   ColumnMeasureDraft,
@@ -232,6 +233,7 @@ export function DefinitionEditor({
     setFormula(formula.filter((t) => t.key !== key));
   };
 
+  const inlineMeasures = useInlineMeasures();
   const columnMeasures = useColumnMeasures({
     onCreated: (key, measureId) =>
       setFormula(
@@ -549,6 +551,8 @@ export function DefinitionEditor({
     }
     // Bar below: a measure made from a column here switches its function.
     const fromColumn = columnMeasures.created[token.measureId];
+    // V7 and later: a measure (not a metric) is renamed from its pill.
+    const canRename = isV7 && token.measureId.startsWith("measure:");
     return (
       <span
         className={cx(S.pill, {
@@ -586,11 +590,15 @@ export function DefinitionEditor({
               onCancel={(isEscape) => cancel(isEscape)}
             />
           </span>
-        ) : isEditing(token.key, "rename") && fromColumn ? (
+        ) : isEditing(token.key, "rename") && canRename ? (
           <PillRenameInput
             name={name}
             onCommit={(next) => {
-              columnMeasures.rename(token.measureId, next);
+              if (fromColumn) {
+                columnMeasures.rename(token.measureId, next);
+              } else {
+                inlineMeasures.rename(token.measureId, name, next);
+              }
               finish();
             }}
             onCancel={() => finish()}
@@ -614,10 +622,15 @@ export function DefinitionEditor({
                   onFunction={(fn) =>
                     columnMeasures.changeFunction(token.measureId, fn, name)
                   }
-                  onRename={() =>
-                    setEditing({ key: token.key, part: "rename" })
-                  }
                 />
+              )}
+              {canRename && (
+                <Menu.Item
+                  leftSection={<Icon name="pencil" />}
+                  onClick={() => setEditing({ key: token.key, part: "rename" })}
+                >
+                  Rename
+                </Menu.Item>
               )}
               <Menu.Item
                 leftSection={<Icon name="filter" />}
@@ -882,15 +895,13 @@ export function DefinitionEditor({
   );
 }
 
-/** Bar below: the functions a column measure can switch to, then Rename. */
+/** Bar below: the functions a column measure can switch to. */
 function ColumnMeasureMenuItems({
   measure,
   onFunction,
-  onRename,
 }: {
   measure: ColumnMeasure;
   onFunction: (fn: string) => void;
-  onRename: () => void;
 }) {
   const functions = functionsFor(measure);
   return (
@@ -908,9 +919,6 @@ function ColumnMeasureMenuItems({
         </Menu.Item>
       ))}
       {functions.length > 0 && <Menu.Divider />}
-      <Menu.Item leftSection={<Icon name="pencil" />} onClick={onRename}>
-        Rename
-      </Menu.Item>
     </>
   );
 }
