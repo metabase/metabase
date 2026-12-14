@@ -6,6 +6,7 @@ import CreateCollectionModal from "metabase/common/collections/containers/Create
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import {
   getIsTenantUser,
   getUserCanWriteToCollections,
@@ -30,6 +31,7 @@ import {
   CollectionTree,
   type CollectionTreeSelection,
 } from "../CollectionTree";
+import { getOfficialCollections } from "../OfficialCollectionsSection/utils";
 import { trackNewCollectionFromNavInitiated } from "../analytics";
 import { useIsTenantsActive } from "../hooks";
 import type { NavbarSelection } from "../types";
@@ -61,12 +63,19 @@ export function CollectionsSection({
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-collections-in-nav",
   );
   const navigate = useNavigate();
   const [isModalOpened, modal] = useDisclosure(false);
-  const canCreateCollection = canWriteToCollections === true && !isTenantUser;
+  const hasOfficialCollections =
+    isSyncedContentOfficial &&
+    getOfficialCollections({ rootCollections, isRemoteSyncEnabled }).length > 0;
+  const canCreateCollection =
+    canWriteToCollections === true &&
+    !isTenantUser &&
+    (isDefaultWorktree || !hasOfficialCollections);
 
   const collections = useMemo(
     () =>

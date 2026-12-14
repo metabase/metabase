@@ -3,10 +3,13 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
+import type { Collection } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItemFromCollection,
+  createMockRemoteSyncWorktree,
   createMockTokenFeatures,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { CollectionsSection } from "./CollectionsSection";
@@ -25,10 +28,16 @@ const SYNCED_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
-  isRemoteSyncMarkOfficial: boolean;
+  isRemoteSyncMarkOfficial?: boolean;
+  isDefaultWorktree?: boolean;
+  collections?: Collection[];
 };
 
-function setup({ isRemoteSyncMarkOfficial }: SetupOpts) {
+function setup({
+  isRemoteSyncMarkOfficial = true,
+  isDefaultWorktree = true,
+  collections = [REGULAR_COLLECTION, SYNCED_COLLECTION],
+}: SetupOpts) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ remote_sync: true }),
     "git-sync-enabled": true,
@@ -41,8 +50,8 @@ function setup({ isRemoteSyncMarkOfficial }: SetupOpts) {
       element={
         <CollectionsSection
           rootCollection={undefined}
-          rootCollections={[REGULAR_COLLECTION, SYNCED_COLLECTION].map(
-            (collection) => createMockCollectionItemFromCollection(collection),
+          rootCollections={collections.map((collection) =>
+            createMockCollectionItemFromCollection(collection),
           )}
           sharedTenantCollections={[]}
           hasExternalCollections={false}
@@ -54,7 +63,16 @@ function setup({ isRemoteSyncMarkOfficial }: SetupOpts) {
     {
       withRouter: true,
       withDND: true,
-      storeInitialState: createMockState({ settings }),
+      storeInitialState: createMockState({
+        settings,
+        currentUser: createMockUser({
+          is_superuser: true,
+          can_write_any_collection: true,
+          worktree: createMockRemoteSyncWorktree({
+            is_default: isDefaultWorktree,
+          }),
+        }),
+      }),
     },
   );
 }
@@ -70,5 +88,30 @@ describe("CollectionsSection", () => {
     setup({ isRemoteSyncMarkOfficial: true });
     expect(screen.getByText(REGULAR_COLLECTION.name)).toBeInTheDocument();
     expect(screen.queryByText(SYNCED_COLLECTION.name)).not.toBeInTheDocument();
+  });
+
+  it.each<{ scenario: string; opts: SetupOpts }>([
+    { scenario: "in default worktree", opts: { isDefaultWorktree: true } },
+    {
+      scenario: "in other worktree without official collections",
+      opts: { isDefaultWorktree: false, collections: [REGULAR_COLLECTION] },
+    },
+    {
+      scenario: "in other worktree while synced content is not official",
+      opts: { isDefaultWorktree: false, isRemoteSyncMarkOfficial: false },
+    },
+  ])("shows new collection button $scenario", ({ opts }) => {
+    setup(opts);
+    expect(
+      screen.getByRole("button", { name: "Create a new collection" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides new collection button in other worktree with official collections", () => {
+    setup({ isDefaultWorktree: false });
+    expect(screen.getByText(REGULAR_COLLECTION.name)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Create a new collection" }),
+    ).not.toBeInTheDocument();
   });
 });
