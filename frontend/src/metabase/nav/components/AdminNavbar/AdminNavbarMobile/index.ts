@@ -1,0 +1,1 @@
+export { AdminNavbarMobile } from "./AdminNavbarMobile";

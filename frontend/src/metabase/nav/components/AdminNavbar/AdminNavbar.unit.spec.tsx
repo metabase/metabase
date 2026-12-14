@@ -64,7 +64,9 @@ const setup = ({
   );
 };
 
-const setupTabs = async (adminPaths: AdminPath[] = ADMIN_PATHS) => {
+const setupTabs = async ({
+  adminPaths = ADMIN_PATHS,
+}: Pick<SetupOpts, "adminPaths"> = {}) => {
   const { router } = setup({ isAdmin: true, adminPaths });
 
   // The digit shortcut is registered from an effect; a keystroke dispatched in
@@ -150,6 +152,39 @@ describe("AdminNavbar", () => {
       PLUGIN_SECURITY_CENTER.isEnabled = false;
       setup({ isAdmin: true });
       expect(screen.queryByText("Security")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("mobile navigation", () => {
+    it("toggles the navigation links", async () => {
+      setup({ adminPaths: ADMIN_PATHS });
+      const toggle = screen.getByRole("button", { name: "Toggle navigation" });
+      expect(
+        screen.queryByRole("list", { name: "Navigation links" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(toggle);
+      const links = screen.getByRole("list", { name: "Navigation links" });
+      expect(
+        within(links).getByRole("link", { name: "Settings" }),
+      ).toHaveAttribute("href", "/admin/settings");
+      await userEvent.click(toggle);
+      expect(
+        screen.queryByRole("list", { name: "Navigation links" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("closes the links when clicking outside", async () => {
+      setup({ adminPaths: ADMIN_PATHS });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Toggle navigation" }),
+      );
+      expect(
+        screen.getByRole("list", { name: "Navigation links" }),
+      ).toBeInTheDocument();
+      await userEvent.click(document.body);
+      expect(
+        screen.queryByRole("list", { name: "Navigation links" }),
+      ).not.toBeInTheDocument();
     });
   });
 
