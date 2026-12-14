@@ -11,6 +11,14 @@ import { ActionIcon, Box, Flex, Icon } from "metabase/ui";
 
 import type { BreadcrumbCrumb } from "./types";
 
+type BreadcrumbTrailItem = BreadcrumbCrumb;
+
+type ExpandTrailItem = {
+  kind: "expand";
+};
+
+type TrailItem = BreadcrumbTrailItem | ExpandTrailItem;
+
 type CollectionBreadcrumbTrailProps = {
   path: BreadcrumbCrumb[];
   terminal?: BreadcrumbCrumb;
@@ -96,14 +104,6 @@ function CrumbContent({ crumb, showTooltip }: CrumbContentProps) {
     </Breadcrumb>
   );
 }
-
-type BreadcrumbTrailItem = BreadcrumbCrumb;
-
-type ExpandTrailItem = {
-  kind: "expand";
-};
-
-type TrailItem = BreadcrumbTrailItem | ExpandTrailItem;
 
 function getCrumbKey(crumb: TrailItem) {
   switch (crumb.kind) {

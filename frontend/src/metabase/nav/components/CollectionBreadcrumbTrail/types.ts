@@ -1,12 +1,12 @@
 import type { CollectionEssentials, IconName } from "metabase-types/api";
 
-export type CollectionBreadcrumbCrumb = {
+type CollectionBreadcrumbCrumb = {
   kind: "collection";
   collection: CollectionEssentials;
   onClick?: () => void;
 };
 
-export type StaticBreadcrumbCrumb = {
+type StaticBreadcrumbCrumb = {
   kind: "static";
   key: string;
   icon: IconName;
