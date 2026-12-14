@@ -6,7 +6,7 @@ import { useWhatsNewNotification } from "./hooks";
 import Sparkles from "./sparkles.svg?component";
 
 export function WhatsNewNotification() {
-  const { releaseNotesUrl, dismiss } = useWhatsNewNotification();
+  const { releaseNotesUrl, handleDismiss } = useWhatsNewNotification();
   if (!releaseNotesUrl) {
     return null;
   }
@@ -19,7 +19,7 @@ export function WhatsNewNotification() {
       linkText={t`See what's new`}
       linkHref={releaseNotesUrl}
       external
-      onDismiss={dismiss}
+      onDismiss={handleDismiss}
     />
   );
 }

@@ -31,7 +31,7 @@ export function useWhatsNewNotification() {
     isWhiteLabeling,
   })?.announcement_url;
 
-  const dismiss = async () => {
+  const handleDismiss = async () => {
     try {
       await updateSetting({
         key: "last-acknowledged-version",
@@ -45,5 +45,5 @@ export function useWhatsNewNotification() {
     }
   };
 
-  return { releaseNotesUrl, dismiss };
+  return { releaseNotesUrl, handleDismiss };
 }
