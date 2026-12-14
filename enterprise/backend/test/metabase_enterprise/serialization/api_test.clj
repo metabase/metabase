@@ -11,6 +11,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.compress :as u.compress]
    [metabase.util.random :as u.random]
    [metabase.util.yaml :as u.yaml]
@@ -21,6 +22,8 @@
    (org.apache.commons.compress.compressors.gzip GzipCompressorInputStream)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- open-tar ^TarArchiveInputStream [f]
   (-> (io/input-stream f)
@@ -748,3 +751,95 @@
                                                                        {"serdes/meta" [{"model" "Setting"}]
                                                                         "key"         "site-name"
                                                                         "value"       "Linted"})}))))))))
+
+(defn- normalize!
+  "The normalize report of the archive `ba`, expecting the HTTP `status`."
+  [status ba]
+  (post-archive "normalize" status ba))
+
+(defn- archive-files
+  "The `{path content}` of the files of the export archive `ba`, by their path under its top directory."
+  [ba]
+  (into {}
+        (map (fn [[path ^bytes content]] [(str/replace-first path #"^[^/]+/" "") (String. content "UTF-8")]))
+        (u.compress/untgz-files ba)))
+
+(defn- collection-yaml
+  "The YAML of a hand-written Collection, without what an import derives."
+  [entity-id coll-name & [parent-id]]
+  (u.yaml/generate-string (cond-> {"name"        coll-name
+                                   "entity_id"   entity-id
+                                   "serdes/meta" [{"model" "Collection" "id" entity-id}]}
+                            parent-id (assoc "parent_id" parent-id))))
+
+(deftest normalize-test
+  (testing "the files /export writes for the entities of an archive once /import imports it, without importing it"
+    (search.tu/with-temp-index-table
+      (mt/with-premium-features #{:serialization}
+        (let [parent    (apply str (repeat 21 "p"))
+              child     (apply str (repeat 21 "q"))
+              dashboard (apply str (repeat 21 "d"))
+              ba        (archive-bytes {"collections/parent.yaml"    (collection-yaml parent "Normalized parent")
+                                        "collections/child.yaml"     (collection-yaml child "Normalized child" parent)
+                                        "collections/dashboard.yaml" (u.yaml/generate-string
+                                                                      {"name"          "Normalized dashboard"
+                                                                       "entity_id"     dashboard
+                                                                       "collection_id" child
+                                                                       "creator_id"    "crowberto@metabase.com"
+                                                                       "serdes/meta"   [{"model" "Dashboard"
+                                                                                         "id"    dashboard}]})})
+              report    (normalize! 200 ba)]
+          (is (=? {:status  "passed"
+                   :summary {:errors 0 :warnings 0 :files 3}
+                   :rules   {}
+                   :results []}
+                  report))
+          (is (=? {"collections/parent.yaml"    {:path    "collections/main/normalized_parent.yaml"
+                                                 :content #"(?ms).*^slug: normalized_parent$.*"}
+                   "collections/child.yaml"     {:path    "collections/main/normalized_parent/normalized_child.yaml"
+                                                 :content #"(?ms).*^slug: normalized_child$.*"}
+                   "collections/dashboard.yaml" {:path    (str "collections/main/normalized_parent/normalized_child/"
+                                                               "normalized_dashboard.yaml")
+                                                 :content #"(?ms).*^width: fixed$.*"}}
+                  (into {} (map (juxt :source identity)) (:files report))))
+          (is (not (t2/exists? :model/Collection :entity_id [:in [parent child]])))
+          (is (not (t2/exists? :model/Dashboard :entity_id dashboard)))
+          (try
+            (import-archive! ba)
+            (let [normalized (into {} (map (juxt :path :content)) (:files report))]
+              (is (= normalized
+                     (select-keys (archive-files (do-export (t2/select-one-pk :model/Collection :entity_id parent)))
+                                  (keys normalized)))))
+            (finally
+              (t2/delete! :model/Dashboard :entity_id dashboard)
+              (t2/delete! :model/Collection :entity_id [:in [child parent]]))))))))
+
+(deftest normalize-errors-test
+  (mt/with-premium-features #{:serialization}
+    (let [orphan  (apply str (repeat 21 "o"))
+          missing (apply str (repeat 21 "x"))
+          valid   (apply str (repeat 21 "v"))]
+      (testing "an archive with lint errors returns them and no files"
+        (is (=? {:status  "failed"
+                 :summary {:errors 1 :warnings 0 :files 2}
+                 :results [{:rule_id "unreadable-entity" :file "collections/empty.yaml"}]
+                 :files   []}
+                (normalize! 200 (archive-bytes {"collections/empty.yaml" ""
+                                                "collections/valid.yaml" (collection-yaml valid "valid")})))))
+      (testing "an entity that fails to load has its error, and the entities that load have their files"
+        (is (=? {:status  "failed"
+                 :summary {:errors 1 :warnings 0 :files 2}
+                 :rules   {:unloadable-entity {:severity "error"}}
+                 :results [{:rule_id "unloadable-entity"
+                            :file    "collections/orphan.yaml"
+                            :message (str "Failed to load Collection \"" orphan "\": "
+                                          "Collection \"" missing "\" was not found")}]
+                 :files   [{:source "collections/valid.yaml" :path "collections/main/valid.yaml"}]}
+                (normalize! 200 (archive-bytes {"collections/orphan.yaml" (collection-yaml orphan "orphan" missing)
+                                                "collections/valid.yaml"  (collection-yaml valid "valid")}))))
+        (is (not (t2/exists? :model/Collection :entity_id valid))))
+      (testing "only admins can normalize"
+        (is (= "You don't have permissions to do that."
+               (mt/user-http-request :rasta :post 403 "ee/serialization/normalize"
+                                     {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                                     {:file (byte-array 0)})))))))

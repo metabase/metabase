@@ -203,11 +203,12 @@
       (rows-by-refs model refs columns))
     (select-by-parent-pks [_ model parent-pks columns]
       (rows-by-parent-pks model parent-pks columns))
-    (transact [_ {:keys [isolation retries]} f]
+    (transact [_ {:keys [isolation retries rollback-only]} f]
       (let [run (fn []
-                  (if (= isolation :repeatable-read)
-                    (serialization.db/do-in-repeatable-read-transaction f)
-                    (serialization.db/do-in-transaction f)))]
+                  (cond
+                    rollback-only                  (serialization.db/do-in-rollback-only-transaction f)
+                    (= isolation :repeatable-read) (serialization.db/do-in-repeatable-read-transaction f)
+                    :else                          (serialization.db/do-in-transaction f)))]
         (if retries
           (with-retries retries run)
           (run))))))

@@ -148,6 +148,13 @@
     (t2/with-transaction [_conn]
       (thunk))))
 
+(defn do-in-rollback-only-transaction
+  "Calls `thunk` in a transaction of the app DB, or in a savepoint of the one already open, that rolls back when `thunk`
+  returns, discarding the callbacks registered in it."
+  [thunk]
+  (t2/with-transaction [_conn nil {:rollback-only true}]
+    (thunk)))
+
 (defn do-in-repeatable-read-transaction
   "Calls `thunk` in a REPEATABLE READ transaction of the app DB, or in the transaction already open, whose isolation
   can't change without committing."

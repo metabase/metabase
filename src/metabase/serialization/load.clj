@@ -6,6 +6,8 @@
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.export :as serialization.export]
+   [metabase.serialization.files :as serialization.files]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.spec :as serialization.spec]
@@ -443,3 +445,65 @@
                                                               continue-on-error))))
                                  keys)))
              order)))))
+
+;;; ---------------------------------------------------- Normalize -----------------------------------------------------
+
+(defn- error-key
+  "The `[model ref]` key of the entity that failed to load with the [[load-error]] `e`."
+  [e]
+  (let [{:keys [model id]} (ex-data e)]
+    [model id]))
+
+(defn- export-loaded
+  "The `[k entity]` of each of the keys `ks` of loaded entities, read by `read-batch`, that the app DB has a row for,
+  with that row exported, a model and a batch at a time."
+  [ks read-batch]
+  (into []
+        (mapcat (fn [[model ks]]
+                  (eduction (mapcat (fn [batch]
+                                      (let [rows  (local-rows model (read-batch (vec batch)))
+                                            found (filterv second (map vector batch rows))]
+                                        (map (fn [[k] entity]
+                                               (if (instance? Exception entity)
+                                                 (throw entity)
+                                                 [k entity]))
+                                             found
+                                             (serialization.export/export-batch model (mapv second found))))))
+                            (partition-all serialization.util/batch-size ks))))
+        (group-by first ks)))
+
+(defn- exported-files
+  "The `{:key k :path path :content content}` of the YAML file and of each resource file an export writes for each
+  `[k entity]` of `exported`, named together, as one export names its files."
+  [exported]
+  (let [namer (serialization.files/file-namer)]
+    (vec (mapcat (fn [[k entity] resolved]
+                   (cons {:key     k
+                          :path    (serialization.files/yaml-file-path resolved)
+                          :content (serialization.files/entity-yaml entity)}
+                         (for [[segments content] (serialization.files/resource-files resolved entity)]
+                           {:key k :path (str/join "/" segments) :content content})))
+                 exported
+                 (serialization.files/resolve-storage-paths namer (mapv second exported))))))
+
+(defn normalize-all
+  "The files an export writes for the entities with the `[model ref]` keys `ks` once this instance imports them as
+  [[load-all]] does, reading them with `read-batch`, in a transaction it then rolls back, so that nothing changes.
+  Returns the `:files`, each `{:key k :path path :content content}`: the YAML file or a resource file of the entity with
+  the key `k`, at its path in an export. And the `:errors`, the `{:key k :type :unloadable-entity :error e}` of each
+  entity that fails to load or that the import leaves out."
+  [ks read-batch]
+  (protocol/transact
+   protocol.app-db/store
+   {:rollback-only true}
+   (fn []
+     (let [load-errors (load-all ks read-batch :continue-on-error true)
+           failed      (into #{} (map error-key) load-errors)
+           exported    (export-loaded (sort-by str (remove failed ks)) read-batch)
+           error-of    (merge (zipmap (remove (into failed (map first) exported) ks)
+                                      (repeat (ex-info "The import leaves the entity out" {})))
+                              (zipmap (map error-key load-errors) load-errors))]
+       {:files  (exported-files exported)
+        :errors (into []
+                      (keep (fn [k] (when-let [e (error-of k)] {:key k :type :unloadable-entity :error e})))
+                      ks)}))))

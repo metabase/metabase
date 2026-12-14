@@ -5,11 +5,14 @@
    [metabase.serialization.core :as serialization]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2])
   (:import
    (clojure.lang MultiFn)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- export-all [model objects]
   (into [] (serialization/export model objects)))
@@ -185,6 +188,53 @@
           entity  {:serdes/meta [{:model (name model)}] :entity_id (eid \a) :name "coll"}]
       (serialization/lint-all [:unknown] (fn [ks] (mapv (constantly entity) ks)))
       (is (not (contains? (.get cache serialization.spec/spec) model))))))
+
+(defn- normalize-all [entities]
+  (serialization/normalize-all (map serialization/key-of entities)
+                               (partial mapv (into {} (map (juxt serialization/key-of identity)) entities))))
+
+(defn- file-contents [files]
+  (into {} (map (juxt :path :content)) files))
+
+(defn- exported-collection-files
+  "The `{path content}` of the YAML files an export writes for the Collections with the entity ids `eids`."
+  [eids]
+  (let [entities (export-all :model/Collection (t2/select :model/Collection :entity_id [:in eids]))]
+    (zipmap (serialization/entity-file-paths (serialization/file-namer) entities)
+            (map serialization/entity-yaml entities))))
+
+(deftest normalize-all-test
+  (let [parent                 {:serdes/meta [{:model "Collection"}] :entity_id (eid \p) :name "Normalized parent"}
+        child                  {:serdes/meta [{:model "Collection"}] :entity_id (eid \q) :name "Normalized child"
+                                :parent_id   (eid \p)}
+        {:keys [files errors]} (normalize-all [child parent])]
+    (testing "imports nothing"
+      (is (= [] errors))
+      (is (not (t2/exists? :model/Collection :entity_id [:in [(eid \p) (eid \q)]]))))
+    (testing "returns the files an export writes once the entities are imported, with the columns the import derives"
+      (is (=? {"collections/main/normalized_parent.yaml"                  #"(?ms).*^slug: normalized_parent$.*"
+               "collections/main/normalized_parent/normalized_child.yaml" #"(?ms).*^slug: normalized_child$.*"}
+              (file-contents files)))
+      (try
+        (load-all [child parent])
+        (is (= (exported-collection-files [(eid \p) (eid \q)])
+               (file-contents files)))
+        (finally
+          (t2/delete! :model/Collection :entity_id [:in [(eid \q) (eid \p)]])))))
+  (testing "returns the error of each entity that fails to load, by its key"
+    (let [orphan {:serdes/meta [{:model "Collection"}] :entity_id (eid \o) :name "orphan" :parent_id (eid \x)}]
+      (is (=? {:files  []
+               :errors [{:key   [:model/Collection (eid \o)]
+                         :type  :unloadable-entity
+                         :error #(re-find #"Collection \"x+\" was not found" (ex-message (ex-cause %)))}]}
+              (normalize-all [orphan])))))
+  (testing "returns an error for each entity the import leaves out"
+    (let [http-action {:serdes/meta [{:model "Action"}] :entity_id (eid \h) :type "http" :name "left out"}]
+      (is (=? {:files  []
+               :errors [{:key   [:model/Action (eid \h)]
+                         :type  :unloadable-entity
+                         :error #(= "The import leaves the entity out" (ex-message %))}]}
+              (normalize-all [http-action]))))))
 
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"

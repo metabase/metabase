@@ -77,6 +77,7 @@
   load-order
   loaded-entities
   local-rows
+  normalize-all
   with-import-transaction]
  [serialization.writes
   delete!
