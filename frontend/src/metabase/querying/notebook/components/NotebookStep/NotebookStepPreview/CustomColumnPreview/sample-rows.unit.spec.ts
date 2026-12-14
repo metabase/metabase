@@ -110,7 +110,7 @@ describe("sampleRowIndexes", () => {
       rows[index].slice(0, 2),
     );
 
-    // full price rows come first (0-3, 8-11), discount rows next (4-7, 12-15)
+    // the sample alternates full price rows (0-3, 8) and discount rows (4-7, 12)
     expect(keys).toEqual([
       [1, 1],
       [1, 2],

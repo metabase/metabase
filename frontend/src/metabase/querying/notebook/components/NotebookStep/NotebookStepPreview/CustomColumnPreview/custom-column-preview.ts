@@ -75,8 +75,8 @@ export function getCustomColumnPreview(
 
 /**
  * The result columns in preview order (inputs, then calculated columns), and a sample of
- * rows with different calculated values. Result columns that the preview doesn't list are
- * dropped.
+ * rows that shows as many different calculated values as it can. Result columns that the
+ * preview doesn't list are dropped.
  *
  * Null when a calculated column is missing from the result, because the rows can't
  * explain the custom columns then.

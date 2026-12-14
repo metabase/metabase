@@ -1,9 +1,9 @@
 import type { RowValue, RowValues } from "metabase-types/api";
 
 /**
- * The indexes of up to `count` rows that show different results, in query order. The
- * results are the values from `resultStart` on. The same rows always give the same
- * indexes, because the choice depends only on the values and their order.
+ * The indexes of up to `count` rows that show as many different results as they can, in
+ * query order. The results are the values from `resultStart` on. The same rows always give
+ * the same indexes, because the choice depends only on the values and their order.
  *
  * With `count` different results or fewer, every result shows, and each one repeats in
  * turn. With more, the different values of a single numeric result spread from the
