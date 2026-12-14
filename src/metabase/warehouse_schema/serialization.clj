@@ -2,6 +2,7 @@
   "The SerDes of Fields, their Dimensions, FieldValues and user settings, and the user settings of Tables."
   (:require
    [clojure.string :as str]
+   [java-time.api :as t]
    [metabase.serialization.core :as serialization]))
 
 (set! *warn-on-reflection* true)
@@ -68,8 +69,25 @@
         entities))
 
 (defn table-user-settings-import-dependencies
-  "The Collection each of the TableUserSettings `entities` depends on, if any."
+  "The Collection and the default Segment each of the TableUserSettings `entities` depends on, if any."
   [entities]
-  (mapv (fn [{:keys [collection_id]}]
-          (cond-> #{} collection_id (conj [:model/Collection collection_id])))
+  (mapv (fn [{:keys [collection_id default_segment_id]}]
+          (cond-> #{}
+            collection_id      (conj [:model/Collection collection_id])
+            default_segment_id (conj [:model/Segment default_segment_id])))
         entities))
+
+(defn stamp-required-filter-set-at
+  "The load `items` of Tables or TableUserSettings, each `:row` with its `required_filter_set_at`, which serialization
+  does not export: the import time when the row sets or changes the required filter field, the stored time when it
+  keeps the field, and nil when it has none."
+  [items]
+  (let [now (t/offset-date-time)]
+    (mapv (fn [{:keys [row local] :as item}]
+            (let [field-id (:required_filter_field_id row)]
+              (assoc-in item [:row :required_filter_set_at]
+                        (cond
+                          (nil? field-id)                                nil
+                          (= field-id (:required_filter_field_id local)) (:required_filter_set_at local)
+                          :else                                          now))))
+          items)))

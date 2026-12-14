@@ -33,6 +33,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.recent-views :as warehouse-schema.recent-views]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.warehouse-schema.serialization :as warehouse-schema.serialization]
    [metabase.warehouse-schema.xrays :as warehouse-schema.xrays]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
@@ -639,6 +640,13 @@
               (assoc-in [:row :data_authority] stored))))
         items))
 
+(defn- before-load
+  "The load `items` of Tables, with their configured data authorities kept and their `required_filter_set_at` set."
+  [items]
+  (-> items
+      keep-configured-data-authorities
+      warehouse-schema.serialization/stamp-required-filter-set-at))
+
 (defn- storage-paths
   "The storage path of each of the Table `entities`, in the directory of its Database and schema."
   [entities _ctx]
@@ -674,18 +682,20 @@
    :identity            [:db_id :schema :name]
    :copy                [:name :description :entity_type :active :display_name :schema
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
-                         :database_require_filter :is_writable :data_source :data_layer :owner_email]
+                         :database_require_filter :is_writable :data_source :data_layer :owner_email
+                         :required_filter_default]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
-                         :is_defective_duplicate :unique_table_helper :required_filter_field_id
-                         :required_filter_default :required_filter_set_at]
-   :transform           {:archived_at    serialization/date-transform
-                         :deactivated_at serialization/date-transform
-                         :db_id          serialization/database-transform
-                         :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)
-                         :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
+                         :is_defective_duplicate :unique_table_helper :required_filter_set_at]
+   :transform           {:archived_at              serialization/date-transform
+                         :deactivated_at           serialization/date-transform
+                         :db_id                    serialization/database-transform
+                         :owner_user_id            (assoc serialization/user-transform :import import-owner-ids)
+                         :data_authority           {:export serialization/export-unchanged
+                                                    :import import-data-authorities}
+                         :required_filter_field_id serialization/field-transform}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
-   :before-load         keep-configured-data-authorities
+   :before-load         before-load
    :storage-paths       storage-paths
    :loaded-entities     loaded-entities
    :insert!             create-tables!

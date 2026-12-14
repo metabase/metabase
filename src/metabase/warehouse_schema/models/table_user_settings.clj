@@ -385,18 +385,21 @@
    :copy                [:display_name :description :entity_type :field_order :caveats
                          :points_of_interest :show_in_getting_started :data_source :data_layer
                          :owner_email :is_published :description_set :data_layer_set
-                         :data_source_set]
-   :skip                [:caveats_set :points_of_interest_set :required_filter_field_id :required_filter_default
-                         :required_filter_set_at :default_segment_id]
+                         :data_source_set :required_filter_default]
+   :skip                [:caveats_set :points_of_interest_set :required_filter_set_at]
    :defaults            {:description_set     false
                          :data_layer_set      false
                          :data_source_set     false}
-   :transform           {:collection_id  (serialization/fk-transform :model/Collection)
-                         :owner_user_id  serialization/user-transform
-                         :table_id       serialization/table-transform
-                         :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
+   :transform           {:collection_id            (serialization/fk-transform :model/Collection)
+                         :owner_user_id            serialization/user-transform
+                         :table_id                 serialization/table-transform
+                         :data_authority           {:export serialization/export-unchanged
+                                                    :import import-data-authorities}
+                         :required_filter_field_id serialization/field-transform
+                         :default_segment_id       (serialization/fk-transform :model/Segment)}
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
+   :before-load         warehouse-schema.serialization/stamp-required-filter-set-at
    :insert!             create-table-user-settings!
    :update!             #(do (update-table-user-settings! %) %)
    :delete!             delete-table-user-settings!

@@ -391,7 +391,8 @@
                                          :caveats :points_of_interest :show_in_getting_started :data_authority
                                          :data_source :owner_email :is_published :description_set
                                          :data_layer_set :data_source_set :collection_id
-                                         :owner_user_id :data_layer :table_id]]
+                                         :owner_user_id :data_layer :table_id :required_filter_field_id
+                                         :required_filter_default :default_segment_id]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 
@@ -403,7 +404,7 @@
                            :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
                            :database_require_filter :is_writable
                            :data_authority :data_source :owner_email :data_layer :db_id
-                           :owner_user_id]]
+                           :owner_user_id :required_filter_field_id :required_filter_default]]
     [:map {:closed true}
      [:serdes/meta    {:optional true} ::models.schema/external-meta]
      [:archived_at    {:optional true} [:maybe ::models.schema/external-date]]
