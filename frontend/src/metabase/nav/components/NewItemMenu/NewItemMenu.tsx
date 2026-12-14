@@ -1,6 +1,8 @@
+import { useDisclosure } from "@mantine/hooks";
 import type { MouseEvent, ReactNode } from "react";
 import { t } from "ttag";
 
+import { NewDashboardModal } from "metabase/common/CreateDashboard/NewDashboardModal";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
 import { useDispatch } from "metabase/redux";
@@ -16,14 +18,11 @@ import { useNewItemMenuData } from "./hooks";
 type NewItemMenuProps = {
   collectionId?: CollectionId;
   trigger?: ReactNode;
-  onCreateDashboard: () => void;
 };
 
-export function NewItemMenu({
-  collectionId,
-  trigger,
-  onCreateDashboard,
-}: NewItemMenuProps) {
+export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
+  const [isDashboardOpen, { open: openDashboard, close: closeDashboard }] =
+    useDisclosure();
   const {
     questionUrl,
     nativeQuestionUrl,
@@ -38,25 +37,35 @@ export function NewItemMenu({
   }
 
   return (
-    <Menu position="bottom-end">
-      <Menu.Target>
-        <Box>{trigger}</Box>
-      </Menu.Target>
-      <Menu.Dropdown>
-        {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
-        {questionUrl != null && <QuestionMenuItem questionUrl={questionUrl} />}
-        {nativeQuestionUrl != null && (
-          <NativeQuestionMenuItem
-            nativeQuestionUrl={nativeQuestionUrl}
-            hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
-          />
-        )}
-        {canWriteToCollections && (
-          <DashboardMenuItem onClick={onCreateDashboard} />
-        )}
-        {canWriteToCollections && <DocumentMenuItem />}
-      </Menu.Dropdown>
-    </Menu>
+    <>
+      <Menu position="bottom-end">
+        <Menu.Target>
+          <Box>{trigger}</Box>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {canCreateQueries && hasNlqAccess && <NewMenuItemAIExploration />}
+          {questionUrl != null && (
+            <QuestionMenuItem questionUrl={questionUrl} />
+          )}
+          {nativeQuestionUrl != null && (
+            <NativeQuestionMenuItem
+              nativeQuestionUrl={nativeQuestionUrl}
+              hasDatabaseWithJsonEngine={hasDatabaseWithJsonEngine}
+            />
+          )}
+          {canWriteToCollections && (
+            <DashboardMenuItem onClick={openDashboard} />
+          )}
+          {canWriteToCollections && <DocumentMenuItem />}
+        </Menu.Dropdown>
+      </Menu>
+      {isDashboardOpen && (
+        <NewDashboardModal
+          collectionId={collectionId}
+          onClose={closeDashboard}
+        />
+      )}
+    </>
   );
 }
 

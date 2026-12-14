@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupDashboardCreationEndpoints,
   setupDatabasesEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
@@ -50,8 +51,8 @@ function setupMenu({
 }: SetupOpts = {}) {
   setupUserMetabotPermissionsEndpoint(metabotPermissions);
   setupDatabasesEndpoints(databases);
+  setupDashboardCreationEndpoints();
   setupEnterprisePlugins();
-  const onCreateDashboard = jest.fn<void, []>();
   const { store } = renderWithProviders(
     <>
       <Route
@@ -59,10 +60,7 @@ function setupMenu({
         element={
           <>
             <h1>Page</h1>
-            <NewItemMenu
-              trigger={<button>New</button>}
-              onCreateDashboard={onCreateDashboard}
-            />
+            <NewItemMenu trigger={<button>New</button>} />
           </>
         }
       />
@@ -76,7 +74,7 @@ function setupMenu({
       }),
     },
   );
-  return { store, onCreateDashboard };
+  return { store };
 }
 
 async function setup(opts?: SetupOpts) {
@@ -247,7 +245,7 @@ describe("NewItemMenu", () => {
 
   describe("keyboard navigation", () => {
     it("supports navigating and activating items with the keyboard", async () => {
-      const { onCreateDashboard } = await setup();
+      await setup();
 
       await userEvent.keyboard("{ArrowDown}");
 
@@ -270,7 +268,9 @@ describe("NewItemMenu", () => {
 
       await userEvent.keyboard("{Enter}");
 
-      expect(onCreateDashboard).toHaveBeenCalledTimes(1);
+      expect(
+        await screen.findByRole("dialog", { name: "New dashboard" }),
+      ).toBeInTheDocument();
     });
   });
 
@@ -306,6 +306,18 @@ describe("NewItemMenu", () => {
       await userEvent.click(await screen.findByText("Dashboard"));
 
       expect(store.getState().app.isNavbarOpen).toBe(true);
+    });
+  });
+
+  describe("dashboard creation", () => {
+    it("opens and closes dashboard creation", async () => {
+      await setup();
+      await userEvent.click(await screen.findByText("Dashboard"));
+      expect(
+        await screen.findByRole("dialog", { name: "New dashboard" }),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
   });
 });

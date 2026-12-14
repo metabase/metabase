@@ -228,12 +228,7 @@ const TestQueryBuilder = (
   );
 };
 
-const TestHome = () => (
-  <NewItemMenu
-    trigger={<button>New</button>}
-    onCreateDashboard={() => undefined}
-  />
-);
+const TestHome = () => <NewItemMenu trigger={<button>New</button>} />;
 
 const TestRedirect = () => <div />;
 
