@@ -53,10 +53,10 @@
                :model/NotificationDashboardCard]]
   (doto model
     (derive :metabase/model)
-    (derive :hook/worktree-id))
-  (if (= model :model/NotificationSubscription)
-    (derive model :hook/created-at-timestamped?)
-    (derive model :hook/timestamped?)))
+    (derive :hook/worktree-id)
+    (derive (if (= model :model/NotificationSubscription)
+              :hook/created-at-timestamped?
+              :hook/timestamped?))))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                       :model/Notification                                       ;;
