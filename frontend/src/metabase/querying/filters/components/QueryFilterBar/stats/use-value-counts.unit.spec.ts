@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { setupAdhocStatsQueryEndpoint } from "__support__/server-mocks";
-import { renderHookWithProviders, waitFor } from "__support__/ui";
+import { act, renderHookWithProviders, waitFor } from "__support__/ui";
 import type * as Lib from "metabase-lib";
 import { createMockDataset } from "metabase-types/api/mocks";
 
@@ -12,6 +12,7 @@ import {
 } from "../../FilterPicker/test-utils";
 
 import { createAutoRunQuery } from "./test-utils";
+import { STATS_TIMEOUT_MS } from "./use-stats-data";
 import { useValueCounts } from "./use-value-counts";
 
 const STATS_PATH = "path:/api/dataset/stats";
@@ -41,6 +42,10 @@ const setup = ({
 };
 
 describe("useValueCounts", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it("returns the counts when the stats arrive", async () => {
     setupAdhocStatsQueryEndpoint(
       createMockDataset({ data: { rows: [["Gadget", 53]] } }),
@@ -70,5 +75,19 @@ describe("useValueCounts", () => {
 
     expect(result.current).toBeNull();
     expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+  });
+
+  it("gives up when the stats take longer than the limit", async () => {
+    jest.useFakeTimers();
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+      { delay: STATS_TIMEOUT_MS * 2 },
+    );
+
+    const { result } = setup();
+    await act(() => jest.advanceTimersByTimeAsync(STATS_TIMEOUT_MS * 3));
+
+    expect(result.current).toBeNull();
+    expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
   });
 });

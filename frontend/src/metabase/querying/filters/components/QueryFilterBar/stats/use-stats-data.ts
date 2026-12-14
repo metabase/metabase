@@ -6,6 +6,8 @@ import type { DatasetData } from "metabase-types/api";
 
 import { isSameQuery } from "../utils";
 
+export const STATS_TIMEOUT_MS = 2000;
+
 export const useStatsData = (
   statsQuery: Lib.Query | null,
 ): DatasetData | null => {
@@ -22,7 +24,11 @@ export const useStatsData = (
         return;
       }
       const request = fetchStats(Lib.toJsQuery(runnableQuery));
-      return () => request.abort();
+      const timeoutId = setTimeout(() => request.abort(), STATS_TIMEOUT_MS);
+      return () => {
+        clearTimeout(timeoutId);
+        request.abort();
+      };
     },
     [runnableQuery, fetchStats],
     ([prevQuery], [nextQuery]) => isSameQuery(prevQuery, nextQuery),
