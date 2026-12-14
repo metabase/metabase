@@ -1,10 +1,11 @@
 (ns dev.find-usages
-  "Four commands that find what a change to something in the backend can affect, one for each way that the code connects:
+  "Five commands that find what a change to something in the backend can affect, one for each way that the code connects:
 
   - [[var!]], by var: calls, methods of a multimethod, implementations of a protocol, and `defenterprise` pairs
   - [[model!]], by `:model/...` keyword: Toucan reads, writes and hooks
   - [[event!]], by `:event/...` keyword: publishers and handlers
   - [[schema!]], by the keyword of a registered Malli schema
+  - [[hydration!]], by the key that Toucan hydrates
 
   They share one contract. They take full names, and print a line for each place, with the columns:
 
@@ -14,8 +15,12 @@
   4. the var that the place is in, or the first line of the form when it defines none
   5. what is used there
 
-  A var in the fourth column can be given to [[var!]] to go on from there. Run them with `./bin/mage find-var-usages`,
-  `find-model-usages`, `find-event-usages` and `find-schema-usages`."
+  All but [[model!]] and [[event!]] go on through what uses each place: the callers of its var, of the multimethod or the
+  protocol that it implements, what uses the schema or hydrates the key that it defines, and what publishes the event
+  that it handles. A var in the fourth column can be given to [[var!]] to go on from there.
+
+  Run them with `./bin/mage find-var-usages`, `find-model-usages`, `find-event-usages`, `find-schema-usages` and
+  `find-hydration-usages`."
   (:require
    [clojure.string :as str]
    [dev.find-usages.index :as index]))
@@ -28,23 +33,7 @@
   (let [{:keys [file names label]} (nth (:forms index) form)]
     {:hop hop, :kind kind, :file file, :line line, :in (or (not-empty (str/join " " names)) label), :what what}))
 
-(defn- follow
-  "The places found from `start` hop after hop, up to `hops` of them or all for nil. `uses` returns the
-  `[form line kind what next]` uses of one name, `next` being the names to go on with. A form is listed at the hop that
-  reaches it first."
-  [index start hops uses]
-  (loop [hop 1, todo [start], seen #{start}, reached #{}, acc []]
-    (let [found (remove (comp reached first) (distinct (mapcat uses todo)))]
-      (if (or (empty? found) (and hops (< hops hop)))
-        acc
-        (let [more (distinct (remove seen (mapcat peek found)))]
-          (recur (inc hop)
-                 more
-                 (into seen more)
-                 (into reached (map first) found)
-                 (into acc (map (fn [[form line kind what]] (place index hop kind form line what))) found)))))))
-
-;;;; Code
+;;;; Following names
 
 (defn- closure
   "The names that `links` lead to from `start`, with `start`."
@@ -67,19 +56,84 @@
           (for [[_ same] (group-by #(last (str/split % #"/" 2)) vars), v same]
             [v (remove #{v} same)]))))
 
+(defn- publish? [v]
+  (boolean (re-find #"^metabase\.events\.(core|impl)/publish-event!$" v)))
+
+(defn- handled-events
+  "The `[form event]` pairs of the methods that handle an event, under its own topic or one that it derives."
+  [{:keys [uses keywords derived]}]
+  (let [handlers (into #{} (for [[v uses] uses, :when (publish? v), [form _ kind] uses, :when (= kind :method)] form))]
+    (for [[topic uses]         keywords
+          {:keys [form calls]} uses
+          :when                (and (handlers form) (str/ends-with? (str (first calls)) "/defmethod"))
+          event                (closure derived topic)
+          :when                (str/starts-with? event "event/")]
+      [form event])))
+
+(defn- names-by-form
+  "From the number of a form to the names that its code runs under: the vars it defines, the multimethod or protocol that
+  it implements, and the schemas, hydration keys and handled events, which start with a colon."
+  [{:keys [forms uses keywords] :as index}]
+  (update-vals (group-by first (concat (for [[form {:keys [names]}] (map-indexed vector forms), v names]
+                                         [form v])
+                                       (for [[v uses] uses, :when (not (publish? v))
+                                             [form _ kind] uses, :when (#{:method :implement} kind)]
+                                         [form v])
+                                       (for [[kw uses] keywords, {:keys [form defines?]} uses, :when defines?]
+                                         [form (str ":" kw)])
+                                       (for [[form event] (handled-events index)]
+                                         [form (str ":" event)])))
+               #(into #{} (map second) %)))
+
+(defn- keyword-uses
+  "The `[form line kind what]` uses of the schema, hydration key or handled event `kw`."
+  [index kw]
+  (let [hydration (second (re-find #"^hydrate/(.+)$" kw))
+        event?    (str/starts-with? kw "event/")]
+    (for [{:keys [form line calls defines?]} (get (:keywords index) kw)
+          :when (or (not event?) (some publish? calls))]
+      [form line
+       (cond defines? :define, hydration :hydrate, event? :publish, :else :use)
+       (str ":" (or hydration kw))])))
+
+(defn- follow
+  "The places found from the name `start` hop after hopup to `hops` of them, or all for nil: the uses of a name, then
+  those of every name that the code around them runs under. A form is listed at the hop that reaches it first."
+  [index start hops]
+  (let [exports   (:exports index)
+        imports   (invert exports)
+        pairs     (enterprise-pairs index)
+        names     (names-by-form index)
+        ;; a schema or a hydration key that is defined along with a var changes with it
+        keywords  (index/multimap (for [names (vals names), kw names, :when (str/starts-with? kw ":")
+                                        v     names, :when (not (str/starts-with? v ":"))]
+                                    [v kw]))
+        same      (fn [v] (closure #(concat (exports %) (imports %) (pairs %) (keywords %)) v))
+        uses      (fn [start]
+                    (for [used (same start)
+                          use  (if (str/starts-with? used ":")
+                                 (keyword-uses index (subs used 1))
+                                 (map #(conj % used) (get (:uses index) used)))]
+                      use))]
+    (loop [hop 1, todo [start], seen #{start}, reached #{}, acc []]
+      (let [found (remove (comp reached first) (distinct (mapcat uses todo)))]
+        (if (or (empty? found) (and hops (< hops hop)))
+          acc
+          (let [more (distinct (remove seen (mapcat names (keep (fn [[form _ kind]]
+                                                                  (when-not (#{:method :implement :define} kind) form))
+                                                                found))))]
+            (recur (inc hop)
+                   more
+                   (into seen more)
+                   (into reached (map first) found)
+                   (into acc (map (fn [[form line kind what]] (place index hop kind form line what))) found))))))))
+
+;;;; Code
+
 (defn var-usages
-  "Every use of the var named `v`, under any name it is re-exported as, and of what uses it, up to `hops` away. It does
-  not go on from a method to what calls the multimethod: give that multimethod as the name instead."
+  "Every use of the var named `v`, under any name it is re-exported as, and of what uses it, up to `hops` away."
   [index v hops]
-  (let [exports  (:exports index)
-        imports  (invert exports)
-        pairs    (enterprise-pairs index)
-        names-of (fn [v] (closure #(concat (exports %) (imports %) (pairs %)) v))]
-    (follow index v hops
-            (fn [v]
-              (for [used             (names-of v)
-                    [form line kind] (get (:uses index) used)]
-                [form line kind used (when (#{:use :quoted} kind) (:names (nth (:forms index) form)))])))))
+  (follow index v hops))
 
 ;;;; Models
 
@@ -118,9 +172,6 @@
 
 ;;;; Events
 
-(defn- publish? [v]
-  (boolean (re-find #"^metabase\.events\.(core|impl)/publish-event!$" v)))
-
 (defn event-usages
   "Every publisher and handler of the event keyword named `event`, with the handlers of the topics it derives, and the
   places that publish a topic which is not written there."
@@ -150,19 +201,20 @@
 ;;;; Schemas
 
 (defn schema-usages
-  "Every use of the registered schema whose keyword is named `schema`, and of the schemas that contain it, up to `hops`
-  away."
+  "Every use of the registered schema whose keyword is named `schema`, and of what uses it, up to `hops` away."
   [index schema hops]
-  (let [schemas-in (reduce-kv (fn [acc kw uses]
-                                (reduce #(update %1 (:form %2) (fnil conj []) kw) acc (filter :defines? uses)))
-                              {}
-                              (:keywords index))]
-    (follow index schema hops
-            (fn [schema]
-              (for [{:keys [form line defines?]} (get (:keywords index) schema)]
-                [form line (if defines? :define :use) (str ":" schema) (when-not defines? (schemas-in form))])))))
+  (follow index (str ":" schema) hops))
+
+;;;; Hydration
+
+(defn hydration-usages
+  "Every place that hydrates the key named `hydration`, and what uses it, up to `hops` away."
+  [index hydration hops]
+  (follow index (str ":hydrate/" hydration) hops))
 
 ;;;; Commands
+
+(def ^:private default-hops 5)
 
 (defn- test-file? [file]
   (boolean (re-find #"(^|/)test/" file)))
@@ -173,17 +225,20 @@
   (flush))
 
 (defn- run!*
-  "Prints what `find-places` finds in the index for each of `names`, and fails when one of them is not known. `pattern`
-  is what a name has to look like, and `expected` says so."
-  [{:keys [dir names], :or {dir "."}} pattern expected find-places]
+  "Prints what `find-places` finds in the index for each of `names`, up to `hops` away. `pattern` is what a name has to
+  look like, and `expected` says so."
+  [{:keys [dir names hops], :or {dir ".", hops default-hops}} pattern expected find-places]
   (let [index (index/load-index! dir)]
     (doseq [full-name names]
       (when-not (re-find pattern full-name)
         (throw (ex-info (str full-name " is not " expected) {})))
-      (let [places (find-places index (str/replace full-name #"^:" ""))]
+      (let [places (find-places index (str/replace full-name #"^:" "") hops)]
         (when (empty? places)
           (binding [*out* *err*]
             (println (str "Nothing uses " full-name ". Check that the name is right and in full."))))
+        (when (and (< 1 (long hops)) (some #(= hops (:hop %)) places))
+          (binding [*out* *err*]
+            (println (str "Stopped " hops " hops away from " full-name ". Give a larger --hops to go on."))))
         (when (next names)
           (println (str "# " full-name)))
         (print-places! places))))
@@ -191,22 +246,27 @@
 
 (defn var!
   "Prints what uses each var in `:names`, up to `:hops` away."
-  [{:keys [hops] :as options}]
-  (run!* options #"^[^:/]+/.+$" "a var with its full namespace, as in metabase.events.core/publish-event!"
-         #(var-usages %1 %2 hops)))
+  [options]
+  (run!* options #"^[^:/]+/.+$" "a var with its full namespace, as in metabase.events.core/publish-event!" var-usages))
 
 (defn model!
   "Prints what reads, writes and hooks into each model in `:names`."
   [options]
-  (run!* options #"^:model/.+$" "a model, as in :model/Card" model-usages))
+  (run!* (assoc options :hops 1) #"^:model/.+$" "a model, as in :model/Card" (fn [index model _] (model-usages index model))))
 
 (defn event!
   "Prints what publishes and handles each event in `:names`."
   [options]
-  (run!* options #"^:event/.+$" "an event, as in :event/card-create" event-usages))
+  (run!* (assoc options :hops 1) #"^:event/.+$" "an event, as in :event/card-create"
+         (fn [index event _] (event-usages index event))))
 
 (defn schema!
   "Prints what uses each registered schema in `:names`, up to `:hops` away."
-  [{:keys [hops] :as options}]
+  [options]
   (run!* options #"^:(?!:|model/|event/).+/.+$" "a schema with its full namespace, as in :metabase.lib.schema/query"
-         #(schema-usages %1 %2 hops)))
+         schema-usages))
+
+(defn hydration!
+  "Prints what hydrates each key in `:names`, up to `:hops` away."
+  [options]
+  (run!* options #"^:[^:/]+$" "a hydration key, as in :can_write" hydration-usages))

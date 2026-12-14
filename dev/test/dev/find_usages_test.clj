@@ -27,7 +27,8 @@
 
    "src/metabase/birds/impl.clj"
    ["(ns metabase.birds.impl"
-    "  (:require [metabase.events.core :as events] [metabase.util.malli.registry :as mr] [toucan2.core :as t2]))"
+    "  (:require [metabase.events.core :as events] [metabase.util.malli.registry :as mr]"
+    "            [methodical.core :as methodical] [toucan2.core :as t2]))"
     "(mr/def ::bird [:map [:wing-span :int]])"
     "(mr/def ::flock [:sequential ::bird])"
     "(defn- weigh [bird] (:weight bird))"
@@ -41,7 +42,9 @@
     "(defn choir [birds] (map sing birds))"
     "(defprotocol Nest (lay [this]))"
     "(defrecord TreeNest [] Nest (lay [_] :egg))"
-    "(defn season [nest] (lay nest))"]
+    "(defn season [nest] (lay nest))"
+    "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"
+    "(doseq [species [:wren :tit]] (defmethod sing species [_] \"trill\"))"]
 
    "src/metabase/events/core.clj"
    ["(ns metabase.events.core (:require [methodical.core :as methodical]))"
@@ -52,7 +55,8 @@
    ["(ns metabase.birds.events (:require [metabase.events.core :as events] [methodical.core :as methodical]))"
     "(events/derive! ::feeding :metabase/event)"
     "(events/derive! :event/bird-feed ::feeding)"
-    "(methodical/defmethod events/publish-event! ::feeding [topic event] [topic event])"
+    "(defn- note [event] event)"
+    "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"
     "(defn republish! [topic] (events/publish-event! topic {}))"]
 
    "src/metabase/models/interface.clj"
@@ -61,12 +65,17 @@
 
    "src/metabase/birds/api.clj"
    ["(ns metabase.birds.api"
-    "  (:require [metabase.birds.facade :as birds] [metabase.birds.impl :as impl] [toucan2.core :as t2]))"
+    "  (:require [metabase.birds.facade :as birds] [metabase.birds.impl :as impl]"
+    "            [metabase.util.malli.registry :as mr] [toucan2.core :as t2]))"
     "(defn schema [] [:maybe ::impl/flock])"
     "(defn feed [id]"
     "  (let [bird (t2/select-one :model/Bird :id id)]"
     "    (t2/update! :model/Bird id {:fed true})"
     "    (birds/feed-bird! bird)))"
+    "(defn fed [birds] (t2/hydrate birds :is_fed [:nest :eggs]))"
+    "(defn- feather [x] x)"
+    "(mr/def ::plumage [:map {:decode/normalize feather}])"
+    "(defn plumage [] ::plumage)"
     "(defn late [] (requiring-resolve 'metabase.birds.impl/season))"]
 
    "test/metabase/birds/api_test.clj"
@@ -105,6 +114,8 @@
      (are [v expected] (= expected (summary (find-usages/var-usages index v nil)))
        "metabase.birds.impl/weigh"
        #{[1 :use "metabase.birds.impl/feed!"]
+         [1 :use "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
+         [2 :hydrate "metabase.birds.api/fed"]
          [2 :use "metabase.birds.api/feed"]
          [3 :use "metabase.birds.api-test/feed-test"]}
 
@@ -114,10 +125,21 @@
 
        "metabase.birds.impl/sing"
        #{[1 :method "(defmethod sing :robin [_] \"tweet\")"]
+         [1 :method "(doseq [species [:wren :tit]] (defmethod sing species [_] \"trill\"))"]
          [1 :use "metabase.birds.impl/choir"]}
 
        "metabase.birds.impl/season"
        #{[1 :quoted "metabase.birds.api/late"]}
+
+       "metabase.birds.events/note"
+       #{[1 :use "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"]
+         [2 :publish "metabase.birds.impl/feed!"]
+         [3 :use "metabase.birds.api/feed"]
+         [4 :use "metabase.birds.api-test/feed-test"]}
+
+       "metabase.birds.api/feather"
+       #{[1 :use "(mr/def ::plumage [:map {:decode/normalize feather}])"]
+         [2 :use "metabase.birds.api/plumage"]}
 
        "metabase.birds.impl/no-such-var"
        #{})
@@ -135,6 +157,7 @@
      (is (= #{[1 :read "metabase.birds.api/feed"]
               [1 :write "metabase.birds.api/feed"]
               [1 :hook "(t2/define-before-insert :model/Bird [bird] bird)"]
+              [1 :method "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
               [1 :hook "(t2/define-before-update :hook/timestamped? [row] row)"]
               [1 :other "(doto :model/Bird (derive :hook/timestamped?))"]}
             (summary (find-usages/model-usages index "model/Bird")))))))
@@ -144,7 +167,7 @@
    (fn [index]
      (is (= #{[1 :publish "metabase.birds.impl/feed!"]
               [1 :derive "(events/derive! :event/bird-feed ::feeding)"]
-              [1 :handle "(methodical/defmethod events/publish-event! ::feeding [topic event] [topic event])"]
+              [1 :handle "(methodical/defmethod events/publish-event! ::feeding [topic event] (note event))"]
               [1 :maybe "metabase.birds.events/republish!"]}
             (summary (find-usages/event-usages index "event/bird-feed")))))))
 
@@ -155,6 +178,13 @@
               [1 :use "(mr/def ::flock [:sequential ::bird])"]
               [2 :use "metabase.birds.api/schema"]}
             (summary (find-usages/schema-usages index "metabase.birds.impl/bird" nil)))))))
+
+(deftest hydration-usages-test
+  (do-with-index!
+   (fn [index]
+     (is (= #{[1 :define "(methodical/defmethod t2/batched-hydrate [:model/Bird :is_fed] [_ _ birds] (map weigh birds))"]
+              [1 :hydrate "metabase.birds.api/fed"]}
+            (summary (find-usages/hydration-usages index "is_fed" nil)))))))
 
 (deftest several-names-test
   (with-redefs [index/load-index! (constantly {:forms [{:file "src/a.clj", :names ["a/b"], :label "(defn b"}]
@@ -198,6 +228,18 @@
        (testing "a method stands for its multimethod"
          (is (= {:vars #{"metabase.birds.impl/sing"}}
                 (changed-by {impl (edit "tweet" "chirp")}))))
+       (testing "what is around several methods stands for their multimethod"
+         (is (= {:vars #{"metabase.birds.impl/sing"}}
+                (changed-by {impl (edit ":wren" ":lark")}))))
+       (testing "a re-export has the name that it gives"
+         (is (= {:vars #{"metabase.birds.core/feed!" "metabase.birds.core/season"}}
+                (changed-by {"src/metabase/birds/core.clj" (edit "impl feed!]" "impl season]")}))))
+       (testing "a handler stands for the event that it handles"
+         (is (= {:events #{":event/bird-feed"}}
+                (changed-by {"src/metabase/birds/events.clj" (edit "(note event)" "(note [event])")}))))
+       (testing "a hydration method stands for its key"
+         (is (= {:models #{":model/Bird"}, :hydrations #{":is_fed"}}
+                (changed-by {impl (edit "(map weigh birds)" "(mapv weigh birds)")}))))
        (testing "a hook stands for its model"
          (is (= {:models #{":model/Bird"}}
                 (changed-by {impl (edit "[bird] bird)" "[bird] (assoc bird :fed false))")}))))

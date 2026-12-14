@@ -1,10 +1,11 @@
 (ns dev.find-usages.changed
-  "Four commands that name what a diff changes, one for each of the [[dev.find-usages]] commands to take:
+  "Five commands that name what a diff changes, one for each of the [[dev.find-usages]] commands to take:
 
   - [[vars!]], the vars that it adds, changes or removes, and the multimethods and protocol methods that it implements
   - [[models!]], the models that it reads, writes or hooks into
-  - [[events!]], the events that it publishes or derives
+  - [[events!]], the events that it publishes, handles or derives
   - [[schemas!]], the registered schemas that it adds, changes or removes
+  - [[hydrations!]], the hydration keys whose methods it adds, changes or removes
 
   Each takes two commits, the one before the change and the one after it, and prints a name on each line. Uncommitted
   changes are not seen, and tests are left out."
@@ -69,6 +70,17 @@
   "A call whose direct arguments are the names that it changes something of."
   #"/(def(ault-fields|method)|derive!?|doto|define-[\w\-]+|deftransforms)$")
 
+(defn- handled-events
+  "The events that the `methods`, the `publish-event!` ones among the `items` of one file, handle under their own topic
+  or under one that the file derives for them."
+  [items methods]
+  (let [starts   (into #{} (map (comp :start first :calls)) methods)
+        children (index/multimap (index/derivations items))]
+    (loop [todo (keep #(when (starts (:start (first (:calls %)))) (:kw %)) items), seen #{}]
+      (if-let [topics (seq (remove seen todo))]
+        (recur (mapcat children topics) (into seen topics))
+        (filter #(str/starts-with? % "event/") seen)))))
+
 (defn- names-in
   "The names of each type that `ranges` of one analyzed file change."
   [{:keys [var-definitions var-usages keywords protocol-impls]} ranges]
@@ -77,39 +89,47 @@
         touched   #(item-touched? ranges %)
         starting  (fn [prefix] #(some-> (:kw %) (str/starts-with? prefix)))
         metabase? #(str/starts-with? % "metabase")
-        of-span   (fn [found] (touched? ranges (:row found) (or (:end-row found) (:row found))))]
-    {:vars    (filter metabase?
-                      (concat (for [definition var-definitions
-                                    :when      (and (of-span definition) (not (:imported-ns definition)))]
-                                (str (:ns definition) "/" (:name definition)))
-                              (for [{:keys [first? method?] :as item} items
-                                    :when (and (:var item)
-                                               (or method? (and first? (index/method-macros (:var (call item)))))
-                                               (touched (call item))
-                                               (not (index/publish? item)))]
-                                (:var item))
-                              (for [{:keys [reg] :as item} items
-                                    :when (and reg (str/ends-with? reg "/defsetting") (touched (call item)))]
-                                (str (:ns item) "/" (:kw item)))
-                              (for [impl protocol-impls :when (of-span impl)]
-                                (str (:protocol-ns impl) "/" (:method-name impl)))))
-     :models  (for [item  (filter (starting "model/") items)
-                    :when (or (touched item)
-                              (and (call item) (re-find linking-call (:var (call item))) (touched (call item))))]
-                (str ":" (:kw item)))
-     :events  (for [item  (filter (starting "event/") items)
-                    :when (or (touched item) (and (call item) (index/publish? (call item)) (touched (call item))))]
-                (str ":" (:kw item)))
-     :schemas (for [{:keys [reg] :as item} items
-                    :when (and (index/schema-macros reg) (touched (call item)))]
-                (str ":" (:kw item)))}))
+        of-span   (fn [found] (touched? ranges (:row found) (or (:end-row found) (:row found))))
+        ;; the methods in a changed top-level form, which can be around several, as a `doseq` is
+        methods   (filter #(and (:var %)
+                                (or (:method? %) (and (:first? %) (index/method-macros (:var (call %)))))
+                                (touched (last (:calls %))))
+                          items)
+        hydrates  (index/hydration-method-starts items)]
+    {:vars       (filter metabase?
+                         (concat (for [definition var-definitions :when (of-span definition)]
+                                   (str (:ns definition) "/" (:name definition)))
+                                 (map :var (remove index/publish? methods))
+                                 (for [{:keys [reg] :as item} items
+                                       :when (and reg (str/ends-with? reg "/defsetting") (touched (call item)))]
+                                   (str (:ns item) "/" (:kw item)))
+                                 (for [impl protocol-impls :when (of-span impl)]
+                                   (str (:protocol-ns impl) "/" (:method-name impl)))))
+     :models     (for [item  (filter (starting "model/") items)
+                       :when (or (touched item)
+                                 (and (call item) (re-find linking-call (:var (call item))) (touched (call item))))]
+                   (str ":" (:kw item)))
+     :events     (concat (for [item  (filter (starting "event/") items)
+                               :when (or (touched item)
+                                         (and (call item) (index/publish? (call item)) (touched (call item))))]
+                           (str ":" (:kw item)))
+                         (map #(str ":" %) (handled-events items (filter index/publish? methods))))
+     :schemas    (for [{:keys [reg] :as item} items
+                       :when (and (index/schema-macros reg) (touched (call item)))]
+                   (str ":" (:kw item)))
+     :hydrations (for [item  items
+                       :let  [hydration (index/hydration-key hydrates item)]
+                       :when (and hydration
+                                  (not (str/ends-with? (:var (call item)) "/hydrate"))
+                                  (touched (call item)))]
+                   (str/replace hydration "hydrate/" ":"))}))
 
 (defn- delete-tree! [^File root]
   (run! io/delete-file (reverse (file-seq root))))
 
 (defn changed-names
-  "The names that the diff from the commit `before` to the commit `after` changes, as sorted `:vars`, `:models`, `:events`
-  and `:schemas`."
+  "The names that the diff from the commit `before` to the commit `after` changes, as sorted `:vars`, `:models`, `:events`,
+  `:schemas` and `:hydrations`."
   [{:keys [dir before after], :or {dir "."}}]
   (let [diff  (or (git dir "diff" "--no-renames" "--no-ext-diff" "-U0" before after "--")
                   (throw (ex-info (str "git cannot compare " before " with " after) {})))
@@ -129,7 +149,7 @@
                         [file ranges] lines]
                     (names-in (update-vals by-file #(get % file)) (get ranges (keyword side))))]
         (into {}
-              (for [type [:vars :models :events :schemas]]
+              (for [type [:vars :models :events :schemas :hydrations]]
                 [type (into (sorted-set) (mapcat type) found)])))
       (finally
         (delete-tree! root)))))
@@ -160,3 +180,8 @@
   "Prints the registered schemas that the diff from `:before` to `:after` changes."
   [options]
   (print-names! :schemas options))
+
+(defn hydrations!
+  "Prints the hydration keys that the diff from `:before` to `:after` changes."
+  [options]
+  (print-names! :hydrations options))

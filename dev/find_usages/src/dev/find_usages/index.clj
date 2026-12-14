@@ -108,6 +108,26 @@
   [{v :var}]
   (and v (re-find #"^metabase\.events\.(core|impl)/publish-event!$" v)))
 
+(defn hydration-key
+  "The name of the hydration key that a keyword item is, as `hydrate/can_write`: an argument of a call that hydrates it, or
+  of one that defines how. `method-starts` are the starts of the `defmethod` calls that do."
+  [method-starts {:keys [kw] [call] :calls}]
+  (when (and kw
+             (not (str/includes? kw "/"))
+             (not= kw "default")
+             (or (contains? method-starts (:start call))
+                 (re-find #"^(toucan2\.(core|hydrate)/hydrate|metabase\.models\.interface/define-.*hydration-method)$"
+                          (str (:var call)))))
+    (str "hydrate/" kw)))
+
+(defn hydration-method-starts
+  "The starts of the `defmethod` calls among the nested `items` of a file that define how a key is hydrated."
+  [items]
+  (into #{}
+        (for [{v :var, :keys [first?] [call] :calls} items
+              :when (and v first? (method-macros (:var call)) (re-find #"^toucan2\..*hydrat" v))]
+          (:start call))))
+
 (defn- lifecycle-builder?
   "Whether the item makes a lifecycle event, whose topic derives `:metabase/lifecycle-event` when it is published."
   [{v :var}]
@@ -119,7 +139,7 @@
 (defn- event? [kw]
   (and kw (str/starts-with? kw "event/")))
 
-(defn- multimap
+(defn multimap
   "The map from each key of the `[k v]` `pairs` to the vector of its distinct values."
   [pairs]
   (update-vals (reduce (fn [m [k v]] (update m k (fnil conj #{}) v)) {} pairs) vec))
@@ -131,7 +151,7 @@
     (or (second (re-find (re-pattern (str "(?:/|\\[)" quoted "\\s+([^\\s()\\[\\]]+)[)\\]]")) line))
         var-name)))
 
-(defn- derivations
+(defn derivations
   "The `[parent child]` keywords that the `items` of one file derive. A child that is computed is taken to be any event
   that the same top-level form names, or else that the file names."
   [items]
@@ -177,6 +197,7 @@
                       :names (if from [from] (around start))
                       :label (line (or top-row row))
                       :macro top-var}))
+        hydrates (hydration-method-starts items)
         linking? (fn [{[call] :calls}]
                    (or (derive-call? call) (method-macros (:var call)) (= "clojure.core/doto" (:var call))))]
     {:uses     (for [{v :var, :keys [calls first? method? line] :as item} items
@@ -186,13 +207,15 @@
                                 (not (#{"potemkin/import-vars" "clojure.core/comment"} (:var (last calls)))))]
                  [v [(form item) line (if (or method? (and first? (method-macros (:var (first calls))))) :method :use)]])
      :keywords (for [{:keys [kw calls line reg] :as item} items
+                     :let [hydration (hydration-key hydrates item)]
                      :when (and kw
                                 (not= "clojure.core/comment" (:var (last calls)))
-                                (or (re-find #"^(model|event|hook)/" kw) (registered kw) (linking? item)))]
-                 [kw {:form     (form item)
-                      :line     line
-                      :calls    (mapv :var calls)
-                      :defines? (contains? schema-macros reg)}])
+                                (or hydration (re-find #"^(model|event|hook)/" kw) (registered kw) (linking? item)))]
+                 [(or hydration kw) {:form     (form item)
+                                     :line     line
+                                     :calls    (mapv :var calls)
+                                     :defines? (or (contains? schema-macros reg)
+                                                   (boolean (and hydration (not (str/ends-with? (:var (first calls)) "/hydrate")))))}])
      :exports  (for [{v :var, :keys [calls row] item-ns :ns} items
                      :when (and v (re-export-macros (:var (last calls))))]
                  [v (str item-ns "/" (renamed (line row) (last (str/split v #"/" 2))))])
@@ -227,8 +250,9 @@
   - `:defined`, from a var to its `[file line]` places
   - `:uses`, from a var to its `[form line kind]` uses, a kind being `:use`, `:method`, `:implement` or `:quoted`
   - `:exports`, from a var to the names it is re-exported under
-  - `:keywords`, from a model, event, hook or schema keyword to its uses, as maps of `:form`, `:line`, the vars of the
-    `:calls` around it from the innermost, and whether it `:defines?` a schema there
+  - `:keywords`, from a model, event, hook or schema keyword, or a hydration key as `hydrate/can_write`, to its uses, as
+    maps of `:form`, `:line`, the vars of the `:calls` around it from the innermost, and whether it `:defines?` a schema
+    or how to hydrate the key there
   - `:derived`, from a keyword to the ones that derive from it
   - `:computed`, the `[form line]` places that publish an event whose topic is not written there"
   [dir]

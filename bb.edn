@@ -127,7 +127,7 @@
    :doc "Find every use of a var in the backend, and of what uses it, from the parsed code"
    :examples [["./bin/mage find-var-usages metabase.segments.models.segment/create-segments!" "Everything that calls a function, directly or not"]
               ["./bin/mage find-var-usages --hops 1 metabase.events.core/publish-event! metabase.events.core/derive!" "The direct uses of two functions"]]
-   :options [["-n" "--hops N" "Stop after N hops; all of them by default" :parse-fn parse-long]]
+   :options [["-n" "--hops N" "Stop after N hops, 5 by default" :parse-fn parse-long]]
    :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A var with its full namespace"}]]
    :requires [[mage.find-usages]]
    :task (task! (mage.find-usages/find! :var parsed))}
@@ -152,10 +152,19 @@
   {:group "Find usages"
    :doc "Find every use of a registered Malli schema in the backend, and of the schemas that contain it"
    :examples [["./bin/mage find-schema-usages :metabase.segments.schema/segment" "Everything that a change to the shape of a segment can break"]]
-   :options [["-n" "--hops N" "Stop after N hops; all of them by default" :parse-fn parse-long]]
+   :options [["-n" "--hops N" "Stop after N hops, 5 by default" :parse-fn parse-long]]
    :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A schema keyword with its full namespace"}]]
    :requires [[mage.find-usages]]
    :task (task! (mage.find-usages/find! :schema parsed))}
+
+  find-hydration-usages
+  {:group "Find usages"
+   :doc "Find every place in the backend that hydrates a key, and what uses it"
+   :examples [["./bin/mage find-hydration-usages :can_write" "Everything that a change to how a key is hydrated can affect"]]
+   :options [["-n" "--hops N" "Stop after N hops, 5 by default" :parse-fn parse-long]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A hydration key, as in :can_write"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/find! :hydration parsed))}
 
   changed-vars
   {:group "Find usages"
@@ -181,7 +190,7 @@
 
   changed-events
   {:group "Find usages"
-   :doc "Name the events that a diff publishes or derives"
+   :doc "Name the events that a diff publishes, handles or derives"
    :examples [["./bin/mage changed-events HEAD^ HEAD" "Those of the last commit"]
               ["./bin/mage find-event-usages $(./bin/mage changed-events $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
    :arg-schema [:tuple
@@ -200,6 +209,17 @@
                 [:string {:name "after", :description "The commit after it"}]]
    :requires [[mage.find-usages]]
    :task (task! (mage.find-usages/changed! :schemas parsed))}
+
+  changed-hydrations
+  {:group "Find usages"
+   :doc "Name the hydration keys whose methods a diff changes"
+   :examples [["./bin/mage changed-hydrations HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage find-hydration-usages $(./bin/mage changed-hydrations $(git merge-base origin/master HEAD) HEAD)" "Everything that the branch can affect"]]
+   :arg-schema [:tuple
+                [:string {:name "before", :description "The commit before the change"}]
+                [:string {:name "after", :description "The commit after it"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/changed! :hydrations parsed))}
 
   load-namespaces
   {:group "Tests & checks"
