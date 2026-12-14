@@ -159,13 +159,34 @@ export function QuestionGridDropZone({
   const pointerRef = usePointer();
   const dispatch = useDispatch();
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const { setPendingDrop } = usePendingDrop();
+  const { setPendingDrop, setGroupingCardId } = usePendingDrop();
   // a confirmation that was left open goes away with the end of editing
   useEffect(() => {
     if (!isEnabled) {
       setPendingDrop(null);
+      setGroupingCardId(null);
     }
-  }, [isEnabled, setPendingDrop]);
+  }, [isEnabled, setPendingDrop, setGroupingCardId]);
+
+  // PROTOTYPE (Version C): a card that a drop made offers another grouping too. The card is the
+  // one that the grid didn't have when the drop was made.
+  const idsBeforeDropRef = useRef<Set<string> | null>(null);
+  const expectNewCard = () => {
+    if (version === "vc") {
+      idsBeforeDropRef.current = new Set(layout.map((item) => item.i));
+    }
+  };
+  useEffect(() => {
+    const idsBeforeDrop = idsBeforeDropRef.current;
+    const newCard =
+      idsBeforeDrop == null
+        ? undefined
+        : layout.find((item) => !idsBeforeDrop.has(item.i));
+    if (newCard != null) {
+      idsBeforeDropRef.current = null;
+      setGroupingCardId(Number(newCard.i));
+    }
+  }, [layout, setGroupingCardId]);
 
   // PROTOTYPE ("Drop confirmation"): the card doesn't change yet. It first asks what the merged
   // card is grouped by, unless its series have no column to group by.
@@ -258,6 +279,10 @@ export function QuestionGridDropZone({
       if (!canCombineWithDashCard(target.dashcardId)) {
         return;
       }
+      // Version C: the drop is applied at once, and the card then offers another grouping
+      if (version === "vc") {
+        setGroupingCardId(target.dashcardId);
+      }
       if (item.kind === "question-part") {
         dispatch(
           addQuestionPartToDashboard({
@@ -281,6 +306,9 @@ export function QuestionGridDropZone({
     if (event.over.id === DASHBOARD_GRID_DROP_ID && pointer) {
       const size = getSize(item);
       const cell = getCell(pointer, size);
+      if (cell) {
+        expectNewCard();
+      }
       if (cell && item.kind === "measure") {
         dispatch(
           addMeasureCard({

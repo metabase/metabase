@@ -18,8 +18,13 @@ import S from "./PickerMenu.module.css";
 export type PickerItem = {
   key: string;
   label: string;
-  /** Small text at the right end of the item, e.g. the table a column comes from */
-  description?: string;
+  /**
+   * The title that the item is listed under, with the other items of the same group: for a
+   * column, the table it comes from
+   */
+  group?: string;
+  /** The item's group goes before the others, e.g. the columns of the table that is measured */
+  isInFirstGroup?: boolean;
   icon: PrototypeIconName;
   /** One of the app's icons, shown in place of `icon` when there is no new icon for the item */
   appIcon?: IconName;
@@ -42,6 +47,38 @@ type PickerMenuProps = {
   /** A short list that needs no search field */
   hasSearch?: boolean;
 };
+
+/** Items listed together under a title; the items without a group have none */
+type ItemGroup = { title: string | undefined; items: PickerItem[] };
+
+/**
+ * The items by group, each group where its first item was. The groups marked as first go before
+ * the others.
+ */
+function groupItems(items: PickerItem[]): ItemGroup[] {
+  const groups = new Map<string | undefined, PickerItem[]>();
+  const sorted = [
+    ...items.filter((item) => item.isInFirstGroup),
+    ...items.filter((item) => !item.isInFirstGroup),
+  ];
+  sorted.forEach((item) => {
+    const group = groups.get(item.group);
+    if (group == null) {
+      groups.set(item.group, [item]);
+    } else {
+      group.push(item);
+    }
+  });
+  return [...groups].map(([title, items]) => ({ title, items }));
+}
+
+function GroupTitle({ group }: { group: ItemGroup }) {
+  return group.title == null ? null : (
+    <Box className={S.GroupTitle} role="presentation">
+      {group.title}
+    </Box>
+  );
+}
 
 const ICON_SIZE = 16;
 const SMALL_ICON_SIZE = 12;
@@ -76,9 +113,7 @@ function PickerMenu({
     .map((section) => ({
       ...section,
       items: section.items.filter((item) =>
-        `${item.label} ${item.description ?? ""}`
-          .toLowerCase()
-          .includes(needle),
+        `${item.label} ${item.group ?? ""}`.toLowerCase().includes(needle),
       ),
     }))
     .filter((section) => section.items.length > 0);
@@ -106,61 +141,60 @@ function PickerMenu({
           {!isLoading && visibleSections.length === 0 && (
             <Box className={S.Empty}>{t`Nothing found`}</Box>
           )}
-          {visibleSections.map((section) => (
-            <Box key={section.key} className={S.Section}>
-              {section.items.map((item) => (
-                <Box key={item.key} className={S.ItemRow}>
-                  <UnstyledButton
-                    className={S.Item}
-                    role="option"
-                    aria-selected={item.key === selectedKey}
-                    onClick={() =>
-                      opensDetailsOnClick && item.hasDetails
-                        ? setOpenedItem(item)
-                        : onPick(item.key)
-                    }
-                  >
-                    <ItemIcon item={item} />
-                    <Box component="span" className={S.ItemLabel}>
-                      {item.label}
-                    </Box>
-                    <ItemDescription item={item} />
-                    {opensDetailsOnClick && item.hasDetails && (
-                      <PrototypeIcon
-                        className={S.ItemChevron}
-                        name="chevronright_small"
-                        size={SMALL_ICON_SIZE}
-                      />
-                    )}
-                  </UnstyledButton>
-                  {item.hasDetails &&
-                    renderDetails != null &&
-                    !opensDetailsOnClick && (
-                      <UnstyledButton
-                        className={S.OpenButton}
-                        aria-label={t`Show what is in ${item.label}`}
-                        onClick={() => setOpenedItem(item)}
-                      >
+          {visibleSections.flatMap((section) =>
+            groupItems(section.items).map((group) => (
+              <Box
+                key={`${section.key}:${group.title ?? ""}`}
+                className={S.Section}
+                role="group"
+                aria-label={group.title}
+              >
+                <GroupTitle group={group} />
+                {group.items.map((item) => (
+                  <Box key={item.key} className={S.ItemRow}>
+                    <UnstyledButton
+                      className={S.Item}
+                      role="option"
+                      aria-selected={item.key === selectedKey}
+                      onClick={() =>
+                        opensDetailsOnClick && item.hasDetails
+                          ? setOpenedItem(item)
+                          : onPick(item.key)
+                      }
+                    >
+                      <ItemIcon item={item} />
+                      <Box component="span" className={S.ItemLabel}>
+                        {item.label}
+                      </Box>
+                      {opensDetailsOnClick && item.hasDetails && (
                         <PrototypeIcon
+                          className={S.ItemChevron}
                           name="chevronright_small"
                           size={SMALL_ICON_SIZE}
                         />
-                      </UnstyledButton>
-                    )}
-                </Box>
-              ))}
-            </Box>
-          ))}
+                      )}
+                    </UnstyledButton>
+                    {item.hasDetails &&
+                      renderDetails != null &&
+                      !opensDetailsOnClick && (
+                        <UnstyledButton
+                          className={S.OpenButton}
+                          aria-label={t`Show what is in ${item.label}`}
+                          onClick={() => setOpenedItem(item)}
+                        >
+                          <PrototypeIcon
+                            name="chevronright_small"
+                            size={SMALL_ICON_SIZE}
+                          />
+                        </UnstyledButton>
+                      )}
+                  </Box>
+                ))}
+              </Box>
+            )),
+          )}
         </Box>
       </ScrollArea.Autosize>
-    </Box>
-  );
-}
-
-function ItemDescription({ item }: { item: PickerItem }) {
-  return item.description == null ? null : (
-    <Box component="span" className={S.ItemDescription}>
-      {item.description}
     </Box>
   );
 }
@@ -225,9 +259,15 @@ export function PickerDetails({
           {!isLoading && items.length === 0 && (
             <Box className={S.Empty}>{emptyMessage}</Box>
           )}
-          {items.length > 0 && (
-            <Box className={S.Section}>
-              {items.map((item) => (
+          {groupItems(items).map((group) => (
+            <Box
+              key={group.title ?? ""}
+              className={S.Section}
+              role="group"
+              aria-label={group.title}
+            >
+              <GroupTitle group={group} />
+              {group.items.map((item) => (
                 <UnstyledButton
                   key={item.key}
                   className={S.Item}
@@ -239,11 +279,10 @@ export function PickerDetails({
                   <Box component="span" className={S.ItemLabel}>
                     {item.label}
                   </Box>
-                  <ItemDescription item={item} />
                 </UnstyledButton>
               ))}
             </Box>
-          )}
+          ))}
         </Box>
       </ScrollArea.Autosize>
     </>

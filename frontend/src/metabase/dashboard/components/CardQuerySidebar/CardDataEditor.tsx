@@ -854,7 +854,7 @@ function AddGrouping({
       .filter((choice) => choice.type === type)
       .map((choice) => ({
         key: choice.key,
-        ...toColumnLabel(choice.label),
+        ...toColumnLabel(choice.label, choice.series.sourceName),
         icon: DIMENSION_ICONS[type].menu,
       })),
   );
@@ -934,16 +934,17 @@ function DimensionContainer({
 const COLUMN_SOURCE_SEPARATOR = " → ";
 
 /**
- * A column's name for a menu: the name alone, and what it comes from ("Product", for
- * "Product → Category") apart, as the item's description.
+ * A column's name for a menu: the name alone, and the table it comes from apart, as the group
+ * that the menu lists it under. "Product → Category" is "Category" under "Product". A column
+ * of the table that is measured is under `sourceName`, before the columns of the other tables.
  */
-export function toColumnLabel(columnName: string) {
+export function toColumnLabel(columnName: string, sourceName?: string) {
   const index = columnName.lastIndexOf(COLUMN_SOURCE_SEPARATOR);
   return index < 0
-    ? { label: columnName }
+    ? { label: columnName, group: sourceName, isInFirstGroup: true }
     : {
         label: columnName.slice(index + COLUMN_SOURCE_SEPARATOR.length),
-        description: columnName.slice(0, index),
+        group: columnName.slice(0, index),
       };
 }
 
@@ -954,7 +955,7 @@ function toColumnItems(series: BuiltSeries, columns: Lib.ColumnMetadata[]) {
       .filter((column) => getDimensionType(column) === type)
       .map((column) => ({
         key: getItemKey(series.base, column),
-        ...toColumnLabel(getColumnName(series.base, column)),
+        ...toColumnLabel(getColumnName(series.base, column), series.sourceName),
         icon: DIMENSION_ICONS[type].menu,
       })),
   );
@@ -1100,7 +1101,7 @@ function ColumnSelect({
   const [isOpen, setIsOpen] = useState(false);
   const items = columns.map((candidate) => ({
     key: getItemKey(series.base, candidate),
-    ...toColumnLabel(getColumnName(series.base, candidate)),
+    ...toColumnLabel(getColumnName(series.base, candidate), series.sourceName),
     icon: DIMENSION_ICONS[getDimensionType(candidate)].menu,
   }));
   const seriesLabel = getSeriesLabel(series);
@@ -1415,7 +1416,7 @@ function FilterColumnSelect({
   const items = options.map((option) => ({
     key: getTargetKey(option.target),
     label: option.name,
-    description: "sectionName" in option ? option.sectionName : undefined,
+    group: "sectionName" in option ? option.sectionName : undefined,
     icon: "filter" as const,
   }));
 
