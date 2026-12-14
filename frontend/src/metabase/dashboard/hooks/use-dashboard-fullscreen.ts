@@ -1,12 +1,10 @@
-import { useFullscreenElement } from "@mantine/hooks";
+import { useFullscreenDocument } from "@mantine/hooks";
 import { useCallback, useEffect, useState } from "react";
 
 import type { DashboardFullscreenControls } from "../types";
 
-export const useDashboardFullscreen = (): DashboardFullscreenControls & {
-  ref: (element: HTMLElement | null) => void;
-} => {
-  const { ref, toggle, fullscreen } = useFullscreenElement<HTMLElement>();
+export const useDashboardFullscreen = (): DashboardFullscreenControls => {
+  const { toggle, fullscreen } = useFullscreenDocument();
 
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -30,5 +28,5 @@ export const useDashboardFullscreen = (): DashboardFullscreenControls & {
     [isFullscreen, toggle],
   );
 
-  return { ref, isFullscreen, onFullscreenChange };
+  return { isFullscreen, onFullscreenChange };
 };
