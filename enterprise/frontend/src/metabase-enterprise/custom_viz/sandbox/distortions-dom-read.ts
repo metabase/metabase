@@ -29,7 +29,7 @@ export function getSafeSandboxDomNode(
 ): Node {
   try {
     if (!document.contains(node)) {
-      return node;
+      return isHostReactNode(node) ? makeDecoyNode(pluginId, node) : node;
     }
 
     const selector = `[${PLUGIN_SANDBOX_ATTR}="${pluginId}"]`;
@@ -43,6 +43,13 @@ export function getSafeSandboxDomNode(
   } catch {
     return node;
   }
+}
+
+// React's properties on the host's nodes lead to its whole tree, which can hold
+// a guest token, and they stay when a node leaves the page. A plugin's own React
+// sets them inside the sandbox, where this check doesn't see them.
+function isHostReactNode(node: Node): boolean {
+  return Object.keys(node).some((key) => key.startsWith("__react"));
 }
 
 function getOwnerElement(node: Node): Element | null {
