@@ -520,7 +520,8 @@
                     (doseq [profile [:document-generate-content :slackbot]]
                       (testing profile
                         (let [args         {:data_source "question" :source_id card-id :field_id "count"}
-                              unrestricted (mt/as-admin (invoke-metadata profile "get_field_values" args))
+                              unrestricted (mt/with-test-user :rasta
+                                             (mt/as-admin (invoke-metadata profile "get_field_values" args)))
                               result       (mt/with-test-user :rasta (invoke-metadata profile "get_field_values" args))]
                           (is (some? (get-in unrestricted [:structured-output :value_metadata :statistics])))
                           (if blocked?
