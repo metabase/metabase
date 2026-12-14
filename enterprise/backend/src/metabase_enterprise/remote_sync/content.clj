@@ -15,6 +15,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -270,7 +271,7 @@
        :skipped   skipped})
     {:documents {} :skipped []}))
 
-(defn skipped-keys
+(mu/defn skipped-keys :- [:set [:tuple :keyword :any]]
   "The keys of the entities whose files the `trees`, results of [[tree-documents]], skip."
-  [& trees]
+  [& trees :- [:* [:map [:skipped [:sequential :map]]]]]
   (into #{} (comp (mapcat :skipped) (keep :key)) trees))

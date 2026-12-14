@@ -10,6 +10,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -61,11 +62,13 @@
       (log/warnf e "Keeping %s, whose dependencies this Metabase cannot read" (pr-str path))
       nil)))
 
-(defn stranded-paths
+(mu/defn stranded-paths :- [:sequential :string]
   "The paths of those of the `skipped` files (see [[content/tree-documents]]), and of their resource files, whose
   entities depend on an entity of a synced model that the `base` documents hold, the `merged` documents do not, and
   not every instance has. A file whose model this instance does not know is never stranded."
-  [base merged skipped]
+  [base    :- [:map-of [:tuple :keyword :any] :map]
+   merged  :- [:map-of [:tuple :keyword :any] :map]
+   skipped :- [:sequential :map]]
   (let [files (into [] (keep #(when (:key %) [% (file-dependencies %)])) skipped)
         gone  (absent-keys (into #{} (mapcat second) files)
                            #(or (contains? merged %) (not (contains? base %))))]

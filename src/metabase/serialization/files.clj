@@ -11,6 +11,7 @@
    [metabase.serialization.storage :as serialization.storage]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
+   [metabase.util.malli :as mu]
    [metabase.util.string :as u.str]
    [metabase.util.yaml :as yaml])
   (:import
@@ -111,11 +112,11 @@
   []
   (atom {}))
 
-(defn reserve-file-paths!
+(mu/defn reserve-file-paths! :- :nil
   "Keeps `namer` (see [[file-namer]]) from giving any other entity the YAML file paths of `paths`, a map from each path
   to the entity id of the entity it holds, or nil. A path given with an entity id stays open to the folder of that
   entity with the same name."
-  [namer paths]
+  [namer paths :- [:map-of :string [:maybe :string]]]
   (doseq [[path entity-id] paths
           :let [segments (str/split path #"/")]]
     ((name-generator! namer (vec (butlast segments)))
