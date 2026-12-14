@@ -84,7 +84,8 @@
   (let [id             (eid-translation/->id-or-404 :model/TransformTest id-or-entity-id)
         transform-test (api/read-check :model/TransformTest id)]
     (api/update-check transform-test body)
-    (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body)
+                                               (data-testing.models/changed-keys transform-test body)))
     (when (seq body)
       (data-testing.models/update-transform-tests! [(assoc body :id id)]))
     (data-testing.db/transform-test id)))

@@ -112,7 +112,8 @@
   (let [id           (eid-translation/->id-or-404 :model/SegmentTest id-or-entity-id)
         segment-test (api/read-check :model/SegmentTest id)]
     (api/update-check segment-test body)
-    (refusing #(data-testing.models/check-edit :model/SegmentTest (merge segment-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/SegmentTest (merge segment-test body)
+                                               (data-testing.models/changed-keys segment-test body)))
     (when (seq body)
       (data-testing.models.segment-test/update-segment-tests! [(assoc body :id id)]))
     (data-testing.db/segment-test id)))

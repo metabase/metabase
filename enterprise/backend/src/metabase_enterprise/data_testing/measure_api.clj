@@ -113,7 +113,8 @@
   (let [id           (eid-translation/->id-or-404 :model/MeasureTest id-or-entity-id)
         measure-test (api/read-check :model/MeasureTest id)]
     (api/update-check measure-test body)
-    (refusing #(data-testing.models/check-edit :model/MeasureTest (merge measure-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/MeasureTest (merge measure-test body)
+                                               (data-testing.models/changed-keys measure-test body)))
     (when (seq body)
       (data-testing.models.measure-test/update-measure-tests! [(assoc body :id id)]))
     (data-testing.db/measure-test id)))

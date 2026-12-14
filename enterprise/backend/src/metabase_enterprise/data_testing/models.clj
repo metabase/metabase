@@ -13,6 +13,7 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -100,11 +101,6 @@
   [query]
   (some-> (not-empty query) lib/database-id))
 
-(def ^:private native-columns
-  "The columns of a saved test holding SQL or rows that a run sends to the subject's Database: a change to them needs
-  native queries there."
-  [:inputs :expectations])
-
 (defn- run-check
   "A predicate on one of `subjects`, which the caller has hydrated with `:can_query`: whether the current user may run
   a test of it. They must be able to run the subject and to run native SQL against its Database, whose id
@@ -138,9 +134,9 @@
 
 (defn- can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
-  `load-subject` loads by id: `writable?` holds; a change to its inputs or expectations needs native SQL on the
-  Database, which `subject->db-id` gives, of the subject it has after the change; and a change of subject needs
-  [[can-create-test?]] of the new one."
+  `load-subject` loads by id: `writable?` holds; a change to one of the [[data-testing.runner/definition-keys]] needs
+  native SQL on the Database, which `subject->db-id` gives, of the subject it has after the change, since the change
+  makes the test be checked against that Database; and a change of subject needs [[can-create-test?]] of the new one."
   [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
@@ -148,7 +144,8 @@
      (and writable?
           (cond
             (changes? subject-key)         (can-create-test? @new-subject subject->db-id)
-            (some changes? native-columns) (some-> @new-subject subject->db-id can-run-native-query?)
+            (some changes? data-testing.runner/definition-keys)
+            (some-> @new-subject subject->db-id can-run-native-query?)
             :else                          true)))))
 
 (defn assoc-subject-answers
@@ -525,17 +522,17 @@
   (cond-> v
     (instance? java.time.OffsetDateTime v) t/instant))
 
-(defn- reverted-keys
-  "The keys of `snapshot` whose values a revert of the saved test `current` to `snapshot` changes."
-  [current snapshot]
+(defn changed-keys
+  "The keys of `changes` whose values differ from those of the saved test `current`."
+  [current changes]
   (into []
-        (remove #(= (comparable (get current %)) (comparable (get snapshot %))))
-        (keys snapshot)))
+        (remove #(= (comparable (get current %)) (comparable (get changes %))))
+        (keys changes)))
 
 (mu/defn check-edit :- :nil
-  "Throws the typed refusal of an edit that sets the keys `edited-keys` of a saved test of `model` and leaves it as
-  `edited`. An edit that sets the subject or what a run reads is refused when a new test equal to `edited` would be. Any
-  other edit is refused when the subject is archived, for a model that refuses tests of an archived subject."
+  "Throws the typed refusal of an edit that changes the keys `edited-keys` of a saved test of `model` and leaves it as
+  `edited`. An edit that changes the subject or what a run reads is refused when a new test equal to `edited` would
+  be. Any other edit is refused when the subject is archived, for a model that refuses tests of an archived subject."
   [model       :- :keyword
    edited      :- :map
    edited-keys :- [:sequential :keyword]]
@@ -554,12 +551,15 @@
 
 (defn check-revert
   "Returns `snapshot`, after refusing a revert of the saved test `id` of `model` to it as an edit to the same state
-  would be refused."
+  would be refused. A revert that changes the subject or what a run reads also needs native SQL on the Database of the
+  subject in `snapshot`, as such an edit does, and is refused with a 403 without it."
   [model id _user-id snapshot]
   (check-revert-available)
-  (data-testing.errors/refusing
-   (str (name (:test-type (saved-test-spec model))) "-test")
-   #(check-edit model snapshot (reverted-keys (first (data-testing.db/saved-tests-where model :id [id])) snapshot)))
+  (let [{:keys [test-type subject-key subject database-id]} (saved-test-spec model)
+        reverted (changed-keys (first (data-testing.db/saved-tests-where model :id [id])) snapshot)]
+    (when (validates-edit? subject-key reverted)
+      (api/check-403 (some-> (subject (subject-key snapshot)) database-id can-run-native-query?)))
+    (data-testing.errors/refusing (str (name test-type) "-test") #(check-edit model snapshot reverted)))
   snapshot)
 
 (defn- revert-transform-test!

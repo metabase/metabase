@@ -2259,7 +2259,9 @@
 
    Either:
    (1) role is null, corresponding to the privileges of the DB connection's current user
-   (2) role is not null, corresponding to the privileges of the role"
+   (2) role is not null, corresponding to the privileges of the role
+
+   The option `:timeout-seconds`, when given, is the longest that each statement the method sends may run."
   {:added "0.48.0", :arglists '([driver database & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)

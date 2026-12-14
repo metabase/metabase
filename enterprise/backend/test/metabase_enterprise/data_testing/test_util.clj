@@ -421,22 +421,26 @@
   database), with the [[writable-copy]] of its default connection's details, and the `:writable-connection` feature
   beside the features in force. On a driver with a [[grant-read-only-login!]] method, the default connection then logs
   in as [[read-only-login]]. A `with-premium-features` inside `thunk` that leaves the feature out takes the writable
-  connection away again."
+  connection away again. Inside another call for the same Database, only adds the feature."
   ([thunk]
    (do-with-writable-connection! (mt/id) thunk))
   ([database-id thunk]
-   (let [{:keys [engine details]} (t2/select-one [:model/Database :engine :details] :id database-id)
-         driver                   (keyword engine)
-         read-only?               (contains? (methods grant-read-only-login!) driver)]
-     (when read-only?
-       (grant-read-only-login! driver database-id))
+   (let [{:keys [engine details write_data_details]}
+         (t2/select-one [:model/Database :engine :details :write_data_details] :id database-id)
+         driver     (keyword engine)
+         read-only? (contains? (methods grant-read-only-login!) driver)]
      (mt/with-additional-premium-features #{:writable-connection}
-       (mt/with-temp-vals-in-db :model/Database database-id
-                                (cond-> {:write_data_details (writable-copy details)}
-                                  read-only? (assoc :details (assoc details
-                                                                    :user     read-only-login
-                                                                    :password read-only-password)))
-         (thunk))))))
+       (if (:data-test-writable-copy write_data_details)
+         (thunk)
+         (do
+           (when read-only?
+             (grant-read-only-login! driver database-id))
+           (mt/with-temp-vals-in-db :model/Database database-id
+                                    (cond-> {:write_data_details (writable-copy details)}
+                                      read-only? (assoc :details (assoc details
+                                                                        :user     read-only-login
+                                                                        :password read-only-password)))
+             (thunk))))))))
 
 (defn run-as-admin!
   "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin, with a writable connection on the test

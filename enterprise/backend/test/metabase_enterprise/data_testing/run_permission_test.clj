@@ -3,6 +3,7 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.lib.core :as lib]
@@ -431,6 +432,37 @@
                                                                 :expectations every-output-row}))]
                         (check-revert-of-inputs :lucky "segment-test" :model/SegmentTest test-id
                                                 (str "ee/segment-test/" test-id) old-inputs new-inputs)))))))))))))
+
+(deftest an-edit-or-a-revert-of-now-needs-native-permission-test
+  (testing "a user who may edit a card but not run native queries is refused an edit and a revert of `now`"
+    (mt/test-driver :postgres
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                        :perms/create-queries :query-builder}
+            (data-testing.test-util/with-test-features #{:transforms-testing}
+              (mt/with-temp [:model/Collection {coll-id :id} {}
+                             :model/Card       {card-id :id} (venues-card coll-id)]
+                (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+                (mt/with-model-cleanup [:model/CardTest]
+                  (let [inputs  [(venues-input "SELECT 1 AS id, 'old' AS name, 1 AS price")]
+                        test-id (create-card-test! card-id inputs every-output-row)
+                        path    (str "ee/card-test/" test-id)
+                        now-of  #(some-> (t2/select-one-fn :now :model/CardTest :id test-id) t/instant str)]
+                    (mt/user-http-request :crowberto :put 200 path {:now "2024-01-01T00:00:00Z"})
+                    (let [[set-now creation] (revisions/revisions :model/CardTest test-id)]
+                      (testing "premise: the revisions are the creation and the change of `now`"
+                        (is (nil? (get-in creation [:object :now])))
+                        (is (some? (get-in set-now [:object :now]))))
+                      (testing "control: the user may rename the test"
+                        (mt/user-http-request :rasta :put 200 path {:name "Renamed"}))
+                      (testing "the user's edit of `now` is refused, and `now` stays"
+                        (mt/user-http-request :rasta :put 403 path {:now "2025-01-01T00:00:00Z"})
+                        (is (= "2024-01-01T00:00:00Z" (now-of))))
+                      (testing "the user's revert to the creation, which clears `now`, is refused, and `now` stays"
+                        (mt/user-http-request :rasta :post 403 "revision/revert"
+                                              {:entity "card-test" :id test-id :revision_id (:id creation)})
+                        (is (= "2024-01-01T00:00:00Z" (now-of)))))))))))))))
 
 ;;; ------------------------------------ A change of subject to another database ------------------------------------
 

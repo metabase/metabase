@@ -74,17 +74,22 @@ summary: Breaking changes to the Metabase API, listed by release.
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
-  `<type>` is `transform`, `card`, `segment`, `measure` or `action`), and the edit endpoint
-  (`PUT /api/ee/<type>-test/:id`) and `POST /api/revision/revert` when they change a test's subject, `inputs`,
-  `expectations`, `now` or `parameters`, refuse every test on a database that has no writable connection, or whose
-  writable connection sets no detail to a value other than the default connection's, with `422` and the `error-code`
+  `<type>` is `transform`, `card`, `segment`, `measure` or `action`), and the edit endpoint (`PUT
+  /api/ee/<type>-test/:id`) and `POST /api/revision/revert` when they change a test's subject, `inputs`, `expectations`,
+  `now` or `parameters`, refuse every test on a database that has no writable connection, or whose writable connection
+  sets no detail to a value other than the default connection's, with `422` and the `error-code`
   `<type>-test.shared-write-login`. Before, only a test whose subject modifies tables was refused. Where the database's
   driver lists table privileges, they also refuse a test when the database's default login may insert, update or delete
   on a table, with `422` and `<type>-test.writable-default-login`. When that list cannot be read, they answer `422` and
-  `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status `error`. A database with a
-  workspace schema is refused for none of these reasons. They also refuse every test on a router or a destination of
-  database routing, with `422` and `<type>-test.routing-database`. `POST /api/ee/test-suite/:id/run` reports a member
-  that one of these refuses with the status `refused` and an `error` that holds its `error_code`.
+  `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status `error`; so they do when
+  the list takes more than 30 seconds. A database with a workspace schema is refused for none of these reasons. They
+  also refuse every test on a router or a destination of database routing, with `422` and
+  `<type>-test.routing-database`. `POST /api/ee/test-suite/:id/run` reports a member that one of these refuses with the
+  status `refused` and an `error` that holds its `error_code`.
+
+- `PUT /api/ee/<type>-test/:id` and `POST /api/revision/revert` return `403` to a user without native query permission
+  on the database of the test's subject when they change the test's `now` or `parameters`, as they already did when
+  they change its `inputs` or `expectations`.
 
 - The tests that `GET /api/ee/card-test`, `GET /api/ee/segment-test` and `GET /api/ee/measure-test`, and their
   `GET /:id` endpoints, return carry a new key, `database_refusal`. Its value is `null`, or the `message` and

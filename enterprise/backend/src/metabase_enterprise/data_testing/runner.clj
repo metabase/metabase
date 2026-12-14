@@ -64,6 +64,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sql-parsing.core :as sql-parsing]
@@ -396,6 +397,12 @@
   (let [write-details (driver.conn/details-for-exact-type database :write-data)
         details       (driver.conn/details-for-exact-type database :default)]
     (cond
+      (and (empty? write-details) (not (premium-features/enable-writable-connection?)))
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/shared-write-login
+              (tru "Data tests require a writable connection, which your plan does not include.")
+              {}))
+
       (empty? write-details)
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
@@ -414,7 +421,37 @@
   "The most tables, of those the default login may change, that a refusal names."
   3)
 
-(mu/defn- check-read-only-default-login
+(def ^:private privilege-query-timeout-seconds
+  "The longest that the query of the default login's table privileges may run."
+  30)
+
+(mu/defn- writable-tables :- [:sequential :string]
+  "Each table or view that `database`'s default login may insert, update or delete on, with those privileges, as far
+  as `driver` can list them. Throws `::data-testing.errors/privilege-check-failed` when the list cannot be read."
+  [driver   :- :keyword
+   database :- ::lib.schema.metadata/database]
+  (let [privileges (try
+                     ;; Realized here, so that a row that fails to read is caught as well as a failed query.
+                     (vec (driver/current-user-table-privileges driver database
+                                                                :timeout-seconds privilege-query-timeout-seconds))
+                     (catch InterruptedException e
+                       (throw e))
+                     (catch Exception e
+                       (throw (data-testing.errors/ex
+                               ::data-testing.errors/privilege-check-failed
+                               (tru "Could not read the table privileges of this database''s default connection: {0}"
+                                    (ex-message e))
+                               {:database-id (:id database)}
+                               e))))]
+    (for [{:keys [schema table insert delete] update-privilege :update} privileges
+          :let  [granted (cond-> []
+                           insert           (conj "insert")
+                           update-privilege (conj "update")
+                           delete           (conj "delete"))]
+          :when (seq granted)]
+      (str (if schema (str schema "." table) table) " (" (str/join ", " granted) ")"))))
+
+(mu/defn- check-read-only-default-login*
   "Throw `::data-testing.errors/writable-default-login` when `database`'s default login may insert, update or delete
   on a table or view, as far as `driver` can list the login's table privileges; pass when `driver` lacks the
   `:table-privileges` feature. Throws `::data-testing.errors/privilege-check-failed` when the list cannot be read.
@@ -424,25 +461,7 @@
   [driver   :- :keyword
    database :- ::lib.schema.metadata/database]
   (when (driver.u/supports? driver :table-privileges database)
-    (when-let [writable (seq (for [{:keys [schema table insert delete] update-privilege :update}
-                                   (try
-                                     (driver/current-user-table-privileges driver database)
-                                     (catch InterruptedException e
-                                       (throw e))
-                                     (catch Exception e
-                                       (throw (data-testing.errors/ex
-                                               ::data-testing.errors/privilege-check-failed
-                                               (tru "Could not read the table privileges of this database''s default connection: {0}"
-                                                    (ex-message e))
-                                               {:database-id (:id database)}
-                                               e))))
-                                   :let  [privileges (cond-> []
-                                                       insert (conj "insert")
-                                                       update-privilege (conj "update")
-                                                       delete (conj "delete"))]
-                                   :when (seq privileges)]
-                               (str (if schema (str schema "." table) table)
-                                    " (" (str/join ", " privileges) ")")))]
+    (when-let [writable (seq (writable-tables driver database))]
       (let [named (str/join "; " (take writable-tables-named (sort writable)))]
         (throw (data-testing.errors/ex
                 ::data-testing.errors/writable-default-login
@@ -454,12 +473,31 @@
                        named))
                 {}))))))
 
+(mu/defn- check-read-only-default-login
+  "As [[check-read-only-default-login*]]. With `verdicts`, an atom of a map from a Database's id to that check's result
+  on it, nil or the refusal it threw, reads each Database's privileges once and keeps the result there."
+  [driver   :- :keyword
+   database :- ::lib.schema.metadata/database
+   verdicts :- [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]
+  (if verdicts
+    (let [verdict (if (contains? @verdicts (:id database))
+                    (get @verdicts (:id database))
+                    (let [verdict (try
+                                    (check-read-only-default-login* driver database)
+                                    (catch clojure.lang.ExceptionInfo e
+                                      (if (:error-type (ex-data e)) e (throw e))))]
+                      (swap! verdicts assoc (:id database) verdict)
+                      verdict))]
+      (when verdict
+        (throw verdict)))
+    (check-read-only-default-login* driver database)))
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
   read them, and the labels a message renders them as. `check-user` is called with the id of the database, or nil,
   after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
-  not go on.
+  not go on. `privilege-verdicts` is nil, or an atom that [[check-read-only-default-login]] keeps its results in.
 
   Throws a typed refusal of [[metabase-enterprise.data-testing.errors]] for every reason a run would refuse the test,
   so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it.
@@ -470,7 +508,8 @@
   [subject-type                          :- ::data-testing.subject/subject-type
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
-   check-user                            :- ifn?]
+   check-user                            :- ifn?
+   privilege-verdicts                    :- [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]
   (data-testing.subject/check-not-archived subject-type subject)
   (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
         {:keys [database compiled writes? output-tables output-token output-label]}
@@ -478,9 +517,9 @@
         _              (check-user (:id database))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
-        _              (when-not (data-testing.subject/workspace-database? (:id database))
-                         (check-own-write-connection database)
-                         (check-read-only-default-login driver database))
+        workspace?     (data-testing.subject/workspace-database? (:id database))
+        _              (when-not workspace?
+                         (check-own-write-connection database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
@@ -506,6 +545,9 @@
           :columns-read        (columns-read driver (lib-be/application-database-metadata-provider (:id database))
                                              (:query compiled))
           :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
+    ;; Last, since it is the one check that queries the warehouse.
+    (when-not workspace?
+      (check-read-only-default-login driver database privilege-verdicts))
     {:driver             driver
      :database           database
      :input->table       input->table
@@ -525,7 +567,7 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
+  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated nil)
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
@@ -554,7 +596,8 @@
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and
   sends the `data_test_run_completed` Snowplow event. Options: `:on-start`, called with the run's id once the run is
-  recorded; `:suite-member?`, true for a member of a suite run.
+  recorded; `:suite-member?`, true for a member of a suite run; `:privilege-verdicts`, an atom shared by the runs of
+  one suite run, so that each Database's table privileges are read once.
 
   Throws a 403, with nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs
   against; throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen. A failing
@@ -566,21 +609,25 @@
   ([subject-type                                             :- ::data-testing.subject/subject-type
     subject                                                  :- ::data-testing.subject/subject
     {test-id :id :keys [expectations] :as saved-test}         :- ::data-testing.schema/saved-test
-    {:keys [on-start suite-member?]}                         :- [:map {:closed true}
+    {:keys [on-start suite-member? privilege-verdicts]}      :- [:map {:closed true}
                                                                  [:on-start {:optional true} ifn?]
-                                                                 [:suite-member? {:optional true} :boolean]]]
+                                                                 [:suite-member? {:optional true} :boolean]
+                                                                 [:privilege-verdicts {:optional true}
+                                                                  (ms/InstanceOfClass clojure.lang.Atom)]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (try
-           (validated-plan subject-type subject (test-definition saved-test) check-runnable)
+           (validated-plan subject-type subject (test-definition saved-test) check-runnable privilege-verdicts)
            (catch clojure.lang.ExceptionInfo e
              ;; A privilege query that failed is recorded as a run with the status `error`, like a run whose query
              ;; fails.
              (when (= ::data-testing.errors/privilege-check-failed (:error-type (ex-data e)))
                (let [{run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*
                                                                         (:database-id (ex-data e)))]
-                 (when on-start
-                   (on-start run-id))
-                 (data-testing.run-tracking/finish-run! run-id :error (run-refusal subject-type e))))
+                 (try
+                   (when on-start
+                     (on-start run-id))
+                   (finally
+                     (data-testing.run-tracking/finish-run! run-id :error (run-refusal subject-type e))))))
              (throw e)))
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
          timer        (u/start-timer)

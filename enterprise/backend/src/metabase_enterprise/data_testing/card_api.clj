@@ -114,7 +114,8 @@
   (let [id        (eid-translation/->id-or-404 :model/CardTest id-or-entity-id)
         card-test (api/read-check :model/CardTest id)]
     (api/update-check card-test body)
-    (refusing #(data-testing.models/check-edit :model/CardTest (merge card-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/CardTest (merge card-test body)
+                                               (data-testing.models/changed-keys card-test body)))
     (when (seq body)
       (data-testing.models.card-test/update-card-tests! [(assoc body :id id)]))
     (data-testing.db/card-test id)))
