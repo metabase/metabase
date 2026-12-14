@@ -54,13 +54,14 @@ Metabase will only export the following entities:
 - Dashboards
 - Questions (cards)
 - Transforms (including tags, jobs, and tests)
+- Test suites (groups of saved tests)
 - Documents (without comments)
 - Actions
 - Models
 - Metrics
 - Snippets
 - Data model and table metadata
-- Segments
+- Segments (including their tests)
 - Measures
 - Glossary entries (data definitions)
 - Public sharing settings for questions and dashboards

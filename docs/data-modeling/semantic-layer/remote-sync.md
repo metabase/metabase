@@ -13,8 +13,9 @@ Remote sync stores your [Library](./library.md), [transforms](../transforms/tran
 
 Remote sync syncs:
 
-- The Library: published tables with their segments and measures, metrics, [data apps](../../data-apps/build.md#what-syncs-with-a-data-app), SQL snippets, [data actions](../data-actions.md), and the glossary.
+- The Library: published tables with their segments, segment tests, and measures, metrics, [data apps](../../data-apps/build.md#what-syncs-with-a-data-app), SQL snippets, [data actions](../data-actions.md), and the glossary.
 - Transforms: their tags, tests, folders, and Python libraries.
+- Test suites: groups of saved tests that you run together. All suites sync.
 - [Other collections](#syncing-other-collections) you choose: their questions, models, dashboards, documents, timelines, and events.
 
 Metabase doesn't sync any of your data. All Metabase stores in Git are [YAML files](../../installation-and-operation/serialization.md#example-of-a-serialized-question) that describe your analytics content. Your actual data stays in your databases and never leaves your Metabase.
@@ -316,13 +317,14 @@ Remote sync uses the same serialization format as the [Metabase CLI serializatio
 **What syncs:**
 
 - The Library's collection structure
-- Published tables with their segments and measures
+- Published tables with their segments, segment tests, and measures
 - Metrics
 - [Data apps](../../data-apps/build.md#what-syncs-with-a-data-app). Metabase syncs the app's manifest, bundle, and collection, but ignores the app's source code. You (or your agent) commit all of these to the same repository, including the source code, so that you can edit the app over time.
 - SQL snippets
 - [Data actions](../data-actions.md)
 - The glossary
 - Transforms, including tags, tests, folders, and Python libraries
+- All test suites, whatever tests they include. A suite can include a test that your production Metabase doesn't have. When you run the suite there, Metabase reports the test as missing and skips it.
 
 If you [sync other collections](#syncing-other-collections), Metabase also syncs the questions, models, dashboards, documents, timelines, and events in those collections.
 
