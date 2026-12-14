@@ -43,7 +43,7 @@ Your repository can't change users, groups, or permissions, because those [don't
 ### Git integration has two modes for different roles
 
 - **Use git-backed version control, for your development Metabase.** Create and edit Library content, transforms, and the content of other synced collections. You can [push](#pushing-changes-to-git) and [pull](#pulling-changes-from-git) changes to and from your repository. To have multiple people work on different branches in the same Metabase, use [worktrees](#worktrees).
-- **Publish from Git, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase set to **Publish from Git** so that every change goes through Git.
+- **Publish from Git, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. Each pull replaces your Metabase's synced content with the content on the branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase set to **Publish from Git** so that every change goes through Git.
 
 ### Content is stored as YAML files
 
@@ -138,9 +138,9 @@ In the Metabase that you use for development:
 
 7. Click **Set up git integration**.
 
-When you save, Metabase creates the Library if it doesn't exist yet.
+Setting up Git integration doesn't create the Library. If your development Metabase doesn't have a Library yet, [create the Library](./library.md#create-the-library).
 
-Metabase also marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
+Metabase marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
 
 ### 4. Push your changes to your repository
 
@@ -198,6 +198,8 @@ In your production Metabase:
 6. Click **Set up git integration**.
 
 7. To sync content from your repository, expand **Advanced** and click **Pull changes now**.
+
+If your production Metabase already has synced content, Metabase shows an **Existing content may be overwritten** warning. When you save, Metabase replaces your existing synced content with the content in the repository.
 
 By default, Metabase checks the branch for changes every five minutes. To stop automatic pulls, expand **Advanced** and turn off **Pull changes automatically**.
 
