@@ -227,7 +227,7 @@ describe("Notebook > custom column editor", () => {
 
     expect(input).toHaveValue("[Subtotal] + [Tax]");
     expect(
-      within(getExpressionStep()).getByText("Subtotal + Tax"),
+      await within(getExpressionStep()).findByText("Subtotal + Tax"),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
     expect(onUpdateQuestion).not.toHaveBeenCalled();
@@ -574,15 +574,17 @@ describe("Notebook > custom column editor > rename across stages", () => {
 });
 
 describe("Notebook > custom column editor > preview", () => {
-  function createValueDataset(value: string) {
+  function createValueDataset(expressionName: string, value: string) {
     return createMockDataset({
       data: {
         rows: [[value]],
         cols: [
           createMockColumn({
-            name: "VALUE",
-            display_name: "Value",
+            name: expressionName,
+            display_name: expressionName,
             base_type: "type/Text",
+            field_ref: ["expression", expressionName],
+            source: "fields",
           }),
         ],
       },
@@ -598,7 +600,7 @@ describe("Notebook > custom column editor > preview", () => {
             resolveFirstRun = resolve;
           });
         }
-        return createValueDataset("Second run");
+        return createValueDataset("Subtotal + 2", "Second run");
       },
     });
 
@@ -609,7 +611,7 @@ describe("Notebook > custom column editor > preview", () => {
     await run();
     expect(await screen.findByText("Second run")).toBeInTheDocument();
 
-    resolveFirstRun(createValueDataset("First run"));
+    resolveFirstRun(createValueDataset("Subtotal + 1", "First run"));
 
     await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(2));
     expect(screen.getByText("Second run")).toBeInTheDocument();
