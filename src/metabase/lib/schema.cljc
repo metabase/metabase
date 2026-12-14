@@ -531,7 +531,7 @@
 (mr/def ::cte-definition
   "One named common table expression. `:cte-name` is the alias the compiler emits for this CTE."
   [:map
-   {:closed true}
+   {:decode/normalize common/normalize-map :closed true}
    [:lib/type [:= {:decode/normalize common/normalize-keyword} :mbql/cte]]
    [:lib/uuid [:ref ::common/uuid]]
    [:cte-name [:ref ::common/non-blank-string]]
@@ -554,7 +554,7 @@
 (mr/def ::set-operation
   "A composite of branch queries combined with a \"set\" operation."
   [:map
-   {:closed true}
+   {:decode/normalize common/normalize-map :closed true}
    [:op       [:ref ::set-operation.op]]
    [:branches [:sequential {:min 1} [:ref ::query]]]])
 
