@@ -7,8 +7,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.channel.settings :as channel.settings]
-   [metabase.channel.slack :as channel.slack]
+   [metabase.channel.form-input :as form-input]
    [metabase.collections.models.collection :as collection]
    [metabase.embedding.util :as embed.util]
    [metabase.models.interface :as mi]
@@ -350,33 +349,7 @@
   "Provides relevant configuration information and user choices for creating/updating Pulses."
   []
   (perms/check-has-application-permission :subscription false)
-  (let [chan-types (-> pulse-channel/channel-types
-                       (assoc-in [:slack :configured] (channel.settings/slack-configured?))
-                       (assoc-in [:email :configured] (channel.settings/email-configured?))
-                       (assoc-in [:http :configured] (pulse.db/active-http-channel-exists?)))]
-    {:channels (cond
-                 (or (perms/sandboxed-or-impersonated-user?)
-                     (some? (:tenant_id @api/*current-user*)))
-                 (dissoc chan-types :slack)
-
-                 ;; no Slack integration, so we are g2g
-                 (not (get-in chan-types [:slack :configured]))
-                 chan-types
-
-                 ;; if we have Slack enabled return cached channels and users
-                 :else
-                 (try
-                   (future (channel.slack/refresh-channels-and-usernames-when-needed!))
-                   (assoc-in chan-types
-                             [:slack :fields 0 :options]
-                             (->> (channel.settings/slack-cached-channels-and-usernames)
-                                  :channels
-                                  (m/distinct-by :id)
-                                  (m/distinct-by :display-name)
-                                  (mapv (fn [{:keys [display-name id]}]
-                                          {:displayName display-name :id id}))))
-                   (catch Throwable e
-                     (assoc-in chan-types [:slack :error] (.getMessage e)))))}))
+  (form-input/form-input))
 
 (api.macros/defendpoint :post "/test" :- [:map {:closed true} [:ok [:= true]]]
   "Test send an unsaved pulse."

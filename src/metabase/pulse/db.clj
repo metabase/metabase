@@ -84,11 +84,6 @@
   [channel-id :- ms/PositiveInt]
   (t2/select-one :model/Channel :id channel-id))
 
-(mu/defn active-http-channel-exists?
-  "Whether an active HTTP Channel exists."
-  []
-  (t2/exists? :model/Channel :type :channel/http :active true))
-
 (mu/defn user-emails-by-id
   "A map of User id to email for the Users with `user-ids`."
   [user-ids :- [:set ::lib.schema.id/user]]

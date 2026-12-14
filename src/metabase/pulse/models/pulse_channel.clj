@@ -3,6 +3,7 @@
    [medley.core :as m]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.change-log.core :as change-log]
+   [metabase.channel.form-input :as form-input]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -33,35 +34,10 @@
    {:id "sat", :name "Sat"},
    {:id "sun", :name "Sun"}])
 
-(def channel-types
-  "Map which contains the definitions for each type of pulse channel we allow.  Each key is a channel type with a map
-   which contains any other relevant information for defining the channel.  E.g.
-
-   {:email {:name \"Email\", :recipients? true}
-    :slack {:name \"Slack\", :recipients? false}}"
-  {:email {:type              "email"
-           :name              "Email"
-           :allows_recipients true
-           :recipients        ["user" "email"]
-           :schedules         [:hourly :daily :weekly :monthly]}
-   :slack {:type              "slack"
-           :name              "Slack"
-           :allows_recipients false
-           :schedules         [:hourly :daily :weekly :monthly]
-           :fields            [{:name        "channel"
-                                :type        "select"
-                                :displayName "Post to"
-                                :options     []
-                                :required    true}]}
-   :http  {:type              "http"
-           :name              "Webhook"
-           :allows_recipients false
-           :schedules         [:hourly :daily :weekly :monthly]}})
-
 (defn supports-recipients?
   "Does given `channel` type support a list of recipients? :tv:"
   [channel]
-  (boolean (:allows_recipients (get channel-types channel))))
+  (boolean (:allows_recipients (get form-input/channel-types channel))))
 
 (methodical/defmethod t2/table-name :model/PulseChannel [_model] :pulse_channel)
 (methodical/defmethod t2/model-for-automagic-hydration [:default :pulse_channel] [_original-model _k] :model/PulseChannel)
