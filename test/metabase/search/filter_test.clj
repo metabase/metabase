@@ -8,6 +8,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.measures.models.measure :as measure]
    [metabase.models.resolution]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.config :as search.config]
@@ -15,6 +16,7 @@
    [metabase.search.in-place.filter :as search.in-place.filter]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
+   [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -288,11 +290,15 @@
                                          :collection.collection_id)})))))))))
 
 (deftest in-place-curated-measure-segment-filter-test
-  (testing "the in-place curated filter for measures and segments follows the parent table's published state"
+  (testing "the in-place curated filter for measures and segments requires Library publication"
     (mt/with-premium-features #{:library}
       (doseq [model ["measure" "segment"]]
-        (is (= [:= :table_settings.is_published true]
-               (:where (#'search.in-place.filter/build-optional-filter-query :curated model {} true))))))
+        (is (=? [:and
+                 [:= :table_settings.is_published true]
+                 [:exists {:where [:and
+                                   [:= :collection.id :table_settings.collection_id]
+                                   [:exists map?]]}]]
+                (:where (#'search.in-place.filter/build-optional-filter-query :curated model {} true))))))
     (testing "and matches nothing without the :library feature"
       (mt/with-premium-features #{}
         (doseq [model ["measure" "segment"]]
@@ -326,17 +332,35 @@
         (lib/filter (lib/= 1 1)))))
 
 (deftest in-place-curated-measure-segment-search-test
-  (testing "the in-place curated search keeps only measures and segments whose parent table is in the Library"
+  (testing "The in-place curated search keeps only measures and segments whose parent table is in the Library"
     (search.tu/with-legacy-search
       (mt/with-premium-features #{:library}
-        (collections.tu/with-library [{data :data}]
-          (mt/with-temp [:model/Table   lib-tbl   {:name "lib_tbl"}
-                         :model/TableUserSettings _ {:table_id (:id lib-tbl) :is_published true :collection_id (:id data)}
-                         :model/Table   plain-tbl {:name "plain_tbl"}
-                         :model/Measure _ {:name "inplace measure lib"   :definition (table-measure-definition (:id lib-tbl))}
-                         :model/Measure _ {:name "inplace measure plain" :definition (table-measure-definition (:id plain-tbl))}
-                         :model/Segment _ {:name "inplace segment lib"   :definition (table-definition (:id lib-tbl))}
-                         :model/Segment _ {:name "inplace segment plain" :definition (table-definition (:id plain-tbl))}]
+        (mt/with-temp [:model/Collection {library-id :id} {:type "library"}
+                       :model/Collection {data-id :id}    {:location (str "/" library-id "/"), :type "library-data"}
+                       :model/Collection {ordinary-id :id} {}
+                       :model/Collection {imported-id :id} {:location (str "/" ordinary-id "/"), :type "library-data"}
+                       :model/Table {library-table :id}   {:name "lib_tbl"}
+                       :model/Table {imported-table :id}  {:name "imported_tbl"}
+                       :model/Table {root-table :id}      {:name "root_tbl"}
+                       :model/Table {plain-table :id}     {:name "plain_tbl"}
+                       :model/TableUserSettings _         {:table_id      library-table
+                                                           :is_published  true
+                                                           :collection_id data-id}
+                       :model/TableUserSettings _         {:table_id      imported-table
+                                                           :is_published  true
+                                                           :collection_id imported-id}
+                       :model/TableUserSettings _         {:table_id root-table, :is_published true}]
+          (mt/with-model-cleanup [:model/Measure :model/Segment]
+            (measure/create-measures!
+             (for [[suffix table-id] [["lib" library-table] ["imported" imported-table]
+                                      ["root" root-table] ["plain" plain-table]]]
+               (assoc (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at :entity_id)
+                      :name (str "inplace measure " suffix), :definition (table-measure-definition table-id))))
+            (segment/create-segments!
+             (for [[suffix table-id] [["lib" library-table] ["imported" imported-table]
+                                      ["root" root-table] ["plain" plain-table]]]
+               (assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
+                      :name (str "inplace segment " suffix), :definition (table-definition table-id))))
             (is (= #{"inplace measure lib" "inplace segment lib"}
                    (into #{} (map :name)
                          (search.tu/search-results "inplace" {:search-engine "in-place"

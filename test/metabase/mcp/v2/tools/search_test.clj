@@ -15,6 +15,7 @@
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
+   [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -844,6 +845,36 @@
             (is (str/includes? after "Returned 20 of at least 20"))
             (is (str/includes? after "narrow with \"type\""))))))))
 
-(deftest library-membership-is-selectable-test
-  (is (= {:in_library nil}
-         (#'tools.search/validate-fields! {:fields ["in_library"]}))))
+(deftest action-library-membership-is-selectable-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library}
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-temp [:model/Collection {root-id :id}  {:type "library"}
+                       :model/Collection {child-id :id} {:location (str "/" root-id "/"), :type "library-dashboards"}
+                       :model/Collection {plain-id :id} {}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [model {:creator_id             (mt/user->id :crowberto)
+                         :database_id            (mt/id)
+                         :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")
+                         :display                :table
+                         :type                   :model
+                         :visualization_settings {}}
+                  [{library-model :id} {plain-model :id}]
+                  (card/create-cards! [(assoc model :name "Library source", :collection_id child-id)
+                                       (assoc model :name "Plain source", :collection_id plain-id)])]
+              (mt/with-temp [:model/Action {library-id :id}      {:name          "McpRootedAction Library"
+                                                                  :model_id      library-model
+                                                                  :collection_id child-id
+                                                                  :type          :query}
+                             :model/Action {plain-action-id :id} {:name          "McpRootedAction Plain"
+                                                                  :model_id      plain-model
+                                                                  :collection_id plain-id
+                                                                  :type          :query}]
+                (search/reindex! {:async? false, :in-place? true})
+                (let [result (tools.search/search-tool {:term_queries ["McpRootedAction"]
+                                                        :type         ["action"]
+                                                        :fields       ["id" "in_library"]}
+                                                       {:token-scopes #{"agent:content:read"}})
+                      rows   (-> result :content first :text v2.tu/strip-data-boundary json/decode+kw :data)]
+                  (is (= {library-id true, plain-action-id false}
+                         (into {} (map (juxt :id :in_library)) rows))))))))))))

@@ -531,6 +531,8 @@
                  :model/Table      {table-id :id}  {}
                  :model/TableUserSettings _        {:table_id table-id, :is_published true, :collection_id data-id}]
     (let [hits [{:model "collection", :id data-id}
+                {:model "action", :collection_id data-id}
+                {:model "action", :collection_id plain-id}
                 {:model "card", :collection_id data-id}
                 {:model "dataset", :collection_id data-id}
                 {:model "metric", :collection_id data-id}
@@ -547,7 +549,7 @@
                               {:calls (calls), :labels (mapv :in_library rows)})))
           once (scan hits)
           many (scan (vec (apply concat (repeat 10 hits))))]
-      (is (= [true true true true true true true true true false false nil] (:labels once)))
+      (is (= [true true false true true true true true true true true false false nil] (:labels once)))
       (is (= (:calls once) (:calls many)))
       (is (<= (:calls many) 3))
       (is (= 0 (:calls (scan [(assoc (first hits) :root_collection_type "library")])))))))

@@ -604,8 +604,8 @@
     ("table" "measure" "segment") (when-let [table-id (result-table-id result)]
                                     (or (get published-collections table-id) :no-collection))
     "collection" id
-    ("card" "dataset" "metric" "dashboard" "document") (when (contains? result :collection_id)
-                                                         (or collection_id :no-collection))
+    ("action" "card" "dataset" "metric" "dashboard" "document") (when (contains? result :collection_id)
+                                                                  (or collection_id :no-collection))
     nil))
 
 (defn- add-library-membership

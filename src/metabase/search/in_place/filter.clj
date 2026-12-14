@@ -269,13 +269,16 @@
   (defmethod build-optional-filter-query [:curated model]
     [_filter _model query curated?]
     (assert (true? curated?) "filter for non-curated content is not supported")
-    ;; A measure or segment is curated when its parent table is published into the Library.
-    ;; This engine has no index row to read the table's root collection type from, so it only checks that the
-    ;; parent table is published, and only with the :library feature, like the table filter above.
-    ;; The legacy query joins the settings of the parent table as `table_settings`; see
-    ;; metabase.search.in-place.legacy/search-query-for-model.
+    ;; The parent table's publication must be under an actual Library root, as in indexed search.
     (sql.helpers/where query (if (premium-features/has-feature? :library)
-                               [:= :table_settings.is_published true]
+                               [:and
+                                [:= :table_settings.is_published true]
+                                [:exists
+                                 ^:allow-subquery {:select [1]
+                                                   :from   [[(t2/table-name :model/Collection) :collection]]
+                                                   :where  [:and
+                                                            [:= :collection.id :table_settings.collection_id]
+                                                            (library-root-filter)]}]]
                                false-clause))))
 
 ;; Created at filters
