@@ -18,7 +18,7 @@
   (permissions/delete-permissions-for-objects! (for [coll (cons collection (collection/descendants-flat collection))
                                                      path-fn [perms/collection-read-path
                                                               perms/collection-readwrite-path]]
-                                                 (path-fn coll))))
+                                                 (path-fn (:id coll)))))
 
 (mu/defn- grant-perms-when-moving-out-of-tenant-specific!
   "When moving a descendant of a tenant-specific Collection into a regular Collection namespace, we need to grant it

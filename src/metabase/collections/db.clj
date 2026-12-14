@@ -80,7 +80,7 @@
   "The id, type, namespace and `is_remote_synced` of the Collections with `collection-ids`, which tell whether remote
   sync syncs each."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (app-db/select-batched #(t2/select [:model/Collection :id :type :namespace :is_remote_synced] :id [:in %]) collection-ids))
+  (app-db/select-batched #(t2/select [:model/Collection :id :type :namespace :location :is_remote_synced] :id [:in %]) collection-ids))
 
 (mu/defn collection-locations :- [:map-of ::lib.schema.id/collection :string]
   "The map from id to location of the Collections with `collection-ids`."
@@ -300,19 +300,19 @@
 
 (mu/defn insert-collections!
   "Insert the Collection `rows`, with one statement for each set of columns they have, and return the new instances, in the order of `rows`."
-  [rows :- [:sequential (mut/select-keys ::collections.schema/collection collection-write-keys)]]
+  [rows :- [:sequential (mut/select-keys ::collections.schema/collection.update collection-write-keys)]]
   (app-db/insert-returning-instances! :model/Collection rows))
 
 (mu/defn update-collections!
   "Apply `changes` to the Collections with `collection-ids`, returning the number updated."
   [collection-ids :- [:sequential ::lib.schema.id/collection]
-   changes        :- (mut/select-keys ::collections.schema/collection collection-write-keys)]
+   changes        :- (mut/select-keys ::collections.schema/collection.update collection-write-keys)]
   (app-db/sum-batched app-db/update-partition-size #(t2/update! :model/Collection :id [:in %] changes) collection-ids))
 
 (mu/defn update-collections-by-columns!
   "Apply the columns of each of `id+columns`, a pair of the id of a Collection and the columns to write to it, with one
   statement for each distinct set of columns, returning nil."
-  [id+columns :- [:sequential [:tuple ::lib.schema.id/collection (mut/select-keys ::collections.schema/collection collection-write-keys)]]]
+  [id+columns :- [:sequential [:tuple ::lib.schema.id/collection (mut/select-keys ::collections.schema/collection.update collection-write-keys)]]]
   (doseq [[columns pairs] (group-by second id+columns)]
     (update-collections! (mapv first pairs) columns))
   nil)
@@ -666,7 +666,9 @@
 (mu/defn synced-collection-items :- [:sequential ::collections.schema/collection]
   "The Collections with `ids`, with their ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
-  (-> (app-db/select-batched #(t2/select [:model/Collection :id :name :type :location] :id [:in %]) ids)
+  (-> (app-db/select-batched #(t2/select [:model/Collection :id :name :type :namespace :location :is_remote_synced]
+                                         :id [:in %])
+                             ids)
       (t2/hydrate :effective_ancestors)))
 
 (mu/defn personal-root-collection-ids :- [:sequential ::lib.schema.id/collection]

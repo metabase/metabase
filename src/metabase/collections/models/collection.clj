@@ -51,10 +51,6 @@
    {:error/message "an instance of the root Collection"}
    #'collection.root/is-root-collection?])
 
-(def ^:private ^:const collection-slug-max-length
-  "Maximum number of characters allowed in a Collection `slug`."
-  510)
-
 (def ^:constant trash-collection-type
   "The value of the `:type` field for the Trash collection that holds archived items."
   collections.schema/trash-collection-type)
@@ -674,7 +670,7 @@
   (when (str/blank? collection-name)
     (throw (ex-info (tru "Collection name cannot be blank!")
                     {:status-code 400, :errors {:name (tru "cannot be blank")}})))
-  (u/slugify collection-name {:max-length collection-slug-max-length}))
+  (collections.schema/name->slug collection-name))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Nested Collections: Location Paths                                       |
@@ -775,7 +771,7 @@
    [:here                  {:optional true} [:set :keyword]]
    [:below                 {:optional true} [:set :keyword]]
    [:is_library_root       {:optional true} :boolean]
-   [:effective_ancestors   {:optional true} [:sequential ::collections.schema/collection-or-root]]])
+   [:effective_ancestors   {:optional true} [:sequential ::collections.schema/effective-ancestor]]])
 
 (mu/defn shared-tenant-collection?
   "Whether or not a collection is a tenant collection."
@@ -2805,7 +2801,7 @@
   [rows]
   (let [ids (into #{} (comp (keep :location) (mapcat location-path->ids)) rows)]
     (if (seq ids)
-      (collections.db/collection-columns-by-ids [:id :namespace :type :is_remote_synced :archived] (vec ids))
+      (collections.db/collection-columns-by-ids [:id :namespace :type :location :is_remote_synced :archived] (vec ids))
       {})))
 
 (defn- check-owners-not-api-keys
@@ -3191,7 +3187,7 @@
                          rows)
         parent-ids (parent-ids-to-read entries)
         ancestors  (if (seq parent-ids)
-                     (collections.db/collection-columns-by-ids [:id :namespace :type :is_remote_synced :archived]
+                     (collections.db/collection-columns-by-ids [:id :namespace :type :location :is_remote_synced :archived]
                                                                (vec parent-ids))
                      {})]
     (check-single-library-updates rows)
@@ -3269,9 +3265,6 @@
                                              :export export-parent-ids
                                              :import import-parent-locations}
                          :personal_owner_id serialization/user-transform}
-   :defaults            {:archived         false
-                         :is_sample        false
-                         :is_remote_synced false}
    :storage-paths       storage-paths
    :import-dependencies import-dependencies
    :export-dependencies export-dependencies
