@@ -509,7 +509,7 @@
                                           mb-git-sync-type "read-write"
                                           mb-git-sync-url "https://example.com/repo.git"]
               (doseq [mark-official? [false true]]
-                (mt/with-temporary-setting-values [git-sync-mark-official mark-official?]
+                (mt/with-temp-env-var-value! [mb-git-sync-mark-official mark-official?]
                   (let [{:keys [data engine]}
                         (mt/user-http-request :crowberto :get 200 "search"
                                               (worktree.tu/worktree-request-options worktree-id)
