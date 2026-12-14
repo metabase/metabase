@@ -14,7 +14,6 @@ import type {
   Query,
 } from "./query/types";
 
-/** What the planner reads of every kind of analysis. */
 export type CommonAnalysisState = Pick<
   CommonProductAnalysis,
   "columns.person" | "columns.timestamp" | "granularity"
@@ -24,13 +23,13 @@ export type CommonAnalysisState = Pick<
   drill: AnalysisDrill | null;
 };
 
-export type HabitAnalysisState = CommonAnalysisState &
+type HabitAnalysisState = CommonAnalysisState &
   Pick<HabitAnalysis, "kind" | "habit.values"> & {
     "habit.active": AnalysisEvent | null;
     breakout: BreakoutClause | null;
   };
 
-export type CohortsAnalysisState = CommonAnalysisState &
+type CohortsAnalysisState = CommonAnalysisState &
   Pick<CohortsAnalysis, "kind" | "cohorts.return_rule"> & {
     "cohorts.start": AnalysisEvent | null;
     "cohorts.return": AnalysisEvent | null;

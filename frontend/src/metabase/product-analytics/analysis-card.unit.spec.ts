@@ -1,5 +1,8 @@
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { createMockProductAnalysis } from "metabase-types/api/mocks";
+import {
+  createMockCohortsAnalysis,
+  createMockProductAnalysis,
+} from "metabase-types/api/mocks";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import type { HabitSettings } from "./analyses/types";
@@ -48,6 +51,16 @@ describe("getProductAnalysis", () => {
         settings: { ...SETTINGS, drill: DRILL },
       }),
     ).toEqual({ kind: "habit", ...SETTINGS });
+  });
+
+  it("gives a Cohorts analysis its own settings", () => {
+    const { kind, ...settings } = createMockCohortsAnalysis({
+      "cohorts.return_rule": "or-later",
+    });
+
+    expect(
+      getProductAnalysis({ kind, settings: { ...settings, drill: null } }),
+    ).toEqual({ kind: "cohorts", ...settings });
   });
 });
 

@@ -22,7 +22,6 @@ import {
   getCellColors,
   getCellTooltipData,
   getCellValue,
-  getCohortColumnIndexes,
   getCohortColumns,
   getScaleMaxes,
   hasUnreachedPeriods,
@@ -57,10 +56,7 @@ const TRIANGLE = createData([
   [FEBRUARY, 1, 20, 4, 1],
 ]);
 
-const EVENTS_TOOLTIP = {
-  name: "avg_events",
-  title: "Events per returning person",
-};
+const EVENTS_TOOLTIP = "avg_events";
 
 const createCell = (opts: Partial<CohortCell> = {}): CohortCell => ({
   offset: 0,
@@ -85,44 +81,16 @@ const createGrid = (retainedByRow: (number | null)[][]): CohortGrid => ({
   })),
 });
 
-describe("getCohortColumnIndexes", () => {
-  it("finds the columns by name, wherever they are", () => {
-    const { cols } = createData(
-      [],
-      ["retained", "extra", "cohort", "cohort_size", "offset"],
-    );
-
-    expect(getCohortColumnIndexes(cols)).toEqual({
-      cohort: 2,
-      offset: 4,
-      cohort_size: 3,
-      retained: 0,
-    });
-  });
-
-  it.each(["cohort", "offset", "cohort_size", "retained"])(
-    "gives nothing without the %s column",
-    (missing) => {
-      const { cols } = createData(
-        [],
-        COLUMN_NAMES.filter((name) => name !== missing),
-      );
-
-      expect(getCohortColumnIndexes(cols)).toBeNull();
-    },
-  );
-});
-
 describe("pivotCohorts", () => {
   it("makes a row per cohort, in the order the cohorts first appear", () => {
-    const grid = pivotCohorts(TRIANGLE);
+    const grid = pivotCohorts(TRIANGLE, []);
 
     expect(grid.rows.map((row) => row.cohort)).toEqual([JANUARY, FEBRUARY]);
     expect(grid.offsets).toEqual([0, 1, 2]);
   });
 
   it("gives each cell its count and the size it's a share of", () => {
-    const [january] = pivotCohorts(TRIANGLE).rows;
+    const [january] = pivotCohorts(TRIANGLE, []).rows;
 
     expect(january.cells.get(1)).toEqual({
       offset: 1,
@@ -133,7 +101,7 @@ describe("pivotCohorts", () => {
   });
 
   it("has no cell for a period the result has no row for", () => {
-    const [january, february] = pivotCohorts(TRIANGLE).rows;
+    const [january, february] = pivotCohorts(TRIANGLE, []).rows;
 
     expect([...january.cells.keys()]).toEqual([0, 1, 2]);
     expect([...february.cells.keys()]).toEqual([0, 1]);
@@ -147,7 +115,7 @@ describe("pivotCohorts", () => {
       [JANUARY, 1, 9, 5, null],
     ]);
 
-    const { rows, offsets } = pivotCohorts(shuffled);
+    const { rows, offsets } = pivotCohorts(shuffled, []);
 
     expect(rows[0].initialCount).toBe(10);
     expect(offsets).toEqual([0, 1, 2]);
@@ -156,7 +124,7 @@ describe("pivotCohorts", () => {
   it("has no initial count for a cohort without its first period", () => {
     const data = createData([[JANUARY, 1, 9, 5, null]]);
 
-    expect(pivotCohorts(data).rows[0].initialCount).toBeNull();
+    expect(pivotCohorts(data, []).rows[0].initialCount).toBeNull();
   });
 
   it("reads numbers the database sends as strings", () => {
@@ -168,7 +136,7 @@ describe("pivotCohorts", () => {
       offset: 1,
       retained: 5,
       size: 10,
-      details: [{ title: EVENTS_TOOLTIP.title, value: 2.5 }],
+      details: [{ value: 2.5 }],
     });
   });
 
@@ -180,7 +148,7 @@ describe("pivotCohorts", () => {
   ])("leaves out a row with %s", (_description, row) => {
     const data = createData([[JANUARY, 0, 10, 10, null], row]);
 
-    const { rows, offsets } = pivotCohorts(data);
+    const { rows, offsets } = pivotCohorts(data, []);
 
     expect(offsets).toEqual([0]);
     expect([...rows[0].cells.keys()]).toEqual([0]);
@@ -192,7 +160,7 @@ describe("pivotCohorts", () => {
       ["cohort", "offset", "cohort_size"],
     );
 
-    expect(pivotCohorts(data)).toEqual({ rows: [], offsets: [] });
+    expect(pivotCohorts(data, [])).toEqual({ rows: [], offsets: [] });
   });
 
   describe("tooltip details", () => {
@@ -201,7 +169,6 @@ describe("pivotCohorts", () => {
 
       expect(january.cells.get(1)?.details).toEqual([
         {
-          title: EVENTS_TOOLTIP.title,
           value: 2.5,
           column: TRIANGLE.cols[4],
         },
@@ -215,9 +182,7 @@ describe("pivotCohorts", () => {
     });
 
     it("ignores a tooltip column the result doesn't have", () => {
-      const [january] = pivotCohorts(TRIANGLE, [
-        { name: "avg_sessions", title: "Sessions per returning person" },
-      ]).rows;
+      const [january] = pivotCohorts(TRIANGLE, ["avg_sessions"]).rows;
 
       expect(january.cells.get(0)?.details).toEqual([]);
     });
@@ -226,7 +191,7 @@ describe("pivotCohorts", () => {
 
 describe("hasUnreachedPeriods", () => {
   it("is true when a cohort has no cell for a period another cohort has", () => {
-    expect(hasUnreachedPeriods(pivotCohorts(TRIANGLE))).toBe(true);
+    expect(hasUnreachedPeriods(pivotCohorts(TRIANGLE, []))).toBe(true);
   });
 
   it("is false when every cohort has a cell for every period", () => {
@@ -237,11 +202,11 @@ describe("hasUnreachedPeriods", () => {
       [FEBRUARY, 1, 20, 4, null],
     ]);
 
-    expect(hasUnreachedPeriods(pivotCohorts(data))).toBe(false);
+    expect(hasUnreachedPeriods(pivotCohorts(data, []))).toBe(false);
   });
 
   it("is false for an empty result", () => {
-    expect(hasUnreachedPeriods(pivotCohorts(createData([])))).toBe(false);
+    expect(hasUnreachedPeriods(pivotCohorts(createData([]), []))).toBe(false);
   });
 });
 
@@ -407,7 +372,10 @@ describe("formatting and cell data", () => {
     cohort_size: createMockNumericColumn({ name: "cohort_size" }),
     retained: createMockNumericColumn({ name: "retained" }),
   };
-  const EVENTS_COLUMN = createMockColumn({ name: "avg_events" });
+  const EVENTS_COLUMN = createMockColumn({
+    name: "avg_events",
+    display_name: "Avg events",
+  });
 
   const getColumnSettings = (column: DatasetColumn): ColumnSettings => ({
     column,
@@ -421,7 +389,7 @@ describe("formatting and cell data", () => {
     offset: 2,
     retained: 1234,
     size: 3000,
-    details: [{ title: "Events", value: 2.5, column: EVENTS_COLUMN }],
+    details: [{ value: 2.5, column: EVENTS_COLUMN }],
   });
   const ROW: CohortRow = {
     cohort: JANUARY,
@@ -430,14 +398,17 @@ describe("formatting and cell data", () => {
   };
 
   describe("getCohortColumns", () => {
-    it("gives the columns by name", () => {
-      const { cols } = createData([]);
+    it("gives the columns by name, wherever they are", () => {
+      const { cols } = createData(
+        [],
+        ["retained", "extra", "cohort", "cohort_size", "offset"],
+      );
 
       expect(getCohortColumns(cols)).toEqual({
-        cohort: cols[0],
-        offset: cols[1],
-        cohort_size: cols[2],
-        retained: cols[3],
+        cohort: cols[2],
+        offset: cols[4],
+        cohort_size: cols[3],
+        retained: cols[0],
       });
     });
 
@@ -567,11 +538,26 @@ describe("formatting and cell data", () => {
 
   describe("getCellTooltipData", () => {
     it("lists the cohort, the period with the cell's text, and the details", () => {
-      expect(getCellTooltipData(ROW, CELL, COLUMNS, "41.1%")).toEqual([
+      expect(
+        getCellTooltipData(ROW, CELL, COLUMNS, "41.1%", getColumnSettings),
+      ).toEqual([
         { key: "Cohort", value: JANUARY, col: COLUMNS.cohort },
         { key: "Month 2", value: "41.1%", col: null },
-        { key: "Events", value: 2.5, col: EVENTS_COLUMN },
+        { key: "Avg events", value: 2.5, col: EVENTS_COLUMN },
       ]);
+    });
+
+    it("titles a detail by its column's title setting", () => {
+      const getTitledSettings = (column: DatasetColumn): ColumnSettings => ({
+        column,
+        column_title: "Events per returning person",
+      });
+
+      expect(
+        getCellTooltipData(ROW, CELL, COLUMNS, "41.1%", getTitledSettings).at(
+          -1,
+        ),
+      ).toMatchObject({ key: "Events per returning person" });
     });
   });
 });

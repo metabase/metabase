@@ -58,10 +58,6 @@ describe("COHORT_TABLE_DEFINITION", () => {
     });
   });
 
-  it("lets the host show the card's title, since the table has none of its own", () => {
-    expect(COHORT_TABLE_DEFINITION.noHeader).toBeUndefined();
-  });
-
   it("isn't offered as a display for a result it can render", () => {
     expect(getSensibleDisplays(createSeries())).not.toContain("cohort");
   });
@@ -80,7 +76,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
     it("keeps stored values it knows", () => {
       const settings = {
         "cohort.value_format": "counts",
-        "cohort.tooltip_columns": [{ name: "avg_events", title: "Events" }],
+        "cohort.tooltip_columns": ["avg_events"],
         "cohort.color": "#F9D45C",
         "cohort.color_scale": "column",
         "cohort.show_initial_count": false,

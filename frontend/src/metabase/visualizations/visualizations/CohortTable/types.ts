@@ -7,9 +7,7 @@ export const COHORT_COLUMN_NAMES = [
   "retained",
 ] as const;
 
-export type CohortColumnName = (typeof COHORT_COLUMN_NAMES)[number];
-
-export type CohortColumnIndexes = Record<CohortColumnName, number>;
+type CohortColumnName = (typeof COHORT_COLUMN_NAMES)[number];
 
 export const COHORT_VALUE_FORMATS = ["percent", "counts"] as const;
 
@@ -21,11 +19,11 @@ export type CohortColorScale = (typeof COHORT_COLOR_SCALES)[number];
 
 export const COHORT_DENSITIES = ["loose", "compact"] as const;
 
-export type CohortDensity = (typeof COHORT_DENSITIES)[number];
+type CohortDensity = (typeof COHORT_DENSITIES)[number];
 
 export type CohortTableSettings = {
   "cohort.value_format": CohortValueFormat;
-  "cohort.tooltip_columns": CohortTooltipColumn[];
+  "cohort.tooltip_columns": string[];
   "cohort.color": string;
   "cohort.color_scale": CohortColorScale;
   "cohort.show_initial_count": boolean;
@@ -34,13 +32,7 @@ export type CohortTableSettings = {
 
 export type CohortColumns = Record<CohortColumnName, DatasetColumn>;
 
-export type CohortTooltipColumn = {
-  name: string;
-  title: string;
-};
-
 export type CohortCellDetail = {
-  title: string;
   value: number;
   column: DatasetColumn;
 };

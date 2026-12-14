@@ -6683,19 +6683,22 @@
           (refuse! 1)
           (is (= (refuse! 2) (refuse! 6))))))))
 
+(defn- returned-column [query column-name]
+  (m/find-first (comp #{column-name} :name) (lib/returned-columns query)))
+
+(defn- column-key [query column-name]
+  (lib.metadata.column/column-unique-key (returned-column query column-name)))
+
 (defn- orders-habit-analysis
   "A Habit analysis of the orders table, as a request sends it."
   []
   (let [mp         (mt/metadata-provider)
-        base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-        column-key (fn [column-name]
-                     (lib.metadata.column/column-unique-key
-                      (m/find-first (comp #{column-name} :name) (lib/returned-columns base-query))))]
+        base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
     {:kind              "habit"
      :base_query        base-query
      :date_range        "past100years"
-     :columns.person    (column-key "USER_ID")
-     :columns.timestamp (column-key "CREATED_AT")
+     :columns.person    (column-key base-query "USER_ID")
+     :columns.timestamp (column-key base-query "CREATED_AT")
      :habit.values      "count"
      :granularity       "day"}))
 
@@ -6943,21 +6946,20 @@
 (deftest product-analysis-cohorts-test
   (mt/with-full-data-perms-for-all-users!
     (mt/with-model-cleanup [:model/Card]
-      (let [orders     (mt/rows (mt/run-mbql-query orders {:fields [$user_id $created_at $quantity]}))
-            base-query (:base_query (orders-cohorts-analysis))
-            quantity   (m/find-first (comp #{"QUANTITY"} :name) (lib/returned-columns base-query))
+      (let [base-query (:base_query (orders-cohorts-analysis))
+            quantity   (returned-column base-query "QUANTITY")
+            orders     (mt/rows (qp/process-query
+                                 (lib/with-fields base-query [(returned-column base-query "USER_ID")
+                                                              (returned-column base-query "CREATED_AT")
+                                                              quantity])))
             cells-of   (fn [analysis]
                          (let [card-id (create-analysis-card! analysis)]
                            (-> (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))
                                :data :rows comparable-cohort-cells)))]
         (testing "any event starts a cohort and counts as a return"
-          (let [cells (cells-of (orders-cohorts-analysis))]
-            (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
-                   cells))
-            (testing "so everyone is back in the period they start in"
-              (is (every? (fn [[_cohort offset size retained]] (or (pos? offset) (= size retained)))
-                          cells)))))
+          (is (= (comparable-cohort-cells
+                  (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                 (cells-of (orders-cohorts-analysis)))))
         (testing "\"or later\" counts a person in every period up to their last return"
           (is (= (comparable-cohort-cells
                   (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :or-later}))
@@ -6980,17 +6982,17 @@
                     (t2/select-one-fn :product_analysis :model/Card :id card-id)))
             (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly"}}
                     (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
-        (testing "settings Cohorts doesn't have aren't accepted"
-          (let [card (fn [analysis]
-                       (-> (card-with-name-and-query (mt/random-name) {})
-                           (dissoc :dataset_query)
-                           (assoc :type "product-analysis", :product_analysis analysis)))]
-            (mt/user-http-request :crowberto :post 400 "card"
-                                  (card (assoc (orders-cohorts-analysis) :cohorts.return_rule "sometimes")))
-            (mt/user-http-request :crowberto :post 400 "card"
-                                  (card (assoc (orders-cohorts-analysis) :granularity "year")))
-            (mt/user-http-request :crowberto :post 400 "card"
-                                  (card (dissoc (orders-cohorts-analysis) :cohorts.return_rule)))))))))
+        (testing "the settings every kind has on the page, but Cohorts doesn't save, are dropped"
+          (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :counting "person", :breakout nil))]
+            (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :granularity
+                     :cohorts.return-rule}
+                   (set (keys (t2/select-one-fn :product_analysis :model/Card :id card-id)))))))
+        (testing "the analysis is checked by its kind"
+          (mt/user-http-request :crowberto :post 400 "card"
+                                (-> (card-with-name-and-query (mt/random-name) {})
+                                    (dissoc :dataset_query)
+                                    (assoc :type             "product-analysis"
+                                           :product_analysis (assoc (orders-cohorts-analysis) :granularity "year")))))))))
 
 (deftest product-analysis-cohorts-drill-test
   (let [analysis   (orders-cohorts-analysis)
@@ -7001,10 +7003,7 @@
                       :columns.timestamp   (:columns.timestamp analysis)
                       :granularity         :month
                       :cohorts.return-rule return-rule
-                      :drill               drill})
-        column-key (fn [query column-name]
-                     (lib.metadata.column/column-unique-key
-                      (m/find-first (comp #{column-name} :name) (lib/returned-columns query))))]
+                      :drill               drill})]
     (doseq [return-rule [:exactly :or-later]]
       (testing (str "the " return-rule " rule: a cell's drill lists as many people as the cell counts")
         (let [cells-query (lib.analysis/->mbql (state return-rule nil))

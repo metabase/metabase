@@ -19,22 +19,18 @@ import {
   type CohortCellColors,
   type CohortCellDetail,
   type CohortColorScale,
-  type CohortColumnIndexes,
   type CohortColumns,
   type CohortGrid,
   type CohortRow,
-  type CohortTooltipColumn,
   type CohortValueFormat,
 } from "./types";
 
 const INITIAL_OFFSET = 0;
 const MIN_TINT = 0.06;
 
-export const getCohortColumnIndexes = (
-  cols: readonly DatasetColumn[],
-): CohortColumnIndexes | null => {
+const getCohortColumnIndexes = (cols: readonly DatasetColumn[]) => {
   const indexOf = (name: string) => cols.findIndex((col) => col.name === name);
-  const indexes: CohortColumnIndexes = {
+  const indexes = {
     cohort: indexOf("cohort"),
     offset: indexOf("offset"),
     cohort_size: indexOf("cohort_size"),
@@ -66,32 +62,31 @@ const toNumber = (value: RowValue): number | null => {
 };
 
 type TooltipColumnIndex = {
-  title: string;
   index: number;
   column: DatasetColumn;
 };
 
 const getTooltipColumnIndexes = (
   cols: readonly DatasetColumn[],
-  tooltipColumns: readonly CohortTooltipColumn[],
+  tooltipColumns: readonly string[],
 ): TooltipColumnIndex[] =>
-  tooltipColumns.flatMap(({ name, title }) => {
+  tooltipColumns.flatMap((name) => {
     const index = cols.findIndex((col) => col.name === name);
-    return index === -1 ? [] : [{ title, index, column: cols[index] }];
+    return index === -1 ? [] : [{ index, column: cols[index] }];
   });
 
 const getCellDetails = (
   row: readonly RowValue[],
   tooltipColumnIndexes: readonly TooltipColumnIndex[],
 ): CohortCellDetail[] =>
-  tooltipColumnIndexes.flatMap(({ title, index, column }) => {
+  tooltipColumnIndexes.flatMap(({ index, column }) => {
     const value = toNumber(row[index]);
-    return value === null ? [] : [{ title, value, column }];
+    return value === null ? [] : [{ value, column }];
   });
 
 export const pivotCohorts = (
   data: Pick<DatasetData, "cols" | "rows">,
-  tooltipColumns: readonly CohortTooltipColumn[] = [],
+  tooltipColumns: readonly string[],
 ): CohortGrid => {
   const indexes = getCohortColumnIndexes(data.cols);
   if (indexes === null) {
@@ -276,11 +271,12 @@ export const getCellTooltipData = (
   cell: CohortCell,
   columns: CohortColumns,
   cellText: string,
+  getColumnSettings: GetColumnSettings,
 ): DataPoint[] => [
   { key: t`Cohort`, value: row.cohort, col: columns.cohort },
   { key: formatPeriodHeader(columns, cell.offset), value: cellText, col: null },
-  ...cell.details.map(({ title, value, column }) => ({
-    key: title,
+  ...cell.details.map(({ value, column }) => ({
+    key: getColumnSettings(column).column_title ?? column.display_name,
     value,
     col: column,
   })),

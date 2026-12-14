@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { c, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
@@ -39,25 +40,83 @@ const COHORTS_OPTIONS: CommonSettingsOptions = {
   breakout: false,
 };
 
-const getUnitName = (granularity: ProductAnalysisGranularity) =>
-  Lib.describeTemporalUnit(granularity).toLowerCase();
+type ReturnRuleLabels = Record<CohortsReturnRule, string>;
+
+const getReturnRuleLabels = (granularity: ProductAnalysisGranularity) =>
+  match(granularity)
+    .returnType<ReturnRuleLabels>()
+    .with("day", () => ({
+      exactly: t`In that day`,
+      "or-later": t`In that day or later`,
+    }))
+    .with("week", () => ({
+      exactly: t`In that week`,
+      "or-later": t`In that week or later`,
+    }))
+    .with("month", () => ({
+      exactly: t`In that month`,
+      "or-later": t`In that month or later`,
+    }))
+    .exhaustive();
 
 const getReturnRuleItems = (
   granularity: ProductAnalysisGranularity,
 ): SegmentedControlItem<CohortsReturnRule>[] => {
-  const unit = getUnitName(granularity);
-  return [
-    {
-      label: c("{0} is a time unit, e.g. week or month").t`In that ${unit}`,
-      value: "exactly",
-    },
-    {
-      label: c("{0} is a time unit, e.g. week or month")
-        .t`In that ${unit} or later`,
-      value: "or-later",
-    },
-  ];
+  const labels = getReturnRuleLabels(granularity);
+  return RETURN_RULES.map((value) => ({ label: labels[value], value }));
 };
+
+const getOffsetTitle = (granularity: ProductAnalysisGranularity) =>
+  match(granularity)
+    .with("day", () => t`Days since start`)
+    .with("week", () => t`Weeks since start`)
+    .with("month", () => t`Months since start`)
+    .exhaustive();
+
+const describeReturn = (
+  granularity: ProductAnalysisGranularity,
+  returnRule: CohortsReturnRule,
+  cohort: string,
+  offset: number,
+) =>
+  match([granularity, returnRule])
+    .with(
+      ["day", "exactly"],
+      () =>
+        c("{0} is when a cohort started, {1} is how many periods later")
+          .t`Started ${cohort} and came back on day ${offset}`,
+    )
+    .with(
+      ["day", "or-later"],
+      () =>
+        c("{0} is when a cohort started, {1} is how many periods later")
+          .t`Started ${cohort} and came back on day ${offset} or later`,
+    )
+    .with(
+      ["week", "exactly"],
+      () =>
+        c("{0} is when a cohort started, {1} is how many periods later")
+          .t`Started ${cohort} and came back in week ${offset}`,
+    )
+    .with(
+      ["week", "or-later"],
+      () =>
+        c("{0} is when a cohort started, {1} is how many periods later")
+          .t`Started ${cohort} and came back in week ${offset} or later`,
+    )
+    .with(
+      ["month", "exactly"],
+      () =>
+        c("{0} is when a cohort started, {1} is how many periods later")
+          .t`Started ${cohort} and came back in month ${offset}`,
+    )
+    .with(
+      ["month", "or-later"],
+      () =>
+        c("{0} is when a cohort started, {1} is how many periods later")
+          .t`Started ${cohort} and came back in month ${offset} or later`,
+    )
+    .exhaustive();
 
 const getEventWidgetProps = ({ table, metadataProvider }: AnalysisContext) => ({
   tableQuery: getTableQuery(metadataProvider, table.id),
@@ -95,7 +154,6 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
       getProps: (_context, settings) => ({
         data: getReturnRuleItems(settings.granularity),
       }),
-      readDependencies: ["granularity"],
     }),
   },
   getPlannerState: (settings, commonState) => ({
@@ -108,14 +166,16 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",
   getVizSettings: () => ({
-    "cohort.tooltip_columns": [
-      { name: AVG_EVENTS_COLUMN, title: t`Events per returning person` },
-    ],
+    "cohort.tooltip_columns": [AVG_EVENTS_COLUMN],
+    column_settings: {
+      [getColumnKey({ name: AVG_EVENTS_COLUMN })]: {
+        column_title: t`Events per returning person`,
+      },
+    },
   }),
   // The cohort table has its own base color, among its display settings.
   getColorSlots: () => [],
   getDrillVizSettings: (settings, baseQuery) => {
-    const units = Lib.describeTemporalUnit(settings.granularity, 2);
     const person = findColumnByUniqueKey(baseQuery, settings["columns.person"]);
     const personInfo =
       person !== undefined ? Lib.displayInfo(baseQuery, -1, person) : null;
@@ -134,8 +194,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
           time_enabled: null,
         },
         [getColumnKey({ name: OFFSET_COLUMN })]: {
-          column_title: c("{0} is a plural time unit, e.g. Weeks")
-            .t`${units} since start`,
+          column_title: getOffsetTitle(settings.granularity),
         },
         [getColumnKey({ name: EVENTS_COLUMN })]: {
           column_title: t`Return events`,
@@ -149,13 +208,11 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     if (cohort === undefined || typeof offset !== "number") {
       return null;
     }
-    const unit = getUnitName(settings.granularity);
-    return settings["cohorts.return_rule"] === "exactly"
-      ? c(
-          "{0} is a period like a week, {1} is a time unit like week, {2} is how many of them after the start",
-        ).t`Started ${cohort} and came back in ${unit} ${offset}`
-      : c(
-          "{0} is a period like a week, {1} is a time unit like week, {2} is how many of them after the start",
-        ).t`Started ${cohort} and came back in ${unit} ${offset} or later`;
+    return describeReturn(
+      settings.granularity,
+      settings["cohorts.return_rule"],
+      cohort,
+      offset,
+    );
   },
 };

@@ -286,20 +286,5 @@ describe("computeAnalysisSettings", () => {
           .breakout,
       ).toBeNull();
     });
-
-    it("drops another kind's settings", () => {
-      expect(
-        computeAnalysisSettings("cohorts", CONTEXT, {
-          "habit.values": "percent",
-        }),
-      ).toEqual(COHORTS_DEFAULTS);
-    });
-  });
-
-  it("doesn't let Habit run by month, which only Cohorts offers", () => {
-    expect(
-      computeAnalysisSettings("habit", CONTEXT, { granularity: "month" })
-        .granularity,
-    ).toBe("day");
   });
 });

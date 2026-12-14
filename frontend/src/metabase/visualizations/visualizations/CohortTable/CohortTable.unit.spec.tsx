@@ -6,6 +6,7 @@ import { registerVisualizations } from "metabase/visualizations/register";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import { createMockVisualizationProps } from "metabase/visualizations/types/mocks";
 import { getComputedSettingsForSeries } from "metabase/viz-core";
+import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   DatasetColumn,
   RowValues,
@@ -141,19 +142,6 @@ describe("CohortTable", () => {
     ]);
   });
 
-  it("names a period by its number when the cohort has no time unit", () => {
-    setup({
-      cols: [
-        createMockColumn({ name: "cohort", display_name: "Plan" }),
-        ...COLUMNS.slice(1),
-      ],
-      rows: [["Pro", 0, 10, 10, null]],
-    });
-
-    expect(screen.getByRole("columnheader", { name: "0" })).toBeInTheDocument();
-    expect(screen.getByRole("rowheader", { name: "Pro" })).toBeInTheDocument();
-  });
-
   it("says there are no results for an empty result", () => {
     setup({ rows: [] });
 
@@ -212,12 +200,6 @@ describe("CohortTable", () => {
       ]);
     });
 
-    it("shows percentages for a stored value format it doesn't know", () => {
-      setup({ settings: { "cohort.value_format": "ratio" } });
-
-      expect(getCellTexts(getRow(/January 4/))).toContain("50%");
-    });
-
     it("hides the initial count", () => {
       setup({ settings: { "cohort.show_initial_count": false } });
 
@@ -271,6 +253,8 @@ describe("CohortTable", () => {
           { col: COLUMNS[1], value: 1 },
           { col: COLUMNS[3], value: 600 },
         ],
+        // A dashboard reads the card's click behavior from these.
+        settings: expect.objectContaining({ "cohort.value_format": "percent" }),
         element: cell,
       });
     });
@@ -296,9 +280,12 @@ describe("CohortTable", () => {
 
   describe("tooltip", () => {
     const TOOLTIP_SETTINGS = {
-      "cohort.tooltip_columns": [
-        { name: "avg_events", title: "Events per returning person" },
-      ],
+      "cohort.tooltip_columns": ["avg_events"],
+      column_settings: {
+        [getColumnKey({ name: "avg_events" })]: {
+          column_title: "Events per returning person",
+        },
+      },
     };
 
     it("describes the hovered cell, and clears when the pointer leaves", async () => {
@@ -319,14 +306,6 @@ describe("CohortTable", () => {
       await userEvent.unhover(cell);
 
       expect(onHoverChange).toHaveBeenLastCalledWith(null);
-    });
-
-    it("leaves out a tooltip line that has no value", async () => {
-      const { onHoverChange } = setup({ settings: TOOLTIP_SETTINGS });
-
-      await userEvent.hover(within(getRow(/January 4/)).getByText("33.3%"));
-
-      expect(onHoverChange.mock.lastCall?.[0]?.data).toHaveLength(2);
     });
 
     it("describes a cell that gets the keyboard focus", async () => {

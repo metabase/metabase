@@ -37,7 +37,6 @@ export type CommonSettingsOptions = {
   /** In the order the toolbar lists them. */
   granularity: readonly ProductAnalysisGranularity[];
   defaultGranularity: ProductAnalysisGranularity;
-  /** Whether the analysis can be broken out by a column. */
   breakout: boolean;
 };
 
@@ -72,10 +71,6 @@ export type ColorSlot = {
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: CommonSettingsOptions;
   settings: AnalysisSettingDefinitions<AnalysisSettingsByKind[K]>;
-  /**
-   * What the planner builds the query from: `commonState`, with the kind's
-   * own settings as the planner reads them.
-   */
   getPlannerState: (
     settings: AnalysisSettingsByKind[K],
     commonState: Lib.CommonAnalysisState,

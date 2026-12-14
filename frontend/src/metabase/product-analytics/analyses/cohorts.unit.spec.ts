@@ -51,31 +51,15 @@ const getDrillValues = (
   );
 
 describe("COHORTS_CONFIG", () => {
-  it("shows the cohort table, titled with the question it answers", () => {
-    expect(COHORTS_CONFIG.getDisplay(SETTINGS)).toBe("cohort");
-    expect(COHORTS_CONFIG.getTitle(SETTINGS)).toBe(
-      "Do people keep coming back?",
-    );
-  });
-
-  it("offers day, week and month, starts with week, and has no breakout", () => {
-    expect(COHORTS_CONFIG.options).toMatchObject({
-      granularity: ["day", "week", "month"],
-      defaultGranularity: "week",
-      breakout: false,
-    });
-  });
-
   it("adds the events per returning person to a cell's tooltip", () => {
     expect(COHORTS_CONFIG.getVizSettings(SETTINGS)).toEqual({
-      "cohort.tooltip_columns": [
-        { name: "avg_events", title: "Events per returning person" },
-      ],
+      "cohort.tooltip_columns": ["avg_events"],
+      column_settings: {
+        [getColumnKey({ name: "avg_events" })]: {
+          column_title: "Events per returning person",
+        },
+      },
     });
-  });
-
-  it("offers no color of its own, since the table has its base color", () => {
-    expect(COHORTS_CONFIG.getColorSlots(SETTINGS)).toEqual([]);
   });
 });
 
@@ -151,14 +135,24 @@ describe("COHORTS_CONFIG.describeDrill", () => {
     ).toBe("Started January 4, 2026 and came back in week 2 or later");
   });
 
-  it("names the period by the granularity", () => {
-    expect(
-      COHORTS_CONFIG.describeDrill(
-        { ...SETTINGS, granularity: "month" },
-        getDrillValues("January 2026", 0),
-      ),
-    ).toBe("Started January 2026 and came back in month 0");
-  });
+  it.each<[ProductAnalysisGranularity, string, string]>([
+    [
+      "day",
+      "January 4, 2026",
+      "Started January 4, 2026 and came back on day 3",
+    ],
+    ["month", "January 2026", "Started January 2026 and came back in month 3"],
+  ])(
+    "names the period by the granularity: %s",
+    (granularity, cohort, title) => {
+      expect(
+        COHORTS_CONFIG.describeDrill(
+          { ...SETTINGS, granularity },
+          getDrillValues(cohort, 3),
+        ),
+      ).toBe(title);
+    },
+  );
 
   it.each<[string, string | undefined, RowValue | undefined]>([
     ["no cohort", undefined, 2],

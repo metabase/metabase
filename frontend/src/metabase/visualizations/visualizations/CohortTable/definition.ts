@@ -17,24 +17,20 @@ import {
   COHORT_COLUMN_NAMES,
   COHORT_DENSITIES,
   COHORT_VALUE_FORMATS,
-  type CohortColumnName,
   type CohortTableSettings,
-  type CohortTooltipColumn,
 } from "./types";
-import { getCohortColumns } from "./utils";
 
-const findMissingColumns = (
-  cols: readonly DatasetColumn[],
-): CohortColumnName[] =>
+const FORMATTED_COLUMN_NAMES: readonly string[] = [
+  "cohort",
+  "cohort_size",
+  "retained",
+];
+
+const findMissingColumns = (cols: readonly DatasetColumn[]) =>
   COHORT_COLUMN_NAMES.filter((name) => !cols.some((col) => col.name === name));
 
-const isTooltipColumn = (value: unknown): value is CohortTooltipColumn =>
-  typeof value === "object" &&
-  value !== null &&
-  "name" in value &&
-  "title" in value &&
-  typeof value.name === "string" &&
-  typeof value.title === "string";
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 const isColor = (value: unknown): value is string => {
   if (typeof value !== "string") {
@@ -48,7 +44,7 @@ const isColor = (value: unknown): value is string => {
   }
 };
 
-export const COHORT_TABLE_SETTINGS: CompleteSettingDefinitions<
+const COHORT_TABLE_SETTINGS: CompleteSettingDefinitions<
   Series,
   CohortTableSettings
 > = {
@@ -70,10 +66,8 @@ export const COHORT_TABLE_SETTINGS: CompleteSettingDefinitions<
   },
   "cohort.tooltip_columns": {
     getDefault: () => [],
-    isValid: (_series, settings) => {
-      const value = settings["cohort.tooltip_columns"];
-      return Array.isArray(value) && value.every(isTooltipColumn);
-    },
+    isValid: (_series, settings) =>
+      isStringArray(settings["cohort.tooltip_columns"]),
   },
   "cohort.color": {
     getSection: () => t`Display`,
@@ -156,11 +150,23 @@ export const COHORT_TABLE_DEFINITION: VisualizationDefinition = {
   settings: {
     ...COHORT_TABLE_SETTINGS,
     ...columnSettings({
-      getColumns: ([
-        {
-          data: { cols },
-        },
-      ]) => Object.values(getCohortColumns(cols) ?? {}),
+      getColumns: (
+        [
+          {
+            data: { cols },
+          },
+        ],
+        settings,
+      ) => {
+        const tooltipColumns: unknown = settings["cohort.tooltip_columns"];
+        return cols.filter(
+          (col) =>
+            FORMATTED_COLUMN_NAMES.includes(col.name) ||
+            (isStringArray(tooltipColumns) &&
+              tooltipColumns.includes(col.name)),
+        );
+      },
+      readDependencies: ["cohort.tooltip_columns"],
     }),
   },
 };

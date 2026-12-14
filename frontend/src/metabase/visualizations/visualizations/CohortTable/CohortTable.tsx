@@ -80,8 +80,8 @@ const CohortTableComponent = ({
 };
 
 const getCohortSettings = (settings: VisualizationProps["settings"]) =>
-  // The computed settings are typed loosely. COHORT_TABLE_SETTINGS gives each
-  // of the cohort keys a default and checks its stored value.
+  // The computed settings are typed loosely. The definition gives each of the
+  // cohort keys a default and checks its stored value.
   settings as CohortTableSettings;
 
 type CohortGridViewProps = Pick<
@@ -120,6 +120,11 @@ const CohortGridView = memo(function CohortGridView({
     [grid, valueFormat, colorScale],
   );
 
+  const periodHeaders = useMemo(
+    () => grid.offsets.map((offset) => formatPeriodHeader(columns, offset)),
+    [grid, columns],
+  );
+
   const getColumnSettings = (column: DatasetColumn): ColumnSettings =>
     settings.column?.(column) ?? { column };
   const leadColumns = showInitialCount ? "auto auto" : "auto";
@@ -150,9 +155,9 @@ const CohortGridView = memo(function CohortGridView({
                 </div>
               )}
             </div>
-            {grid.offsets.map((offset) => (
-              <div key={offset} role="columnheader" className={S.header}>
-                {formatPeriodHeader(columns, offset)}
+            {periodHeaders.map((header) => (
+              <div key={header} role="columnheader" className={S.header}>
+                {header}
               </div>
             ))}
           </div>
@@ -170,7 +175,7 @@ const CohortGridView = memo(function CohortGridView({
                     </div>
                   )}
                 </div>
-                {grid.offsets.map((offset) => {
+                {grid.offsets.map((offset, index) => {
                   const cell = row.cells.get(offset);
                   if (cell === undefined) {
                     return <div key={offset} role="cell" />;
@@ -181,30 +186,39 @@ const CohortGridView = memo(function CohortGridView({
                     columns,
                     getColumnSettings,
                   );
-                  const clicked = getCellClickObject(row, cell, columns);
+                  // A dashboard reads the card's click behavior from the settings.
+                  const clicked = {
+                    ...getCellClickObject(row, cell, columns),
+                    settings,
+                  };
                   return (
                     <CohortTableCell
                       key={offset}
                       text={text}
-                      label={getCellLabel(
-                        label,
-                        formatPeriodHeader(columns, offset),
-                        text,
-                      )}
+                      buttonLabel={
+                        visualizationIsClickable(clicked)
+                          ? getCellLabel(label, periodHeaders[index], text)
+                          : null
+                      }
                       colors={getCellColors(
                         getCellValue(cell, valueFormat),
                         scaleMaxes.get(offset) ?? 0,
                         baseColor,
                         surfaceColor,
                       )}
-                      isClickable={visualizationIsClickable(clicked)}
                       onClick={(element) =>
                         onVisualizationClick({ ...clicked, element })
                       }
                       onHover={(element) =>
                         onHoverChange({
                           element,
-                          data: getCellTooltipData(row, cell, columns, text),
+                          data: getCellTooltipData(
+                            row,
+                            cell,
+                            columns,
+                            text,
+                            getColumnSettings,
+                          ),
                         })
                       }
                       onLeave={() => onHoverChange(null)}
@@ -227,9 +241,9 @@ const getCellLabel = (cohort: string, period: string, value: string) =>
 
 type CohortTableCellProps = {
   text: string;
-  label: string;
+  /** A cell that can be clicked is a button with this label. */
+  buttonLabel: string | null;
   colors: CohortCellColors;
-  isClickable: boolean;
   onClick: (element: Element) => void;
   onHover: (element: Element) => void;
   onLeave: () => void;
@@ -237,24 +251,23 @@ type CohortTableCellProps = {
 
 const CohortTableCell = ({
   text,
-  label,
+  buttonLabel,
   colors,
-  isClickable,
   onClick,
   onHover,
   onLeave,
 }: CohortTableCellProps) => (
   <div
     role="cell"
-    className={cx(S.cell, { [S.clickable]: isClickable })}
+    className={cx(S.cell, { [S.clickable]: buttonLabel !== null })}
     style={{ background: colors.background, color: colors.text }}
     onMouseEnter={(event) => onHover(event.currentTarget)}
     onMouseLeave={onLeave}
   >
-    {isClickable ? (
+    {buttonLabel !== null ? (
       <UnstyledButton
         className={S.cellButton}
-        aria-label={label}
+        aria-label={buttonLabel}
         onClick={(event) => onClick(event.currentTarget)}
         onFocus={(event) => onHover(event.currentTarget)}
         onBlur={onLeave}

@@ -26,9 +26,9 @@
    [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]])
 
 ;; this looks like the same thing as lib.schema/product-analysis, but it's
-;; subtly different: the name field under habit.active is not used here while
-;; it needs to be persisted, and this map accepts :drill while the other does
-;; not because it's never persisted.
+;; subtly different: an event's name is not used here while it needs to be
+;; persisted, and this map accepts :drill while the other does not because
+;; it's never persisted.
 (mr/def ::analysis-state
   [:map {:decode/normalize lib.schema.common/normalize-map}
    [:kind         [:ref ::lib.schema.common/keyword]]
@@ -62,6 +62,15 @@
                (lib/expression query event-name (event-condition event-name conditions)))
              base-query
              events))
+
+(defn- event-rows
+  "The rows of `query` that match every condition of `event`, which `query` then has as the expression `event-name`.
+  Every row when there is no `event`."
+  [query event-name event]
+  (if event
+    (let [query (add-events query {event-name (:conditions event)})]
+      (lib/filter query (lib/expression-ref query event-name)))
+    query))
 
 (defmulti ->mbql
   "Convert the given analysis state into MBQL."
@@ -137,12 +146,7 @@
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
   (let [timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
         person-column (column/column-with-unique-key base-query person-column-key)
-        base-query (add-events base-query
-                               (cond-> {}
-                                 habit-active (assoc "habit.active" (:conditions habit-active))))
-        actors-query (-> base-query
-                         (cond-> habit-active
-                           (lib/filter (lib/expression-ref base-query "habit.active")))
+        actors-query (-> (event-rows base-query "habit.active" habit-active)
                          (cond-> breakout (add-breakout-window breakout person-column
                                                                timestamp-column))
                          (lib/aggregate (named (lib/distinct
@@ -158,27 +162,19 @@
           (cond-> breakout (add-breakout "breakout" breakout))
           (add-breakout "periods" nil)))))
 
-(defn- filter-to-event
-  "Keeps the rows of `events-query` where the event `event-name`, added by [[add-events]], is true."
-  [events-query event-name]
-  (lib/filter events-query (lib/expression-ref events-query event-name)))
-
-(defn- outside-columns
-  "The columns `query` returns, as a stage after it sees them. With `join-alias`, as a query that joins `query` under
-  that alias sees them."
-  ([query]
-   (lib/returned-columns (lib/append-stage query)))
-  ([query join-alias]
-   (map #(lib/with-join-alias % join-alias) (outside-columns query))))
+(defn- joined-columns
+  "The columns `query` returns, as a query that joins it under `join-alias` sees them."
+  [query join-alias]
+  (map #(lib/with-join-alias % join-alias)
+       (lib/returned-columns (lib/append-stage query))))
 
 (defn- join-query
   "Joins `joined-query` to the last stage of `query` under `join-alias`. The stage returns the joined query's
   `fields`."
   [query joined-query join-alias strategy conditions fields]
-  (lib/join query (-> (lib/join-clause joined-query conditions)
+  (lib/join query (-> (lib/join-clause joined-query conditions strategy)
                       ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
                       lib/fresh-uuids
-                      (lib/with-join-strategy strategy)
                       (lib/with-join-alias join-alias)
                       (lib/with-join-fields fields))))
 
@@ -193,17 +189,18 @@
   `last-returns` has a row per person, with the person and the last period they did a return event in. With it, a
   person came back in every period up to that one. Without it, only in the periods they did a return event in."
   [periods starts returns last-returns granularity]
-  (let [[period]                                    (outside-columns periods)
-        [person cohort]                             (outside-columns starts "starts")
-        [return-person return-period return-events] (outside-columns returns "returns")
-        [last-person last-return]                   (some-> last-returns (outside-columns "last_returns"))
+  (let [periods-stage                               (lib/append-stage periods)
+        [period]                                    (lib/returned-columns periods-stage)
+        [person cohort]                             (joined-columns starts "starts")
+        [return-person return-period return-events] (joined-columns returns "returns")
+        [last-person last-return]                   (some-> last-returns (joined-columns "last_returns"))
         returned?                                   (if last-returns
                                                       (lib/>= last-return period)
                                                       (lib/not-null return-period))]
     ;; The periods come first and the people are joined to them, not the other way round. A database without hash
     ;; joins, like H2, runs a joined query again for every row before it. That is cheap for the few periods, and
     ;; the joins after them look a person up, which an index on the person column answers.
-    (-> (lib/append-stage periods)
+    (-> periods-stage
         (join-query starts "starts" :inner-join [(lib/>= period cohort)] [person])
         (join-query returns "returns" :left-join [(lib/= person return-person)
                                                   (lib/= period return-period)] :none)
@@ -240,27 +237,23 @@
 
 (defmethod ->mbql :cohorts
   [{:keys [base-query granularity drill]
-    start             :cohorts.start
-    return            :cohorts.return
-    return-rule       :cohorts.return-rule
-    person-column-key :columns.person
+    start                :cohorts.start
+    return               :cohorts.return
+    return-rule          :cohorts.return-rule
+    person-column-key    :columns.person
     timestamp-column-key :columns.timestamp}]
   (let [person-column (column/column-with-unique-key base-query person-column-key)
         period        (-> (column/column-with-unique-key base-query timestamp-column-key)
                           (lib/with-temporal-bucket granularity))
-        events-query  (add-events base-query
-                                  (cond-> {}
-                                    start  (assoc "cohorts.start" (:conditions start))
-                                    return (assoc "cohorts.return" (:conditions return))))
-        start-events  (cond-> events-query start (filter-to-event "cohorts.start"))
-        return-events (cond-> events-query return (filter-to-event "cohorts.return"))
-        ;; TODO: only the periods that have an event. A period nobody did anything in has no column, in any
-        ;; cohort. Replace this with a calendar of every period in the date range once MBQL can make one
-        ;; (QUE-1099).
+        return-events (event-rows base-query "cohorts.return" return)
+        ;; TODO (Denis 2026-12-14) -- only the periods that have an event. A period nobody did anything in has no
+        ;; cell in any cohort, where it should have a 0. Replace this with a calendar of every period in the date
+        ;; range once MBQL can make one (QUE-1099).
         periods       (lib/breakout base-query period)
-        ;; TODO: the queries below read the events once each, as joined sub-queries. Make them named CTEs once
-        ;; every supported driver compiles them (`:stage-ctes`), so the database can read the events once.
-        starts        (-> start-events
+        ;; TODO (Denis 2026-12-14) -- the queries below read the events once each, as joined sub-queries. Make
+        ;; them named CTEs once every supported driver compiles them (`:stage-ctes`), so the database can read the
+        ;; events once.
+        starts        (-> (event-rows base-query "cohorts.start" start)
                           ;; Events with no person would form one more person, who never comes back: a join
                           ;; doesn't match a missing person to itself.
                           (lib/filter (lib/not-null person-column))

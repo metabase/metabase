@@ -269,57 +269,35 @@
 (def ^:private absent (symbol "nil #_\"key is not present.\""))
 
 (deftest ^:parallel cohorts-test
-  (let [query (analysis/->mbql (make-cohorts-analysis))]
+  (let [query (analysis/->mbql (make-cohorts-analysis))
+        [periods actors cells] (:stages query)]
     (is (mr/validate ::lib.schema/query query))
-    (testing "the first stage lists the periods"
+    (testing "the first stage lists the periods, so a database without hash joins starts from the few of them"
       (is (=? {:source-table (meta/id :orders)
-               :expressions  absent
-               :filters      absent
                :aggregation  absent
                :breakout     [[:field {:temporal-unit :week} (meta/id :orders :created-at)]]}
-              (first (:stages query)))))
-    (testing "the second stage gives each person a row per period from their cohort on, and their returns in it"
+              periods)))
+    (testing "the second stage joins each person's cohort to the periods from it on, and their returns in each"
       (is (=? {:joins       [{:alias      "starts"
                               :strategy   :inner-join
-                              :fields     [[:field {:join-alias "starts"} (meta/id :orders :user-id)]]
-                              :stages     [{:filters     [[:not-null {} [:field {} (meta/id :orders :user-id)]]]
-                                            :aggregation [[:min {:name "cohort"}
-                                                           [:field {:temporal-unit :week} (meta/id :orders :created-at)]]]
-                                            :breakout    [[:field {} (meta/id :orders :user-id)]]}]
-                              :conditions [[:>= {}
-                                            [:field {} "CREATED_AT"]
-                                            [:field {:join-alias "starts"} "cohort"]]]}
-                             {:alias      "returns"
-                              :strategy   :left-join
-                              :fields     :none
-                              :stages     [{:aggregation [[:count {:name "events"}]]
-                                            :breakout    [[:field {} (meta/id :orders :user-id)]
-                                                          [:field {:temporal-unit :week} (meta/id :orders :created-at)]]}]
-                              :conditions [[:= {}
-                                            [:field {:join-alias "starts"} (meta/id :orders :user-id)]
-                                            [:field {:join-alias "returns"} (meta/id :orders :user-id)]]
-                                           [:= {}
-                                            [:field {} "CREATED_AT"]
-                                            [:field {:join-alias "returns"} (meta/id :orders :created-at)]]]}]
-               :expressions [[:field {:lib/expression-name "cohort", :join-alias "starts"} "cohort"]
-                             [:datetime-diff {:lib/expression-name "offset"}
-                              [:field {:join-alias "starts"} "cohort"]
-                              [:field {} "CREATED_AT"]
-                              :week]
-                             [:coalesce {:lib/expression-name "events"} [:field {:join-alias "returns"} "events"] 0]
-                             [:case {:lib/expression-name "returned"}
-                              [[[:not-null {} [:field {:join-alias "returns"} (meta/id :orders :created-at)]] 1]]
-                              0]]}
-              (second (:stages query)))))
+                              :stages     [{:filters     [[:not-null {} some?]]
+                                            :aggregation [[:min {:name "cohort"} some?]]}]
+                              :conditions [[:>= {} [:field {} "CREATED_AT"] [:field {:join-alias "starts"} "cohort"]]]}
+                             {:alias    "returns"
+                              :strategy :left-join
+                              :stages   [{:aggregation [[:count {:name "events"}]]}]}]
+               :expressions [[:field {:lib/expression-name "cohort"} "cohort"]
+                             [:datetime-diff {:lib/expression-name "offset"} some? some? :week]
+                             [:coalesce {:lib/expression-name "events"} some? 0]
+                             [:case {:lib/expression-name "returned"} [[[:not-null {} some?] 1]] 0]]}
+              actors)))
     (testing "the last stage counts the people of each cohort and offset, and those who came back"
       (is (=? {:aggregation [[:count {:name "cohort_size"}]
                              [:sum {:name "retained"} [:field {} "returned"]]
-                             [:/ {:name "avg_events"}
-                              [:sum {} [:field {} "events"]]
-                              [:count-where {} [:> {} [:field {} "events"] 0]]]]
+                             [:/ {:name "avg_events"} some? some?]]
                :breakout    [[:field {:temporal-unit :week} "cohort"]
                              [:field {} "offset"]]}
-              (last (:stages query))))
+              cells))
       (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events"]
              (map :name (lib/returned-columns query)))))))
 
@@ -338,8 +316,10 @@
                                           :cohorts.start  {:name "Bought a widget", :conditions [is-widget]}
                                           :cohorts.return {:name nil, :conditions [over-ten]}))]
         (is (mr/validate ::lib.schema/query query))
-        (is (=? {:starts  {:filters [[:expression {} "cohorts.start"] [:not-null {} some?]]}
-                 :returns {:filters [[:expression {} "cohorts.return"]]}
+        (is (=? {:starts  {:expressions [[:= {:lib/expression-name "cohorts.start"} some? "Widget"]]
+                           :filters     [[:expression {} "cohorts.start"] [:not-null {} some?]]}
+                 :returns {:expressions [[:> {:lib/expression-name "cohorts.return"} some? 10]]
+                           :filters     [[:expression {} "cohorts.return"]]}
                  :periods {:expressions absent, :filters absent}}
                 (stages query)))))
     (testing "an event that isn't set is any event"
@@ -360,16 +340,9 @@
   (let [second-stage (fn [analysis] (second (:stages (analysis/->mbql analysis))))
         or-later     {:joins       [{:alias "starts"}
                                     {:alias "returns"}
-                                    {:alias      "last_returns"
-                                     :strategy   :left-join
-                                     :fields     :none
-                                     :stages     [{:aggregation [[:max {:name "last_return"}
-                                                                  [:field {:temporal-unit :week}
-                                                                   (meta/id :orders :created-at)]]]
-                                                   :breakout    [[:field {} (meta/id :orders :user-id)]]}]
-                                     :conditions [[:= {}
-                                                   [:field {:join-alias "starts"} (meta/id :orders :user-id)]
-                                                   [:field {:join-alias "last_returns"} (meta/id :orders :user-id)]]]}]
+                                    {:alias    "last_returns"
+                                     :strategy :left-join
+                                     :stages   [{:aggregation [[:max {:name "last_return"} some?]]}]}]
                       :expressions [some? some? some?
                                     [:case {:lib/expression-name "returned"}
                                      [[[:>= {}

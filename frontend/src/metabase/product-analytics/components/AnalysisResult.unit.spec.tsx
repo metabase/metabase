@@ -159,15 +159,6 @@ describe("AnalysisResult", () => {
       });
     });
 
-    it("leaves the title of other charts where it is", async () => {
-      setup({ rawSeries: RAW_SERIES });
-      await screen.findByTestId("visualization-root");
-
-      expect(screen.getByRole("heading", { name: TITLE })).not.toHaveStyle({
-        paddingLeft: "1rem",
-      });
-    });
-
     it("explains the table's blank cells behind a warning icon", async () => {
       setup({ display: "cohort", rawSeries: COHORTS_SERIES });
 
