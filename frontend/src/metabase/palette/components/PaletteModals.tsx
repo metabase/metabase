@@ -8,7 +8,7 @@ import { useLocation, useParams } from "metabase/router";
 import { useCommandPaletteBasicActions } from "../hooks/useCommandPaletteBasicActions";
 import { useRegisterShortcut } from "../hooks/useRegisterShortcut";
 
-import { PaletteShortcutsModal } from "./PaletteShortcutsModal/PaletteShortcutsModal";
+import { PaletteShortcutsModal } from "./PaletteShortcutsModal";
 
 type PaletteModalsProps = {
   isLoggedIn: boolean;

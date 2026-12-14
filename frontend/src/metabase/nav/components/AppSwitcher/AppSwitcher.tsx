@@ -2,7 +2,7 @@ import { useDidUpdate, useDisclosure } from "@mantine/hooks";
 
 import { ErrorDiagnosticModalWrapper } from "metabase/common/components/ErrorPages";
 import { trackErrorDiagnosticModalOpened } from "metabase/common/components/ErrorPages/analytics";
-import { PaletteShortcutsModal } from "metabase/palette/components/PaletteShortcutsModal/PaletteShortcutsModal";
+import { PaletteShortcutsModal } from "metabase/palette/components/PaletteShortcutsModal";
 import { useLocation } from "metabase/router";
 import { Menu } from "metabase/ui";
 
@@ -18,8 +18,7 @@ type AppSwitcherProps = {
 };
 
 export function AppSwitcher({ className }: AppSwitcherProps) {
-  const [isAboutOpen, { open: handleAboutOpen, close: handleAboutClose }] =
-    useDisclosure();
+  const [isAboutOpen, { open: openAbout, close: closeAbout }] = useDisclosure();
   const [isShortcutsOpen, { open: openShortcuts, close: closeShortcuts }] =
     useDisclosure();
   const [
@@ -29,7 +28,7 @@ export function AppSwitcher({ className }: AppSwitcherProps) {
   const { pathname } = useLocation();
 
   useDidUpdate(() => {
-    handleAboutClose();
+    closeAbout();
     closeShortcuts();
     closeDiagnostics();
   }, [pathname]);
@@ -47,13 +46,13 @@ export function AppSwitcher({ className }: AppSwitcherProps) {
           <ProfileMenuItem />
           <AppLinksSection />
           <HelpMenuSection
-            onAboutClick={handleAboutOpen}
+            onAboutClick={openAbout}
             onShortcutsClick={openShortcuts}
             onDiagnosticsClick={handleDiagnosticsOpen}
           />
         </Menu.Dropdown>
       </Menu>
-      <AboutModal opened={isAboutOpen} onClose={handleAboutClose} />
+      <AboutModal opened={isAboutOpen} onClose={closeAbout} />
       {isShortcutsOpen && (
         <PaletteShortcutsModal open onClose={closeShortcuts} />
       )}
