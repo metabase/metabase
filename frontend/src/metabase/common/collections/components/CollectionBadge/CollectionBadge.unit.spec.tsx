@@ -1,5 +1,4 @@
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import { setupGetCollectionEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -8,8 +7,10 @@ import {
   renderWithProviders,
   screen,
 } from "__support__/ui";
+import type { CollectionEssentials, Settings } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockSettings,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
@@ -22,33 +23,87 @@ const OFFICIAL_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
-  isRemoteSyncMarkOfficial: boolean;
+  collection?: CollectionEssentials;
+  settings?: Settings;
 };
 
-function setup({ isRemoteSyncMarkOfficial }: SetupOpts) {
-  const settings = mockSettings({
+function setup({
+  collection = OFFICIAL_COLLECTION,
+  settings = createMockSettings({
     "token-features": createMockTokenFeatures({ official_collections: true }),
     "git-sync-enabled": true,
-    "git-sync-mark-official": isRemoteSyncMarkOfficial,
-  });
+    "git-sync-mark-official": false,
+  }),
+}: SetupOpts = {}) {
+  const settingsState = mockSettings(settings);
   setupEnterpriseOnlyPlugin("official_collections");
-  setupGetCollectionEndpoint(OFFICIAL_COLLECTION);
-  renderWithProviders(
-    <CollectionBadge collectionId={OFFICIAL_COLLECTION.id} />,
-    { storeInitialState: createMockState({ settings }) },
-  );
+  renderWithProviders(<CollectionBadge collection={collection} />, {
+    storeInitialState: createMockState({ settings: settingsState }),
+  });
 }
 
 describe("CollectionBadge", () => {
+  it("renders supplied collection metadata and its official icon", () => {
+    setup({
+      collection: {
+        id: 2,
+        name: "Supplied Reports",
+        authority_level: "official",
+      },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          official_collections: true,
+        }),
+        "git-sync-enabled": true,
+        "git-sync-mark-official": false,
+      }),
+    });
+
+    expect(screen.getByText("Supplied Reports")).toBeInTheDocument();
+    expect(getIcon("official_collection")).toBeInTheDocument();
+  });
+
+  it("recognizes a personal collection from its owner", () => {
+    setup({
+      collection: { id: 2, name: "Personal Reports", personal_owner_id: 1 },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          official_collections: true,
+        }),
+        "git-sync-enabled": true,
+        "git-sync-mark-official": false,
+      }),
+    });
+
+    expect(screen.getByText("Personal Reports")).toBeInTheDocument();
+    expect(getIcon("person")).toBeInTheDocument();
+  });
+
   it("shows official icon while synced content is not official", async () => {
-    setup({ isRemoteSyncMarkOfficial: false });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          official_collections: true,
+        }),
+        "git-sync-enabled": true,
+        "git-sync-mark-official": false,
+      }),
+    });
     expect(await screen.findByText("Reports")).toBeInTheDocument();
     expect(getIcon("official_collection")).toBeInTheDocument();
     expect(queryIcon("folder")).not.toBeInTheDocument();
   });
 
   it("shows folder icon while synced content is official", async () => {
-    setup({ isRemoteSyncMarkOfficial: true });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          official_collections: true,
+        }),
+        "git-sync-enabled": true,
+        "git-sync-mark-official": true,
+      }),
+    });
     expect(await screen.findByText("Reports")).toBeInTheDocument();
     expect(getIcon("folder")).toBeInTheDocument();
     expect(queryIcon("official_collection")).not.toBeInTheDocument();

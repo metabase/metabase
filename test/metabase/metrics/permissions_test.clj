@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.permissions-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.permissions :as metrics.perms]
@@ -181,6 +182,80 @@
             (is (= [] (products-dims :rasta))))
           (testing "the list is still not stored"
             (is (=? {:dimensions nil} (metrics.tu/stored-dimension-list (:id metric))))))))))
+
+(defn- with-people-blocked!
+  "Call `thunk` with All Users holding view-data and query-builder on ORDERS and PRODUCTS, and no view-data on PEOPLE."
+  [thunk]
+  (mt/with-no-data-perms-for-all-users!
+    (doseq [table [:orders :products]]
+      (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/view-data :unrestricted)
+      (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/create-queries :query-builder))
+    (thunk)))
+
+(defn- dimension-ids-with-orphaned
+  "Those of `dimension-ids` that `user-kw` gets for the metric with `metric-id`, with `include-orphaned`, from
+  GET /api/metric/:id (`:metric`) and GET /api/metric/:id/dimension (`:dimension`)."
+  [user-kw metric-id dimension-ids]
+  (let [ids-in (fn [dimensions] (into #{} (comp (map :id) (filter dimension-ids)) dimensions))]
+    {:metric    (ids-in (:dimensions (mt/user-http-request user-kw :get 200 (str "metric/" metric-id)
+                                                           :include-orphaned true)))
+     :dimension (ids-in (:added (mt/user-http-request user-kw :get 200 (str "metric/" metric-id "/dimension")
+                                                      :include-orphaned true)))}))
+
+(defn- dimension-statuses
+  "The `:status` of each dimension that `user-kw` gets from GET /api/metric/:id with `include-orphaned`, by id."
+  [user-kw metric-id]
+  (into {}
+        (map (juxt :id :status))
+        (:dimensions (mt/user-http-request user-kw :get 200 (str "metric/" metric-id) :include-orphaned true))))
+
+(defn- check-orphaned-dimensions-left-out!
+  "Check that, for the metric with `metric-id`, a user without view-data on PEOPLE gets the dimension with `total-id`
+  and neither the dimension with `tax-id` (on ORDERS.TAX) nor the one with `email-id` (on PEOPLE.EMAIL) once those two
+  Fields are sensitive, even when asking for orphaned dimensions."
+  [metric-id {:keys [total-id tax-id email-id]}]
+  (testing "control: with every Field normal, the user gets TAX and not EMAIL"
+    (with-people-blocked!
+      #(is (= {:metric #{total-id tax-id} :dimension #{total-id tax-id}}
+              (dimension-ids-with-orphaned :rasta metric-id #{total-id tax-id email-id})))))
+  (mt/with-temp-vals-in-db :model/Field (mt/id :orders :tax) {:visibility_type :sensitive}
+    (mt/with-temp-vals-in-db :model/Field (mt/id :people :email) {:visibility_type :sensitive}
+      (testing "premise: an admin gets the TAX and EMAIL dimensions as orphaned"
+        (is (=? {tax-id "status/orphaned" email-id "status/orphaned"}
+                (dimension-statuses :crowberto metric-id))))
+      (testing "with TAX and EMAIL sensitive, the user gets neither, as an orphaned dimension or otherwise"
+        (with-people-blocked!
+          #(is (= {:metric #{total-id} :dimension #{total-id}}
+                  (dimension-ids-with-orphaned :rasta metric-id #{total-id tax-id email-id}))))))))
+
+(deftest orphaned-curated-dimension-on-column-user-cannot-see-is-left-out-test
+  (testing "GET /api/metric/:id and GET /api/metric/:id/dimension with include-orphaned leave out a curated dimension
+            on a sensitive column, or on a column of a table the user cannot view"
+    (let [total-id (str (random-uuid))
+          tax-id   (str (random-uuid))
+          email-id (str (random-uuid))]
+      (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders Count"
+                                                  :type          :metric
+                                                  :dataset_query (metrics.tu/count-metric-query :orders)}]
+        (metrics.tu/store-curated-dimensions!
+         metric-id
+         [{:id total-id :name "TOTAL" :column "TOTAL"}
+          {:id tax-id :name "TAX" :column "TAX" :description "sales tax charged"}
+          {:id email-id :name "EMAIL" :column "EMAIL" :fk "USER_ID" :description "customer contact address"}])
+        (check-orphaned-dimensions-left-out! metric-id {:total-id total-id :tax-id tax-id :email-id email-id})))))
+
+(deftest orphaned-dimension-of-list-in-earlier-format-on-column-user-cannot-see-is-left-out-test
+  (testing "GET /api/metric/:id and GET /api/metric/:id/dimension with include-orphaned leave out a dimension of a
+            list in the earlier format on a sensitive column, or on a column of a table the user cannot view"
+    (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders Count"
+                                                :type          :metric
+                                                :dataset_query (metrics.tu/count-metric-query :orders)}]
+      (let [dimensions (:dimensions (metrics.tu/store-every-reachable-dimension! metric-id))
+            id-of      (fn [field-id]
+                         (:id (m/find-first #(= field-id (wire-source-field-id %)) dimensions)))]
+        (check-orphaned-dimensions-left-out! metric-id {:total-id (id-of (mt/id :orders :total))
+                                                        :tax-id   (id-of (mt/id :orders :tax))
+                                                        :email-id (id-of (mt/id :people :email))})))))
 
 (deftest superuser-sees-all-dimensions-test
   (testing "Superuser bypasses all permission filtering"
