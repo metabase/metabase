@@ -18,11 +18,5 @@ export function CustomVizSettingWidget({ mount, widgetProps }: Props) {
   const plugin = checkNotNull(getWidgetMountPlugin(mount));
   const containerRef = usePluginMount(mount, widgetProps, plugin);
 
-  return (
-    <div
-      ref={containerRef}
-      data-plugin-sandbox={plugin.id}
-      style={{ width: "100%" }}
-    />
-  );
+  return <div ref={containerRef} style={{ width: "100%" }} />;
 }
