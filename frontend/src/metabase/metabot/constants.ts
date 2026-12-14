@@ -122,6 +122,10 @@ export type ToolMessage = {
 };
 
 export const TOOL_MESSAGES = {
+  alerts_and_subscriptions: {
+    active: () => t`Reading the alerts and subscriptions`,
+    done: () => t`Read the alerts and subscriptions`,
+  },
   analyze_chart: {
     active: () => t`Inspecting the visualization`,
     done: () => t`Inspected the visualization`,
@@ -156,6 +160,14 @@ export const TOOL_MESSAGES = {
   },
   list_available_fields: { active: () => undefined, done: () => undefined },
   load_skill: { active: () => undefined, done: () => undefined },
+  notification_channels: {
+    active: () => t`Reading the notification setup`,
+    done: () => t`Read the notification setup`,
+  },
+  notification_task_history: {
+    active: () => t`Reading the notification sends`,
+    done: () => t`Read the notification sends`,
+  },
   question_status: {
     active: () => t`Reading the question status`,
     done: () => t`Read the question status`,
@@ -163,6 +175,10 @@ export const TOOL_MESSAGES = {
   read_doc: {
     active: () => t`Reading the docs`,
     done: () => t`Read the docs`,
+  },
+  read_logs: {
+    active: () => t`Reading the logs`,
+    done: () => t`Read the logs`,
   },
   read_resource: {
     active: (count) =>
@@ -204,6 +220,10 @@ export const TOOL_MESSAGES = {
   search_tables: {
     active: () => t`Searching database tables`,
     done: () => t`Searched database tables`,
+  },
+  task_history: {
+    active: () => t`Reading the task history`,
+    done: () => t`Read the task history`,
   },
   write_transform_python: {
     active: () => t`Writing Python`,

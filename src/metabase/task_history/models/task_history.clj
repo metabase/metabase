@@ -9,6 +9,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.logger.core :as logger]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -22,8 +23,7 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2])
   (:import (clojure.lang PersistentQueue)
-           (java.time Clock)
-           (org.apache.commons.lang3.exception ExceptionUtils)))
+           (java.time Clock)))
 
 (set! *warn-on-reflection* true)
 
@@ -107,6 +107,33 @@
                        :newest_failed_at   newest_failed_at}]))
         (task-history.db/database-sync-summaries db-ids sync-task failed-since)))
 
+(def ^:private entity-type->names-fn
+  {:database  task-history.db/database-names-by-id
+   :card      task-history.db/card-names-by-id
+   :dashboard task-history.db/dashboard-names-by-id})
+
+(defn with-entity-names
+  "`rows` with `:entity_type` as a keyword and the `:entity_name` of their TaskRun entity, by `:entity_type` and
+  `:entity_id`. The name is nil when the row has no entity or the entity is gone."
+  [rows]
+  (let [rows  (map #(update % :entity_type keyword) rows)
+        names (into {}
+                    (for [[entity-type rows] (group-by :entity_type rows)
+                          :let  [names-fn (entity-type->names-fn entity-type)]
+                          :when names-fn
+                          [id entity-name] (names-fn (vec (distinct (keep :entity_id rows))))]
+                      [[entity-type id] entity-name]))]
+    (map #(assoc % :entity_name (get names [(:entity_type %) (:entity_id %)])) rows)))
+
+(mu/defn matching-rows :- [:map [:total nat-int?] [:rows [:sequential :map]]]
+  "The count of the TaskHistory rows that match `filters`, and up to `limit` of them, newest first. Each row also has
+  its `run_id`, and the `run_type`, `entity_type` (a keyword), `entity_id`, `notification_id` and `entity_name` of its
+  TaskRun. These are nil when it has no run or the entity is gone. It does not check the current user: the caller makes
+  sure that the user may read task history."
+  [filters :- ::task-history.schema/task-history.filters
+   limit   :- ms/PositiveInt]
+  (update (task-history.db/task-histories-matching filters limit) :rows #(vec (with-entity-names %))))
+
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
   []
@@ -158,13 +185,6 @@
   (atom {:queue PersistentQueue/EMPTY
          :trunc {:start-timestamp nil, :last-timestamp nil :levels {}}}))
 
-(defn- elide-string
-  "Elides the string to the specified length, adding '...' if it exceeds that length."
-  [s max-length]
-  (if (> (count s) max-length)
-    (str (subs s 0 (- max-length 3)) "...")
-    s))
-
 (defn- format-timestamp
   "Format a timestamp from the clock as an ISO instant string."
   [^Clock clock]
@@ -185,11 +205,9 @@
    {:level     level
     :timestamp (format-timestamp *log-capture-clock*)
     :fqns      (str fqns)
-    :msg       (elide-string (str msg) 4000)
+    :msg       (logger/message-text msg)
     :process_uuid config/local-process-uuid}
-    e (assoc :exception
-             (take 20 (map #(elide-string (str %) 500)
-                           (seq (ExceptionUtils/getStackFrames e)))))))
+    e (assoc :exception (logger/exception-lines e))))
 
 (defn- add-log-capture-entry [{:keys [queue, trunc]} entry]
   (if (< (count queue) log-capture-truncation-threshold)
