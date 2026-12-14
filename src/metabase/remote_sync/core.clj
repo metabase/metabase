@@ -19,6 +19,7 @@
   current-worktree-read-only?
   exported-models
   synced-changes?
+  synced-content-official?
   synced-models
   synced-name]
  [remote-sync.worktrees

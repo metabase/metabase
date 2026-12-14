@@ -168,7 +168,7 @@ async function openComparisonMenu(buttonText: string | RegExp) {
 async function pickPrimaryNumber(from: string, to: string) {
   const fieldPicker = within(
     screen.getByTestId("chartsettings-field-picker"),
-  ).getByRole("textbox");
+  ).getByRole("combobox");
   expect(fieldPicker).toHaveValue(from);
   await userEvent.click(fieldPicker);
   await userEvent.click(
@@ -280,7 +280,7 @@ describe("QueryBuilder > trend chart settings", () => {
     expect(getPreviousValue().getByText("(3,440,000)")).toBeInTheDocument();
 
     menu = within(await openComparisonMenu("(Mega Count)"));
-    await userEvent.click(menu.getByRole("textbox", { name: "Column" }));
+    await userEvent.click(menu.getByRole("combobox", { name: "Column" }));
     await userEvent.click(await screen.findByRole("option", { name: "Count" }));
     await userEvent.click(menu.getByRole("button", { name: "Done" }));
 
@@ -514,7 +514,7 @@ describe("QueryBuilder > trend chart settings", () => {
 
     expect(
       within(screen.getByTestId("chartsettings-field-picker")).getByRole(
-        "textbox",
+        "combobox",
       ),
     ).toHaveValue("Mega Count");
     await pickPrimaryNumber("Mega Count", "Count");
