@@ -289,7 +289,7 @@ describe("SettingsForm", () => {
       }),
     ).toHaveAttribute(
       "href",
-      expect.stringContaining("/data-modeling/semantic-layer/remote-sync.html"),
+      expect.stringContaining("/data-modeling/semantic-layer/git-integration.html"),
     );
   });
 
@@ -333,7 +333,7 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(
-      screen.getByRole("radio", { name: /Pull and push changes/ }),
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     expect(
@@ -375,7 +375,7 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(
-      screen.getByRole("radio", { name: /Pull and push changes/ }),
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
@@ -504,10 +504,10 @@ describe("SettingsForm", () => {
   it.each([
     {
       syncType: "read-write" as const,
-      radio: /Pull and push changes/,
+      radio: /Use git-backed version control/,
     },
-    { syncType: "read-only" as const, radio: /Pull changes only/ },
-    { syncType: null, radio: /Pull changes only/ },
+    { syncType: "read-only" as const, radio: /Publish from Git/ },
+    { syncType: null, radio: /Publish from Git/ },
   ])(
     "preselects saved sync type, or read-only when none is saved, while git integration is off: $syncType",
     async ({ syncType, radio }) => {
@@ -521,7 +521,7 @@ describe("SettingsForm", () => {
     const { onSaved } = setup({ isEnabled: true, syncType: "read-only" });
 
     expect(
-      await screen.findByRole("radio", { name: /Pull changes only/ }),
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
     ).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     const branchInput = await screen.findByLabelText("Branch");
@@ -551,8 +551,10 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
-    await userEvent.click(screen.getByLabelText(/Pull and push changes/));
-    await userEvent.click(screen.getByLabelText(/Pull changes only/));
+    await userEvent.click(
+      screen.getByLabelText(/Use git-backed version control/),
+    );
+    await userEvent.click(screen.getByLabelText(/Publish from Git/));
     await userEvent.click(
       screen.getByRole("button", { name: "Set up git integration" }),
     );
@@ -615,7 +617,7 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(
-      screen.getByRole("radio", { name: /Pull changes only/ }),
+      screen.getByRole("radio", { name: /Publish from Git/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
@@ -643,7 +645,7 @@ describe("SettingsForm", () => {
     setup({ worktrees: [createMockRemoteSyncWorktree()] });
 
     expect(
-      await screen.findByRole("radio", { name: /Pull changes only/ }),
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
     ).toBeEnabled();
   });
 
@@ -657,7 +659,7 @@ describe("SettingsForm", () => {
       await screen.findByText(/Delete the worktrees first/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("radio", { name: /Pull changes only/ }),
+      screen.getByRole("radio", { name: /Publish from Git/ }),
     ).toBeDisabled();
   });
 
@@ -695,7 +697,7 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByRole("radio", { name: /Pull and push changes/ }),
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
     );
     expect(
       screen.getByText("Pushes and pulls changes on main when you choose to."),
@@ -899,10 +901,10 @@ describe("SettingsForm", () => {
       expect(urlInput).toBeEnabled();
       expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("radio", { name: /Pull changes only/ }),
+        screen.queryByRole("radio", { name: /Publish from Git/ }),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("radio", { name: /Pull and push changes/ }),
+        screen.queryByRole("radio", { name: /Use git-backed version control/ }),
       ).not.toBeInTheDocument();
     });
 
@@ -1048,7 +1050,7 @@ describe("SettingsForm", () => {
       expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
       expect(screen.queryByLabelText("Branch")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("radio", { name: /Pull changes only/ }),
+        screen.queryByRole("radio", { name: /Publish from Git/ }),
       ).not.toBeInTheDocument();
     });
   });
