@@ -362,10 +362,10 @@
 
 (def ^:private lint-rules
   "The rule of each error type of [[v2.lint/lint-dir]]."
-  {:unreadable-entity {:severity    :error
-                       :description "The file does not read as an entity of a model that serialization supports."}
-   :invalid-entity    {:severity    :error
-                       :description "The entity does not match the schema of its model."}})
+  {:read-error   {:severity    :error
+                  :description "The file does not read as an entity of a model that serialization supports."}
+   :schema-error {:severity    :error
+                  :description "The entity does not match the schema of its model."}})
 
 (mr/def ::lint-report
   [:map {:closed true}
@@ -391,8 +391,8 @@
 
 (api.macros/defendpoint :post "/lint" :- ::lint-report
   "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one file: it does not read as an entity of a model that serialization supports (`unreadable-entity`), or
-  its entity does not match the schema of its model (`invalid-entity`). The check is the one every export passes: it
+  error of one file: it does not read as an entity of a model that serialization supports (`read-error`), or
+  its entity does not match the schema of its model (`schema-error`). The check is the one every export passes: it
   includes queries and references, and rejects unknown keys. /lint reads the files as /import does, so of several
   files that hold the same entity it checks one, and it does not check `settings.yaml`.
   `summary.files` counts the entity files checked.

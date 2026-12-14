@@ -45,17 +45,17 @@
     (is (= [] (lint {[:model/Collection (eid \a)] collection
                      [:model/Card (eid \b)]       card})))))
 
-(deftest lint-unreadable-entity-test
+(deftest lint-read-error-test
   (testing "returns the error of an entity that fails to read"
-    (is (=? [{:type ::serialization.schema/unreadable-entity-error-type :file "broken.yaml"}]
+    (is (=? [{:type ::serialization.schema/read-error-type :file "broken.yaml"}]
             (lint {[:model/Collection (eid \a)] collection
-                   [:model/Collection (eid \c)] (serialization/unreadable-entity "broken.yaml" (ex-info "broken" {}))}))))
+                   [:model/Collection (eid \c)] (serialization/read-error "broken" "broken.yaml")}))))
   (testing "any other error of reading throws"
     (is (thrown-with-msg? Exception #"disk" (lint {[:model/Collection (eid \a)] (ex-info "disk" {})})))))
 
-(deftest lint-invalid-entity-test
+(deftest lint-schema-error-test
   (testing "returns the error of an entity that does not match the schema of its model"
-    (are [entity error] (=? [{:type  ::serialization.schema/invalid-entity-error-type
+    (are [entity error] (=? [{:type  ::serialization.schema/schema-error-type
                               :model (key-model entity)
                               :error error}]
                             (lint {[(key-model entity) (:entity_id entity)] entity}))

@@ -681,21 +681,21 @@
                                                         extra)))]
         (is (=? {:status  "failed"
                  :summary {:errors 4 :warnings 0 :files 5}
-                 :rules   {:unreadable-entity {:severity "error"}
-                           :invalid-entity    {:severity "error"}}
-                 :results [{:rule_id "unreadable-entity"
+                 :rules   {:read-error {:severity "error"}
+                           :schema-error    {:severity "error"}}
+                 :results [{:rule_id "read-error"
                             :file    "collections/broken.yaml"
                             :message "Failed to read file: collections/broken.yaml"
                             :detail  #"(?s)while parsing a flow sequence.*"}
-                           {:rule_id "invalid-entity"
+                           {:rule_id "schema-error"
                             :file    "collections/invalid.yaml"
                             :message #"Invalid Collection \"b{21}\": .*"
                             :detail  #".*\"name\".*"}
-                           {:rule_id "invalid-entity"
+                           {:rule_id "schema-error"
                             :file    "collections/short_id.yaml"
                             :message #"Invalid Collection \"short\": .*"
                             :detail  #".*\"entity_id\".*"}
-                           {:rule_id "unreadable-entity"
+                           {:rule_id "read-error"
                             :file    "collections/unknown.yaml"
                             :message "Failed to read file: collections/unknown.yaml"
                             :detail  #".*NoSuchModel.*"}]}

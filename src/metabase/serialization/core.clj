@@ -87,20 +87,12 @@
  [serialization.lint
   lint-all]
  [serialization.error
-  circular-dependency
   error-type
-  extract-error
-  invalid-entity
-  invalid-entity?
-  invalid-query
-  invalid-query?
-  invalid-resource-path
-  load-error
   load-error?
+  read-error
+  schema-error?
   target-not-found
-  target-not-found?
-  unreadable-entity
-  unreadable-entity?]
+  target-not-found?]
  [serialization.writes
   delete!
   insert!

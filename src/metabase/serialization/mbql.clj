@@ -331,11 +331,17 @@
 
 (defn- validate-imported-query
   "`query`, throwing when it is a full MBQL 5 query that this instance's query schema rejects. Anything else, like
-  bare refs, the MBQL fragments of visualization settings, or legacy MBQL 4 queries, passes."
+  bare refs, the MBQL fragments of visualization settings, or legacy MBQL 4 queries, passes. The message names two
+  causes, since `mu/defn` is not instrumented in prod and an app DB can hold MBQL that the QP tolerates but this
+  schema rejects."
   [query]
   (when (and (mbql-query? query)
              (not (mr/validate ::lib.schema/query query)))
-    (throw (serialization.error/invalid-query (mu.humanize/humanize (mr/explain ::lib.schema/query query)))))
+    (throw (serialization.error/schema-error
+            (str "Refusing to import a query that does not match this Metabase's query schema. It was "
+                 "either exported by a newer Metabase whose query shape this version cannot represent, "
+                 "or stored by an instance that never validated it.")
+            (mu.humanize/humanize (mr/explain ::lib.schema/query query)))))
   query)
 
 (defn- normalize-imported

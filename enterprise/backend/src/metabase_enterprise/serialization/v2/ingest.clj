@@ -43,6 +43,12 @@
   [^File root-dir ^File file]
   (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))
 
+(defn- read-error
+  "The [[serialization/read-error]] of `file` under `root-dir` failing to read with `e`."
+  [root-dir file e]
+  (let [path (relative-path root-dir file)]
+    (serialization/read-error (format "Failed to read file: %s" path) path e)))
+
 (defn- ingestible-file?
   "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
   #41567)."
@@ -58,7 +64,7 @@
     (serialization/key-of (ingest-file file))
     (catch Exception e
       (log/warn (u/strip-error e "Error reading file during ingestion"))
-      (swap! errors conj (serialization/unreadable-entity (relative-path root-dir file) e))
+      (swap! errors conj (read-error root-dir file e))
       nil)))
 
 (defn- ingest-all
@@ -103,7 +109,7 @@
                                                     (when (.isFile resource)
                                                       (slurp resource)))))
                   (catch Exception e
-                    (throw (serialization/unreadable-entity (relative-path root-dir file) e)))))))
+                    (throw (read-error root-dir file e)))))))
           ks))
 
   (ingest-errors [_]
