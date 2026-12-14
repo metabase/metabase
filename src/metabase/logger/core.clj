@@ -39,6 +39,10 @@
   "The longest line of an exception that the buffer keeps."
   500)
 
+(def ^:private ^:const max-context-value-length
+  "The longest value of a log context entry that the buffer keeps."
+  200)
+
 (def ^:private ^:const max-exception-message-lines
   "How many lines of the message of one exception in a cause chain the buffer keeps at most."
   10)
@@ -61,8 +65,8 @@
 
 (defn- entry-chars
   "The characters of `entry` that count against [[max-log-chars]]."
-  ^long [{:keys [msg exception]}]
-  (reduce + (count msg) (map count exception)))
+  ^long [{:keys [msg exception context]}]
+  (reduce + (count msg) (concat (map count exception) (map #(+ (count (key %)) (count (val %))) context))))
 
 (defn- buffer-with
   "The log buffer with `entry` added as the newest event. It removes the oldest events while the buffer holds more than
@@ -146,12 +150,32 @@
   ^String [msg]
   (elide-string (str msg) max-message-length))
 
+(def ^:private context-key-prefix
+  "The prefix of the log context keys that [[metabase.util.log/with-context]] sets."
+  "mb-")
+
+(defn- event-context
+  "The log context of `event` that Metabase set, as a map of its keys without the [[context-key-prefix]] to its values,
+  for example `{\"db-id\" \"1\"}`, or nil when it has none. It cuts each value to [[max-context-value-length]]
+  characters."
+  [^LogEvent event]
+  (let [context-data (.getContextData event)]
+    ;; most events have no context, and this runs for each event
+    (when-not (.isEmpty context-data)
+      (not-empty
+       (into {}
+             (keep (fn [[^String k v]]
+                     (when (.startsWith k context-key-prefix)
+                       [(subs k (count context-key-prefix)) (elide-string (str v) max-context-value-length)])))
+             (.toMap context-data))))))
+
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))
    :level        (.getLevel event)
    :fqns         (.getLoggerName event)
    :msg          (message-text (.getMessage event))
    :exception    (some-> (.getThrown event) exception-lines)
+   :context      (event-context event)
    :process_uuid config/local-process-uuid})
 
 (def ^:private buffer-appender-name
