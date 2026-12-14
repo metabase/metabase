@@ -319,10 +319,12 @@
   - `last_edited_at`: search for items last edited at a specific timestamp
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
-  - `verified`: set to true to search for verified items only (requires the Content verification premium feature)
-  - `curated`: set to true to search for curated items only: verified items, items in official or remote-synced
-    collections, and Library content (a published table only at the `final` data layer); the in-place engine leaves
-    out Library cards and dashboards
+  - `verified`: set to true to search for verified items only (requires the Content verification premium feature).
+    Matches no items while Git sync marks synced content as official.
+  - `curated`: set to true to search for Library content and the official content in effect. When Git sync marks
+    synced content as official, synced collections supply the official content. Otherwise, verified items and
+    Official collections do. Published tables qualify only at the `final` data layer. The in-place engine omits
+    Library cards and dashboards.
 
   Supported item types vary by filter."
   {:scope api-scope/data-app}

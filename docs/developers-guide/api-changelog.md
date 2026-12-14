@@ -23,8 +23,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   `400 Bad Request`. To look up known items, use their resource endpoints, such as `GET /api/card/:id`,
   `GET /api/dashboard/:id`, or `GET /api/apps/:slug` from the host page for a Data App.
 
-- The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
-  only Official Collections receive `402 Payment Required`.
+- `GET /api/search` has a `curated=true` filter, for verified items, items in official or remote-synced collections,
+  and Library content. Use `verified=true` for verified items only.
 
 - The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
   for Before (`~<date>`) and After (`<date>~`).
