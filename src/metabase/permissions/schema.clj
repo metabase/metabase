@@ -169,10 +169,10 @@
   [:map {:closed true}
    [:id                ms/PositiveInt]
    [:name              {:optional true} [:maybe :string]]
-   [:entity_id         {:optional true} [:maybe :string]]
+   [:entity_id         {:optional true} [:maybe ms/NanoIdString]]
    [:magic_group_type  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_tenant_group   {:optional true} [:maybe :boolean]]
-   [:members           {:optional true} [:sequential [:map {:closed true} [:email :string] [:entity_id :string]]]]])
+   [:members           {:optional true} [:sequential [:map {:closed true} [:email :string] [:entity_id ms/NanoIdString]]]]])
 
 (mr/def ::permissions-group.member
   "A member of a PermissionsGroup as `metabase.permissions.db/group-members` selects it: the User columns the group
@@ -195,7 +195,7 @@
   [:map {:closed true}
    [:id                ms/PositiveInt]
    [:name              {:optional true} [:maybe :string]]
-   [:entity_id         {:optional true} [:maybe :string]]
+   [:entity_id         {:optional true} [:maybe ms/NanoIdString]]
    [:magic_group_type  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_tenant_group   {:optional true} [:maybe :boolean]]])
 

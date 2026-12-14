@@ -54,7 +54,7 @@
   "One error or warning; `entity_id` keys into `entities`."
   [:map {:closed true}
    [:rule_id   ::rule-id]
-   [:entity_id :string]
+   [:entity_id ms/NanoIdString]
    [:message   :string]
    [:detail    [:maybe :string]]
    [:cause     [:maybe ::deps.findings/cause]]])

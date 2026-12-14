@@ -183,7 +183,7 @@
    [:description           {:optional true} [:maybe :string]]
    [:source                {:optional true} [:maybe ::transform.source]]
    [:target                {:optional true} [:maybe ::transform.target]]
-   [:entity_id             {:optional true} [:maybe :string]]
+   [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:source_type           {:optional true} [:maybe [:or :keyword :string]]]
@@ -231,7 +231,7 @@
   [:map {:closed true}
    [:source_transform_id        {:optional true} [:maybe ::lib.schema.id/transform]]
    [:source_transform_name      {:optional true} [:maybe :string]]
-   [:source_transform_entity_id {:optional true} [:maybe :string]]
+   [:source_transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:direction                  {:optional true} [:maybe [:or :keyword :string]]]
    [:transform_count            {:optional true} [:maybe :int]]
    [:status                     {:optional true} [:maybe [:or :keyword :string]]]
@@ -262,7 +262,7 @@
    [:name            {:optional true} [:maybe [:or :string mu/localized-string-schema]]]
    [:description     {:optional true} [:maybe [:or :string mu/localized-string-schema]]]
    [:schedule        {:optional true} [:maybe ::transform-job.schedule]]
-   [:entity_id       {:optional true} [:maybe :string]]
+   [:entity_id       {:optional true} [:maybe ms/NanoIdString]]
    [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:built_in_type   {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
@@ -284,7 +284,7 @@
    [:schedule        ::transform-job.schedule]
    [:description     {:optional true} [:maybe [:or :string mu/localized-string-schema]]]
    [:ui_display_type {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:entity_id       {:optional true} [:maybe :string]]
+   [:entity_id       {:optional true} [:maybe ms/NanoIdString]]
    [:built_in_type   {:optional true} [:maybe :string]]
    [:tag_ids         {:optional true} [:sequential ms/PositiveInt]]])
 
@@ -309,7 +309,7 @@
    [:updated_at     {:optional true} [:maybe ms/TemporalInstant]]
    [:last_heartbeat {:optional true} [:maybe ms/TemporalInstant]]
    [:job_name       {:optional true} [:maybe :string]]
-   [:job_entity_id  {:optional true} [:maybe :string]]])
+   [:job_entity_id  {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::transform-job-transform-tag
   "A TransformJobTransformTag as selected from the app DB: every column of `:transform_job_transform_tag`."
@@ -323,7 +323,7 @@
   [:map {:closed true}
    [:job_id    {:optional true} [:maybe ms/PositiveInt]]
    [:tag_id    {:optional true} [:maybe ::lib.schema.id/transform-tag]]
-   [:entity_id {:optional true} [:maybe :string]]
+   [:entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:position  {:optional true} [:maybe :int]]])
 
 (mr/def ::transform-job-transform-tag.create
@@ -332,7 +332,7 @@
    [:job_id   ms/PositiveInt]
    [:tag_id   ::lib.schema.id/transform-tag]
    [:position ms/IntGreaterThanOrEqualToZero]
-   [:entity_id {:optional true} [:maybe :string]]])
+   [:entity_id {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::transform-run
   "A TransformRun as selected from the app DB: every column of `:transform_run`."
@@ -353,7 +353,7 @@
    [:message                    {:optional true} [:maybe :string]]
    [:user_id                    {:optional true} [:maybe ::lib.schema.id/user]]
    [:transform_name             {:optional true} [:maybe :string]]
-   [:transform_entity_id        {:optional true} [:maybe :string]]
+   [:transform_entity_id        {:optional true} [:maybe ms/NanoIdString]]
    [:checkpoint_filter_field_id {:optional true} [:maybe ::lib.schema.id/field]]
    [:checkpoint_lo_value        {:optional true} [:maybe :string]]
    [:checkpoint_hi_value        {:optional true} [:maybe :string]]
@@ -386,7 +386,7 @@
   [:map {:closed true}
    [:id            ms/PositiveInt]
    [:name          {:optional true} [:maybe [:or :string mu/localized-string-schema]]]
-   [:entity_id     {:optional true} [:maybe :string]]
+   [:entity_id     {:optional true} [:maybe ms/NanoIdString]]
    [:created_at    {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at    {:optional true} [:maybe ms/TemporalInstant]]
    [:built_in_type {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]])
@@ -395,7 +395,7 @@
   "What creating a TransformTag takes: its name, and for an import its entity id and built-in type."
   [:map {:closed true}
    [:name          :string]
-   [:entity_id     {:optional true} [:maybe :string]]
+   [:entity_id     {:optional true} [:maybe ms/NanoIdString]]
    [:built_in_type {:optional true} [:maybe :string]]])
 
 (mr/def ::transform-transform-tag
@@ -410,7 +410,7 @@
   [:map {:closed true}
    [:transform_id {:optional true} [:maybe ::lib.schema.id/transform]]
    [:tag_id       {:optional true} [:maybe ::lib.schema.id/transform-tag]]
-   [:entity_id    {:optional true} [:maybe :string]]
+   [:entity_id    {:optional true} [:maybe ms/NanoIdString]]
    [:position     {:optional true} [:maybe :int]]])
 
 (mr/def ::transform-transform-tag.create
@@ -419,7 +419,7 @@
    [:transform_id ::lib.schema.id/transform]
    [:tag_id       ::lib.schema.id/transform-tag]
    [:position     ms/IntGreaterThanOrEqualToZero]
-   [:entity_id    {:optional true} [:maybe :string]]])
+   [:entity_id    {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::coordinated-run-model
   "A model that tracks a coordinated run."
@@ -444,7 +444,7 @@
    [:target             ::transform.target]
    [:tag_ids            {:optional true} [:maybe [:sequential ::lib.schema.id/transform-tag]]]
    [:description        {:optional true} [:maybe :string]]
-   [:entity_id          {:optional true} [:maybe :string]]
+   [:entity_id          {:optional true} [:maybe ms/NanoIdString]]
    [:created_at         {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at         {:optional true} [:maybe ms/TemporalInstant]]
    [:creator_id         {:optional true} [:maybe ::lib.schema.id/user]]

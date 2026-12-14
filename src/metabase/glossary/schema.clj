@@ -20,7 +20,7 @@
    [:term       {:optional true} ::glossary.term]
    [:definition {:optional true} ::glossary.definition]
    [:creator_id {:optional true} [:maybe ::lib.schema.id/user]]
-   [:entity_id  {:optional true} [:maybe ms/NonBlankString]]
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]
    [:created_at {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at {:optional true} [:maybe ms/TemporalInstant]]])
 

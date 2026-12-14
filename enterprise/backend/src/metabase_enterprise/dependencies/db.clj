@@ -1016,7 +1016,7 @@
 
 (mu/defn failed-analysis-entities :- [:sequential [:map
                                                    [:id            ms/PositiveInt]
-                                                   [:entity_id     :string]
+                                                   [:entity_id     ms/NanoIdString]
                                                    [:name          :string]
                                                    [:collection_id {:optional true} [:maybe ms/PositiveInt]]
                                                    [:given_up      [:maybe :boolean]]]]

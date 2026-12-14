@@ -35,7 +35,7 @@
    [:archived_directly {:optional true} [:maybe :boolean]]
    [:creator_id        {:optional true} [:maybe ::lib.schema.id/user]]
    [:default           {:optional true} [:maybe :boolean]]
-   [:entity_id         {:optional true} [:maybe :string]]
+   [:entity_id         {:optional true} [:maybe ms/NanoIdString]]
    [:created_at        {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]])
 
@@ -65,7 +65,7 @@
    [:icon         {:optional true} ::icon]
    [:archived     {:optional true} [:maybe :boolean]]
    [:creator_id   {:optional true} [:maybe ::lib.schema.id/user]]
-   [:entity_id    {:optional true} [:maybe :string]]
+   [:entity_id    {:optional true} [:maybe ms/NanoIdString]]
    [:created_at   {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at   {:optional true} [:maybe ms/TemporalInstant]]])
 

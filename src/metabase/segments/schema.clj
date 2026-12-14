@@ -49,7 +49,7 @@
    [:points_of_interest      {:optional true} [:maybe :string]]
    [:caveats                 {:optional true} [:maybe :string]]
    [:show_in_getting_started {:optional true} [:maybe :boolean]]
-   [:entity_id               {:optional true} [:maybe :string]]])
+   [:entity_id               {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::segment
   "A Segment as selected from the app DB: every column of `:segment`, plus `:creator` and `:table` some callers

@@ -9,6 +9,7 @@
    [malli.util :as mut]
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
@@ -67,23 +68,7 @@
        (lib/normalize schema entity {:throw? true})
        (catch Exception e
          (let [error (some-> (ex-data e) :error :explain mu.humanize/humanize)]
-           (throw (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
-                                   (pr-str (or error (ex-message e))))
-                           {:model model :error error}
-                           e))))))))
-
-(defn- query-keys
-  "The keys of the columns of `model` whose transform validates the query it imports."
-  [model]
-  (into #{} (keep (fn [[k transform]] (when (:validates-query? transform) (:as transform k))))
-        (serialization.spec/transforms model)))
-
-(defn check-import
-  "`entity`, an entity of `model`, checked as an import checks it before loading: its [[external-entity]] without its
-  query keys, normalized and checked by [[check-entity]]. The import checks the queries later, when it loads them."
-  [model entity]
-  (let [query-keys (query-keys model)]
-    (check-entity model (apply dissoc (external-entity model entity) query-keys) query-keys)))
+           (throw (serialization.error/invalid-entity model (entity-ref model entity) error e))))))))
 
 (defn validate-export
   "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."
@@ -156,10 +141,12 @@
   (let [defaults   (serialization.spec/defaults model)
         transforms (serialization.spec/transforms model)
         raw-keys   (into [] (keep (fn [[k transform]] (when (:import transform) (:as transform k)))) transforms)
+        query-keys (into #{} (keep (fn [[k transform]] (when (:validates-query? transform) (:as transform k)))) transforms)
         check    (fn [entity]
-                   (if (or (:nested? opts) (:skip-schema-validation? opts))
-                     (lib/normalize (serialization.spec/schema model) (apply dissoc (external-entity model entity) raw-keys))
-                     (apply dissoc (check-import model entity) raw-keys)))
+                   (let [entity (external-entity model entity)]
+                     (if (or (:nested? opts) (:skip-schema-validation? opts))
+                       (lib/normalize (serialization.spec/schema model) (apply dissoc entity raw-keys))
+                       (apply dissoc (check-entity model (apply dissoc entity query-keys) query-keys) raw-keys))))
         entities (mapv #(merge (check %) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])

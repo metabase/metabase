@@ -66,22 +66,13 @@
   {:arglists '([model])}
   identity)
 
-(defn supported-model?
-  "Whether `model` has a serialization spec. Unlike [[spec]], it does not dispatch on a model that has none, which would
-  keep that model in the method cache of [[spec]] until a restart."
-  [model]
-  (or (contains? (methods spec) model)
-      (and (qualified-keyword? model)
-           (= "model" (namespace model))
-           ;; loading the namespace of the model defines its spec
-           (some? (try
-                    (t2.model/resolve-model model)
-                    (catch Exception _ nil)))
-           (contains? (methods spec) model))))
-
 (defmethod spec :default [model]
-  (when (supported-model? model)
-    (spec model)))
+  (when (and (qualified-keyword? model) (= "model" (namespace model)))
+    (try
+      (t2.model/resolve-model model)
+      (catch Exception _ nil))
+    (when-not (= (get-method spec model) (get-method spec :default))
+      (spec model))))
 
 (mr/def ::transform
   "A transform of a column of a spec."

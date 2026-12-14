@@ -22,7 +22,7 @@
    [:archived            {:optional true} [:maybe :boolean]]
    [:archived_directly   {:optional true} [:maybe :boolean]]
    [:collection_position {:optional true} [:maybe :int]]
-   [:entity_id           {:optional true} [:maybe :string]]
+   [:entity_id           {:optional true} [:maybe ms/NanoIdString]]
    [:created_at          {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at          {:optional true} [:maybe ms/TemporalInstant]]])
 
@@ -93,7 +93,7 @@
   "An ExplorationPage by its `id` with the columns to change, each optional."
   [:map {:closed true}
    [:id                    ms/PositiveInt]
-   [:entity_id            {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe ms/NanoIdString]]
    [:exploration_block_id {:optional true} [:maybe ms/PositiveInt]]
    [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
    [:dimension_id         {:optional true} [:maybe :string]]
@@ -239,7 +239,7 @@
    [:position              {:optional true} [:maybe :int]]
    [:source_page_id        {:optional true} [:maybe ms/PositiveInt]]
    [:started_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id             {:optional true} [:maybe :string]]
+   [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:completed_at          {:optional true} [:maybe ms/TemporalInstant]]
@@ -279,7 +279,7 @@
    [:error_message          {:optional true} [:maybe :string]]
    [:started_at             {:optional true} [:maybe ms/TemporalInstant]]
    [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id              {:optional true} [:maybe :string]]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
    [:created_at             {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at             {:optional true} [:maybe ms/TemporalInstant]]
    [:data_access_token      {:optional true} [:maybe ::exploration-query.data-access-token]]

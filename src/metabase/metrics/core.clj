@@ -21,6 +21,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.namespaces :as shared.ns]))
 
 ;;; ------------------------------------------------- Re-exports --------------------------------
@@ -257,7 +258,7 @@
 (mr/def ::stored-list-card
   "A row of a metric Card, or what an import deserializes to one, with a dimension list in the earlier format."
   [:map
-   [:entity_id          {:optional true} [:maybe :string]]
+   [:entity_id          {:optional true} [:maybe ms/NanoIdString]]
    [:dataset_query      {:optional true} [:maybe ::lib-be.schema/maybe-legacy-or-empty-query]]
    [:dimensions         {:optional true} [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]]
    [:dimension_mappings {:optional true} [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]])

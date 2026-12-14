@@ -45,7 +45,7 @@
   [:map {:closed true}
    [:entity_type     {:optional true} ::osi-ai-context.entity-type]
    [:entity_local_id {:optional true} [:maybe ms/PositiveInt]]
-   [:entity_id       {:optional true} [:maybe :string]]
+   [:entity_id       {:optional true} [:maybe ms/NanoIdString]]
    [:ai_context      {:optional true} [:maybe ::osi-ai-context.ai-context]]
    [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]])
@@ -55,7 +55,7 @@
   [:map {:closed true}
    [:entity_type     ::osi-ai-context.entity-type]
    [:entity_local_id ms/PositiveInt]
-   [:entity_id       {:optional true} [:maybe :string]]
+   [:entity_id       {:optional true} [:maybe ms/NanoIdString]]
    [:ai_context      {:optional true} [:maybe ::osi-ai-context.ai-context]]])
 
 (mr/def ::osi-ai-context.update-by-id

@@ -1,9 +1,9 @@
 (ns metabase-enterprise.serialization.v2.lint
-  "Lint of an export directory: by file, the errors that make an import fail on an entity file or load it otherwise
-  than the file says, found without loading anything."
+  "Lint of an export directory: the errors of its entity files, found without loading anything."
   (:require
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.schema :as serialization.schema]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -14,8 +14,13 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::rule-id
-  "The rule an entity file breaks: an error type of [[serialization/lint-all]]."
-  [:enum :unreadable-entity :invalid-entity :missing-entity-id :duplicate-entity])
+  "The rule an entity file breaks."
+  [:enum :unreadable-entity :invalid-entity])
+
+(def ^:private error-type->rule-id
+  "The rule that an entity file with an error of each type breaks."
+  {::serialization.schema/unreadable-entity-error-type :unreadable-entity
+   ::serialization.schema/invalid-entity-error-type    :invalid-entity})
 
 (mr/def ::error
   "The error of one entity file, at its `/`-separated `file` path relative to the export directory."
@@ -32,18 +37,28 @@
    [:errors [:sequential ::error]]])
 
 (mu/defn- file-error :- ::error
-  "The error of the entity file at the path `k` from its error of [[serialization/lint-all]]."
-  [{k :key, :keys [type error]}]
-  {:rule_id type
-   :file    k
-   :message (or (ex-message error) (.getName (class error)))
-   :detail  (some-> (:error (ex-data error)) json/encode)})
+  "The error of the entity file at `file` from its serialization error `e`, with what the schema rejects, or why the
+  file does not read, as its `:detail`."
+  [file :- :string
+   e    :- (ms/InstanceOfClass Exception)]
+  {:rule_id (error-type->rule-id (serialization/error-type e))
+   :file    file
+   :message (ex-message e)
+   :detail  (if-let [schema-errors (:error (ex-data e))]
+              (json/encode schema-errors)
+              (some-> (ex-cause e) ex-message))})
 
 (mu/defn lint-dir :- ::lint
-  "The number of entity `:files` under the export directory `root-dir`, and their `:errors` by
-  [[serialization/lint-all]], at most one per file, sorted by file."
+  "The number of entity `:files` under the export directory `root-dir`, and their `:errors`, sorted by file: those of
+  the files its ingestion fails to read, and those [[serialization/lint-all]] finds in the others."
   [root-dir :- (ms/InstanceOfClass File)]
-  (let [files (into (sorted-map) (v2.ingest/entity-files root-dir))]
-    {:files  (count files)
-     :errors (mapv file-error
-                   (serialization/lint-all (keys files) (fn [batch] (mapv (comp v2.ingest/read-entity files) batch))))}))
+  (let [ingestion     (v2.ingest/ingest-yaml root-dir)
+        path          #(v2.ingest/ingest-path ingestion %)
+        ks            (filterv path (v2.ingest/ingest-list ingestion))
+        ingest-errors (v2.ingest/ingest-errors ingestion)
+        lint-errors   (serialization/lint-all ks #(v2.ingest/ingest-many ingestion %))
+        file          (fn [e]
+                        (let [{:keys [file model id]} (ex-data e)]
+                          (or file (path [model id]))))]
+    {:files  (+ (count ks) (count ingest-errors))
+     :errors (into [] (map #(file-error (file %) %)) (sort-by file (concat ingest-errors lint-errors)))}))

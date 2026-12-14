@@ -1,6 +1,7 @@
 (ns metabase.serialization.resolve-test
   (:require
    [clojure.test :refer :all]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol.stub :as protocol.stub]
    [metabase.serialization.resolve :as resolve]))
 
@@ -13,7 +14,7 @@
       (let [e (try (resolve/resolved-value found :model/Table 9)
                    nil
                    (catch clojure.lang.ExceptionInfo e e))]
-        (is (resolve/target-not-found? e))
+        (is (serialization.error/target-not-found? e))
         (is (=? {:model :model/Table :id 9} (ex-data e)))))))
 
 (deftest ^:parallel walk-in-bulk-test

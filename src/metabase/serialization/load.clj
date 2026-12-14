@@ -2,10 +2,10 @@
   "Import: entities loaded into a store, the app DB by default, a batch at a time, in one transaction."
   (:refer-clojure :exclude [import load])
   (:require
-   [clojure.string :as str]
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.spec :as serialization.spec]
@@ -264,26 +264,20 @@
                                       (every? (some-fn loaded stripped) deps)))
                            (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (ex-info "Circular dependency that no stripped keys break" {:keys remaining})))
+                (throw (serialization.error/circular-dependency remaining)))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
-(defn load-error
-  "The error of `entity`, an entity of `model`, failing to load with `e`. Its ex-data names the entity by
-  `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
+(defn- load-error
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`."
   [model entity e]
-  (let [[_ id] (serialization.entity/key-of entity)]
-    (ex-info (format "Failed to load %s" (serialization.entity/log-str entity))
-             (cond-> {::type :load-error :model model :id id :name (when (string? (:name entity)) (:name entity))}
-               (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
-             e)))
-
-(defn load-error?
-  "Whether `e` is a [[load-error]]."
-  [e]
-  (= :load-error (::type (ex-data e))))
+  (serialization.error/load-error model
+                                  (serialization.entity/entity-ref model entity)
+                                  {:entity-name (when (string? (:name entity)) (:name entity))
+                                   :stripped    (:serdes/stripped entity)}
+                                  e))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in
@@ -320,99 +314,6 @@
   "Runs `body`, which should do the whole import, in one transaction of the app DB, so it lands whole or not at all."
   [& body]
   `(do-with-import-transaction (fn [] ~@body)))
-
-(defn- read-each
-  "The `[k entity]` of each of the keys `batch`, read by `read-batch` at once, or one key at a time when that fails,
-  with `[k nil error]` for a key that fails to read."
-  [batch read-batch]
-  (try
-    (mapv vector batch (read-batch batch))
-    (catch Exception _
-      (mapv (fn [k]
-              (try
-                [k (first (read-batch [k]))]
-                (catch Exception e
-                  [k nil e])))
-            batch))))
-
-(defn- entity-id-message
-  "The message of the error of `entity`, an entity of `model`, when the import finds entities of `model` by entity id
-  and `entity` has no entity id of 21 characters, or nil."
-  [model entity]
-  (when (= [:entity_id] (serialization.spec/identity-columns model))
-    (let [[_ eid] (serialization.entity/key-of entity)
-          fix     "give it a unique one of 21 characters, so that the next import updates the entity this one creates"]
-      (cond
-        (nil? eid)
-        (str "The entity has no entity_id: " fix)
-
-        (not (and (string? eid) (= 21 (count eid))))
-        (str "The entity_id " (pr-str eid) " is not 21 characters long: " fix)))))
-
-(defn- lint-entity
-  "The lint of `entity`, or of an entity that failed to read with `read-error`: `{:type type :error e}` when it breaks
-  a rule of [[lint-all]], `{:entity-key key}` with its `[model ref]` key when it breaks none, or nil when the import
-  leaves it out."
-  [entity read-error]
-  (let [model (try (serialization.entity/model-of entity) (catch Exception _ nil))
-        error (fn [type message] {:type type :error (ex-info message {})})]
-    (cond
-      read-error
-      {:type :unreadable-entity :error read-error}
-
-      (nil? entity)
-      (error :unreadable-entity "The file holds no entity: it is empty or holds only comments")
-
-      (nil? model)
-      (error :unreadable-entity (str "The entity names no model: the last item of its serdes/meta needs a model, such as "
-                                     "`model: Collection`"))
-
-      (not (serialization.spec/supported-model? model))
-      (error :invalid-entity (str "serdes/meta names the model " (name model) ", which serialization does not support"))
-
-      (= :model/Setting model)
-      (error :invalid-entity "A Setting belongs in settings.yaml: an import skips a Setting in an entity file")
-
-      :else
-      (when-let [loaded (seq (loaded-entities model [entity]))]
-        (let [schema-error (try
-                             (run! #(serialization.entity/check-import model %) loaded)
-                             nil
-                             (catch Exception e
-                               e))
-              id-message   (when-not schema-error
-                             (entity-id-message model entity))]
-          (cond
-            schema-error {:type :invalid-entity :error schema-error}
-            id-message   (error :missing-entity-id id-message)
-            :else        {:entity-key (serialization.entity/key-of entity)}))))))
-
-(defn lint-all
-  "The `{:key k :type type :error e}` of each of the keys `ks` of entity files whose entity fails to read, is empty or
-  names no model (`:unreadable-entity`); names a model that serialization does not support, is a Setting, or, among
-  the entities an import loads (see [[loaded-entities]]), does not match the schema of its model (`:invalid-entity`);
-  is of a model the import finds by entity id and has no `entity_id` of 21 characters (`:missing-entity-id`); or is
-  also the entity of other keys, which its error names (`:duplicate-entity`). `read-batch` is a fn of a batch of keys
-  that returns their entities; it is called a batch at a time."
-  [ks read-batch]
-  (let [linted  (into []
-                      (comp (partition-all serialization.util/batch-size)
-                            (mapcat #(read-each (vec %) read-batch))
-                            (keep (fn [[k entity read-error]]
-                                    (some-> (lint-entity entity read-error) (assoc :key k)))))
-                      ks)
-        keys-of (update-vals (group-by :entity-key (filter :entity-key linted)) #(mapv :key %))]
-    (into []
-          (keep (fn [{k :key, :keys [entity-key] :as lint}]
-                  (if-not entity-key
-                    lint
-                    (when-let [others (seq (remove #{k} (keys-of entity-key)))]
-                      {:key   k
-                       :type  :duplicate-entity
-                       :error (ex-info (str "The entity is also in " (str/join ", " others) ": an import loads only one "
-                                            "of them, so keep one file for each entity")
-                                       {})}))))
-          linted)))
 
 (defn load-all
   "Loads the entities with the `[model ref]` keys `ks` into the app DB in one transaction, every entity after what it

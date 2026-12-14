@@ -25,8 +25,10 @@
   (:require
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.export :as serialization.export]
    [metabase.serialization.files :as serialization.files]
+   [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
    [metabase.serialization.parameters :as serialization.parameters]
@@ -76,15 +78,29 @@
   after-load
   before-load
   import
-  lint-all
   load
   load-all
-  load-error
-  load-error?
   load-order
   loaded-entities
   local-rows
   with-import-transaction]
+ [serialization.lint
+  lint-all]
+ [serialization.error
+  circular-dependency
+  error-type
+  extract-error
+  invalid-entity
+  invalid-entity?
+  invalid-query
+  invalid-query?
+  invalid-resource-path
+  load-error
+  load-error?
+  target-not-found
+  target-not-found?
+  unreadable-entity
+  unreadable-entity?]
  [serialization.writes
   delete!
   insert!
@@ -135,8 +151,6 @@
   export-in-bulk
   found-or-nil
   import-in-bulk
-  target-not-found
-  target-not-found?
   visit-some]
  [protocol.app-db
   channel-rows-by-refs

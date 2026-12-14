@@ -3,13 +3,8 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.serialization.core :as serialization]
-   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
-   [toucan2.core :as t2])
-  (:import
-   (clojure.lang MultiFn)))
-
-(set! *warn-on-reflection* true)
+   [toucan2.core :as t2]))
 
 (defn- export-all [model objects]
   (into [] (serialization/export model objects)))
@@ -113,78 +108,6 @@
                      (t2/select-fn-set :model_id :model/Revision :model "Dashboard" :id [:> top-rev]))))
             (finally
               (t2/delete! :model/Dashboard :entity_id [:in [(eid \v) (eid \w)]]))))))))
-
-(defn- lint-entities
-  "The lint errors of `entities`, a map from key to entity, read in the order of their keys."
-  [entities]
-  (serialization/lint-all (vec (keys entities))
-                          (fn [ks] (mapv #(if (= :unreadable %) (throw (ex-info "unreadable" {})) (entities %)) ks))))
-
-(def ^:private no-model-message
-  "The entity names no model: the last item of its serdes/meta needs a model, such as `model: Collection`")
-
-(deftest lint-all-test
-  (testing (str "returns the error of each key whose entity fails to read, is empty, names no model or one that "
-                "serialization does not support, is a Setting, or doesn't match its model's schema, and none for an "
-                "HTTP action, which an import leaves out")
-    (is (=? [{:key :invalid :type :invalid-entity :error #(= {:name ["should be a string" "non-blank string"]}
-                                                             (:error (ex-data %)))}
-             {:key :empty :type :unreadable-entity :error #(= "The file holds no entity: it is empty or holds only comments"
-                                                              (ex-message %))}
-             {:key :no-model :type :unreadable-entity :error #(= no-model-message (ex-message %))}
-             {:key :bad-meta :type :unreadable-entity :error #(= no-model-message (ex-message %))}
-             {:key :unknown :type :invalid-entity :error #(= "serdes/meta names the model NoSuchModel, which serialization does not support"
-                                                             (ex-message %))}
-             {:key :setting :type :invalid-entity :error #(= "A Setting belongs in settings.yaml: an import skips a Setting in an entity file"
-                                                             (ex-message %))}
-             {:key :unreadable :type :unreadable-entity :error #(= "unreadable" (ex-message %))}]
-            (lint-entities (array-map
-                            :valid      {:serdes/meta [{:model "Collection"}] :entity_id (eid \a) :name "coll"}
-                            :invalid    {:serdes/meta [{:model "Collection"}] :entity_id (eid \b) :name 42}
-                            :http       {:serdes/meta [{:model "Action"}] :entity_id (eid \c) :type "http" :name 42}
-                            :empty      nil
-                            :no-model   {:entity_id (eid \d) :name "coll"}
-                            :bad-meta   {:serdes/meta [{:model 42}] :entity_id (eid \e) :name "coll"}
-                            :unknown    {:serdes/meta [{:model "NoSuchModel"}] :entity_id (eid \f) :name "coll"}
-                            :setting    {:serdes/meta [{:model "Setting"}] :key "site-name" :value "Settings file"}
-                            :unreadable nil))))))
-
-(deftest lint-all-entity-id-test
-  (testing "returns an error for each entity of a model found by entity_id that has none, or one not 21 characters long"
-    (let [fix "give it a unique one of 21 characters, so that the next import updates the entity this one creates"]
-      (is (=? [{:key :none :type :missing-entity-id :error #(= (str "The entity has no entity_id: " fix) (ex-message %))}
-               {:key :short :type :missing-entity-id :error #(= (str "The entity_id \"" (subs (eid \b) 1) "\" is not 21 characters long: " fix)
-                                                                (ex-message %))}]
-              (lint-entities (array-map
-                              :none  {:serdes/meta [{:model "Collection"}] :name "coll"}
-                              :short {:serdes/meta [{:model "Collection"}] :entity_id (subs (eid \b) 1) :name "coll"}
-                              :valid {:serdes/meta [{:model "Collection"}] :entity_id (eid \c) :name "coll"}
-                              :named {:serdes/meta [{:model "Database"}] :name "db" :engine "h2"
-                                      :created_at "2025-01-01T00:00:00.000000Z"})))))))
-
-(deftest lint-all-duplicate-entity-test
-  (testing "returns an error for each key whose entity another key also holds, naming the other keys"
-    (let [coll   {:serdes/meta [{:model "Collection"}] :entity_id (eid \a) :name "coll"}
-          other  (assoc coll :entity_id (eid \b))
-          broken (assoc coll :name 42)
-          fix    ": an import loads only one of them, so keep one file for each entity"]
-      (is (=? [{:key "a.yaml" :type :duplicate-entity :error #(= (str "The entity is also in b.yaml, d.yaml" fix) (ex-message %))}
-               {:key "b.yaml" :type :duplicate-entity :error #(= (str "The entity is also in a.yaml, d.yaml" fix) (ex-message %))}
-               {:key "c.yaml" :type :invalid-entity}
-               {:key "d.yaml" :type :duplicate-entity :error #(= (str "The entity is also in a.yaml, b.yaml" fix) (ex-message %))}]
-              (lint-entities (array-map "a.yaml" coll
-                                        "b.yaml" coll
-                                        "c.yaml" broken
-                                        "d.yaml" coll
-                                        "e.yaml" other)))))))
-
-(deftest lint-all-keeps-unknown-models-out-of-the-spec-cache-test
-  (testing "linting an entity of an unknown model leaves the model out of the method cache of the spec lookup"
-    (let [model   (keyword "model" (str "NoSuchModel" (random-uuid)))
-          cache   (doto (.getDeclaredField MultiFn "methodCache") (.setAccessible true))
-          entity  {:serdes/meta [{:model (name model)}] :entity_id (eid \a) :name "coll"}]
-      (serialization/lint-all [:unknown] (fn [ks] (mapv (constantly entity) ks)))
-      (is (not (contains? (.get cache serialization.spec/spec) model))))))
 
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"

@@ -143,7 +143,7 @@
    [:columns    {:optional true} ::fixture-columns]
    [:rows       {:optional true} ::fixture-row-list]
    [:creator_id {:optional true} ::lib.schema.id/user]
-   [:entity_id  {:optional true} [:maybe :string]]])
+   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]])
 
 (mr/def ::test-fixture.update-request
   "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
@@ -163,7 +163,7 @@
 (def ^:private fixture-fields
   "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
   not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
-  [[:entity_id  :string]
+  [[:entity_id  ms/NanoIdString]
    [:name       ::lib.schema.common/non-blank-string]
    [:columns    ::fixture-columns]
    [:rows       ::fixture-row-list]
@@ -344,7 +344,7 @@
   [subject-key subject-id-schema subject subject-schema]
   (with-now [:map {:closed true}
              [:id           ms/PositiveInt]
-             [:entity_id    {:optional true} :string]
+             [:entity_id    {:optional true} ms/NanoIdString]
              [:name         {:optional true} ::lib.schema.common/non-blank-string]
              [:description  {:optional true} [:maybe :string]]
              [:inputs       {:optional true} ::inputs]
@@ -438,7 +438,7 @@
    (test-create subject-key subject-id-schema row-now)
    [:map {:closed true}
     [:creator_id ::lib.schema.id/user]
-    [:entity_id  {:optional true} [:maybe :string]]]])
+    [:entity_id  {:optional true} [:maybe ms/NanoIdString]]]])
 
 (defn- write-update
   "What a write changes in a test: its `:id` and what a client updates, with its `now` as the row gives it, and the
@@ -449,7 +449,7 @@
    [:map {:closed true}
     [:id         ms/PositiveInt]
     [:creator_id {:optional true} ::lib.schema.id/user]
-    [:entity_id  {:optional true} [:maybe :string]]]])
+    [:entity_id  {:optional true} [:maybe ms/NanoIdString]]]])
 
 (mr/def ::transform-test.update
   "What an update of a transform test takes: its `:id` and the columns to change."
@@ -612,7 +612,7 @@
    [:map {:closed true}
     [:test_type      ::test-type]
     [:test_id        {:optional true} ms/PositiveInt]
-    [:test_entity_id {:optional true} ::lib.schema.common/non-blank-string]]
+    [:test_entity_id {:optional true} ms/NanoIdString]]
    [:fn {:error/message "must have exactly one of test_id and test_entity_id"}
     (fn [member] (= 1 (count (select-keys member [:test_id :test_entity_id]))))]])
 
@@ -631,7 +631,7 @@
    [:map {:closed true}
     [:name       ::lib.schema.common/non-blank-string]
     [:creator_id ::lib.schema.id/user]
-    [:entity_id  {:optional true} [:maybe :string]]]])
+    [:entity_id  {:optional true} [:maybe ms/NanoIdString]]]])
 
 (mr/def ::test-suite-member.update
   "What an update of a member of a test suite takes: its `:id` and the columns to change."
@@ -639,7 +639,7 @@
    [:id             ms/PositiveInt]
    [:suite_id       {:optional true} ms/PositiveInt]
    [:test_type      {:optional true} [:or ::test-type :keyword]]
-   [:test_entity_id {:optional true} :string]
+   [:test_entity_id {:optional true} ms/NanoIdString]
    [:position       {:optional true} :int]])
 
 (mr/def ::test-suite-member.create
@@ -650,14 +650,14 @@
    [:map {:closed true}
     [:suite_id       ms/PositiveInt]
     [:test_type      ::test-type]
-    [:test_entity_id :string]
+    [:test_entity_id ms/NanoIdString]
     [:position       :int]]])
 
 (mr/def ::test-suite
   "A saved test suite, without its members."
   [:map {:closed true}
    [:id          ms/PositiveInt]
-   [:entity_id   :string]
+   [:entity_id   ms/NanoIdString]
    [:name        ::lib.schema.common/non-blank-string]
    [:description [:maybe :string]]
    [:creator_id  ::lib.schema.id/user]
@@ -677,7 +677,7 @@
    [:id             ms/PositiveInt]
    [:suite_id       ms/PositiveInt]
    [:test_type      :keyword]
-   [:test_entity_id :string]
+   [:test_entity_id ms/NanoIdString]
    [:position       :int]])
 
 (mr/def ::test-suite.member.response
@@ -685,7 +685,7 @@
   `:readable` member has its `:test_id` and `:name`."
   [:map {:closed true}
    [:test_type      :keyword]
-   [:test_entity_id :string]
+   [:test_entity_id ms/NanoIdString]
    [:position       :int]
    [:status         [:enum :readable :unreadable :missing]]
    [:test_id        {:optional true} ms/PositiveInt]
@@ -778,7 +778,7 @@
   history may not be allowed to see."
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:test_type        [:keyword {:decode/normalize lib.schema.common/normalize-keyword}]]
-   [:test_entity_id   :string]
+   [:test_entity_id   ms/NanoIdString]
    [:position         :int]
    [:status           ::test-suite-run.member-status]
    [:data_test_run_id {:optional true} ms/PositiveInt]
@@ -862,7 +862,7 @@
   serialization copies as they are: a suite can name a test the importing instance lacks."
   [:map {:closed true}
    [:test_type      [:or :keyword :string]]
-   [:test_entity_id :string]
+   [:test_entity_id ms/NanoIdString]
    [:position       :int]
    [:serdes/meta    {:optional true} ::models.schema/external-meta]])
 

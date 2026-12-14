@@ -37,7 +37,7 @@
    [:archived          {:optional true} [:maybe :boolean]]
    [:archived_directly {:optional true} [:maybe :boolean]]
    [:collection_id     {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:entity_id         {:optional true} [:maybe :string]]
+   [:entity_id         {:optional true} [:maybe ms/NanoIdString]]
    [:template_tags     {:optional true} ::template-tags.given]
    [:created_at        {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]])
