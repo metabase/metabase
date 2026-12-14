@@ -33,6 +33,9 @@ import type { TransformRunSortOptions } from "../types";
 
 import { TagList } from "./TagList";
 
+// PROTOTYPE: placeholders use the lightest text colour
+const emptyCell = <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>;
+
 function getTransformColumn(): TreeTableColumnDef<TransformRun> {
   return {
     id: "transform-name" satisfies TransformRunSortColumn,
@@ -122,7 +125,7 @@ function getEndedAtColumn(
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return emptyCell;
       }
       return <Ellipsified>{String(value)}</Ellipsified>;
     },
@@ -144,7 +147,7 @@ function getDurationColumn(): TreeTableColumnDef<TransformRun> {
     cell: ({ getValue }) => {
       const ms = getValue<number | null>();
       if (ms == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return emptyCell;
       }
       return <Ellipsified>{formatDurationLong(ms)}</Ellipsified>;
     },
@@ -213,7 +216,8 @@ function getTransformTagsColumn(
     cell: ({ row }) => {
       const run = row.original;
       const tags = getTagList(run.transform?.tag_ids ?? [], tagsById);
-      return <TagList tags={tags} />;
+      // PROTOTYPE: a light placeholder instead of an empty cell
+      return tags.length > 0 ? <TagList tags={tags} /> : emptyCell;
     },
   };
 }

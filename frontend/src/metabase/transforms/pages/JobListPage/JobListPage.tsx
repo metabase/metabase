@@ -16,6 +16,7 @@ import { TransformBadge } from "metabase/transforms/components/TransformBadge/Tr
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
+  Box,
   Button,
   Card,
   Ellipsified,
@@ -76,7 +77,10 @@ export const JobListPage = () => {
                 : t`Last run`}{" "}
               <DateTime value={row.original.last_run.start_time} />
             </Ellipsified>
-          ) : null,
+          ) : (
+            // PROTOTYPE: a light placeholder instead of an empty cell
+            <Box c="text-disabled">{t`Never run`}</Box>
+          ),
       },
       {
         id: "status",

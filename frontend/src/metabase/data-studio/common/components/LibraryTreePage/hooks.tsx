@@ -23,6 +23,7 @@ import {
 import { useSelector } from "metabase/redux";
 import { useSearchParams } from "metabase/router";
 import {
+  Box,
   EntityNameCell,
   Flex,
   Group,
@@ -31,6 +32,7 @@ import {
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
+import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 
 import { EmptyStateAction } from "./EmptyStateAction";
 
@@ -137,10 +139,27 @@ export function useLibraryTreeTableInstance({
         widthPadding: 20,
         cell: ({ row }) => {
           const { model, updatedAt } = row.original;
-          if (model === "empty-state" || !updatedAt) {
+          if (model === "empty-state") {
             return null;
           }
-          return <DateTime value={updatedAt} />;
+          // PROTOTYPE: a folder without a date of its own shows the latest
+          // change among the items loaded below it; empty cells get a light dash
+          const latest =
+            updatedAt ??
+            row
+              .getLeafRows()
+              .reduce<string | undefined>(
+                (latest, { original }) =>
+                  original.updatedAt && (!latest || original.updatedAt > latest)
+                    ? original.updatedAt
+                    : latest,
+                undefined,
+              );
+          return latest ? (
+            <DateTime value={latest} />
+          ) : (
+            <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>
+          );
         },
       },
       {

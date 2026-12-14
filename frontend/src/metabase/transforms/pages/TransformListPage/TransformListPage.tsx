@@ -1,7 +1,7 @@
 import type { Row } from "@tanstack/react-table";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
-import { t } from "ttag";
+import { msgid, ngettext, t } from "ttag";
 
 import {
   skipToken,
@@ -31,6 +31,7 @@ import { TransformsHeader } from "metabase/transforms/components/TransformsHeade
 import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { getShouldShowPythonTransformsUpsell } from "metabase/transforms/selectors";
 import {
+  Box,
   Card,
   Ellipsified,
   EntityNameCell,
@@ -40,6 +41,7 @@ import {
   type RenderRowLink,
   Stack,
   TextInput,
+  Tooltip,
   TreeTable,
   type TreeTableColumnDef,
   TreeTableSkeleton,
@@ -47,6 +49,7 @@ import {
 } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import * as Urls from "metabase/urls";
+import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { getUserName } from "metabase/utils/user";
 
 import { CollectionRowMenu } from "./CollectionRowMenu";
@@ -99,6 +102,88 @@ const NODE_ICON_COLORS: Record<TreeNode["nodeType"], ColorName> = {
 };
 
 const getNodeIconColor = (node: TreeNode) => NODE_ICON_COLORS[node.nodeType];
+
+// PROTOTYPE: folder rows roll up the transforms below them, and empty cells get a light placeholder
+const emptyCell = <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>;
+
+function getOwnerLabel(node: TreeNode): string | null {
+  const owner = node.owner;
+  if (owner?.first_name || owner?.last_name) {
+    return getUserName(owner) ?? null;
+  }
+  return node.owner_email ?? owner?.email ?? null;
+}
+
+/** The transforms below a folder row that the current search still shows. */
+function getTransformNodes(row: Row<TreeNode>): TreeNode[] {
+  return row
+    .getLeafRows()
+    .map((leafRow) => leafRow.original)
+    .filter((node) => node.nodeType === "transform");
+}
+
+function FolderOwnerCell({ row }: { row: Row<TreeNode> }) {
+  const transforms = getTransformNodes(row);
+  if (transforms.length === 0) {
+    return emptyCell;
+  }
+  const countByOwner = new Map<string, number>();
+  let unownedCount = 0;
+  for (const transform of transforms) {
+    const label = getOwnerLabel(transform);
+    if (label) {
+      countByOwner.set(label, (countByOwner.get(label) ?? 0) + 1);
+    } else {
+      unownedCount += 1;
+    }
+  }
+  const count = countByOwner.size;
+  if (count === 0) {
+    return <Box c="text-disabled">{t`None`}</Box>;
+  }
+  const owners = [...countByOwner].sort((a, b) => b[1] - a[1]);
+  if (unownedCount > 0) {
+    owners.push([t`None`, unownedCount]);
+  }
+
+  return (
+    <Tooltip
+      openDelay={300}
+      label={
+        <Stack gap={2}>
+          {owners.map(([label, transformCount]) => (
+            <Group key={label} justify="space-between" gap="lg" wrap="nowrap">
+              <Box>{label}</Box>
+              <Box>{transformCount}</Box>
+            </Group>
+          ))}
+        </Stack>
+      }
+    >
+      <Box>{ngettext(msgid`${count} owner`, `${count} owners`, count)}</Box>
+    </Tooltip>
+  );
+}
+
+function FolderUpdatedAtCell({ row }: { row: Row<TreeNode> }) {
+  const latest = getTransformNodes(row).reduce<string | undefined>(
+    (latest, { updated_at }) =>
+      updated_at && (!latest || updated_at > latest) ? updated_at : latest,
+    undefined,
+  );
+  return latest ? <DateTime value={latest} /> : emptyCell;
+}
+
+function FolderOutputTableCell({ row }: { row: Row<TreeNode> }) {
+  const count = getTransformNodes(row).filter(
+    (node) => node.target?.name,
+  ).length;
+  return count > 0 ? (
+    <Box>{ngettext(msgid`${count} table`, `${count} tables`, count)}</Box>
+  ) : (
+    emptyCell
+  );
+}
 const globalFilterFn = (
   row: { original: TreeNode },
   _columnId: string,
@@ -237,20 +322,18 @@ export const TransformListPage = () => {
         minWidth: 160,
         enableSorting: true,
         cell: ({ row }) => {
-          const owner = row.original.owner;
-          const hasUserName = owner?.first_name || owner?.last_name;
-
-          if (hasUserName) {
-            const displayName = getUserName(owner);
-            return <Ellipsified>{displayName}</Ellipsified>;
+          if (row.original.nodeType === "folder") {
+            return <FolderOwnerCell row={row} />;
           }
-
-          const ownerEmail = row.original.owner_email ?? owner?.email;
-          if (ownerEmail) {
-            return <Ellipsified>{ownerEmail}</Ellipsified>;
+          if (row.original.nodeType === "library") {
+            return emptyCell;
           }
-
-          return null;
+          const ownerLabel = getOwnerLabel(row.original);
+          return ownerLabel ? (
+            <Ellipsified>{ownerLabel}</Ellipsified>
+          ) : (
+            <Box c="text-disabled">{t`None`}</Box>
+          );
         },
       },
       {
@@ -262,10 +345,16 @@ export const TransformListPage = () => {
         enableSorting: true,
         sortingFn: "datetime",
         sortDescFirst: true,
-        cell: ({ row }) =>
-          row.original.updated_at ? (
+        cell: ({ row }) => {
+          if (row.original.nodeType === "folder") {
+            return <FolderUpdatedAtCell row={row} />;
+          }
+          return row.original.updated_at ? (
             <DateTime value={row.original.updated_at} />
-          ) : null,
+          ) : (
+            emptyCell
+          );
+        },
       },
       {
         id: "output_table",
@@ -274,10 +363,16 @@ export const TransformListPage = () => {
         minWidth: 200,
         maxAutoWidth: 800,
         enableSorting: true,
-        cell: ({ row }) =>
-          row.original.target?.name ? (
+        cell: ({ row }) => {
+          if (row.original.nodeType === "folder") {
+            return <FolderOutputTableCell row={row} />;
+          }
+          return row.original.target?.name ? (
             <Ellipsified>{row.original.target.name}</Ellipsified>
-          ) : null,
+          ) : (
+            emptyCell
+          );
+        },
       },
       {
         id: "actions",

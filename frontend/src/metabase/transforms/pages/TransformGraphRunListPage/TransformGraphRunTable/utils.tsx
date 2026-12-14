@@ -31,6 +31,9 @@ import {
 
 import type { TransformGraphRunSortOptions } from "../types";
 
+// PROTOTYPE: placeholders use the lightest text colour
+const emptyCell = <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>;
+
 export function getRowKey(run: TransformGraphRun): string {
   return `${run.run_type}-${run.id}`;
 }
@@ -191,7 +194,7 @@ function getRunMethodColumn(): TreeTableColumnDef<TransformGraphRun> {
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return emptyCell;
       }
       return <Ellipsified>{value}</Ellipsified>;
     },
@@ -243,7 +246,7 @@ function getEndedAtColumn(
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return emptyCell;
       }
       return <Ellipsified>{value}</Ellipsified>;
     },
@@ -259,7 +262,7 @@ function getDurationColumn(): TreeTableColumnDef<TransformGraphRun> {
     cell: ({ getValue }) => {
       const ms = getValue<number | null>();
       if (ms == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return emptyCell;
       }
       return <Ellipsified>{formatDurationLong(ms)}</Ellipsified>;
     },
