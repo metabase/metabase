@@ -9,6 +9,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -96,6 +97,26 @@
       (testing "a synced collection needs the remote sync feature"
         (mt/with-premium-features #{}
           (create! :crowberto 402 {:is_remote_synced true}))))))
+
+(deftest update-synced-flag-test
+  (mt/with-temp [:model/Collection collection {:name "Unsynced" :is_remote_synced false :location "/"}]
+    (let [can-update? #(mi/can-update? (t2/hydrate collection :can_write) {:is_remote_synced %})]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (testing "only an admin changes whether a collection is synced"
+          (mt/with-test-user :crowberto
+            (is (true? (can-update? true))))
+          (mt/with-non-admin-groups-no-root-collection-perms
+            (mt/with-temp [:model/PermissionsGroup           group {}
+                           :model/PermissionsGroupMembership _     {:user_id (mt/user->id :rasta) :group_id (:id group)}]
+              (perms/grant-collection-readwrite-permissions! group collection)
+              (mt/with-test-user :rasta
+                (is (false? (can-update? true)))
+                (testing "but anyone who can write it repeats the stored value"
+                  (is (true? (can-update? false)))))))))
+      (testing "no collection becomes synced on a read-only instance"
+        (remote-sync.tu/with-remote-sync [url :read-only]
+          (mt/with-test-user :crowberto
+            (is (false? (can-update? true)))))))))
 
 (deftest transform-tag-create-test
   (testing "transform tags can't be created on read-only instance"
