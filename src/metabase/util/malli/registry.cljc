@@ -189,13 +189,23 @@
      (match/replace-all schema
        {:description _} (dissoc &match :description))))
 
+(defn definitions-state
+  "An object that is replaced when a registered schema gets a different definition. The first definition of a schema
+  does not replace it."
+  []
+  (cached ::definitions-state ::definitions-state #?(:clj #(Object.) :cljs #(js-obj))))
+
 (defn register!
   "Register a spec with our Malli spec registry."
   [schema definition]
-  (swap! registry* assoc schema #?(:clj definition
-                                   ;; Ignore descriptions for CLJS.
-                                   :cljs (remove-descriptions definition)))
-  (reset! cache {})
+  (let [definition #?(:clj definition
+                      ;; Ignore descriptions for CLJS.
+                      :cljs (remove-descriptions definition))
+        [before]   (swap-vals! registry* assoc schema definition)
+        previous   (get before schema ::none)]
+    (if (or (= previous ::none) (= previous definition))
+      (swap! cache select-keys [::definitions-state])
+      (reset! cache {})))
   nil)
 
 (defn registered-schema

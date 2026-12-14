@@ -14,6 +14,7 @@
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.content :as tools.content]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.queries.models.card :as card]
@@ -1164,7 +1165,7 @@
 
 (deftest get-content-dimensions-include-does-not-write-test
   (testing "GHY-4140: the dimensions include computes on read but never persists, so the tool's
-            readOnlyHint holds — unlike GET /api/metric/:id, which syncs to the DB"
+            readOnlyHint holds"
     (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
                                                 :dataset_query (venues-count-query)}]
       (mt/with-test-user :crowberto
@@ -1211,9 +1212,8 @@
       ;; encoded wire shape the endpoints return, which the model's `:dimensions` transform will not
       ;; take back. Reading the fixture out of the tool under test would also make this test agree
       ;; with whatever shape the tool happens to emit.
-      (metrics/sync-dimensions! :metadata/metric [metric-id])
-      (let [seeded (t2/select-one-fn :dimensions :model/Card :id metric-id)]
-        (is (seq seeded) "the metric must seed at least one dimension for this to prove anything")
+      (let [seeded (:dimensions (metrics.tu/store-default-dimensions! metric-id))]
+        (is (seq seeded) "the metric must have at least one dimension for this to prove anything")
         (t2/update! :model/Card :id metric-id {:dimensions (vec (take 1 seeded))})
         (mt/with-test-user :crowberto
           (let [row   (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})
@@ -1236,14 +1236,6 @@
                  (content-one {:items [{:type type :id id}] :include ["dimensions"]}))
                [:dimensions :dimension_mappings]))
 
-(defn- without-generated-ids
-  "`dimensions` with the generated dimension ids stripped. An entity whose dimensions have never
-   been persisted mints a fresh random id per computed pair, so two independent reads of one
-   legitimately disagree on ids (and on the `lib/uuid`s in the mapping targets keyed to them) while
-   every other part of the shape must still match."
-  [pair]
-  (mapv #(dissoc % :id) (:dimensions pair)))
-
 (defn- without-clause-uuids
   "`pair` with the MBQL `:lib/uuid` clause identifiers stripped. A mapping target rebuilt by
    `reconcile-dimensions-and-mappings` — the path measures take on every load — carries the same
@@ -1256,9 +1248,9 @@
   (testing "GHY-4140: the `dimensions` include documents itself as returning the same
             `dimensions`/`dimension_mappings` pair `GET /api/metric/:id` and `GET /api/measure/:id`
             return, but nothing ever compared the two. Each block reads through MCP BEFORE REST:
-            a REST read seeds and persists dimensions as a side effect, so reading it first would
-            paper over any divergence on the not-yet-seeded path."
-    (testing "a metric nobody has opened yet"
+            a REST read of a measure persists its dimensions as a side effect, so reading it first
+            would paper over any divergence on the not-yet-persisted path."
+    (testing "a metric that stores no dimensions"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
                                                   :database_id   (mt/id)
@@ -1269,23 +1261,27 @@
           (testing "names its keys the way the endpoint does, not in the internal kebab shape"
             (is (= (into (sorted-set) (mapcat keys) (:dimensions rest))
                    (into (sorted-set) (mapcat keys) (:dimensions mcp)))))
-          (testing "reports the seeded set — own-table and explicitly-joined columns — rather than
+          (testing "reports the default set — own-table and explicitly-joined columns — rather than
                     every FK-reachable column"
             (is (= (sort (map :name (:dimensions rest)))
                    (sort (map :name (:dimensions mcp))))))
-          (testing "and every dimension matches but for the ids neither side has persisted yet"
-            (is (= (without-generated-ids rest)
-                   (without-generated-ids mcp)))))))
+          (testing "and every dimension matches, ids included: they are derived from the metric and its
+                    columns, not generated, so two reads agree though neither stores anything"
+            (is (= (:dimensions rest)
+                   (:dimensions mcp)))
+            (is (= (without-clause-uuids (:dimension_mappings rest))
+                   (without-clause-uuids (:dimension_mappings mcp)))))
+          (testing "and neither read stored the dimensions"
+            (is (nil? (:dimensions (metrics.tu/stored-dimension-list metric-id))))))))
     (testing "a metric with a dimension whose column disappeared"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :venues)
                                                   :dataset_query (venues-count-query)}]
-        ;; Seed, then retarget one mapping at a column of an unrelated table so the next sync marks
-        ;; its dimension `:status/orphaned` — the setup `metabase.metrics.api-dimension-test` uses.
-        (metrics/sync-dimensions! :metadata/metric [metric-id])
-        (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id metric-id)
+        ;; Store the dimensions, then retarget one mapping at a column of an unrelated table so the next sync
+        ;; marks its dimension `:status/orphaned` — the setup `metabase.metrics.api-dimension-test` uses.
+        (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! metric-id)
               orphan-id (:id (first dimensions))]
           (t2/update! :model/Card :id metric-id
                       {:dimension_mappings (mapv #(cond-> %

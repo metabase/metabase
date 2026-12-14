@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.sync :as sync]
+   [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase.test :as mt])
   (:import
    (java.io File)
@@ -85,14 +86,23 @@
     (with-open [repo (repository!)]
       (protocol/commit! repo branch (protocol/version repo branch) changes "Changed elsewhere"))))
 
+(defmacro with-tasks-on-this-thread
+  "Runs `body` with [[metabase-enterprise.remote-sync.tasks/start!]] replaced by
+  [[metabase-enterprise.remote-sync.tasks/run-now!]], so a sync task runs on the thread that starts it and finishes
+  before the request that started it returns."
+  [& body]
+  `(mt/with-dynamic-fn-redefs [tasks/start! tasks/run-now!]
+     ~@body))
+
 (defmacro with-remote-sync
-  "Runs `body` with remote sync on, syncing with `main` of the repository of `url` in `sync-type` mode."
+  "Runs `body` with remote sync on, syncing with `main` of the repository of `url` in `sync-type` mode, with sync
+  tasks running on the thread that starts them (see [[with-tasks-on-this-thread]])."
   [[url sync-type] & body]
   `(mt/with-additional-premium-features #{:remote-sync}
      (mt/with-temporary-setting-values [~'git-sync-url    ~url
                                         ~'git-sync-branch "main"
                                         ~'git-sync-type   ~sync-type]
-       ~@body)))
+       (with-tasks-on-this-thread ~@body))))
 
 (defn wait-for-task!
   "Waits until the RemoteSyncTask with `task-id` ends, returning it as the API shows it to requests with

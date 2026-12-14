@@ -10,26 +10,25 @@ import {
   getIsTenantUser,
   getUserCanWriteToCollections,
 } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import { getIsRemoteSyncEnabled, useUserSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsSyncedContentOfficial,
+  useUserSetting,
+} from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection, CollectionItem } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
-import { trackNewCollectionFromNavInitiated } from "../analytics";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
 import { useIsTenantsActive } from "../hooks";
-import type { NavbarSelection } from "../types";
+import type { CollectionTreeSelection, NavbarSelection } from "../types";
 
+import { trackNewCollectionFromNavInitiated } from "./analytics";
 import { getUserTenantCollectionId } from "./selectors";
 import { getNavbarCollections } from "./utils";
 
@@ -56,6 +55,7 @@ export function CollectionsSection({
   const tenantCollectionId = useSelector(getUserTenantCollectionId);
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-collections-in-nav",
   );
@@ -72,6 +72,7 @@ export function CollectionsSection({
         tenantCollectionId,
         isTenantUser: isTenantsActive && isTenantUser,
         isRemoteSyncEnabled,
+        isSyncedContentOfficial,
       }),
     [
       rootCollection,
@@ -81,6 +82,7 @@ export function CollectionsSection({
       isTenantsActive,
       isTenantUser,
       isRemoteSyncEnabled,
+      isSyncedContentOfficial,
     ],
   );
 

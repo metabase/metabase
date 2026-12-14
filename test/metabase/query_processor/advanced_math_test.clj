@@ -7,17 +7,19 @@
    [metabase.driver.util :as driver.u]
    [metabase.test :as mt]))
 
-(defn- test-math-expression
-  [expr]
-  (->> {:expressions {"test" expr}
-        :fields      [[:expression "test"]]
-        ;; To ensure stable ordering
-        :order-by    [[:asc [:field (mt/id :venues :id) nil]]]
-        :limit       1}
-       (mt/run-mbql-query venues)
-       ;; Round to prevent minute differences across DBs due to differences in how float point math is handled
-       (mt/formatted-rows [2.0])
-       ffirst))
+(defn- math-results [& expressions]
+  (let [aliases (mapv #(str "math_" %) (range (count expressions)))]
+    (->> (mt/run-mbql-query venues
+           {:expressions (zipmap aliases expressions)
+            :fields      (mapv (fn [alias] [:expression alias]) aliases)
+            :order-by    [[:asc [:field (mt/id :venues :id) nil]]]
+            :limit       1})
+         ;; Round each column to allow for floating-point differences across databases.
+         (mt/formatted-rows (repeat 2.0))
+         first)))
+
+(defn- test-math-expression [expr]
+  (first (math-results expr)))
 
 (deftest ^:parallel test-round
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
@@ -26,13 +28,8 @@
 
 (deftest ^:parallel test-floor
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
-    (is (= 0.0 (test-math-expression [:floor 0.7])))
-    (testing "whole numbers are their own floor"
-      (is (= 0.0 (test-math-expression [:floor 0.0])))
-      (is (= 3.0 (test-math-expression [:floor 3.0])))
-      (is (= -2.0 (test-math-expression [:floor -2.0]))))
-    (testing "negative numbers round down, away from zero"
-      (is (= -3.0 (test-math-expression [:floor -2.5]))))))
+    (is (= [0.0 0.0 3.0 -2.0 -3.0]
+           (math-results [:floor 0.7] [:floor 0.0] [:floor 3.0] [:floor -2.0] [:floor -2.5])))))
 
 (deftest ^:parallel test-ceil
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
@@ -44,9 +41,8 @@
 
 (deftest ^:parallel test-power
   (mt/test-drivers (mt/normal-drivers-with-feature :advanced-math-expressions)
-    (is (= 4.0 (test-math-expression [:power 2.0 2])))
-    (is (= 2.0 (test-math-expression [:power 4.0 0.5])))
-    (is (= 0.25 (test-math-expression [:power 2.0 -2])))))
+    (is (= [4.0 2.0 0.25]
+           (math-results [:power 2.0 2] [:power 4.0 0.5] [:power 2.0 -2])))))
 
 (deftest ^:parallel test-sqrt
   (mt/test-drivers (mt/normal-drivers-with-feature :advanced-math-expressions)

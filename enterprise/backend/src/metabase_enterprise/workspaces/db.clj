@@ -1,4 +1,4 @@
-(ns metabase-enterprise.workspaces.db
+(ns ^{:instrument/args true} metabase-enterprise.workspaces.db
   "Application database queries for the workspaces module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself."
   (:require
@@ -52,7 +52,7 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
 
-(defn all-databases
+(mu/defn all-databases
   "Every Database."
   []
   (t2/select :model/Database))
@@ -101,7 +101,7 @@
   [workspace-id :- ms/PositiveInt]
   (t2/exists? :model/Workspace :id workspace-id))
 
-(defn any-workspace-exists?
+(mu/defn any-workspace-exists? :- :boolean
   "Whether any Workspace exists."
   []
   (t2/exists? :model/Workspace))
