@@ -100,19 +100,20 @@
 (mu/defn- take-pending-statuses! :- [:map-of ::deps.dependency-types/dependency-types
                                      [:sequential ::dependencies.schema/pending-status]]
   "Up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is outdated, as
-  `{entity-type statuses}`, each with the `stale` count the job clears afterwards."
+  `{entity-type statuses}`, each with the `stale` count the job clears afterwards. Those whose status counts a write
+  come first, of every type, so that an edit is not held back by a backlog of missing or outdated statuses."
   [batch-size :- pos-int?
    opts       :- ::dependencies.schema/job-opts]
-  (reduce (fn [taken entity-type]
+  (reduce (fn [taken [pending entity-type]]
             (let [remaining (- batch-size (reduce + (map count (vals taken))))
                   statuses  (when (pos? remaining)
                               (models.analysis-finding-status/take-pending-analysis-finding-statuses!
                                entity-type remaining (models.analysis-finding/analysis-version entity-type)
-                               models.dependency/current-dependency-analysis-version opts))]
+                               models.dependency/current-dependency-analysis-version (assoc opts :pending pending)))]
               (cond-> taken
-                (seq statuses) (assoc entity-type statuses))))
+                (seq statuses) (update entity-type (fnil into []) statuses))))
           {}
-          (analyzed-types)))
+          (for [pending [:edited :backlog], entity-type (analyzed-types)] [pending entity-type])))
 
 (mu/defn- handle-analysis-failure! :- :nil
   "Count the failure `e` to analyze the entity `entity-type` `entity-id`, recording it as its finding, rethrowing an

@@ -29,7 +29,7 @@
    batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt
-   opts               :- ::dependencies.schema/job-opts]
+   opts               :- ::dependencies.schema/pending-analysis-opts]
   (dependencies.db/take-pending-analysis-finding-statuses! entity-type batch-size current-version dependency-version
                                                            opts))
 

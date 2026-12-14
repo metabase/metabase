@@ -798,7 +798,7 @@
       [:= 1 0])))
 
 (mr/def ::pending-statuses-opts
-  [:merge ::dependencies.schema/job-opts
+  [:merge ::dependencies.schema/pending-analysis-opts
    [:map {:closed true}
     [:user-mbql-only?    {:optional true} :boolean]
     [:dependency-version {:optional true} ms/PositiveInt]]])
@@ -809,12 +809,13 @@
   with their `stale` counts, nil without a status; `user-mbql-only?` narrows cards to MBQL ones that Metabase did not create itself, and `dependency-version`
   to the entities whose dependencies are current. `reported-only?` narrows them to the ones that are neither archived
   nor internal content, `depended-on-only?` to the ones that an entity the analysis checks depends on, directly
-  or through what it expands inline, and `synced-only?` to the ones remote sync syncs."
+  or through what it expands inline, and `synced-only?` to the ones remote sync syncs. `pending` `:edited` narrows them
+  to the ones whose status counts a write, and `:backlog` to the others."
   [entity-type     :- ::deps.dependency-types/dependency-types
    status-model    :- StatusModel
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
-   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only? synced-only?]}
+   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only? synced-only? pending]}
    :- ::pending-statuses-opts]
   (let [table-name (t2/table-name (dependencies/entity-model entity-type))
         id-field   (u/qualified-key table-name :id)
@@ -826,8 +827,12 @@
             :left-join [[(t2/table-name status-model) :status] [:and
                                                                 [:= :status.entity_type (name entity-type)]
                                                                 [:= :status.entity_id id-field]]]
-            :where     (cond-> [:and [:or [:= :status.id nil]
-                                      [:and [:= :status.terminal false] [:or [:> :status.stale 0] outdated]]]]
+            :where     (cond-> [:and (case pending
+                                       :edited  [:and [:= :status.terminal false] [:> :status.stale 0]]
+                                       :backlog [:or [:= :status.id nil]
+                                                 [:and [:= :status.terminal false] [:= :status.stale 0] outdated]]
+                                       [:or [:= :status.id nil]
+                                        [:and [:= :status.terminal false] [:or [:> :status.stale 0] outdated]]])]
                          user-mbql-only?    (conj [:or [:= (u/qualified-key (t2/table-name :model/Card) :query_type) nil]
                                                    [:not= (u/qualified-key (t2/table-name :model/Card) :query_type) "native"]]
                                                   (mi/non-internal-filter-clause :model/Card (t2/table-name :model/Card)))
@@ -1060,7 +1065,7 @@
    batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt
-   opts               :- ::dependencies.schema/job-opts]
+   opts               :- ::dependencies.schema/pending-analysis-opts]
   (take-pending-statuses! entity-type :model/AnalysisFindingStatus batch-size current-version
                           (assoc opts :dependency-version dependency-version)))
 

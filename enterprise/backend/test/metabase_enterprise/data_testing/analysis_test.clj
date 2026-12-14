@@ -10,6 +10,7 @@
    [metabase-enterprise.data-testing.models.card-test :as card-test]
    [metabase-enterprise.data-testing.models.test-fixture :as test-fixture]
    [metabase-enterprise.data-testing.test-util :as dt.tu]
+   [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
@@ -759,6 +760,29 @@
                 (run-jobs!)
                 (testing "control: once a card test has a status, the edit walks the graph"
                   (is (pos? (walks a-id "CA"))))))))))))
+
+(deftest ^:synchronized edits-before-backlog-test
+  (testing "a batch takes an edited entity before saved tests that have no status yet, as after the upgrade"
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:dependencies :transforms-testing}
+        (mt/with-model-cleanup cleanup-models
+          (mt/with-temp [:model/Segment  {segment-id :id} (dt.tu/from-google-segment)
+                         :model/Card     {card-id :id}    {:dataset_query (people-query)}
+                         :model/CardTest _                {:card_id card-id :inputs [(dt.tu/people-rows-input "id")]
+                                                           :expectations [no-negative-ids]}
+                         :model/CardTest _                {:card_id card-id :inputs [(dt.tu/people-rows-input "id")]
+                                                           :expectations [no-negative-ids]}
+                         :model/CardTest _                {:card_id card-id :inputs [(dt.tu/people-rows-input "id")]
+                                                           :expectations [no-negative-ids]}]
+            (run-jobs!)
+            (t2/delete! :model/AnalysisFindingStatus :entity_type "card-test")
+            (segment/update-segments! [{:id segment-id :definition (people-filter :state "TX")}])
+            (deps.test/synchronously-run-dependency-job!)
+            (let [take! #(update-vals (#'deps.analysis-finding/take-pending-statuses! % {}) (partial mapv :entity_id))]
+              (testing "premise: the card tests have no status and the segment's counts a write"
+                (is (zero? (t2/count :model/AnalysisFindingStatus :entity_type "card-test")))
+                (is (pos? (analysis-stale "segment" segment-id))))
+              (is (= [segment-id] (:segment (take! 2)))))))))))
 
 (deftest ^:synchronized upstream-segment-edit-test
   (testing "a card test is reported broken when a segment its card filters by comes to read a column the inputs lack"
