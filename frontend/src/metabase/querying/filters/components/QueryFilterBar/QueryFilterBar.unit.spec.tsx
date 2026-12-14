@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { type Ref, createRef, useImperativeHandle, useState } from "react";
 
 import {
@@ -10,6 +11,7 @@ import {
   typeText,
 } from "__support__/filter-bar";
 import {
+  setupAdhocStatsQueryEndpoint,
   setupDatabaseEndpoints,
   setupFieldSearchValuesEndpoint,
   setupFieldSearchValuesErrorEndpoint,
@@ -26,7 +28,10 @@ import {
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { columnFinder } from "metabase-lib/test-helpers";
-import { createMockFieldValues } from "metabase-types/api/mocks";
+import {
+  createMockDataset,
+  createMockFieldValues,
+} from "metabase-types/api/mocks";
 import {
   PEOPLE,
   PRODUCTS,
@@ -45,6 +50,7 @@ import {
 } from "../FilterPicker/test-utils";
 
 import { QueryFilterBar } from "./QueryFilterBar";
+import { createAutoRunQuery } from "./stats/test-utils";
 
 type SetupOpts = {
   query?: Lib.Query;
@@ -483,6 +489,63 @@ describe("QueryFilterBar", () => {
 
     beforeEach(() => {
       setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+    });
+
+    describe("stats", () => {
+      const STATS_PATH = "path:/api/dataset/stats";
+
+      beforeEach(() => {
+        setupAdhocStatsQueryEndpoint(
+          createMockDataset({
+            data: {
+              rows: [
+                ["Gadget", 53],
+                ["Widget", 54],
+              ],
+            },
+          }),
+        );
+      });
+
+      it("shows the row count of each value", async () => {
+        await setup({ query: createAutoRunQuery() });
+        await goToValues("category", "Is");
+
+        expect(await screen.findByText("53")).toBeInTheDocument();
+        expect(screen.getByText("54")).toBeInTheDocument();
+        expect(screen.getAllByText("0")).toHaveLength(2);
+      });
+
+      it("lets a value be picked before the stats arrive", async () => {
+        fetchMock.removeRoutes();
+        setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+        setupAdhocStatsQueryEndpoint(createMockDataset(), { delay: 60_000 });
+        const { getNewQuery } = await setup({
+          query: createAutoRunQuery(),
+        });
+        await goToValues("category", "Is");
+
+        await userEvent.click(await getValueOption("Gadget"));
+        await userEvent.keyboard("{Enter}");
+
+        expect(getFilterValues(getNewQuery())).toEqual([["Gadget"]]);
+      });
+
+      it("does not ask for stats when the database does not run queries automatically", async () => {
+        await setup();
+        await goToValues("category", "Is");
+
+        expect(await getValueOption("Gadget")).toBeInTheDocument();
+        expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+      });
+
+      it("does not ask for stats of a column with search", async () => {
+        await setup({ query: createAutoRunQuery() });
+        await goToValues("email", "Is");
+
+        expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
+        expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+      });
     });
 
     it("adds the checked values on Enter", async () => {

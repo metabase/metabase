@@ -16,12 +16,14 @@ type SetupOpts = {
   options?: CheckboxValueOption[];
   selectedValues?: string[];
   query?: string;
+  counts?: ReadonlyMap<string, number> | null;
 };
 
 const setup = ({
   options = OPTIONS,
   selectedValues = [],
   query = "",
+  counts = null,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [string[]]>();
   const keys = createRef<(event: KeyboardEvent) => boolean>();
@@ -38,6 +40,7 @@ const setup = ({
       query={props.query}
       keys={keys}
       onChange={onChange}
+      counts={counts}
       allowSelectAll
       emptyMessage={`No match for ${props.query.trim()}`}
     />
@@ -66,6 +69,20 @@ const getSelectAllCheckbox = () =>
   );
 
 describe("CheckboxValueList", () => {
+  it("shows the row count of each value", () => {
+    setup({
+      counts: new Map([
+        ["1", 1500],
+        ["2", 42],
+      ]),
+    });
+
+    expect(screen.getByText("1.5k")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(screen.getByText("0")).toBeInTheDocument();
+    expect(getOptionLabels()).toHaveLength(4);
+  });
+
   it("shows every option under a Select all row", () => {
     setup();
 

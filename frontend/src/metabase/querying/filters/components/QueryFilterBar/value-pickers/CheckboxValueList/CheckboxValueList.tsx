@@ -15,9 +15,12 @@ import {
   Ellipsified,
   Flex,
   ScrollArea,
+  Text,
   useCombobox,
 } from "metabase/ui";
+import { formatNumber } from "metabase/utils/formatting";
 
+import S from "./CheckboxValueList.module.css";
 import type { CheckboxValueOption } from "./types";
 import { getListState, toggleValue } from "./utils";
 
@@ -28,6 +31,7 @@ type CheckboxValueListProps = {
   /** key handler routed from the input */
   keys: Ref<KeyHandler>;
   allowSelectAll: boolean;
+  counts: ReadonlyMap<string, number> | null;
   emptyMessage: ReactNode;
   onChange: (values: string[]) => void;
 };
@@ -37,6 +41,8 @@ type RowProps = {
   isChecked: boolean;
   isIndeterminate?: boolean;
   isStacked?: boolean;
+  count?: string;
+  index: number;
   onClick: () => void;
 };
 
@@ -45,6 +51,8 @@ const Row = ({
   isChecked,
   isIndeterminate,
   isStacked,
+  count,
+  index,
   onClick,
 }: RowProps) => (
   <Combobox.Option
@@ -52,7 +60,7 @@ const Row = ({
     aria-checked={isIndeterminate ? "mixed" : isChecked}
     onClick={onClick}
   >
-    <Flex align="center" gap="sm" miw={0}>
+    <Flex align="center" gap="sm" miw={0} w="100%">
       <Checkbox
         variant={isStacked ? "stacked" : undefined}
         checked={isChecked}
@@ -62,6 +70,16 @@ const Row = ({
         tabIndex={-1}
       />
       <Ellipsified>{label}</Ellipsified>
+      {count !== undefined && (
+        <Text
+          className={S.count}
+          style={{ "--row-index": index }}
+          fz="sm"
+          c="text-secondary"
+        >
+          {count}
+        </Text>
+      )}
     </Flex>
   </Combobox.Option>
 );
@@ -73,6 +91,7 @@ export const CheckboxValueList = ({
   query,
   keys,
   allowSelectAll,
+  counts,
   emptyMessage,
   onChange,
 }: CheckboxValueListProps) => {
@@ -139,16 +158,23 @@ export const CheckboxValueList = ({
               isChecked={isSelectedAll}
               isIndeterminate={isSelectedAllIndeterminate}
               isStacked
+              index={0}
               onClick={() =>
                 onChange(isSelectedAll ? [] : items.map(({ value }) => value))
               }
             />
           )}
-          {items.map(({ value, label, isChecked }) => (
+          {items.map(({ value, label, isChecked }, index) => (
             <Row
               key={value}
               label={label}
               isChecked={isChecked}
+              count={
+                counts
+                  ? formatNumber(counts.get(value) ?? 0, { compact: true })
+                  : undefined
+              }
+              index={index}
               onClick={() => onChange(toggleValue(selectedValues, value))}
             />
           ))}

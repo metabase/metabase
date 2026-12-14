@@ -1,0 +1,19 @@
+.count {
+  flex-shrink: 0;
+  margin-left: auto;
+  animation: appear 180ms ease backwards;
+  animation-delay: calc(var(--row-index) * 30ms + 120ms);
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateX(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .count {
+    animation: none;
+  }
+}

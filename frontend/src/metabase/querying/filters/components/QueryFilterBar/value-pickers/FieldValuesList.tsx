@@ -13,7 +13,10 @@ import {
 } from "metabase/querying/common/components/FieldValuePicker/utils";
 import { getFieldOptions } from "metabase/querying/common/utils";
 import { Center, Ellipsified, Loader } from "metabase/ui";
+import * as Lib from "metabase-lib";
 import type { FieldId, FieldValue } from "metabase-types/api";
+
+import { useValueCounts } from "../stats/use-value-counts";
 
 import { CheckboxValueList } from "./CheckboxValueList";
 
@@ -56,6 +59,8 @@ type FieldValuesListProps = ValuePickerProps & {
   fieldId: FieldId;
   canListValues: boolean;
   canSearchValues: boolean;
+  sourceQuery: Lib.Query;
+  stageIndex: number;
 };
 
 type FieldValuesState = {
@@ -115,7 +120,7 @@ const useFieldValues = ({
 };
 
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, onChange } = props;
+  const { parts, query, keys, sourceQuery, stageIndex, onChange } = props;
   const {
     values,
     isLoading,
@@ -124,6 +129,12 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     canSelectAll,
     shouldShowSearchPrompt,
   } = useFieldValues(props);
+  const column = parts.column.value;
+  const counts = useValueCounts({
+    query: sourceQuery,
+    stageIndex,
+    column: canSelectAll && Lib.isColumnMetadata(column) ? column : null,
+  });
 
   if (isLoading) {
     return <PickerLoader />;
@@ -142,6 +153,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
       query={query}
       keys={keys}
       allowSelectAll={canSelectAll}
+      counts={counts}
       emptyMessage={<FreeTextMessage query={query} />}
       onChange={(newValues) =>
         onChange({ values: newValues, shouldCommit: false })

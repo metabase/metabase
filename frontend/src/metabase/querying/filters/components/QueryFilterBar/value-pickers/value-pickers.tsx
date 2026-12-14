@@ -81,6 +81,8 @@ export const renderValuePicker = (
         <Box w="20rem">
           <FieldValuesList
             {...props}
+            sourceQuery={query}
+            stageIndex={stageIndex}
             fieldId={fieldId}
             canListValues={canListValues}
             canSearchValues={canSearchValues}
