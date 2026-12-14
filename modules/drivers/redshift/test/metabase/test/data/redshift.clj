@@ -766,14 +766,25 @@
   [_driver database-name]
   (dataset-schema database-name))
 
+(defn- do-with-one-connection
+  [driver details f]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver
+   (sql-jdbc.conn/connection-details->spec driver details)
+   {:write? true}
+   (fn [^java.sql.Connection conn]
+     (f {:connection conn}))))
+
 (defn drop-if-exists-and-create-roles!
   [driver details roles]
-  (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
-    (doseq [[role-name _table-perms] roles]
-      (let [role-name (sql.tx/qualify-and-quote driver role-name)]
-        (doseq [statement [(format "DROP USER IF EXISTS %s;" role-name)
-                           (format "CREATE USER %s WITH PASSWORD '%s';" role-name (:password details))]]
-          (jdbc/execute! spec [statement] {:transaction? false}))))))
+  (do-with-one-connection
+   driver details
+   (fn [spec]
+     (doseq [[role-name _table-perms] roles]
+       (let [role-name (sql.tx/qualify-and-quote driver role-name)]
+         (doseq [statement [(format "DROP USER IF EXISTS %s;" role-name)
+                            (format "CREATE USER %s WITH PASSWORD '%s';" role-name (:password details))]]
+           (jdbc/execute! spec [statement] {:transaction? false})))))))
 
 (defn- table-schema
   "The schema in a table name that [[sql.tx/qualify-and-quote]] made, like `\"schema\".\"table\"`."
@@ -790,17 +801,19 @@
 
 (defn grant-table-perms-to-roles!
   [driver details roles]
-  (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
-    (doseq [[role-name table-perms] roles]
-      (let [role-name (sql.tx/qualify-and-quote driver role-name)]
-        (doseq [schema (table-perms-schemas table-perms)]
-          (jdbc/execute! spec
-                         [(format "GRANT USAGE ON SCHEMA \"%s\" TO %s" schema role-name)]
-                         {:transaction? false}))
-        (doseq [[table-name _perms] table-perms]
-          (jdbc/execute! spec
-                         [(format "GRANT SELECT ON %s TO %s" table-name role-name)]
-                         {:transaction? false}))))))
+  (do-with-one-connection
+   driver details
+   (fn [spec]
+     (doseq [[role-name table-perms] roles]
+       (let [role-name (sql.tx/qualify-and-quote driver role-name)]
+         (doseq [schema (table-perms-schemas table-perms)]
+           (jdbc/execute! spec
+                          [(format "GRANT USAGE ON SCHEMA \"%s\" TO %s" schema role-name)]
+                          {:transaction? false}))
+         (doseq [[table-name _perms] table-perms]
+           (jdbc/execute! spec
+                          [(format "GRANT SELECT ON %s TO %s" table-name role-name)]
+                          {:transaction? false})))))))
 
 (defmethod tx/create-and-grant-roles! :redshift
   [driver details roles _user-name _default-role]
@@ -809,24 +822,26 @@
 
 (defmethod tx/drop-roles! :redshift
   [driver details roles _user-name]
-  (let [spec           (sql-jdbc.conn/connection-details->spec driver details)
-        session-schema (unique-session-schema)]
-    (doseq [[role-name table-perms] roles]
-      (let [role-name      (sql.tx/qualify-and-quote driver role-name)
-            shared-schemas (remove #{session-schema} (table-perms-schemas table-perms))
-            shared-tables  (remove #(= session-schema (table-schema %)) (keys table-perms))
-            statements     (concat
-                            ;; In a shared schema, revoke only what was granted. Other test runs are reading the
-                            ;; other tables in it, and may be granting on them.
-                            (for [table-name shared-tables]
-                              (format "REVOKE ALL PRIVILEGES ON %s FROM %s" table-name role-name))
-                            (for [schema shared-schemas]
-                              (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s" schema role-name))
-                            [(format "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA \"%s\" FROM %s"
-                                     session-schema role-name)
-                             (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s;" session-schema role-name)
-                             (format "DROP USER IF EXISTS %s" role-name)])]
-        (doseq [statement statements]
-          (jdbc/execute! spec [statement] {:transaction? false}))))))
+  (do-with-one-connection
+   driver details
+   (fn [spec]
+     (doseq [[role-name table-perms] roles]
+       (let [role-name      (sql.tx/qualify-and-quote driver role-name)
+             session-schema (unique-session-schema)
+             shared-schemas (remove #{session-schema} (table-perms-schemas table-perms))
+             shared-tables  (remove #(= session-schema (table-schema %)) (keys table-perms))
+             statements     (concat
+                             ;; In a shared schema, revoke only what was granted. Other test runs are reading the
+                             ;; other tables in it, and may be granting on them.
+                             (for [table-name shared-tables]
+                               (format "REVOKE ALL PRIVILEGES ON %s FROM %s" table-name role-name))
+                             (for [schema shared-schemas]
+                               (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s" schema role-name))
+                             [(format "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA \"%s\" FROM %s"
+                                      session-schema role-name)
+                              (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s;" session-schema role-name)
+                              (format "DROP USER IF EXISTS %s" role-name)])]
+         (doseq [statement statements]
+           (jdbc/execute! spec [statement] {:transaction? false})))))))
 
 (defmethod sql.tx/generated-column-sql :redshift [_ _] nil)

@@ -44,6 +44,6 @@
                           #'doctor.task-history/task-history-tool
                           #'doctor.notification/alerts-and-subscriptions-tool
                           #'metabot.tools/read-resource-tool
-                           #'doctor-search-tool
-                           #'doctor.docs/search-docs-tool
-                           #'doctor.docs/read-doc-tool]})
+                          #'doctor-search-tool
+                          #'doctor.docs/search-docs-tool
+                          #'doctor.docs/read-doc-tool]})

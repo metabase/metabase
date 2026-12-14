@@ -213,6 +213,7 @@
     (doseq [database (data-studio.db/databases db-ids)]
       (driver.u/with-database-log-context database
         (try
+          (driver.u/check-not-stub database)
           (binding [driver.settings/*allow-testing-h2-connections* true
                     driver.settings/*allow-testing-sqlite-connections* true]
             (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))

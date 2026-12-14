@@ -8,6 +8,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.curation :as metabot.curation]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -79,7 +80,7 @@
             (is (= #{["card" vq] ["card" oq] ["table" pt]} source)
                 "source-of-truth marks verified/official cards and published-final tables curated")
             (is (= (->strs source) (->strs indexed))
-                "source-of-truth agrees with the index's precomputed curated column")))))))
+                "source-of-truth agrees with the curated flag of search results")))))))
 
 (deftest curated-ids-parity-with-search-filter-test
   (testing "curated-ids agrees with `search :curated true` over every model it recognizes, in more than one batch,
@@ -169,16 +170,23 @@
                          ["table" pt] ["table" st] ["table" it] ["table" ht] ["table" xt]
                          ;; a duplicate id is judged once and returned once
                          ["card" vq]]
-                source  (with-redefs [metabot.curation/curation-batch-size 2]
-                          (metabot.curation/curated-ids items))
-                indexed (into #{} (comp (filter :curated) (map (juxt :model :id)))
-                              (search.tu/search-results "parityfixture"))
+                source  #(with-redefs [metabot.curation/curation-batch-size 2]
+                           (metabot.curation/curated-ids items))
+                indexed #(into #{} (comp (filter :curated) (map (juxt :model :id)))
+                               (search.tu/search-results "parityfixture"))
                 ->strs  #(into #{} (map (fn [[m id]] [m (str id)])) %)]
-            (is (= #{["card" vq] ["card" oq] ["metric" lm] ["metric" om] ["card" sq] ["dashboard" od] ["dashboard" sd]
-                     ["table" pt]}
-                   source))
-            (is (= (->strs source) (->strs indexed))
-                "source-of-truth agrees with the index's precomputed curated column")))))))
+            (testing "while synced content isn't official, verified items and Official collections are curated"
+              (is (= #{["card" vq] ["card" oq] ["metric" lm] ["metric" om] ["dashboard" od] ["table" pt]}
+                     (source)))
+              (is (= (->strs (source)) (->strs (indexed)))
+                  "source-of-truth agrees with the curated flag of search results"))
+            (testing "while synced content is official, synced items are curated, and verified items and Official
+                      collections aren't"
+              (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                (is (= #{["metric" lm] ["card" sq] ["dashboard" sd] ["table" pt]}
+                       (source)))
+                (is (= (->strs (source)) (->strs (indexed)))
+                    "source-of-truth agrees with the curated flag of search results")))))))))
 
 (deftest curated-ids-table-publication-test
   (mt/with-temp [:model/Database {db :id} {}
