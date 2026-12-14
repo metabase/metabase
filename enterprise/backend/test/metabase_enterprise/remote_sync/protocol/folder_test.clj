@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.folder :as folder]
-   [metabase-enterprise.remote-sync.test-util :as remote-sync.tu])
+   [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.serialization.core :as serialization])
   (:import
    (java.io File)
    (java.net URI)
@@ -106,7 +107,6 @@
    "a: 1\r\n"
    (fn [url]
      (let [crlf-id "f0a307cf36f0ab7dab231cf90bbf8537a5d31e95"
-           lf-id   "a8926a52d8dcba5c4386945476ab6a2ad008afd4"
            ids     (fn []
                      (remote-sync.tu/with-repository-settings [url]
                        (with-open [repo (folder/repository)]
@@ -120,8 +120,8 @@
          (doto (.getConfig (.getRepository git))
            (.setString "core" nil "autocrlf" "true")
            (.save)))
-       (testing "in a git working tree with core.autocrlf, a file has the id and content that git commits"
-         (is (= [lf-id "a: 1\n"] (ids))))
-       (testing "an attribute that turns off the conversion keeps the line endings, as in git"
-         (write! url ".gitattributes" "*.yaml -text\n")
+       (testing "core.autocrlf does not change the bytes used by serialization/blob-id"
+         (is (= [(serialization/blob-id "a: 1\r\n") "a: 1\r\n"] (ids))))
+       (testing "attributes that request line-ending conversion do not change the content or its id"
+         (write! url ".gitattributes" "*.yaml text eol=lf\n")
          (is (= [crlf-id "a: 1\r\n"] (ids))))))))

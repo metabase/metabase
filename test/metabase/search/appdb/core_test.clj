@@ -129,10 +129,10 @@
                                :search-string              "ibis"
                                :search-engine              "appdb"
                                :calculate-available-models? true
-                               :limit                      2}))
+                               :limit-int                  2}))
 
 (deftest indexed-keyword-table-permission-grant-sets-test
-  (let [ctx        (assoc (timing-search-context) :is-superuser? false :is-data-analyst? false :models #{"table"})
+  (let [ctx        (assoc (timing-search-context) :is-superuser? false :models #{"table"})
         column     [:cast :search_index.model_id :integer]
         grant-set? (fn [ctx]
                      (let [clause (search.permissions/permitted-tables-clause ctx column)]

@@ -7,7 +7,7 @@ import { Flex, Loader, Skeleton, Stack, Text } from "metabase/ui";
 export const LoadingSpinner = ({ text }: { text?: string }) => (
   <Flex align="center" justify="center" h="100%" gap="lg">
     <Loader size="lg" />
-    {!!text && <Text color="text-secondary">{text}</Text>}
+    {!!text && <Text c="text-secondary">{text}</Text>}
   </Flex>
 );
 

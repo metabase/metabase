@@ -174,6 +174,12 @@
                                                        :report report})))))]
       {:status :success :task_id (:id task)})))
 
+(api.macros/defendpoint :get "/has-synced-content" :- ::remote-sync.schema/has-synced-content-response
+  "Whether the app DB holds any content in the scope of a Git sync pull, even when Git sync is not configured."
+  []
+  (api/check-superuser)
+  {:has_synced_content (sync/has-synced-content?)})
+
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
   "Whether the synced content of this instance changed since the last sync; always false in the `folder` mode, whose
   folder keeps no history."
