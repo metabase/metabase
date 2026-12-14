@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 
 import { AppSwitcher } from "metabase/nav/components/AppSwitcher";
-import {
-  AreaContent,
-  CONTENT_PADDING_X,
-} from "metabase/nav/components/AreaLayout";
+import { AreaLayoutContent } from "metabase/nav/components/AreaLayoutContent";
+import { AREA_LAYOUT_CONTENT_PADDING_X } from "metabase/nav/constants";
 import { Box } from "metabase/ui";
 
 import { SdkReactVersionAlert } from "./SdkReactVersionAlert";
@@ -32,14 +30,14 @@ export function EmbeddingHubContent({
       <Box
         pos="absolute"
         top="1.5rem"
-        right={CONTENT_PADDING_X}
+        right={AREA_LAYOUT_CONTENT_PADDING_X}
         bg="background_page-secondary"
         bdrs="50%"
         style={{ zIndex: 10 }}
       >
         <AppSwitcher />
       </Box>
-      <AreaContent fullWidth={fullWidth}>
+      <AreaLayoutContent fullWidth={fullWidth}>
         {fullWidth ? (
           <>
             <SdkReactVersionAlert />
@@ -56,7 +54,7 @@ export function EmbeddingHubContent({
             {children}
           </Box>
         )}
-      </AreaContent>
+      </AreaLayoutContent>
     </Box>
   );
 }

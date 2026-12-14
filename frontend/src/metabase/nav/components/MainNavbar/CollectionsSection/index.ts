@@ -1,1 +1,1 @@
-export { CollectionsSection } from "./CollectionsSection";
+export * from "./CollectionsSection";

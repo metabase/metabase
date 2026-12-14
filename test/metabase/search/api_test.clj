@@ -2273,7 +2273,7 @@
                                                                                                                                      :visualization_settings {}
                                                                                                                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                                                                                                      :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id}]]
+        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id :authority_level nil :is_remote_synced false}]]
                  [top-card-id []]}
                (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
                     :data
@@ -2296,7 +2296,7 @@
                                                                                                                                      :visualization_settings {}
                                                                                                                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                                                                                                      :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id}]]
+        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id :authority_level nil :is_remote_synced false}]]
                  [top-card-id []]}
                (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
                     :data
@@ -2394,7 +2394,9 @@
                     :authority_level nil
                     :effective_ancestors [{:id top-col-id
                                            :name "top level col"
-                                           :type "library-dashboards"}]}
+                                           :type "library-dashboards"
+                                           :authority_level nil
+                                           :is_remote_synced false}]}
                    (:collection leaf-card-response)))))))))
 
 (deftest ^:synchronized force-reindex-test
