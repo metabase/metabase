@@ -1,1 +1,1 @@
-export { RecentsList } from "./RecentsList";
+export * from "./RecentsList";

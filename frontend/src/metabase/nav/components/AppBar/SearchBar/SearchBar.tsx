@@ -13,8 +13,8 @@ import { modelToUrl } from "metabase/urls";
 import { isSmallScreen } from "metabase/utils/dom";
 import type { SearchResult } from "metabase-types/api";
 
-import { APP_BAR_HEIGHT } from "../../constants";
-import { RecentsList } from "../RecentsList";
+import { APP_BAR_HEIGHT } from "../../../constants";
+import { RecentsList } from "../../RecentsList";
 
 import S from "./SearchBar.module.css";
 import { SearchResultsDropdown } from "./SearchResultsDropdown";

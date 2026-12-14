@@ -5,17 +5,14 @@ import { getErrorMessage } from "metabase/api/utils";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
 import { Box, Flex, Icon, Skeleton, Tooltip } from "metabase/ui";
 
-import { useCloseNavbarOnSmallScreen } from "../../../../hooks";
-import type { NavbarCollection } from "../../types";
+import { useCloseNavbarOnSmallScreen } from "../../hooks";
+import type { CollectionTreeSelection, NavbarCollection } from "../../types";
 import { getChildCollectionsRequest } from "../../utils";
-import { useChildCollectionsPrefetch } from "../hooks";
-import type {
-  CollectionTreeExpansion,
-  CollectionTreeSelection,
-} from "../types";
-import { hasChildCollections, isVisibleCollection } from "../utils";
+import type { CollectionTreeExpansion } from "../types";
 
 import { SidebarCollectionLink } from "./SidebarCollectionLink";
+import { useChildCollectionsPrefetch } from "./hooks";
+import { hasChildCollections, isVisibleCollection } from "./utils";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];

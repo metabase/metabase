@@ -34,6 +34,11 @@ export type NavbarSelection = {
   nonEntity?: SelectedItem;
 };
 
+export type CollectionTreeSelection = {
+  selectedId: SelectedItem["id"];
+  ancestorIds: CollectionId[];
+};
+
 export type DataLinks = {
   hasDatabasesLink: boolean;
   hasModelsLink: boolean;

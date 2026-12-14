@@ -1,26 +1,8 @@
-import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import type { CollectionId } from "metabase-types/api";
 
-import type { NavbarCollection } from "../types";
-import { hasContentModel } from "../utils";
+import type { CollectionTreeSelection, NavbarCollection } from "../types";
 
-import type { CollectionTreeSelection } from "./types";
-
-export function isVisibleCollection(collection: NavbarCollection): boolean {
-  return (
-    !isLibraryRootOrSubCollection(collection) ||
-    hasContentModel(collection.here) ||
-    hasContentModel(collection.below)
-  );
-}
-
-export function hasChildCollections(collection: NavbarCollection): boolean {
-  return isLibraryRootOrSubCollection(collection)
-    ? hasContentModel(collection.below)
-    : (collection.here?.includes("collection") ?? false);
-}
-
-export function isCollectionOnSelectedPath(
+function isCollectionOnSelectedPath(
   collection: NavbarCollection,
   treeSelection: CollectionTreeSelection,
 ): boolean {
@@ -50,10 +32,4 @@ export function getSelectedPathIds(
         ...literalPathIds,
       ]
     : [...treeSelection.ancestorIds, ...literalPathIds];
-}
-
-export function getAncestorIds(
-  effectiveLocation: string | undefined,
-): CollectionId[] {
-  return (effectiveLocation ?? "").split("/").filter(Boolean).map(Number);
 }

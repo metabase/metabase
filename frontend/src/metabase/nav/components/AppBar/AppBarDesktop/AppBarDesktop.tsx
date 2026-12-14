@@ -11,12 +11,12 @@ import type { CollectionId, SearchResult } from "metabase-types/api";
 
 import { APP_BAR_HEIGHT } from "../../../constants";
 import { AppSwitcher } from "../../AppSwitcher";
-import { SearchBar } from "../../SearchBar";
-import { SearchButton } from "../../SearchButton";
 import AppBarS from "../AppBar.module.css";
 import { AppBarInfo } from "../AppBarInfo";
 import { AppBarLogo } from "../AppBarLogo";
 import { AppBarToggle } from "../AppBarToggle";
+import { SearchBar } from "../SearchBar";
+import { SearchButton } from "../SearchButton";
 
 import S from "./AppBarDesktop.module.css";
 import { NewItemButton } from "./NewItemButton";

@@ -18,15 +18,11 @@ import { AddDataModal } from "../../AddDataModal";
 import { SidebarHeading } from "../../SidebarHeading";
 import { SidebarLink } from "../../SidebarLink";
 import { SidebarSection } from "../../SidebarSection";
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
-import {
-  trackAddDataModalOpened,
-  trackOnboardingChecklistOpened,
-} from "../analytics";
-import type { NavbarSelection } from "../types";
+import { CollectionTree } from "../CollectionTree";
+import { trackAddDataModalOpened } from "../analytics";
+import type { CollectionTreeSelection, NavbarSelection } from "../types";
+
+import { trackOnboardingChecklistOpened } from "./analytics";
 
 type GettingStartedSectionProps = {
   rootCollections: CollectionItem[];

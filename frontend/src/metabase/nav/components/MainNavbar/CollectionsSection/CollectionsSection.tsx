@@ -24,14 +24,11 @@ import type { Collection, CollectionItem } from "metabase-types/api";
 import { SidebarHeading } from "../../SidebarHeading";
 import { SidebarLink } from "../../SidebarLink";
 import { SidebarSection } from "../../SidebarSection";
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
-import { trackNewCollectionFromNavInitiated } from "../analytics";
+import { CollectionTree } from "../CollectionTree";
 import { useIsTenantsActive } from "../hooks";
-import type { NavbarSelection } from "../types";
+import type { CollectionTreeSelection, NavbarSelection } from "../types";
 
+import { trackNewCollectionFromNavInitiated } from "./analytics";
 import { getUserTenantCollectionId } from "./selectors";
 import { getNavbarCollections } from "./utils";
 

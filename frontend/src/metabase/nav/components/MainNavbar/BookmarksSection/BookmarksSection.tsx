@@ -38,9 +38,9 @@ import * as Urls from "metabase/urls";
 import { isFocusVisible } from "metabase/utils/dom";
 import type { Bookmark } from "metabase-types/api";
 
-import { useCloseNavbarOnSmallScreen } from "../../../hooks";
 import { SidebarHeading } from "../../SidebarHeading";
 import { SidebarSection } from "../../SidebarSection";
+import { useCloseNavbarOnSmallScreen } from "../hooks";
 import type { NavbarSelection, SelectedItem } from "../types";
 
 import S from "./BookmarksSection.module.css";

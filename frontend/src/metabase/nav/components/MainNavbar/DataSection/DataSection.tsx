@@ -7,12 +7,12 @@ import { useUserSetting } from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { useCloseNavbarOnSmallScreen } from "../../../hooks";
 import { AddDataModal } from "../../AddDataModal";
 import { SidebarHeading } from "../../SidebarHeading";
 import { SidebarLink } from "../../SidebarLink";
 import { SidebarSection } from "../../SidebarSection";
 import { trackAddDataModalOpened } from "../analytics";
+import { useCloseNavbarOnSmallScreen } from "../hooks";
 import type { DataLinks, NavbarSelection } from "../types";
 
 type DataSectionProps = {

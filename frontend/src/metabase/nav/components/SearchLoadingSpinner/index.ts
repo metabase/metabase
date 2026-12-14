@@ -1,1 +1,1 @@
-export { SearchLoadingSpinner } from "./SearchLoadingSpinner";
+export * from "./SearchLoadingSpinner";

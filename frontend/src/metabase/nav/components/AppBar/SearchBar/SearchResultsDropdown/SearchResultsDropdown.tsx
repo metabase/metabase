@@ -4,8 +4,8 @@ import { jt, t } from "ttag";
 import { Group, Icon, Paper, Text, rem } from "metabase/ui";
 import type { SearchResult } from "metabase-types/api";
 
-import { APP_BAR_HEIGHT } from "../../../constants";
-import { SearchResults } from "../../SearchResults";
+import { APP_BAR_HEIGHT } from "../../../../constants";
+import { SearchResults } from "../../../SearchResults";
 
 import S from "./SearchResultsDropdown.module.css";
 

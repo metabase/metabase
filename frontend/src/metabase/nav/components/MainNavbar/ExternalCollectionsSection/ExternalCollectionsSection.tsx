@@ -13,10 +13,8 @@ import type { CollectionItem } from "metabase-types/api";
 import { SidebarHeading } from "../../SidebarHeading";
 import { SidebarLink } from "../../SidebarLink";
 import { SidebarSection } from "../../SidebarSection";
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
+import { CollectionTree } from "../CollectionTree";
+import type { CollectionTreeSelection } from "../types";
 
 type ExternalCollectionsSectionProps = {
   hasExternalCollections: boolean;
