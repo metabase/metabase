@@ -40,6 +40,11 @@
   [_driver _feature _database]
   false)
 
+;; Redshift rejects SAVEPOINT, so the driver's `do-with-test-connection` can't recover from a failed statement.
+(defmethod driver/database-supports? [:redshift :test/transforms-testing-continues-after-error]
+  [_driver _feature _database]
+  false)
+
 ;; we don't need to add test extensions here because redshift derives from Postgres and thus already has test
 ;; extensions
 
