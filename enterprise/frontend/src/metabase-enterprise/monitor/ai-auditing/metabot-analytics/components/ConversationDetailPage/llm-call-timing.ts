@@ -1,4 +1,4 @@
-import { msgid, ngettext, t } from "ttag";
+import { c, msgid, ngettext, t } from "ttag";
 
 import { formatNumber } from "metabase/utils/formatting";
 import { formatDurationLong } from "metabase/utils/formatting/duration";
@@ -69,14 +69,24 @@ export function getLlmCallTimingDetail(call: LlmCallTiming): string | null {
   if (call.status !== "error") {
     return null;
   }
-  const details = [call.error_class ?? t`Unknown error`];
-  if (call.duration_ms != null) {
-    const duration = formatDurationLong(call.duration_ms);
-    details.push(t`Took ${duration}`);
+  const error = call.error_class ?? t`Unknown error`;
+  const duration =
+    call.duration_ms != null ? formatDurationLong(call.duration_ms) : null;
+  const delay =
+    call.retry_delay_ms != null
+      ? formatDurationLong(call.retry_delay_ms)
+      : null;
+  if (duration != null && delay != null) {
+    return c("{0} is an error name, {1} and {2} are durations")
+      .t`${error} · Took ${duration} · Retried after ${delay}`;
   }
-  if (call.retry_delay_ms != null) {
-    const delay = formatDurationLong(call.retry_delay_ms);
-    details.push(t`Retried after ${delay}`);
+  if (duration != null) {
+    return c("{0} is an error name, {1} is a duration")
+      .t`${error} · Took ${duration}`;
   }
-  return details.join(" · ");
+  if (delay != null) {
+    return c("{0} is an error name, {1} is a duration")
+      .t`${error} · Retried after ${delay}`;
+  }
+  return error;
 }

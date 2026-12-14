@@ -1,3 +1,4 @@
+import { hasMessageStatusRow } from "metabase/metabot/components/MetabotChat/status-row";
 import type {
   MetabotMessage,
   MetabotMessagePart,
@@ -34,14 +35,17 @@ export function getTimelineRowKey(messageId: string, partId?: string): string {
   return partId == null ? messageId : `${messageId}/${partId}`;
 }
 
+/**
+ * The key of the slot after the last part of a reply that renders no status
+ * row. Only LLM call rows go there.
+ */
+export function getReplyEndRowKey(messageId: string): string {
+  return `${messageId}/llm-call/end`;
+}
+
 /** The key of the row of one LLM call attempt of a reply. */
 export function getLlmCallRowKey(messageId: string, llmCallId: number): string {
   return `${messageId}/llm-call/${llmCallId}`;
-}
-
-/** A part that an LLM call writes, as opposed to a tool call or its result. */
-function isLlmOutputPart(part: MetabotMessagePart): boolean {
-  return part.type === "text" || part.type === "chain_of_thought";
 }
 
 type ReplyStep = {
@@ -56,9 +60,9 @@ type ReplyStep = {
 
 /**
  * The steps of a reply. An LLM call writes texts and then asks for tool calls,
- * so a step is a run of parts that ends with its tool calls and their
- * results. The next step starts at the next text or chain of thought, or at a
- * tool call that another LLM call asked for.
+ * so a step is a run of parts that ends with its tool calls. The next step
+ * starts at the next part that is no tool call, or at a tool call that another
+ * LLM call asked for.
  */
 function getReplySteps(
   message: MetabotMessage,
@@ -78,7 +82,7 @@ function getReplySteps(
         : undefined;
     const isNewStep =
       current == null ||
-      (current.hasToolCall && isLlmOutputPart(part)) ||
+      (current.hasToolCall && part.type !== "tool_call") ||
       // a tool call that another LLM call asked for, with no text before it
       (llmCallId != null &&
         current.llmCallIds.size > 0 &&
@@ -104,11 +108,30 @@ function getReplySteps(
 }
 
 /**
+ * The key of the row before which the attempts with no step of their own go:
+ * the first part after the last tool call, else the status row, else the end
+ * slot.
+ */
+function getReplyFinalRowKey(
+  message: MetabotMessage,
+  steps: ReplyStep[],
+): string {
+  const lastStep = steps.at(-1);
+  if (lastStep != null && !lastStep.hasToolCall) {
+    return lastStep.rowKey;
+  }
+  return hasMessageStatusRow(message.status, message.parts.length)
+    ? getTimelineRowKey(message.id)
+    : getReplyEndRowKey(message.id);
+}
+
+/**
  * The LLM call attempts of a reply, by the key of the row they go before. An
  * attempt goes before the step whose tool calls it asked for. An attempt that
  * asked for none, as a failed one or the one that wrote the final text, goes
  * before the first step of the same or a later iteration, or else before the
- * final text, or else before the status row of the reply.
+ * first part after the last tool call, or else before the status row of the
+ * reply, or else in the end slot. All parts count as shown, as in debug mode.
  */
 function getReplyLlmCallsByRowKey(
   message: MetabotMessage,
@@ -120,11 +143,7 @@ function getReplyLlmCallsByRowKey(
   }
 
   const steps = getReplySteps(message, timing);
-  const lastStep = steps.at(-1);
-  const finalRowKey =
-    lastStep != null && !lastStep.hasToolCall
-      ? lastStep.rowKey
-      : getTimelineRowKey(message.id);
+  const finalRowKey = getReplyFinalRowKey(message, steps);
 
   for (const call of timing.llm_calls) {
     const step =
@@ -253,6 +272,7 @@ export function getTimelineRows(
         }),
         ...getLlmCallRows(statusRowKey),
         { key: statusRowKey, kind: null, time: null },
+        ...getLlmCallRows(getReplyEndRowKey(message.id)),
       ];
     },
   );

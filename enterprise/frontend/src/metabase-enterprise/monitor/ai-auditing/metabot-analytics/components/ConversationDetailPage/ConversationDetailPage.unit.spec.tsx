@@ -997,6 +997,60 @@ describe("ConversationDetailPage", () => {
         ).toBeInTheDocument();
       });
 
+      it("shows the last LLM call of a done reply that ends with a tool call, as the end of the line", async () => {
+        setup({
+          conversation: {
+            ...createConversation([
+              {
+                ...userMessage("u1", null, "search orders"),
+                created_at: at(3),
+              },
+              agentMessage("a1", "u1", "let me search", toolCallPart("a1")),
+            ]),
+            timings: [
+              createMessageTiming({
+                message_id: "a1",
+                llm_calls: [
+                  createLlmCallTiming({
+                    id: 1,
+                    iteration: 1,
+                    started_at: at(4),
+                  }),
+                  createLlmCallTiming({
+                    id: 2,
+                    iteration: 2,
+                    started_at: at(9),
+                  }),
+                ],
+                tool_calls: [
+                  createToolCallTiming({
+                    call_id: "a1-tool-call",
+                    created_at: at(7),
+                    llm_call_id: 1,
+                  }),
+                ],
+              }),
+            ],
+          },
+        });
+
+        expect(await screen.findByText("let me search")).toBeInTheDocument();
+        expect(screen.getAllByTestId("llm-call-row")).toHaveLength(2);
+        expect(getTimelineEntries()).toEqual([
+          { kind: "user", time: formatTimelineTime(at(3)) },
+          { kind: "llm", time: formatTimelineTime(at(4)) },
+          { kind: "reply", time: formatTimelineTime(at(7)) },
+          { kind: "tool", time: formatTimelineTime(at(7)) },
+          { kind: "llm", time: formatTimelineTime(at(9)) },
+        ]);
+        const entries = screen.getAllByTestId("conversation-timeline-entry");
+        const toolEntry = entries[3];
+        const lastEntry = entries[4];
+        expect(toolEntry).toHaveAttribute("data-line-below");
+        expect(lastEntry).toHaveAttribute("data-line-above");
+        expect(lastEntry).not.toHaveAttribute("data-line-below");
+      });
+
       it("shows the model, the tokens and the time an LLM call took in its row", async () => {
         setup({
           conversation: llmCallConversation([

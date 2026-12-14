@@ -1,5 +1,6 @@
 import {
   createMockMetabotChainOfThoughtPart,
+  createMockMetabotGeneratedCardPart,
   createMockMetabotTextPart,
   createMockMetabotToolCallPart,
   createMockParentedMessage,
@@ -14,6 +15,7 @@ import type {
 import {
   getLlmCallRowKey,
   getLlmCallsByRowKey,
+  getReplyEndRowKey,
   getTimelinePassRow,
   getTimelineRowKey,
   getTimelineRows,
@@ -294,14 +296,16 @@ describe("getTimelinePassRow", () => {
 describe("LLM call rows", () => {
   const llmKey = (id: number) => getLlmCallRowKey("a1", id);
   const partKey = (partId?: string) => getTimelineRowKey("a1", partId);
+  const endKey = getReplyEndRowKey("a1");
 
   interface ReplySetupOpts {
     parts: NonNullable<Parameters<typeof message>[1]>["parts"];
+    status?: NonNullable<Parameters<typeof message>[1]>["status"];
     timing: Partial<MessageTiming>;
   }
 
-  function setupReply({ parts, timing }: ReplySetupOpts) {
-    const reply = message("a1", { parts });
+  function setupReply({ parts, status, timing }: ReplySetupOpts) {
+    const reply = message("a1", { parts, status });
     const messages = [user, reply];
     const timings = [messageTiming(timing)];
     const rows = getTimelineRows(messages, { messages, timings });
@@ -370,9 +374,10 @@ describe("LLM call rows", () => {
     expect(rows.get(llmKey(1))?.kind).toBe("llm");
   });
 
-  it("puts a last attempt that wrote no part before the status row", () => {
+  it("puts a last attempt that wrote no part before the status row of a reply that shows one", () => {
     const { keys, getCallIds } = setupReply({
       parts: [toolCall("call-1")],
+      status: { type: "aborted" },
       timing: {
         llm_calls: [
           llmCallTiming(1, 1),
@@ -383,7 +388,28 @@ describe("LLM call rows", () => {
     });
 
     expect(getCallIds(partKey())).toEqual([2]);
+    expect(getCallIds(endKey)).toBeUndefined();
     expect(keys.slice(-2)).toEqual([llmKey(2), partKey()]);
+  });
+
+  it("puts a last attempt that wrote no part of a done reply in the end slot, as the last marker", () => {
+    const { keys, rows, getCallIds } = setupReply({
+      parts: [toolCall("call-1")],
+      status: { type: "done" },
+      timing: {
+        llm_calls: [llmCallTiming(1, 1), llmCallTiming(2, 2)],
+        tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 1)],
+      },
+    });
+
+    expect(getCallIds(endKey)).toEqual([2]);
+    expect(getCallIds(partKey())).toBeUndefined();
+    expect(keys.slice(-3)).toEqual([partKey("call-1"), partKey(), llmKey(2)]);
+    expect(rows.get(partKey("call-1"))).toMatchObject({ hasLineBelow: true });
+    expect(rows.get(llmKey(2))).toMatchObject({
+      hasLineAbove: true,
+      hasLineBelow: false,
+    });
   });
 
   it("starts a step at a tool call that another LLM call asked for, with no text before it", () => {
@@ -421,7 +447,7 @@ describe("LLM call rows", () => {
     ]);
   });
 
-  it("starts a step at a chain of thought, but not at a data part, after a tool call", () => {
+  it("starts a step at a chain of thought after a tool call", () => {
     const { getCallIds } = setupReply({
       parts: [
         toolCall("call-1"),
@@ -443,6 +469,49 @@ describe("LLM call rows", () => {
     });
 
     expect(getCallIds(partKey("thought-1"))).toEqual([2]);
+    expect(getCallIds(partKey("text-1"))).toEqual([3]);
+  });
+
+  it("starts a step at a data part after a tool call, and puts the last attempt before it", () => {
+    const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
+    const { keys, getCallIds } = setupReply({
+      parts: [toolCall("call-1"), chart, text("text-1")],
+      timing: {
+        llm_calls: [llmCallTiming(1, 1), llmCallTiming(2, 2)],
+        tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 1)],
+      },
+    });
+
+    expect(getCallIds(partKey("chart-1"))).toEqual([2]);
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("chart-1"),
+      partKey("text-1"),
+      partKey(),
+    ]);
+  });
+
+  it("puts the attempt of a step that starts at a data part before the data part", () => {
+    const chart = createMockMetabotGeneratedCardPart({ id: "chart-1" });
+    const { getCallIds } = setupReply({
+      parts: [toolCall("call-1"), chart, toolCall("call-2"), text("text-1")],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [
+          toolCallTiming("call-1", FIRST_CALL_TIME, 1),
+          toolCallTiming("call-2", SECOND_CALL_TIME, 2),
+        ],
+      },
+    });
+
+    expect(getCallIds(partKey("chart-1"))).toEqual([2]);
     expect(getCallIds(partKey("text-1"))).toEqual([3]);
   });
 

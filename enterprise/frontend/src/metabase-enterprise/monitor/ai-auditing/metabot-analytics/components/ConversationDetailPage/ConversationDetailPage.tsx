@@ -76,6 +76,7 @@ import {
   type TimelineRow,
   getLlmCallRowKey,
   getLlmCallsByRowKey,
+  getReplyEndRowKey,
   getTimelinePassRow,
   getTimelineRowKey,
   getTimelineRows,
@@ -293,19 +294,11 @@ export function ConversationDetailPage() {
                     const row = timelineRows.get(rowKey);
                     return (
                       <>
-                        {llmCallsByRowKey.get(rowKey)?.map((call) => {
-                          const llmCallRow = timelineRows.get(
-                            getLlmCallRowKey(message.id, call.id),
-                          );
-                          return (
-                            <Fragment key={call.id}>
-                              {llmCallRow && <TimelineEntry row={llmCallRow} />}
-                              <Box className={TimelineS.content}>
-                                <LlmCallRow call={call} />
-                              </Box>
-                            </Fragment>
-                          );
-                        })}
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={llmCallsByRowKey.get(rowKey)}
+                          timelineRows={timelineRows}
+                        />
                         {row && <TimelineEntry row={row} />}
                       </>
                     );
@@ -315,21 +308,35 @@ export function ConversationDetailPage() {
                     return timing && <ToolCallRowTiming timing={timing} />;
                   }}
                   renderAfterMessage={(message) => {
-                    if (message !== forkBoundaryMessage) {
-                      return null;
-                    }
+                    const endCalls = llmCallsByRowKey.get(
+                      getReplyEndRowKey(message.id),
+                    );
+                    const lastEndCall = endCalls?.at(-1);
                     // The last row of the message, the one before the boundary.
                     const lastRow = timelineRows.get(
-                      getTimelineRowKey(message.id),
+                      lastEndCall
+                        ? getLlmCallRowKey(message.id, lastEndCall.id)
+                        : getTimelineRowKey(message.id),
                     );
                     return (
                       <>
-                        {lastRow && (
-                          <TimelineEntry row={getTimelinePassRow(lastRow)} />
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={endCalls}
+                          timelineRows={timelineRows}
+                        />
+                        {message === forkBoundaryMessage && (
+                          <>
+                            {lastRow && (
+                              <TimelineEntry
+                                row={getTimelinePassRow(lastRow)}
+                              />
+                            )}
+                            <Box className={TimelineS.content}>
+                              <ForkBoundary href={forkBoundaryHref} />
+                            </Box>
+                          </>
                         )}
-                        <Box className={TimelineS.content}>
-                          <ForkBoundary href={forkBoundaryHref} />
-                        </Box>
                       </>
                     );
                   }}
@@ -364,6 +371,27 @@ export function ConversationDetailPage() {
       )}
     </Flex>
   );
+}
+
+interface LlmCallRowsProps {
+  messageId: string;
+  calls: LlmCallTiming[] | undefined;
+  timelineRows: Map<string, TimelineRow>;
+}
+
+/** The timeline entry and the content cell of each LLM call attempt. */
+function LlmCallRows({ messageId, calls, timelineRows }: LlmCallRowsProps) {
+  return calls?.map((call) => {
+    const llmCallRow = timelineRows.get(getLlmCallRowKey(messageId, call.id));
+    return (
+      <Fragment key={call.id}>
+        {llmCallRow && <TimelineEntry row={llmCallRow} />}
+        <Box className={TimelineS.content}>
+          <LlmCallRow call={call} />
+        </Box>
+      </Fragment>
+    );
+  });
 }
 
 function StatCard({
