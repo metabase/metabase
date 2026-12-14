@@ -360,9 +360,12 @@
 
 (defn- readable-transforms-by-target-table-id
   [table-ids]
-  (let [table-id->transform (warehouse-schema.db/transforms-by-target-table-id table-ids)
-        readable-ids        (into #{} (map :id) (mi/readable (vals table-id->transform)))]
-    (into {} (filter (comp readable-ids :id val)) table-id->transform)))
+  (->> (warehouse-schema.db/transforms-by-target-table-id table-ids)
+       vals
+       mi/readable
+       ;; the Transform `:can_read` hydration also puts its answer in the row, not only in the metadata
+       (map #(dissoc % :can_read))
+       (u/index-by :target_table_id)))
 
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
   "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
