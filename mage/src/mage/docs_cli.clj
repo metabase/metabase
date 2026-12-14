@@ -35,7 +35,7 @@
 (defn- unpack!
   "Download `package` into `tmp` and unpack it there. Returns the exit code."
   [sh package tmp]
-  (let [exit (:exit (sh "npm" "pack" package "--pack-destination" tmp))
+  (let [exit (:exit (sh "npm" "pack" package "--silent" "--pack-destination" tmp))
         tarball (first (fs/glob tmp "*.tgz"))]
     (cond
       (pos? exit) exit
