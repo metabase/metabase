@@ -68,7 +68,7 @@ const renderMockExternalEditor = ({
 
 const PICKER_COLUMN = "status";
 
-type MockValuePickerProps = ValuePickerProps & {
+type MockValuePickerProps = ValuePickerProps<MockFilter> & {
   onKeyDown: KeyHandler;
 };
 
@@ -83,7 +83,7 @@ const MockFocusedValuePicker = ({
   parts,
   onChange,
   onBack,
-}: ValuePickerProps) => {
+}: ValuePickerProps<MockFilter>) => {
   const [text, setText] = useState(parts.values.map(String).join(""));
   return (
     <>
@@ -113,7 +113,7 @@ const EDITOR_COLUMN: FilterColumn = {
 };
 
 const createAdapter = (
-  renderValuePicker: (props: ValuePickerProps) => ReactNode,
+  renderValuePicker: (props: ValuePickerProps<MockFilter>) => ReactNode,
 ): FilterBarAdapter<MockFilter> => ({
   tree: (treeIndex) => {
     const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
@@ -157,16 +157,18 @@ const setup = async ({
   onPickerKeyDown = () => false,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
-  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) => {
-    switch (props.parts.column.value) {
-      case PICKER_COLUMN:
-        return <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />;
-      case FOCUSED_PICKER_COLUMN:
-        return <MockFocusedValuePicker {...props} />;
-      default:
-        return null;
-    }
-  });
+  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps<MockFilter>]>(
+    (props) => {
+      switch (props.parts.column.value) {
+        case PICKER_COLUMN:
+          return <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />;
+        case FOCUSED_PICKER_COLUMN:
+          return <MockFocusedValuePicker {...props} />;
+        default:
+          return null;
+      }
+    },
+  );
   const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
     <FilterBar

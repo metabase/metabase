@@ -55,7 +55,7 @@ const FreeTextMessage = ({
 const SEARCH_LIMIT = 100;
 const SEARCH_DELAY_MS = 250;
 
-type FieldValuesListProps = ValuePickerProps & {
+type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
   canListValues: boolean;
   canSearchValues: boolean;
@@ -120,7 +120,8 @@ const useFieldValues = ({
 };
 
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, sourceQuery, stageIndex, onChange } = props;
+  const { parts, query, keys, filter, sourceQuery, stageIndex, onChange } =
+    props;
   const {
     values,
     isLoading,
@@ -134,6 +135,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     query: sourceQuery,
     stageIndex,
     column: canSelectAll && Lib.isColumnMetadata(column) ? column : null,
+    editedFilter: filter,
   });
 
   if (isLoading) {

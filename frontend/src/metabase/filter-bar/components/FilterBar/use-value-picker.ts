@@ -5,6 +5,8 @@ import _ from "underscore";
 import {
   type ExtensionContext,
   type ValuePickerInfo,
+  findDraftAt,
+  getEditedPill,
   returnToOperator,
   updateDraftValues,
 } from "../../editor";
@@ -23,6 +25,11 @@ export const useValuePicker = <F>(
     [],
   );
 
+  const getEditedFilter = (editor: Editor): F | undefined => {
+    const draft = findDraftAt(editor.state.selection.$from);
+    return draft ? getEditedPill<F>(draft.node)?.filter : undefined;
+  };
+
   const render = (
     editor: Editor,
     context: ExtensionContext<F>,
@@ -33,6 +40,7 @@ export const useValuePicker = <F>(
     const ownsFocus = info.parts.operator.valueKind === "picker";
     const content = adapter.tree(info.targetTree).renderValuePicker?.({
       parts: info.parts,
+      filter: getEditedFilter(editor),
       query: info.query,
       inputIndex: info.inputIndex,
       keys: popoverKeyHandlerRef,

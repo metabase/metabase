@@ -32,7 +32,7 @@ const LIST_OPERATORS = ["=", "!="];
 
 const getValuePickerType = (
   query: Lib.Query,
-  { parts, query: text }: ValuePickerProps,
+  { parts, query: text }: ValuePickerProps<Lib.FilterClause>,
 ): ValuePickerType | null => {
   const {
     column: { value: column },
@@ -72,7 +72,7 @@ const getValuePickerType = (
 export const renderValuePicker = (
   query: Lib.Query,
   stageIndex: number,
-  props: ValuePickerProps,
+  props: ValuePickerProps<Lib.FilterClause>,
 ) =>
   match(getValuePickerType(query, props))
     .with(

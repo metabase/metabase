@@ -95,8 +95,9 @@ export type ExternalEditorProps<F> = {
 
 export type KeyHandler = (event: KeyboardEvent) => boolean;
 
-export type ValuePickerProps = {
+export type ValuePickerProps<F> = {
   parts: FilterParts;
+  filter?: F;
   query: string;
   inputIndex: number;
   keys: Ref<KeyHandler>;
@@ -115,7 +116,7 @@ export type FilterBarTreeAdapter<F> = {
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
   renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
-  renderValuePicker?: (props: ValuePickerProps) => ReactNode;
+  renderValuePicker?: (props: ValuePickerProps<F>) => ReactNode;
 };
 
 export type FilterBarAdapter<F> = {

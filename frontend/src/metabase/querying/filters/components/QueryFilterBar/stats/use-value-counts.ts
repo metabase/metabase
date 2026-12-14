@@ -9,16 +9,21 @@ type UseValueCountsProps = {
   query: Lib.Query;
   stageIndex: number;
   column: Lib.ColumnMetadata | null;
+  editedFilter?: Lib.FilterClause;
 };
 
 export const useValueCounts = ({
   query,
   stageIndex,
   column,
+  editedFilter,
 }: UseValueCountsProps): ReadonlyMap<string, number> | null => {
   const statsQuery = useMemo(
-    () => (column ? getValueCountsQuery(query, stageIndex, column) : null),
-    [query, stageIndex, column],
+    () =>
+      column
+        ? getValueCountsQuery(query, stageIndex, column, editedFilter)
+        : null,
+    [query, stageIndex, column, editedFilter],
   );
   const data = useStatsData(statsQuery);
 

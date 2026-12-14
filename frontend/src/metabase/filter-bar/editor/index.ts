@@ -9,7 +9,7 @@ export {
   replaceDocument,
 } from "./document";
 export { handleNodeClick } from "./draft/click";
-export { findDraftStartingAt, readDraft } from "./draft/read";
+export { findDraftAt, findDraftStartingAt, readDraft } from "./draft/read";
 export {
   abandonPickerDraft,
   hasFocusedValuePicker,
@@ -24,7 +24,12 @@ export type {
   ExternalEditorRequest,
 } from "./draft/types";
 export { isDraftNode } from "./nodes/types";
-export { getConnectorToken, getDraftPart, getPillToken } from "./nodes/nodes";
+export {
+  getConnectorToken,
+  getDraftPart,
+  getEditedPill,
+  getPillToken,
+} from "./nodes/nodes";
 export {
   hasErrorDecoration,
   clearErrors,
