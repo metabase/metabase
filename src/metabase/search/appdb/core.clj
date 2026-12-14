@@ -5,6 +5,7 @@
    [environ.core :as env]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.search.appdb.index :as search.index]
@@ -56,6 +57,7 @@
        ;; this relies on the corresponding scorer, which is not great coupling.
        ;; ideally we would make per-user computed attributes part of the spec itself.
        :bookmark   (pos? (:bookmarked index-row 0))
+       :curated    (collections.curation/as-bool (:is_curated index-row))
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
       ;; internal permission signal (published tables) — never surfaced in API responses
@@ -84,7 +86,8 @@
                       (view-count-percentiles search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.instrumentation/with-stage search-ctx :query
-           #(search.db/scored-search-rows table search-ctx search-string scorers))
+           #(search.db/scored-search-rows table search-ctx search-string scorers
+                                          (collections.curation/official-signals)))
          (map (partial rehydrate weights (keys scorers))))))
 
 (defn- results

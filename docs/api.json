@@ -7396,6 +7396,16 @@
         },
         "required" : [ "has_changes", "remote_version", "local_version" ]
       },
+      "metabase-enterprise.remote-sync.schema.has-synced-content-response" : {
+        "description" : "Schema for GET /has-synced-content response.",
+        "type" : "object",
+        "properties" : {
+          "has_synced_content" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "has_synced_content" ]
+      },
       "metabase-enterprise.remote-sync.schema.import-response" : {
         "description" : "Schema for POST /import response.",
         "type" : "object",
@@ -32667,7 +32677,7 @@
           },
           "collection" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.collections.schema.collection"
+              "$ref" : "#/components/schemas/metabase.collections.schema.collection-or-root"
             }, {
               "type" : "null"
             } ]
@@ -59488,7 +59498,7 @@
       "post" : {
         "operationId" : "post-api-ee-action-test",
         "summary" : "POST /api/ee/action-test",
-        "description" : "Create an action test. A run gives the action's parameters the test's `parameters`, by parameter id or slug, as\n  `POST /api/action/:id/execute` does: a parameter left out takes its default, and a value for a hidden parameter or\n  for no parameter of the action is refused. A test that leaves a required parameter with no value and no default is\n  refused. The action's SQL then runs against the test's inputs, and the expectations read the tables after it, by\n  their real names.\n\n  Only query actions can be tested, on a database with actions enabled and a writable connection. A workspace instance\n  needs no writable connection. A run sends the action's SQL to the database as written, with the test's tables in\n  place of the tables it names. An `equals` expectation is refused: an action\n  has no output to compare. A test is refused when the action's SQL, or the SQL of an input or of an expectation, is\n  or holds a statement that the SQL parser keeps as text and lists no table for, such as `CALL` or MySQL's\n  `REPLACE INTO`: the test cannot find the tables that such a statement names.\n\n  The test's tables have the columns that the test's inputs give, and none of the keys, constraints, defaults or\n  triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to\n  conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not\n  refused.",
+        "description" : "Create an action test. A run gives the action's parameters the test's `parameters`, by parameter id or slug, as\n  `POST /api/action/:id/execute` does: a parameter left out takes its default, and a value for a hidden parameter or\n  for no parameter of the action is refused. A test that leaves a required parameter with no value and no default is\n  refused. The action's SQL then runs against the test's inputs, and the expectations read the tables after it, by\n  their real names.\n\n  Only query actions can be tested, on a database with actions enabled and a writable connection. A workspace instance\n  needs no writable connection. A run sends the action's SQL to the database as written, with the test's tables in\n  place of the tables it names. An `equals` expectation is refused: an action\n  has no output to compare. A test is refused when the action's SQL, or the SQL of an input or of an expectation, is\n  or holds a statement that the SQL parser keeps as text and lists no table for, such as `CALL` or MySQL's\n  `REPLACE INTO`: the test cannot find the tables that such a statement names.\n\n  The test's tables have the columns that the test's inputs give, and none of the keys, constraints, defaults or\n  triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to\n  conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not\n  refused.\n\n  Refused with a 400 when another test of the action has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -59558,7 +59568,7 @@
       "put" : {
         "operationId" : "put-api-ee-action-test-id",
         "summary" : "PUT /api/ee/action-test/{id}",
-        "description" : "Update an action test. When the request body holds the action, the parameter values, the inputs or the expectations,\n  the updated test is checked as a new test is checked. The update is refused when it leaves the test on an archived\n  action.",
+        "description" : "Update an action test. When the request body holds the action, the parameter values, the inputs or the expectations,\n  the updated test is checked as a new test is checked. The update is refused when it leaves the test on an archived\n  action.\n\n  Refused with a 400 when the update changes the test's name or its action, and another test of the\n  resulting action has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -62114,7 +62124,7 @@
       "post" : {
         "operationId" : "post-api-ee-card-test",
         "summary" : "POST /api/ee/card-test",
-        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the card's SQL, or the SQL of an input or of an expectation, is or holds a statement that\n  the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such a\n  statement names.\n\n  A test of an archived card is refused.\n\n  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the\n  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for\n  every user, admins included: no one has native query access to the audit database.",
+        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the card's SQL, or the SQL of an input or of an expectation, is or holds a statement that\n  the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such a\n  statement names.\n\n  A test of an archived card is refused.\n\n  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the\n  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for\n  every user, admins included: no one has native query access to the audit database.\n\n  Refused with a 400 when another test of the card has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -62190,7 +62200,7 @@
       "put" : {
         "operationId" : "put-api-ee-card-test-id",
         "summary" : "PUT /api/ee/card-test/{id}",
-        "description" : "Update a card test. The update is refused when it leaves the test on an archived card.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  `id` is a numeric id or an entity id.",
+        "description" : "Update a card test. The update is refused when it leaves the test on an archived card.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  `id` is a numeric id or an entity id.\n\n  Refused with a 400 when the update changes the test's name or its card, and another test of the\n  resulting card has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -67060,7 +67070,7 @@
       "post" : {
         "operationId" : "post-api-ee-measure-test",
         "summary" : "POST /api/ee/measure-test",
-        "description" : "Create a measure test. Its expectations read the output: one row with one column, `result`, holding the measure's\n  aggregated value over the inputs, whatever the measure computes. Expectation SQL names the output `{{output}}`, spaces\n  inside the braces allowed; any other `{{...}}` is refused. The test needs an input for each table that the measure's\n  query reads.\n\n  An input that gives rows must declare every column that the measure's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns\n  that the SQL parser can assign to a single table, and skips the tables that Metabase hides and the columns marked\n  sensitive or retired. A test that passes the check can still fail when it runs. On a database that keeps the case\n  of column names, a declared name that differs from the table's name for the column only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived measure is refused. A test is refused with 403 when the current user's connection to the\n  measure's database is impersonated.\n\n  A test of a measure whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a measure on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is\n  refused as one whose query cannot be compiled.",
+        "description" : "Create a measure test. Its expectations read the output: one row with one column, `result`, holding the measure's\n  aggregated value over the inputs, whatever the measure computes. Expectation SQL names the output `{{output}}`, spaces\n  inside the braces allowed; any other `{{...}}` is refused. The test needs an input for each table that the measure's\n  query reads.\n\n  An input that gives rows must declare every column that the measure's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns\n  that the SQL parser can assign to a single table, and skips the tables that Metabase hides and the columns marked\n  sensitive or retired. A test that passes the check can still fail when it runs. On a database that keeps the case\n  of column names, a declared name that differs from the table's name for the column only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived measure is refused. A test is refused with 403 when the current user's connection to the\n  measure's database is impersonated.\n\n  A test of a measure whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a measure on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is\n  refused as one whose query cannot be compiled.\n\n  Refused with a 400 when another test of the measure has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -67136,7 +67146,7 @@
       "put" : {
         "operationId" : "put-api-ee-measure-test-id",
         "summary" : "PUT /api/ee/measure-test/{id}",
-        "description" : "Update a measure test. Needs edit access to the measure. An update that changes the inputs or expectations also\n  needs native query access to the measure's database, and one that changes the measure needs what creating a test of\n  the new measure needs.\n\n  An update that sets the measure, inputs, expectations or `now`, changed or not, is refused when the definition of a\n  new test with those values would be: for example, when the current user's connection to the measure's database is\n  impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an\n  entity id.",
+        "description" : "Update a measure test. Needs edit access to the measure. An update that changes the inputs or expectations also\n  needs native query access to the measure's database, and one that changes the measure needs what creating a test of\n  the new measure needs.\n\n  An update that sets the measure, inputs, expectations or `now`, changed or not, is refused when the definition of a\n  new test with those values would be: for example, when the current user's connection to the measure's database is\n  impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an\n  entity id.\n\n  Refused with a 400 when the update changes the test's name or its measure, and another test of the\n  resulting measure has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -69278,6 +69288,33 @@
         "tags" : [ "/api/ee/remote-sync" ]
       }
     },
+    "/api/ee/remote-sync/has-synced-content" : {
+      "get" : {
+        "operationId" : "get-api-ee-remote-sync-has-synced-content",
+        "summary" : "GET /api/ee/remote-sync/has-synced-content",
+        "description" : "Whether the app DB holds any content in the scope of a Git sync pull, even when Git sync is not configured.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase-enterprise.remote-sync.schema.has-synced-content-response"
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/remote-sync" ]
+      }
+    },
     "/api/ee/remote-sync/import" : {
       "post" : {
         "operationId" : "post-api-ee-remote-sync-import",
@@ -69354,7 +69391,7 @@
       "put" : {
         "operationId" : "put-api-ee-remote-sync-settings",
         "summary" : "PUT /api/ee/remote-sync/settings",
-        "description" : "Update the remote sync settings, and which collections are synced. Each `git-sync-*` key is also accepted under its\n  `remote-sync-*` name, which loses to the `git-sync-*` key when both are given.",
+        "description" : "Update the remote sync settings, and which collections are synced. A `git-sync-*` key of a setting that was renamed\n  from `remote-sync-*` is also accepted under its old name, which loses to the `git-sync-*` key when both are given.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -69457,6 +69494,13 @@
                   "remote-sync-token" : {
                     "anyOf" : [ {
                       "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-mark-official" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
@@ -71388,7 +71432,7 @@
       "post" : {
         "operationId" : "post-api-ee-segment-test",
         "summary" : "POST /api/ee/segment-test",
-        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived segment is refused.\n\n  A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a segment on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be\n  compiled.",
+        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived segment is refused.\n\n  A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a segment on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be\n  compiled.\n\n  Refused with a 400 when another test of the segment has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -71464,7 +71508,7 @@
       "put" : {
         "operationId" : "put-api-ee-segment-test-id",
         "summary" : "PUT /api/ee/segment-test/{id}",
-        "description" : "Update a segment test. The update is refused when it leaves the test on an archived segment. `id` is a numeric id\n  or an entity id.",
+        "description" : "Update a segment test. The update is refused when it leaves the test on an archived segment. `id` is a numeric id\n  or an entity id.\n\n  Refused with a 400 when the update changes the test's name or its segment, and another test of the\n  resulting segment has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -73052,7 +73096,7 @@
       "post" : {
         "operationId" : "post-api-ee-transform-test",
         "summary" : "POST /api/ee/transform-test",
-        "description" : "Create a transform test.\n\n  An input that gives rows must declare every column that the transform's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement\n  that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such\n  a statement names.",
+        "description" : "Create a transform test.\n\n  An input that gives rows must declare every column that the transform's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement\n  that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such\n  a statement names.\n\n  Refused with a 400 when another test of the transform has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -73128,7 +73172,7 @@
       "put" : {
         "operationId" : "put-api-ee-transform-test-id",
         "summary" : "PUT /api/ee/transform-test/{id}",
-        "description" : "Update a transform test. `id` is a numeric id or an entity id.",
+        "description" : "Update a transform test. `id` is a numeric id or an entity id.\n\n  Refused with a 400 when the update changes the test's name or its transform, and another test of the\n  resulting transform has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -82460,7 +82504,7 @@
       "get" : {
         "operationId" : "get-api-metric-id-dimension",
         "summary" : "GET /api/metric/{id}/dimension",
-        "description" : "List a metric's curated dimensions, and (when `with-addable=true`) the columns still available to\n  add, grouped by source table. Both can be filtered with a `query` name substring.",
+        "description" : "List a metric's dimensions: the list it stores, or its default list when it stores none. With\n  `with-addable=true`, also list the columns that can still be added, grouped by source table. Both lists leave out\n  what the current user may not see, and both can be filtered with a `query` name substring.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -100839,7 +100883,7 @@
       "post" : {
         "operationId" : "post-api-warehouse-metadata-apply",
         "summary" : "POST /api/warehouse/metadata/apply",
-        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:\n  it inserts the Tables it does not have, updates the ones it has in place, retires each Table in a covered range\n  that the answer does not hold, and replaces FK targets, row counts and the field values the sender sends. A copy\n  owns every Table of this Database, so a Table that no sender ever had is retired too. On a Table that is published\n  here, the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask\n  again, `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each\n  inserted Table counts as synced at once, and after the last answer the Database does too. After the last answer,\n  this Metabase also reads the values that depend on its own warehouse login, which no answer holds: the Database's\n  default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.\n  Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer\n  applied again writes nothing, and so it has no `progress`: after a lost response, send a new request.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many it left out:\n\n  - `values_dropped`: values.\n  - `tables_skipped`: Tables, with their Fields, that it takes no row for or cannot read.\n  - `left_out`: Fields that it takes no row for, with their nested Fields, and batches, links and stats entries.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, `receiver_database_id`,\n    `more`, or list of batches with a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one, or is the\n    answer to a request for another Database of this Metabase.\n\n  And `metadata-sync-apply-failed` for a write that failed. No 422 message holds a value of the answer other than its\n  format version.",
+        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:\n  it inserts the Tables it does not have, updates the ones it has in place, retires each Table in a covered range\n  that the answer does not hold, and replaces FK targets, row counts and the field values the sender sends. A copy\n  owns every Table of this Database, so a Table that no sender ever had is retired too. On a Table that is published\n  here, the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask\n  again, `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each\n  inserted Table counts as synced at once, and after the last answer the Database does too. After the last answer,\n  this Metabase also reads the values that depend on its own warehouse login, which no answer holds: the Database's\n  default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.\n  Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. After a lost\n  response, send a new request, not the same answer. Never apply an answer after a later one, which would undo what the\n  later one did.\n\n  `more` with no `progress` means that the answer had nothing new for the Database. Stop with an error then, except in\n  two cases: after a lost response of an earlier `apply`, which can still be running, and while another copy into this\n  Database runs. Until that `apply` or that copy ends, an answer can have no `progress`, or fail with\n  `metadata-sync-apply-failed`, although the copy can go on: send a new request.\n  No answer says when that `apply` or that copy ends, and a write can fail with the same error each time, so set a\n  limit, such as a number of rounds or a time, and stop with an error when it is reached.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many it left out:\n\n  - `values_dropped`: values.\n  - `tables_skipped`: Tables, with their Fields, that it takes no row for or cannot read.\n  - `left_out`: Fields that it takes no row for, with their nested Fields, and batches, links and stats entries.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, `receiver_database_id`,\n    `more`, or list of batches with a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one, or is the\n    answer to a request for another Database of this Metabase.\n\n  And `metadata-sync-apply-failed` for a write that failed. No 422 message holds a value of the answer other than its\n  format version.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -100885,7 +100929,7 @@
       "post" : {
         "operationId" : "post-api-warehouse-metadata-changes",
         "summary" : "POST /api/warehouse/metadata/changes",
-        "description" : "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the\n  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets\n  everything, over several answers. An answer holds the database values when they differ, and one kind of entry, up to a\n  soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a\n  links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in\n  full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and\n  `engine` of its request. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, as\n    the `[1]` of a receiver of version 1 does not.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.\n\n  A request that names the version this Metabase writes and has no `receiver_database_id` gets a 400 with no error\n  code.",
+        "description" : "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the\n  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets\n  everything, over several answers. An answer holds the database values when they differ, and one kind of entry, up to a\n  soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a\n  links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in\n  full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and\n  `engine` of its request, and repeats its `receiver_database_id`. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, as\n    the `[1]` of a receiver of version 1 does not.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.\n\n  A request that names the version this Metabase writes and has no `receiver_database_id` gets a 400 with no error\n  code.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {

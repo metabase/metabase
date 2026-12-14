@@ -3843,7 +3843,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync
@@ -5299,6 +5298,7 @@
            sample-data
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets

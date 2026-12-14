@@ -25,6 +25,10 @@
 ;; recreate the H2 test DB while a test is running.
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
+(def ^:private git-sync-url
+  "A repository URL that git sync is set up with."
+  "https://example.com/repo.git")
+
 (set! *warn-on-reflection* true)
 
 (deftest ^:parallel verified-score-test
@@ -203,15 +207,25 @@
                          (map (fn [{:keys [id all-scores]}]
                                 [id (some #(when (= :official-collection (:name %)) (:score %)) all-scores)]))
                          (appdb.scoring-test/search-results** "card" {})))]
-      (testing "remote-synced items score as official ones, and a row with both flags scores 1"
+      (mt/with-temporary-setting-values [git-sync-url git-sync-url]
         (mt/with-premium-features #{:official-collections :remote-sync}
-          (is (= {1 0, 2 1, 3 1, 4 1} (scores)))))
-      (testing "items in remote-synced collections score only with the remote sync feature"
-        (mt/with-premium-features #{:official-collections}
-          (is (= {1 0, 2 0, 3 1, 4 1} (scores)))))
-      (testing "items in official collections score only with the official collections feature"
-        (mt/with-premium-features #{:remote-sync}
-          (is (= {1 0, 2 1, 3 0, 4 1} (scores))))))))
+          (testing "while synced content is official, remote-synced items score as official ones"
+            (mt/with-temporary-setting-values [git-sync-mark-official true]
+              (is (= {1 0, 2 1, 3 0, 4 1} (scores)))))
+          (testing "while synced content isn't official, items in Official collections score as official ones"
+            (mt/with-temporary-setting-values [git-sync-mark-official false]
+              (is (= {1 0, 2 0, 3 1, 4 1} (scores))))))
+        (testing "items in remote-synced collections score only with the remote sync feature"
+          (mt/with-premium-features #{:official-collections}
+            (is (= {1 0, 2 0, 3 1, 4 1} (scores)))))
+        (testing "items in official collections score only with the official collections feature"
+          (mt/with-premium-features #{:remote-sync}
+            (mt/with-temporary-setting-values [git-sync-mark-official false]
+              (is (= {1 0, 2 0, 3 0, 4 0} (scores))))))
+        (testing "while synced content is official, remote-synced items score without the official collections feature"
+          (mt/with-premium-features #{:remote-sync}
+            (mt/with-temporary-setting-values [git-sync-mark-official true]
+              (is (= {1 0, 2 1, 3 0, 4 1} (scores))))))))))
 
 (deftest data-picker-exact-name-match-outranks-library-metric-test
   (mt/id)
@@ -254,12 +268,19 @@
                {:collection_authority_level "official"}
                {:collection_authority_level "official" :collection_is_remote_synced true}
                {:collection_is_remote_synced true :collection_type "library-metrics"}]]
-    (testing "in-place search scores a remote-synced item as an official one, and an item with both flags scores 1"
-      (mt/with-premium-features #{:official-collections :remote-sync}
-        (is (= [0 1 1 1 1 1 1 0] (mapv score items)))))
+    (mt/with-premium-features #{:official-collections :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url git-sync-url]
+        (testing "while synced content is official, in-place search scores a remote-synced item as an official one"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= [0 1 1 1 1 0 1 0] (mapv score items)))))
+        (testing (str "while synced content isn't official, in-place search scores only an item in an Official"
+                      " collection as official")
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (= [0 0 0 0 0 1 1 0] (mapv score items)))))))
     (testing "an item in a remote-synced collection scores only with the remote sync feature"
       (mt/with-premium-features #{:official-collections}
-        (is (= [0 0 0 0 0 1 1 0] (mapv score items)))))))
+        (mt/with-temporary-setting-values [git-sync-url git-sync-url]
+          (is (= [0 0 0 0 0 1 1 0] (mapv score items))))))))
 
 (deftest appdb-verified-test
   (appdb.scoring-test/with-index-contents
@@ -275,6 +296,34 @@
         (is (= [["card" 1 "card normal"]
                 ["card" 2 "card verified"]]
                (appdb.scoring-test/search-results* "card")))))))
+
+(deftest appdb-verified-follows-mark-official-test
+  (appdb.scoring-test/with-index-contents
+    [{:model "card" :id 1 :name "card normal" :verified false}
+     {:model "card" :id 2 :name "card verified" :verified true}]
+    (mt/with-premium-features #{:content-verification :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url git-sync-url]
+        (testing "while synced content is official, verification doesn't change the rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= #{1 2} (set (map second (appdb.scoring-test/search-results* "card")))))
+            (is (appdb.scoring-test/indifferent? :verified "card"))))
+        (testing "while it isn't, verified items have higher rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (= [["card" 2 "card verified"]
+                    ["card" 1 "card normal"]]
+                   (appdb.scoring-test/search-results :verified "card")))))))))
+
+(deftest in-place-verified-follows-mark-official-test
+  (let [item  {:name "foo foo" :model "card" :id :a :dashboardcard_count 0}
+        score #(:score (scoring/score-and-result % {:search-string "foo"}))]
+    (mt/with-premium-features #{:content-verification :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url git-sync-url]
+        (testing "while synced content is official, a verified item scores as an unverified one"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= (score item) (score (assoc item :moderated_status "verified"))))))
+        (testing "while it isn't, a verified item scores higher"
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (> (score (assoc item :moderated_status "verified")) (score item)))))))))
 
 (deftest transforms-user-recency-test
   ;; Create the temporary index table before `with-temp` opens its transaction. On H2 and MySQL, DDL on the
