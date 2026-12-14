@@ -160,24 +160,19 @@
   entity id of an import. Every row carries exactly the declared columns."
   [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
 
-(def ^:private fixture-fields
-  "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
-  not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
-  [[:entity_id  :string]
-   [:name       ::lib.schema.common/non-blank-string]
-   [:columns    ::fixture-columns]
-   [:rows       ::fixture-row-list]
-   [:creator_id ::lib.schema.id/user]])
-
 (mr/def ::test-fixture
   "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
   the input that uses it does."
-  (into [:map {:closed true}
-         [:id         ms/PositiveInt]
-         [:format     fixture-format]
-         [:created_at ms/TemporalInstant]
-         [:updated_at ms/TemporalInstant]]
-        fixture-fields))
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:entity_id  :string]
+   [:name       ::lib.schema.common/non-blank-string]
+   [:format     [:and {:default "rows"} fixture-format]]
+   [:columns    ::fixture-columns]
+   [:rows       ::fixture-row-list]
+   [:creator_id ::lib.schema.id/user]
+   [:created_at ms/TemporalInstant]
+   [:updated_at ms/TemporalInstant]])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
@@ -188,10 +183,10 @@
 (mr/def ::external-test-fixture
   "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
   [:schema {:registry lib.schema.id/external-registry}
-   (into [:map {:closed true}
-          [:format      [:enum :rows "rows"]]
-          [:serdes/meta {:optional true} ::models.schema/external-meta]]
-         fixture-fields)])
+   [:merge
+    [:select-keys ::test-fixture [:entity_id :name :format :columns :rows :creator_id]]
+    [:map {:closed true}
+     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
@@ -862,13 +857,15 @@
   under `subject-key`, the `extra-keys` of `saved-test-schema` its subject type adds, and its `now` as an ISO-8601
   string when its test type has one."
   [saved-test-schema subject-key & extra-keys]
-  [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys saved-test-schema (into [:entity_id :name :description :inputs :expectations subject-key :creator_id]
-                                          extra-keys)]
-    (with-now [:map {:closed true}
-               [:serdes/meta {:optional true} ::models.schema/external-meta]]
-      subject-key ::now-string)]])
+  (let [required-keys [:entity_id :name :inputs :expectations subject-key :creator_id]]
+    [:schema {:registry lib.schema.id/external-registry}
+     [:merge
+      [:require-only
+       [:select-keys saved-test-schema (into (conj required-keys :description) extra-keys)]
+       required-keys]
+      (with-now [:map {:closed true}
+                 [:serdes/meta {:optional true} ::models.schema/external-meta]]
+        subject-key ::now-string)]]))
 
 (mr/def ::external-transform-test
   "A TransformTest as serialization writes it, with references in place of ids."

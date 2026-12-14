@@ -63,7 +63,9 @@
         (recur (into (rest queue) (get graph node)) (conj seen node)))
       seen)))
 
-(mu/defn- lean-transforms :- [:sequential ::transforms.schema/transform]
+(mu/defn- lean-transforms :- [:sequential
+                              [:select-keys ::transforms.schema/transform
+                               [:id :target :target_table_id :created_at :table_dependencies]]]
   "Transforms with only the columns the ordering walk needs — avoids loading every transform's full
   row just to compute the dependency graph (full rows are fetched only for the resulting closure)."
   []

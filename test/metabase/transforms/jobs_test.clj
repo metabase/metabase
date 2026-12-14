@@ -89,6 +89,15 @@
         (is (nil? result))
         (is (= 0 (t2/count :model/TransformJobRun :job_id (:id job))))))))
 
+(defn- query-source
+  []
+  {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1")})
+
+(defn- stored-transform
+  "A Transform with `id` and the columns `extra`."
+  [id extra]
+  (merge {:id id, :source (query-source)} extra))
+
 (deftest next-transform-test
   (let [ordering {1 #{2 3}
                   2 #{3 4}
@@ -98,14 +107,14 @@
                   6 #{7 8}
                   7 #{}
                   8 #{}}
-        transforms-by-id {1 {:id 1 :created_at #t "2025-01-01T01:01:01"}
-                          2 {:id 2 :created_at #t "2025-01-01T01:01:05"}
-                          3 {:id 3 :created_at #t "2025-01-01T01:01:04"}
-                          4 {:id 4 :created_at #t "2025-01-01T01:01:03"}
-                          5 {:id 5 :created_at #t "2025-01-01T01:01:02"}
-                          6 {:id 6 :created_at #t "2025-01-01T01:01:06"}
-                          7 {:id 7 :created_at #t "2025-01-01T01:01:07"}
-                          8 {:id 8 :created_at #t "2025-01-01T01:01:08"}}
+        transforms-by-id {1 (stored-transform 1 {:created_at #t "2025-01-01T01:01:01"})
+                          2 (stored-transform 2 {:created_at #t "2025-01-01T01:01:05"})
+                          3 (stored-transform 3 {:created_at #t "2025-01-01T01:01:04"})
+                          4 (stored-transform 4 {:created_at #t "2025-01-01T01:01:03"})
+                          5 (stored-transform 5 {:created_at #t "2025-01-01T01:01:02"})
+                          6 (stored-transform 6 {:created_at #t "2025-01-01T01:01:06"})
+                          7 (stored-transform 7 {:created_at #t "2025-01-01T01:01:07"})
+                          8 (stored-transform 8 {:created_at #t "2025-01-01T01:01:08"})}
         sorted-ordering (#'jobs/sorted-ordering ordering transforms-by-id)]
     (is (= 5
            (-> (#'jobs/next-transform sorted-ordering transforms-by-id #{})
@@ -122,9 +131,9 @@
   (let [ordering {1 #{2 3}
                   2 #{}
                   3 #{}}
-        transforms-by-id {1 {:id 1 :created_at #t "2025-01-01T01:01:01"}
-                          2 {:id 2 :created_at #t "2025-01-01T01:01:01"}
-                          3 {:id 3 :created_at #t "2025-01-01T01:01:01"}}
+        transforms-by-id {1 (stored-transform 1 {:created_at #t "2025-01-01T01:01:01"})
+                          2 (stored-transform 2 {:created_at #t "2025-01-01T01:01:01"})
+                          3 (stored-transform 3 {:created_at #t "2025-01-01T01:01:01"})}
         sorted-ordering (#'jobs/sorted-ordering ordering transforms-by-id)]
     (is (= 2
            (-> (#'jobs/next-transform sorted-ordering transforms-by-id #{})
@@ -136,10 +145,6 @@
            (-> (#'jobs/next-transform sorted-ordering transforms-by-id #{2 3})
                :id)))
     (is (nil? (#'jobs/next-transform sorted-ordering transforms-by-id #{1 2 3})))))
-
-(defn- query-source
-  []
-  {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1")})
 
 (deftest run-query-transform-without-features-test
   (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
@@ -715,10 +720,10 @@
             (is (= 1 @max-py) "python lane stays single-slot")))))))
 
 (deftest compile-transform-failure-messages-test
-  (let [root    {::jobs/transform {:id 1 :name "root"} ::jobs/message "boom\nsome detail"}
-        child-a {::jobs/transform {:id 2 :name "child-a"} ::jobs/cascade? true
+  (let [root    {::jobs/transform (stored-transform 1 {:name "root"}) ::jobs/message "boom\nsome detail"}
+        child-a {::jobs/transform (stored-transform 2 {:name "child-a"}) ::jobs/cascade? true
                  ::jobs/message "Failed to run because one or more of the transforms it depends on failed."}
-        child-b {::jobs/transform {:id 3 :name "child-b"} ::jobs/cascade? true
+        child-b {::jobs/transform (stored-transform 3 {:name "child-b"}) ::jobs/cascade? true
                  ::jobs/message "Failed to run because one or more of the transforms it depends on failed."}]
     (testing "cascade failures are collapsed into a single summary line"
       (let [message (#'jobs/compile-transform-failure-messages [root child-a child-b])]
