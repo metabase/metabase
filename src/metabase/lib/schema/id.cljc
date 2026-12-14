@@ -114,6 +114,10 @@
   "Valid Sandbox ID"
   pos-int?)
 
+(mr/def ::oauth-client
+  "Valid OAuthClient ID: the row's primary key, not its `client_id`"
+  pos-int?)
+
 (mr/def ::external-database
   "A Database as serialization references it, by name."
   :string)

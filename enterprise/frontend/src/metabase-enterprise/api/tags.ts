@@ -23,6 +23,7 @@ import {
   type DocumentDependencyNode,
   type MeasureDependencyNode,
   type MeasureTest,
+  type OAuthClient,
   type PythonLibrary,
   type SandboxDependencyNode,
   type SegmentDependencyNode,
@@ -65,6 +66,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "action-test",
   "measure-test",
   "data-test-run",
+  "oauth-client",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -290,6 +292,18 @@ export function provideSessionListTags(
   sessions: Session[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("session"), ...sessions.flatMap(provideSessionTags)];
+}
+
+export function provideOAuthClientTags(
+  client: OAuthClient,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("oauth-client", client.client_id)];
+}
+
+export function provideOAuthClientListTags(
+  clients: OAuthClient[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("oauth-client"), ...clients.flatMap(provideOAuthClientTags)];
 }
 
 export function provideSourceReplacementRunTags(

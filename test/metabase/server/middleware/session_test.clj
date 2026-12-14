@@ -1055,7 +1055,8 @@
                                     :resolve-token     (constantly nil)
                                     :full-access-scope "full"
                                     :mcp-scopes        #{"mcp"}
-                                    :bearer-only-paths #{"/api/mcp"}}}
+                                    :bearer-only-paths #{"/api/mcp"}
+                                    :touch-client      (constantly nil)}}
            request' (#'mw.session/merge-current-user-info
                      options {:uri "/api/mcp", :headers {preview-token-header token}})]
        (is (not-any? #(contains? request' %)

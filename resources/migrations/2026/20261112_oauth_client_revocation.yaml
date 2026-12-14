@@ -1,0 +1,84 @@
+databaseChangeLog:
+  - changeSet:
+      id: f7ginv
+      author: johnswanson
+      comment: Add revoked_at to oauth_client
+      changes:
+        - addColumn:
+            tableName: oauth_client
+            columns:
+              - column:
+                  name: revoked_at
+                  type: ${timestamp_type}
+                  remarks: When an admin revoked this client; null for an active client
+                  constraints:
+                    nullable: true
+      rollback:
+        - dropColumn:
+            tableName: oauth_client
+            columnName: revoked_at
+
+  - changeSet:
+      id: yu9rcj
+      author: johnswanson
+      comment: Add revoked_by_user_id to oauth_client
+      changes:
+        - addColumn:
+            tableName: oauth_client
+            columns:
+              - column:
+                  name: revoked_by_user_id
+                  type: int
+                  remarks: FK to core_user.id of the admin who revoked this client; nulled out if that user is deleted
+                  constraints:
+                    nullable: true
+      rollback:
+        - dropColumn:
+            tableName: oauth_client
+            columnName: revoked_by_user_id
+
+  - changeSet:
+      id: d5uuj8
+      author: johnswanson
+      comment: Index oauth_client.revoked_by_user_id
+      changes:
+        - createIndex:
+            tableName: oauth_client
+            indexName: idx_oauth_client_revoked_by_user_id
+            columns:
+              - column:
+                  name: revoked_by_user_id
+
+  - changeSet:
+      id: k9ge27
+      author: johnswanson
+      comment: Add FK on oauth_client.revoked_by_user_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: oauth_client
+            baseColumnNames: revoked_by_user_id
+            referencedTableName: core_user
+            referencedColumnNames: id
+            constraintName: fk_oauth_client_revoked_by_user_id
+            onDelete: SET NULL
+      rollback:
+        - dropForeignKeyConstraint:
+            baseTableName: oauth_client
+            constraintName: fk_oauth_client_revoked_by_user_id
+
+  - changeSet:
+      id: l4s8vk
+      author: johnswanson
+      comment: List the revoked event type in the remarks of oauth_client_event.event_type
+      changes:
+        - setColumnRemarks:
+            tableName: oauth_client_event
+            columnName: event_type
+            columnDataType: varchar(20)
+            remarks: "Event type: registered, approved, denied, or revoked"
+      rollback:
+        - setColumnRemarks:
+            tableName: oauth_client_event
+            columnName: event_type
+            columnDataType: varchar(20)
+            remarks: "Event type: registered, approved, or denied"
