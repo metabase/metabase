@@ -13,7 +13,11 @@ import type { CollectionId } from "metabase-types/api";
 
 import { getNativeQuestionUrl, getQuestionUrl } from "./utils";
 
-export function useNewItemMenuData(collectionId: CollectionId | undefined) {
+type UseNewItemMenuDataOpts = {
+  collectionId: CollectionId | undefined;
+};
+
+export function useNewItemMenuData({ collectionId }: UseNewItemMenuDataOpts) {
   const { hasDatabaseWithJsonEngine } = useListDatabasesQuery(undefined, {
     selectFromResult: ({ data }) => ({
       hasDatabaseWithJsonEngine: getHasDatabaseWithJsonEngine(data?.data ?? []),
@@ -28,10 +32,14 @@ export function useNewItemMenuData(collectionId: CollectionId | undefined) {
 
   return {
     questionUrl: canCreateQueries
-      ? getQuestionUrl(buildQuestion, collectionId)
+      ? getQuestionUrl({ buildQuestion, collectionId })
       : null,
     nativeQuestionUrl: canCreateNativeQueries
-      ? getNativeQuestionUrl(buildQuestion, collectionId, lastUsedDatabaseId)
+      ? getNativeQuestionUrl({
+          buildQuestion,
+          collectionId,
+          lastUsedDatabaseId,
+        })
       : null,
     canCreateQueries,
     canWriteToCollections,

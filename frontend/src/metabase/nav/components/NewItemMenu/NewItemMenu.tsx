@@ -27,7 +27,7 @@ export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
     canWriteToCollections,
     hasNlqAccess,
     hasDatabaseWithJsonEngine,
-  } = useNewItemMenuData(collectionId);
+  } = useNewItemMenuData({ collectionId });
 
   return (
     <>
