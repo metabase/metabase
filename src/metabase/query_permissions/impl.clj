@@ -54,15 +54,18 @@
 ;; Is calculating permissions for queries complicated? Some would say so. Refer to this handy flow chart to see how
 ;; things get calculated.
 ;;
-;;                                               perms-set
+;;                                              perms-set
 ;;                                                  |
 ;;                                 (converted to MBQL 5 if needed)
 ;;                                                  |
 ;;                                         mbql-required-perms
 ;;                                                  |
-;;                         no source card  <--------+------> has source card
-;;                                 ↓                            ↓
-;;           {:perms/view-data {table-id :unrestricted}}  source-card-read-perms
+;;                          bare Card run  <--------+-------->  anything else
+;;                                 ↓                                  ↓
+;;                     source-card-read-perms              resolved-source-ids->required-perms
+;;                                                         (collection read on each reached Card,
+;;                                                          view-data on every Table reached,
+;;                                                          create-queries on ad-hoc Tables only)
 ;;
 
 (mr/def ::query
@@ -152,16 +155,16 @@
                                 [:table-query-ids {:optional true} [:set ::lib.schema.id/table]]
                                 [:card-ids  {:optional true} [:set ::lib.schema.id/card]]
                                 [:native?   {:optional true} :boolean]]]
-  "Resources `query` references anywhere inside — every query-like it reaches (see
-  [[metabase.lib.walk/query-like-path-type?]] for the set of node kinds that count). The returned map has the keys
-  a permission check needs:
+  "Resources `query` references anywhere inside — every query-like it reaches (joins, CTE bodies, set-operation
+  branches). The returned map has the keys a permission check needs:
 
   * `:table-ids` — tables the user needs view-data permissions on.
   * `:card-ids` — cards the user needs collection-read on.
   * `:table-query-ids` — tables the user needs create-queries on (ad-hoc-queried tables outside any source-card's
      footprint).
-  * `:native?` — true if any native stage anywhere in the query (not nested under a source card, not a sandbox
-     stage) requires native permissions."
+  * `:native?` — true when the query is a single native stage, or when any native stage reached by the walk is not
+     under a source Card and not a sandbox stage. Native stages under a source Card or inside a sandbox never set it
+     via the walk — only the top-level single-native-stage check does."
   [query :- ::query]
   (let [query (->mbql5 query)]
     (cond-> (not-empty (query-like-source-ids query nil false))
@@ -344,9 +347,10 @@
   [query {:keys [throw-exceptions? already-preprocessed? resolved-source-ids id->card]}]
   (let [query (->mbql5 query)]
     (try
-      ;; Shortcut only when the query is a bare Card run (same semantics as `/api/card/:id/query`). A query
-      ;; that references a Card at stage 0 but layers extensions on top (joins, filters, CTEs, etc.) still
-      ;; needs data perms for those extensions, so it falls through to the full resolver below.
+      ;; Shortcut only when the query is a bare Card run: a single stage reading the Card and nothing else.
+      ;; Any other query on a Card falls through to the full resolver, which needs collection read on the
+      ;; Card and unrestricted view-data on every Table the Card and the added steps read (create-queries
+      ;; only on Tables the added steps read).
       (if-let [source-card-id (and (bare-card-run? query) (lib/primary-source-card-id query))]
         (do
           (if id->card
