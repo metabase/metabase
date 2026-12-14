@@ -1637,10 +1637,17 @@
         (mi/can-write? (t2/hydrate new-parent :can_write))
         (can-write-collection-ids? (vec (collection-ids-for-moving collection new-parent))))))
 
+(defn- can-set-remote-synced?
+  "Whether the current user may create `collection` with the `is_remote_synced` it sets, if any."
+  [{:keys [is_remote_synced] :as collection}]
+  (or (nil? is_remote_synced)
+      (and (mi/superuser?) (remote-sync-writable? collection))))
+
 (defmethod mi/can-create? :model/Collection
-  [_model {:keys [parent_id location], collection-namespace :namespace}]
-  (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
-                                 {:root-namespace collection-namespace}))
+  [_model {:keys [parent_id location], collection-namespace :namespace, :as collection}]
+  (and (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
+                                      {:root-namespace collection-namespace})
+       (can-set-remote-synced? collection)))
 
 (def ^:private archivable-item-models
   "The models that follow the `archived` state of their Collection by `collection_id`, in the order their cascades run,

@@ -69,6 +69,34 @@
       (is (false? (remote-sync/synced-changes? :model/Card card {:name "Card"})))
       (is (false? (remote-sync/synced-changes? :model/Card card {:view_count 10}))))))
 
+(deftest create-synced-collection-test
+  (let [create! (fn [user status body]
+                  (mt/user-http-request user :post status "collection" (merge {:name "Official"} body)))]
+    (mt/with-model-cleanup [:model/Collection]
+      (mt/with-premium-features #{:remote-sync}
+        (remote-sync.tu/with-remote-sync [url :read-write]
+          (testing "an admin creates a synced collection in the root"
+            (let [{:keys [id]} (create! :crowberto 200 {:is_remote_synced true})]
+              (is (=? {:is_remote_synced true :location "/"}
+                      (t2/select-one :model/Collection :id id)))))
+          (testing "a collection that doesn't ask to be synced is not"
+            (let [{:keys [id]} (create! :crowberto 200 {})]
+              (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id id)))))
+          (testing "a synced collection can't be in a collection that isn't synced"
+            (mt/with-temp [:model/Collection unsynced {:name "Unsynced" :location "/"}]
+              (is (=? {:errors {:location string?}}
+                      (create! :crowberto 400 {:is_remote_synced true :parent_id (:id unsynced)})))))
+          (testing "only an admin sets whether a collection is synced"
+            (create! :rasta 200 {})
+            (create! :rasta 403 {:is_remote_synced true})))
+        (testing "no synced collection is created on a read-only instance"
+          (remote-sync.tu/with-remote-sync [url :read-only]
+            (create! :crowberto 200 {})
+            (create! :crowberto 403 {:is_remote_synced true}))))
+      (testing "a synced collection needs the remote sync feature"
+        (mt/with-premium-features #{}
+          (create! :crowberto 402 {:is_remote_synced true}))))))
+
 (deftest transform-tag-create-test
   (testing "transform tags can't be created on read-only instance"
     (remote-sync.tu/with-remote-sync [url :read-only]
