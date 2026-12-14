@@ -2,7 +2,6 @@ import { t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink } from "metabase/common/components/Link";
-import { useHelpLink } from "metabase/common/hooks";
 import { useDispatch, useSelector } from "metabase/redux";
 import { logout } from "metabase/redux/auth";
 import {
@@ -13,13 +12,20 @@ import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Box, Divider, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
+type HelpLink = {
+  visible: boolean;
+  href: string;
+};
+
 type HelpMenuSectionProps = {
+  helpLink: HelpLink;
   onAboutClick: () => void;
   onShortcutsClick: () => void;
   onDiagnosticsClick: () => void;
 };
 
 export function HelpMenuSection({
+  helpLink,
   onAboutClick,
   onShortcutsClick,
   onDiagnosticsClick,
@@ -33,7 +39,7 @@ export function HelpMenuSection({
             <Menu.Sub.Item>{t`Help`}</Menu.Sub.Item>
           </Menu.Sub.Target>
           <Menu.Sub.Dropdown data-testid="help-submenu">
-            <HelpLinkMenuItem />
+            {helpLink.visible && <HelpLinkMenuItem href={helpLink.href} />}
             <OnboardingMenuItem />
             <KeyboardShortcutsMenuItem onClick={onShortcutsClick} />
             <DiagnosticsMenuItem onClick={onDiagnosticsClick} />
@@ -46,13 +52,11 @@ export function HelpMenuSection({
   );
 }
 
-function HelpLinkMenuItem() {
-  const { href, visible } = useHelpLink();
+type HelpLinkMenuItemProps = {
+  href: string;
+};
 
-  if (!visible) {
-    return null;
-  }
-
+function HelpLinkMenuItem({ href }: HelpLinkMenuItemProps) {
   return (
     <Menu.Item component={ExternalLink} href={href}>
       {t`Get help`}

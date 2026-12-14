@@ -8,7 +8,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { Route } from "metabase/router";
 import {
   createMockUser,
@@ -87,6 +87,21 @@ describe("PaletteModals", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
+    });
+
+    it("keeps diagnostics open when the URL changes", async () => {
+      const { router } = setup();
+      await userEvent.keyboard("{Control>}{F1}{/Control}");
+      expect(
+        await screen.findByRole("dialog", { name: /diagnostic information/i }),
+      ).toBeInTheDocument();
+
+      act(() => router?.navigate("/question/1-orders"));
+
+      expect(router?.location.pathname).toBe("/question/1-orders");
+      expect(
+        screen.getByRole("dialog", { name: /diagnostic information/i }),
+      ).toBeInTheDocument();
     });
   });
 });

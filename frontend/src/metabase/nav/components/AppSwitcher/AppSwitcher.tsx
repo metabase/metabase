@@ -2,6 +2,7 @@ import { useDidUpdate, useDisclosure } from "@mantine/hooks";
 
 import { ErrorDiagnosticModalWrapper } from "metabase/common/components/ErrorPages";
 import { trackErrorDiagnosticModalOpened } from "metabase/common/components/ErrorPages/analytics";
+import { useHelpLink } from "metabase/common/hooks";
 import { PaletteShortcutsModal } from "metabase/palette/components/PaletteShortcutsModal";
 import { useLocation } from "metabase/router";
 import { Menu } from "metabase/ui";
@@ -27,11 +28,9 @@ export function AppSwitcher({ className }: AppSwitcherProps) {
   ] = useDisclosure();
   const { pathname } = useLocation();
 
-  useDidUpdate(() => {
-    closeAbout();
-    closeShortcuts();
-    closeDiagnostics();
-  }, [pathname]);
+  const helpLink = useHelpLink();
+
+  useDidUpdate(closeShortcuts, [pathname]);
 
   const handleDiagnosticsOpen = () => {
     trackErrorDiagnosticModalOpened("profile-menu");
@@ -46,6 +45,7 @@ export function AppSwitcher({ className }: AppSwitcherProps) {
           <ProfileMenuItem />
           <AppLinksSection />
           <HelpMenuSection
+            helpLink={helpLink}
             onAboutClick={openAbout}
             onShortcutsClick={openShortcuts}
             onDiagnosticsClick={handleDiagnosticsOpen}

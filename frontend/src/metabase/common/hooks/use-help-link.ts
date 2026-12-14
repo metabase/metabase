@@ -16,10 +16,7 @@ export const useHelpLink = (): { visible: boolean; href: string } => {
   const version = useSetting("version");
 
   const shouldFetchDiagnostics =
-    isAdmin &&
-    isPaidPlan &&
-    helpLinkSetting !== "hidden" &&
-    helpLinkSetting !== "custom";
+    isAdmin && isPaidPlan && helpLinkSetting !== "custom";
 
   const { data: bugReportDetails } = useGetBugReportDetailsQuery(undefined, {
     skip: !shouldFetchDiagnostics,

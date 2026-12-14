@@ -1,17 +1,32 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import { setupBugReportingDetailsEndpoint } from "__support__/server-mocks";
+import {
+  setupBugReportingDetailsEndpoint,
+  setupCollectionByIdEndpoint,
+  setupDatabasesEndpoints,
+  setupSearchEndpoints,
+  setupUserMetabotPermissionsEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
   createMockAdminAppState,
   createMockAdminState,
 } from "__support__/state";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { dayjs } from "metabase/dayjs";
+import { PaletteModals } from "metabase/palette/components/PaletteModals";
 import { Route } from "metabase/router";
 import type { Settings, User } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockMetabaseInfo,
   createMockSettings,
   createMockTokenFeatures,
@@ -41,11 +56,26 @@ type SetupOpts = {
   settings?: Settings;
 };
 
+function TestApp() {
+  return (
+    <>
+      <AppSwitcher />
+      <PaletteModals isLoggedIn />
+    </>
+  );
+}
+
 async function setup({
   user = createMockUser(),
   settings = createMockSettings(),
 }: SetupOpts = {}) {
   setupBugReportingDetailsEndpoint();
+  setupCollectionByIdEndpoint({
+    collections: [createMockCollection({ id: "root" })],
+  });
+  setupDatabasesEndpoints([]);
+  setupSearchEndpoints([]);
+  setupUserMetabotPermissionsEndpoint();
   const settingsState = mockSettings(settings);
   if (settings["token-features"].whitelabel) {
     setupEnterpriseOnlyPlugin("whitelabel");
@@ -56,15 +86,10 @@ async function setup({
     }),
   });
   const { router, store } = renderWithProviders(
-    <>
-      <Route path="/" element={<AppSwitcher />} />
-      <Route path="/admin" element={<AppSwitcher />} />
-      <Route path="/data-studio" element={<AppSwitcher />} />
-      <Route path="/monitor" element={<AppSwitcher />} />
-      <Route path="/embedding" element={<AppSwitcher />} />
-    </>,
+    <Route path="*" element={<TestApp />} />,
     {
       withRouter: true,
+      withKBar: true,
       storeInitialState: { admin, settings: settingsState, currentUser: user },
     },
   );
@@ -320,6 +345,23 @@ describe("AppSwitcher", () => {
 
       describe("when the setting is `metabase`", () => {
         describe("when admin on paid plan", () => {
+          it("loads the diagnostics for the link before the help submenu opens", async () => {
+            await setup({
+              user: createMockUser({ is_superuser: true }),
+              settings: createMockSettings({
+                "token-status": createMockTokenStatus({ valid: true }),
+                "help-link": "metabase",
+              }),
+            });
+
+            await waitFor(() =>
+              expect(
+                fetchMock.callHistory.called("path:/api/bug-reporting/details"),
+              ).toBe(true),
+            );
+            expect(screen.queryByText("Get help")).not.toBeInTheDocument();
+          });
+
           it("uses the premium help destination", async () => {
             await setup({
               user: createMockUser({ is_superuser: true }),
@@ -408,6 +450,43 @@ describe("AppSwitcher", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
+    });
+
+    it("closes keyboard shortcuts with the global shortcut", async () => {
+      await setup();
+      await openHelpSubmenu();
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Keyboard shortcuts" }),
+      );
+      expect(
+        await screen.findByRole("dialog", { name: "Shortcuts" }),
+      ).toBeInTheDocument();
+
+      await userEvent.keyboard("{Shift>}?{/Shift}");
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    });
+
+    it("keeps diagnostics open when the URL changes", async () => {
+      const { router } = await setup();
+      await openHelpSubmenu();
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Download diagnostics" }),
+      );
+      expect(
+        await screen.findByRole("dialog", {
+          name: "Gather diagnostic information",
+        }),
+      ).toBeInTheDocument();
+
+      act(() => router?.navigate("/question/1-orders"));
+
+      expect(router?.location.pathname).toBe("/question/1-orders");
+      expect(
+        screen.getByRole("dialog", { name: "Gather diagnostic information" }),
+      ).toBeInTheDocument();
     });
 
     it("opens and closes diagnostics", async () => {

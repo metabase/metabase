@@ -94,6 +94,25 @@ describe("useHelpLink", () => {
     expect(result.current.visible).toBe(false);
   });
 
+  it("includes diagnostics in the premium help link when the help link is hidden", async () => {
+    const { result } = setup({
+      user: createMockUser({ is_superuser: true }),
+      settings: createMockSettings({
+        "token-status": createMockTokenStatus({ valid: true }),
+        "help-link": "hidden",
+      }),
+    });
+    const diagnostics = encodeURIComponent(
+      JSON.stringify(createMockMetabaseInfo()),
+    );
+
+    await waitFor(() =>
+      expect(result.current.href).toBe(
+        `${premiumHelpLink}&diag=${diagnostics}`,
+      ),
+    );
+  });
+
   it("preserves the custom destination for paid admins", () => {
     const { result } = setup({
       user: createMockUser({ is_superuser: true }),

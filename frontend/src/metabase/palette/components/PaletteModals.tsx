@@ -28,7 +28,6 @@ export function PaletteModals({ isLoggedIn }: PaletteModalsProps) {
 
   useDidUpdate(() => {
     closeDashboard();
-    closeDiagnostics();
     closeShortcuts();
   }, [location.pathname]);
 
