@@ -20,7 +20,7 @@ import { SearchButton } from "../search/SearchButton/SearchButton";
 import S from "./AppBar.module.css";
 import { AppBarLogo } from "./AppBarLogo";
 import { AppBarToggle } from "./AppBarToggle";
-import NewItemButton from "./NewItemButton";
+import { NewItemButton } from "./NewItemButton";
 
 export interface AppBarLargeProps {
   collectionId?: CollectionId;

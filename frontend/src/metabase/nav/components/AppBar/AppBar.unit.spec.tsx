@@ -30,7 +30,9 @@ function QuestionLineageMock() {
   return <div data-testid="question-lineage" />;
 }
 
-jest.mock("./NewItemButton", () => NewItemButtonMock);
+jest.mock("./NewItemButton", () => ({
+  NewItemButton: NewItemButtonMock,
+}));
 jest.mock("../search/SearchBar/SearchBar", () => SearchBarMock);
 jest.mock("../search/SearchButton/SearchButton", () => ({ SearchButton }));
 

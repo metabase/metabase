@@ -6,11 +6,11 @@ import type { CollectionId } from "metabase-types/api";
 
 import { trackAppNewButtonClicked } from "./analytics";
 
-export interface NewItemButtonProps {
+type NewItemButtonProps = {
   collectionId?: CollectionId;
-}
+};
 
-const NewItemButton = ({ collectionId }: NewItemButtonProps) => {
+export function NewItemButton({ collectionId }: NewItemButtonProps) {
   return (
     <NewItemMenu
       trigger={
@@ -26,7 +26,4 @@ const NewItemButton = ({ collectionId }: NewItemButtonProps) => {
       collectionId={collectionId}
     />
   );
-};
-
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default NewItemButton;
+}

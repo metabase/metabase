@@ -31,7 +31,7 @@ import {
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
-import NewItemButton from "./NewItemButton";
+import { NewItemButton } from "./NewItemButton";
 
 // `waitForRequestsToSettle` does not wait for delayed responses, which the
 // negative checks below must see before they can pass.
