@@ -680,12 +680,17 @@
           stored (some->> (not-empty refresh_token) (oidc.store/get-refresh-token (:token-store provider)))]
       (if (and (some oauth-server/retired-scope? (:scope stored))
                (refreshable-token provider authorization-header body))
-        ;; A grant that still holds a scope of the removed Agent API is refreshed as if the client had named the rest
-        ;; of it, so the `:else` arm applies its checks. A grant with nothing else left is refused with
+        ;; A grant that still holds a scope of the removed Agent API is refreshed as if the client had named the
+        ;; grantable rest of it, so the `:else` arm applies its checks. When that rest holds an MCP scope, only the MCP
+        ;; scopes are named: the session middleware reads a token holding any MCP scope as an MCP token, so the other
+        ;; scopes of a grant from before MCP and REST tokens were separated never gave REST access, and naming them
+        ;; would let resource selection pick REST. A grant with no grantable scope left is refused with
         ;; `invalid_grant`, which tells the client to authorize again rather than refresh into a token it cannot use.
-        (if-let [kept (seq (remove oauth-server/retired-scope? (:scope stored)))]
+        (if-let [kept (let [usable (scope-tokens (oauth-server/grantable-scopes-only (str/join " " (:scope stored))))]
+                        (seq (or (not-empty (filterv (set (mcp/v2-scopes)) usable))
+                                 usable)))]
           (with-refresh-scope-to-grant provider authorization-header (assoc body :scope (str/join " " kept)))
-          (throw (ex-info "the refresh token holds only retired scopes"
+          (throw (ex-info "the refresh token holds no grantable scope"
                           {:oauth-error       "invalid_grant"
                            :error-description retired-grant-description})))
         (let [;; Not [[with-default-mcp-resource]], which looks only at the grantable scopes.

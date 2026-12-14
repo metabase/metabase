@@ -3128,7 +3128,21 @@
               (is (= "agent:content:read" (:scope second-refresh)))
               (is (= #{"agent:content:read"} (access-token-scopes second-refresh)))))
           (testing "a grant of removed scopes only is refused"
-            (is (= "invalid_grant" (:error (refresh! (save! ["agent:question:create"] nil) 400))))))))))
+            (is (= "invalid_grant" (:error (refresh! (save! ["agent:question:create"] nil) 400)))))
+          (testing "a grant of removed and unregistered scopes only is refused"
+            (is (= "invalid_grant"
+                   (:error (refresh! (save! ["agent:question:create" "made-up:scope"] nil) 400)))))
+          (do-with-non-mcp-scope-in-ceiling
+           (fn []
+             (testing (str "a grant from before MCP and REST tokens were separated, with no resource, keeps only its MCP "
+                           "scopes: the session middleware reads a token holding any MCP scope as an MCP token, so "
+                           "the rest of the grant never gave REST access")
+               (let [response (refresh! (save! ["agent:question:create" "agent:content:read"
+                                                (first-non-mcp-default-scope)]
+                                               nil)
+                                        200)]
+                 (is (= "agent:content:read" (:scope response)))
+                 (is (= #{"agent:content:read"} (access-token-scopes response))))))))))))
 
 (deftest refresh-drops-unregistered-scopes-and-narrows-to-resource-test
   (testing (str "A refresh that names a `scope` gets the same treatment as an authorization request: unregistered "
