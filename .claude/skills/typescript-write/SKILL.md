@@ -10,6 +10,7 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 @./../_shared/development-workflow.md
 @./../_shared/typescript-commands.md
 @./../_shared/react-redux-patterns.md
+@./../_shared/react-component-structure.md
 
 ## No `any` — hard rule
 
