@@ -6,10 +6,12 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.scope :as scope]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [selmer.parser :as selmer]))
 
 (set! *warn-on-reflection* true)
 
@@ -101,3 +103,49 @@
             (is (str/includes? prompt "# Off-topic requests"))
             (is (= 1 (count (re-seq (re-pattern (java.util.regex.Pattern/quote instructions)) prompt))))
             (is (str/ends-with? (str/trimr prompt) instructions))))))))
+
+(defn- prompt-snippet
+  "The text of the shared prompt snippet `file-name`, rendered with the application name of this instance."
+  [file-name]
+  (-> (io/resource (str "metabot/prompts/shared/prompt_snippets/" file-name))
+      slurp
+      (selmer/render {:application_name (appearance/application-name)})
+      str/trim))
+
+(defn- cross-database-snippet
+  "The text of the shared cross-database snippet, rendered with the application name of this instance."
+  []
+  (prompt-snippet "cross-database-query-per-database.selmer"))
+
+(deftest internal-v2-runs-one-query-per-database-test
+  (testing "the v2 prompt holds the cross-database rule of internal.selmer"
+    (let [prompt (render (profiles/get-profile :internal))]
+      (is (str/includes? prompt (cross-database-snippet)))
+      (is (str/includes? prompt "don't combine data from two databases in Metabase"))
+      (is (str/includes? prompt "(two different `database_id`s) in one query"))))
+  (testing "a whitelabel instance gets its own name in the rule"
+    (mt/with-premium-features #{:whitelabel}
+      (mt/with-temporary-setting-values [application-name "Betamase"]
+        (let [prompt (render (profiles/get-profile :internal))]
+          (is (str/includes? prompt "don't combine data from two databases in Betamase"))
+          (is (str/includes? prompt "(two different `database_id`s) in one query"))
+          (is (str/includes? prompt (cross-database-snippet))))))))
+
+(deftest internal-v2-clarifying-question-is-a-last-resort-test
+  (let [prompt (render (profiles/get-profile :internal))]
+    (testing "the v2 prompt holds the last-resort rule of internal.selmer"
+      (is (re-find #"A clarifying question or an empty hand-back is a last resort" prompt))
+      (is (str/includes? prompt "**Commit to a reasonable interpretation.**"))
+      (is (str/includes? prompt (str "When no ready-made metric or matching value exists, build the query from the "
+                                     "columns that you found.")))
+      (is (str/includes? prompt "Reserve clarifying questions for genuine structural forks")))
+    (testing "the rule replaces the v2 bullet, and leaves out the bullet that v2 covers in other text"
+      (is (not (str/includes? prompt "Ask only at a real fork")))
+      (is (not (str/includes? prompt "**Resolve references yourself.**"))))))
+
+(deftest internal-v2-restored-rules-are-not-in-the-restricted-prompt-test
+  (testing "a user without run_query gets internal.selmer: no text that only v2 holds, and the cross-database refusal"
+    (let [prompt (render (profiles/get-profile :internal) {:removed-tools ["run_query"]})]
+      (is (not (str/includes? prompt "When no ready-made metric or matching value exists")))
+      (is (not (str/includes? prompt "build one query for each database")))
+      (is (str/includes? prompt (prompt-snippet "cross-database-refusal.selmer"))))))
