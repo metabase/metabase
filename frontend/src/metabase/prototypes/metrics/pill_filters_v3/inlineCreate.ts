@@ -4,10 +4,12 @@ import {
   useLazyGetTableQueryMetadataQuery,
   useListDatabasesQuery,
   useListTablesQuery,
+  useUpdateMeasureMutation,
 } from "metabase/api";
 import { selectMetadataProvider } from "metabase/metadata-store";
 import { useStore } from "metabase/redux";
 import * as Lib from "metabase-lib";
+import type { DatasetQuery } from "metabase-types/api";
 
 import { type BarItem, DRAFT_PREFIX } from "../explorer_v3/TokenBar";
 import { COLUMNS, MEASURE_TABLES } from "../explorer_v3/catalog";
@@ -42,7 +44,7 @@ export type InlineSegments = {
   create: (measureId: string, condition: string, name: string) => string;
 };
 
-type AggregationFunction = {
+export type AggregationFunction = {
   short: string;
   label: string;
   numbersOnly: boolean;
@@ -51,7 +53,7 @@ type AggregationFunction = {
   displayName: (column: string) => string;
 };
 
-const FUNCTIONS: AggregationFunction[] = [
+export const FUNCTIONS: AggregationFunction[] = [
   {
     short: "count",
     label: "Count",
@@ -137,24 +139,55 @@ export function expressionItems(query: string, table: string): BarItem[] {
   }
   const text = match[3].trim().toLowerCase();
   const columns = fns.flatMap((fn) =>
-    COLUMNS.filter(
-      (column) =>
-        column.table === table &&
-        column.via == null &&
-        column.kind !== "date" &&
-        (!fn.numbersOnly || column.kind === "number") &&
-        column.column.toLowerCase().includes(text),
-    ).map(
-      (column): BarItem => ({
-        id: `${EXPRESSION_PREFIX}${fn.short}:${column.column}`,
-        label: column.column,
-        icon: column.kind === "number" ? "int" : "string",
-      }),
-    ),
+    columnSpecsFor(fn, table)
+      .filter((column) => column.column.toLowerCase().includes(text))
+      .map(
+        (column): BarItem => ({
+          id: expressionIdOf(fn.short, column.column),
+          label: column.column,
+          icon: columnIcon(column.column, table),
+        }),
+      ),
   );
   // Back to the functions: clears what's typed.
   return [BACK_ITEM(DRAFT_PREFIX), ...columns];
 }
+
+const columnSpecsFor = (fn: AggregationFunction, table: string) =>
+  COLUMNS.filter(
+    (column) =>
+      column.table === table &&
+      column.via == null &&
+      column.kind !== "date" &&
+      (!fn.numbersOnly || column.kind === "number"),
+  );
+
+export const findFunction = (fnShort: string) =>
+  FUNCTIONS.find((fn) => fn.short === fnShort);
+
+/** The columns of a table that the function can aggregate. */
+export const columnsFor = (fnShort: string, table: string): string[] => {
+  const fn = findFunction(fnShort);
+  return fn ? columnSpecsFor(fn, table).map((column) => column.column) : [];
+};
+
+/** Number or text icon of a table's column, as the suggestions show it. */
+export const columnIcon = (
+  columnName: string,
+  table: string,
+): "int" | "string" =>
+  COLUMNS.some(
+    (column) =>
+      column.table === table &&
+      column.column === columnName &&
+      column.kind === "number",
+  )
+    ? "int"
+    : "string";
+
+/** The id of a definition, like `expr:sum:Total`, or `expr:count:`. */
+export const expressionIdOf = (fnShort: string, column = "") =>
+  `${EXPRESSION_PREFIX}${fnShort}:${column}`;
 
 /** A grey Back at the top of a step's options. */
 export const BACK_ITEM = (id: string): BarItem => ({
@@ -200,27 +233,32 @@ export function useInlineMeasures() {
   );
   const [fetchTable] = useLazyGetTableQueryMetadataQuery();
   const [createMeasure] = useCreateMeasureMutation();
+  const [updateMeasure] = useUpdateMeasureMutation();
 
-  const create = async (
-    tableName: string,
-    expressionId: string,
-    name: string,
-  ): Promise<string | null> => {
-    const parsed = parseExpressionId(expressionId);
+  /** A query on the table with its metadata loaded, or null. */
+  const queryFor = async (tableName: string): Promise<Lib.Query | null> => {
     const table = tables.find(
       (candidate) =>
         candidate.db_id === sample?.id && candidate.display_name === tableName,
     );
-    if (!parsed || !table || !sample) {
+    if (!table || !sample) {
       return null;
     }
     await fetchTable({ id: table.id }, true);
     const provider = selectMetadataProvider(store.getState(), sample.id);
     const tableMetadata = Lib.tableOrCardMetadata(provider, table.id);
-    if (!tableMetadata) {
+    return tableMetadata
+      ? Lib.queryFromTableOrCardMetadata(provider, tableMetadata)
+      : null;
+  };
+
+  /** The query of a definition on the table, or null if it can't be built. */
+  const definitionOf = async (tableName: string, expressionId: string) => {
+    const parsed = parseExpressionId(expressionId);
+    const query = parsed ? await queryFor(tableName) : null;
+    if (!parsed || !query) {
       return null;
     }
-    const query = Lib.queryFromTableOrCardMetadata(provider, tableMetadata);
     const operator = Lib.availableAggregationOperators(query, -1).find(
       (candidate) =>
         Lib.displayInfo(query, -1, candidate).shortName === parsed.fn.short,
@@ -234,15 +272,20 @@ export function useInlineMeasures() {
             Lib.displayInfo(query, -1, candidate).displayName === parsed.column,
         )
       : undefined;
-    const aggregated = Lib.aggregate(
-      query,
-      -1,
-      Lib.aggregationClause(operator, column),
+    return Lib.toJsQuery(
+      Lib.aggregate(query, -1, Lib.aggregationClause(operator, column)),
     );
-    const result = await createMeasure({
-      name,
-      definition: Lib.toJsQuery(aggregated),
-    });
+  };
+
+  const save = async (
+    tableName: string,
+    definition: DatasetQuery | null,
+    name: string,
+  ): Promise<string | null> => {
+    if (!definition) {
+      return null;
+    }
+    const result = await createMeasure({ name, definition });
     if (result.error || !result.data) {
       return null;
     }
@@ -250,7 +293,52 @@ export function useInlineMeasures() {
     return `measure:${result.data.id}`;
   };
 
-  return { create };
+  const create = async (
+    tableName: string,
+    expressionId: string,
+    name: string,
+  ) => save(tableName, await definitionOf(tableName, expressionId), name);
+
+  /** Bar below: a measure that is a formula, like Sum([Total]) / Count(). */
+  const createFromClause = (
+    tableName: string,
+    query: Lib.Query,
+    clause: Lib.ExpressionClause,
+    name: string,
+  ) => save(tableName, Lib.toJsQuery(Lib.aggregate(query, -1, clause)), name);
+
+  /** Bar below: a measure made here gets another function or name. */
+  const update = async (
+    measureId: string,
+    tableName: string,
+    expressionId: string,
+    name: string,
+  ): Promise<boolean> => {
+    const definition = await definitionOf(tableName, expressionId);
+    if (!definition) {
+      return false;
+    }
+    const result = await updateMeasure({
+      id: Number(measureId.slice("measure:".length)),
+      name,
+      definition,
+      revision_message: "Edited in the metric definition",
+    });
+    if (result.error) {
+      return false;
+    }
+    MEASURE_TABLES[name] = tableName;
+    return true;
+  };
+
+  return {
+    create,
+    update,
+    queryFor,
+    createFromClause,
+    databaseId: sample?.id,
+    isReady: sample != null && tables.length > 0,
+  };
 }
 
 /** The draft without what is still being made, so it can run. */

@@ -5,6 +5,7 @@ import {
   useIsReadOnly,
   useIsV5,
   useIsV7,
+  useMeasureCreateStyle,
 } from "metabase/common/metrics/definition-prototype";
 import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 
@@ -39,6 +40,22 @@ import {
   DRAFT_SEGMENT_ID,
   type InlineSegments,
 } from "./inlineCreate";
+import {
+  ColumnMeasureDraft,
+  PillRenameInput,
+} from "./popover_create/ColumnMeasurePill";
+import { MeasureFormulaBar } from "./popover_create/MeasureFormulaBar";
+import {
+  MeasurePopover,
+  popoverStyleOf,
+} from "./popover_create/MeasurePopover";
+import PopoverS from "./popover_create/MeasurePopover.module.css";
+import {
+  COLUMN_MEASURE_PREFIX,
+  type ColumnMeasure,
+  functionsFor,
+} from "./popover_create/columnMeasures";
+import { useColumnMeasures } from "./popover_create/useColumnMeasures";
 
 /** Picking this opens New measure; what follows is the table, then a suggested name. */
 export const NEW_MEASURE_PREFIX = "new-measure:";
@@ -151,6 +168,19 @@ export function DefinitionEditor({
 
   const isV5 = useIsV5();
   const isV7 = useIsV7() && inlineSegments != null;
+  const measureCreateStyle = useMeasureCreateStyle();
+  const popoverStyle = popoverStyleOf(measureCreateStyle);
+  /** Bar below: New measure is a formula, typed in a bar under this one. */
+  const isFormula = isV7 && measureCreateStyle === "formula";
+  /** Bar below: the name the formula bar gives the measure, shown in its pill. */
+  const [formulaName, setFormulaName] = useState("");
+  /** Popover B/C, Bar below: what was typed before New measure, its starting name. */
+  const [draftMeasureName, setDraftMeasureName] = useState("");
+  const keepDraftMeasureName = (item: BarItem) => {
+    if (popoverStyle != null || isFormula) {
+      setDraftMeasureName(parseNewMeasure(item.id).name);
+    }
+  };
   const isReadOnly = useIsReadOnly();
   const formulaInput = useRef<HTMLInputElement>(null);
   const [filterHost, setFilterHost] = useState<string | null>(null);
@@ -193,6 +223,16 @@ export function DefinitionEditor({
   const removeToken = (key: string) => {
     setFormula(formula.filter((t) => t.key !== key));
   };
+
+  const columnMeasures = useColumnMeasures({
+    onCreated: (key, measureId) =>
+      setFormula(
+        formula.map((t) =>
+          t.key === key && t.kind === "term" ? { ...t, measureId } : t,
+        ),
+      ),
+    onFailed: removeToken,
+  });
 
   /** Inline: the caret attaches to the pill. Panel: the pill's segments open below. */
   const startFilter = (key: string) => {
@@ -314,6 +354,7 @@ export function DefinitionEditor({
       return caret;
     }
     if (isV7 && item.id.startsWith(NEW_MEASURE_PREFIX)) {
+      keepDraftMeasureName(item);
       const result = insertOperand(formula, caret, {
         key: newKey(),
         kind: "term",
@@ -445,6 +486,33 @@ export function DefinitionEditor({
     }
 
     const name = measureName(token.measureId);
+    const pendingColumn = columnMeasures.pending[token.key];
+    if (token.measureId === DRAFT_MEASURE_ID && pendingColumn) {
+      return <ColumnMeasureDraft spec={pendingColumn} />;
+    }
+    if (token.measureId === DRAFT_MEASURE_ID && isFormula) {
+      return (
+        <span className={cx(S.pill, PopoverS.ghost)}>
+          {formulaName || draftMeasureName || "New measure"}
+        </span>
+      );
+    }
+    if (token.measureId === DRAFT_MEASURE_ID && popoverStyle != null) {
+      return (
+        <MeasurePopover
+          style={popoverStyle}
+          initialName={draftMeasureName}
+          onCreated={(measureId) => {
+            replaceToken(token.key, { ...token, measureId });
+            finish();
+          }}
+          onCancel={(isEscape) => {
+            removeToken(token.key);
+            cancel(isEscape);
+          }}
+        />
+      );
+    }
     if (token.measureId === DRAFT_MEASURE_ID) {
       return (
         <span className={cx(S.pill, S.draftPill)}>
@@ -461,6 +529,8 @@ export function DefinitionEditor({
         </span>
       );
     }
+    // Bar below: a measure made from a column here switches its function.
+    const fromColumn = columnMeasures.created[token.measureId];
     return (
       <span
         className={cx(S.pill, {
@@ -476,6 +546,7 @@ export function DefinitionEditor({
               getItems={(query) => withNewMeasures(measureItems, query, isV5)}
               onPick={(item) => {
                 if (isV7 && item.id.startsWith(NEW_MEASURE_PREFIX)) {
+                  keepDraftMeasureName(item);
                   replaceToken(token.key, {
                     ...token,
                     measureId: DRAFT_MEASURE_ID,
@@ -497,6 +568,15 @@ export function DefinitionEditor({
               onCancel={(isEscape) => cancel(isEscape)}
             />
           </span>
+        ) : isEditing(token.key, "rename") && fromColumn ? (
+          <PillRenameInput
+            name={name}
+            onCommit={(next) => {
+              columnMeasures.rename(token.measureId, next);
+              finish();
+            }}
+            onCancel={() => finish()}
+          />
         ) : (
           <Menu position="bottom-start" offset={8}>
             <Menu.Target>
@@ -506,9 +586,21 @@ export function DefinitionEditor({
                 })}
               >
                 {name}
+                {fromColumn && <Icon name="chevrondown" size={10} />}
               </button>
             </Menu.Target>
             <Menu.Dropdown>
+              {fromColumn && (
+                <ColumnMeasureMenuItems
+                  measure={fromColumn}
+                  onFunction={(fn) =>
+                    columnMeasures.changeFunction(token.measureId, fn, name)
+                  }
+                  onRename={() =>
+                    setEditing({ key: token.key, part: "rename" })
+                  }
+                />
+              )}
               <Menu.Item
                 leftSection={<Icon name="filter" />}
                 onClick={() => startFilter(token.key)}
@@ -717,21 +809,89 @@ export function DefinitionEditor({
     );
   }
 
+  const formulaDraft = isFormula
+    ? formula.find(
+        (token): token is Extract<FormulaToken, { kind: "term" }> =>
+          token.kind === "term" && token.measureId === DRAFT_MEASURE_ID,
+      )
+    : undefined;
+
   return (
     <Stack gap="xs">
-      <Group className={S.explorerBox} gap={0} wrap="nowrap" align="flex-start">
-        <Box flex={1} miw={0}>
-          {formulaBar}
-        </Box>
-        <AddFilterPopover
-          formula={formula}
-          measureName={measureName}
-          segmentsForTerm={segmentsForTerm}
-          onPick={addSegment}
-        />
-      </Group>
+      <Box className={S.explorerBox}>
+        <Group gap={0} wrap="nowrap" align="flex-start">
+          <Box flex={1} miw={0}>
+            {formulaBar}
+          </Box>
+          <AddFilterPopover
+            formula={formula}
+            measureName={measureName}
+            segmentsForTerm={segmentsForTerm}
+            onPick={addSegment}
+          />
+        </Group>
+        {formulaDraft && !columnMeasures.pending[formulaDraft.key] && (
+          <MeasureFormulaBar
+            key={formulaDraft.key}
+            initialName={draftMeasureName}
+            onNameChange={setFormulaName}
+            onPick={(itemId) => {
+              if (itemId.startsWith(COLUMN_MEASURE_PREFIX)) {
+                columnMeasures.start(formulaDraft.key, itemId);
+              } else {
+                replaceToken(formulaDraft.key, {
+                  ...formulaDraft,
+                  measureId: itemId,
+                });
+              }
+              finish();
+            }}
+            onCreated={(measureId) => {
+              replaceToken(formulaDraft.key, { ...formulaDraft, measureId });
+              finish();
+            }}
+            onCancel={() => {
+              removeToken(formulaDraft.key);
+              finish();
+            }}
+          />
+        )}
+      </Box>
       {problemText}
     </Stack>
+  );
+}
+
+/** Bar below: the functions a column measure can switch to, then Rename. */
+function ColumnMeasureMenuItems({
+  measure,
+  onFunction,
+  onRename,
+}: {
+  measure: ColumnMeasure;
+  onFunction: (fn: string) => void;
+  onRename: () => void;
+}) {
+  const functions = functionsFor(measure);
+  return (
+    <>
+      {functions.length > 0 && <Menu.Label>Function</Menu.Label>}
+      {functions.map((fn) => (
+        <Menu.Item
+          key={fn.short}
+          rightSection={
+            fn.short === measure.fn ? <Icon name="check" aria-hidden /> : null
+          }
+          onClick={() => onFunction(fn.short)}
+        >
+          {fn.label}
+        </Menu.Item>
+      ))}
+      {functions.length > 0 && <Menu.Divider />}
+      <Menu.Item leftSection={<Icon name="pencil" />} onClick={onRename}>
+        Rename
+      </Menu.Item>
+    </>
   );
 }
 

@@ -7,6 +7,9 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  */
 export const DEFINITION_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
+  { value: "popover-b", label: "Popover B", iteration: 7 },
+  { value: "popover-c", label: "Popover C", iteration: 7 },
+  { value: "popover-e", label: "Bar below", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
@@ -35,11 +38,41 @@ export const V7Context = createContext(false);
 
 export const useIsV7 = () => useContext(V7Context);
 
-/** The variants that build on V5 and V6. */
-export const isV5OrLater = (variant: string) =>
-  variant === "v5" || variant === "v6" || variant === "v7";
+const POPOVER_STYLES = {
+  "popover-b": "field",
+  "popover-c": "drill",
+  "popover-e": "formula",
+} as const;
+
+export type MeasureCreateStyle =
+  | "inline"
+  | (typeof POPOVER_STYLES)[keyof typeof POPOVER_STYLES];
+
+const isPopoverVariant = (
+  variant: string,
+): variant is keyof typeof POPOVER_STYLES => variant in POPOVER_STYLES;
+
+/** How a variant makes a New measure: V7's draft in the bar, or a popover. */
+export const measureCreateStyleOf = (variant: string): MeasureCreateStyle =>
+  isPopoverVariant(variant) ? POPOVER_STYLES[variant] : "inline";
+
+/**
+ * Popover B/C: how New measure is made; `inline` is V7's draft in the bar.
+ * Bar below (`popover-e`, `formula`): New measure opens a formula bar under the bar.
+ */
+export const MeasureCreateStyleContext =
+  createContext<MeasureCreateStyle>("inline");
+
+export const useMeasureCreateStyle = () =>
+  useContext(MeasureCreateStyleContext);
+
+/** The variants that build on V5, V6 and V7. */
+export const isV7OrLater = (variant: string) =>
+  variant === "v7" || isPopoverVariant(variant);
 export const isV6OrLater = (variant: string) =>
-  variant === "v6" || variant === "v7";
+  variant === "v6" || isV7OrLater(variant);
+export const isV5OrLater = (variant: string) =>
+  variant === "v5" || isV6OrLater(variant);
 
 export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
 
@@ -77,6 +110,9 @@ export function useDefinitionVariant(): DefinitionVariant {
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
+  { value: "popover-b", label: "Popover B", iteration: 7 },
+  { value: "popover-c", label: "Popover C", iteration: 7 },
+  { value: "popover-e", label: "Bar below", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },

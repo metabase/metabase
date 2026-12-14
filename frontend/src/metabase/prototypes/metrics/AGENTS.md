@@ -29,16 +29,23 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 
 | Choice | Hook | Default | Values |
 |---|---|---|---|
-| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
+| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `popover-b` `popover-c` `popover-e` (Bar below) `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
 | Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` |
 | Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
 
 - V5, V6 and V7 are not separate editors. They are the V4 editor (`P/pill_filters_v3/`) with nested
-  boolean contexts: `V5Context`, `V6Context`, `V7Context` (`isV5OrLater`, `isV6OrLater`). Each later
-  one turns on the earlier ones. The providers are in `EE/components/PrototypeMetricDefinition` and
-  `EE/pages/NewMetricPage`.
+  boolean contexts: `V5Context`, `V6Context`, `V7Context` (`isV5OrLater`, `isV6OrLater`,
+  `isV7OrLater`). Each later one turns on the earlier ones. The providers are in
+  `EE/components/PrototypeMetricDefinition` and `EE/pages/NewMetricPage`.
+- Popover B and C (iteration 7) are V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
+  `measureCreateStyleOf`): `field` or `drill` in place of V7's `inline` New measure.
+- Bar below (`popover-e`, `formula`) is V7 with New measure in a bar under the metric's bar, like
+  Excel mode: a table typed in its chip, then a column of it, saved at once as Sum or Distinct, and
+  its pill switches the function or renames it. `=` typed first, or Custom expression, opens Excel
+  mode's formula editor (`metabase/querying/components/FormulaEditor`), and the measure is that
+  formula as a custom aggregation, like `Sum([Total]) / Count()`.
 - `ReadOnlyContext` (`useIsReadOnly`) hides editing for the non-admin view.
 - The storage keys end in `-v7`: bumping the suffix resets everyone's stored choice to the new default.
 - The bar UI: `P/definition_variants/DefinitionVariantBar.tsx`. Its "Examples" menu stores the chosen
@@ -73,6 +80,8 @@ All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
 | Segment filter picker (V5+: segments only) | `pill_filters_v3/AddFilterPopover.tsx` |
 | New measure / New segment as modals (V5, V6) | `pill_filters_v3/NewMeasureModal.tsx`, `explorer_v3/NewSegmentModal.tsx` |
 | New measure / New segment typed in the bar (V7) | `pill_filters_v3/V7Drafts.tsx` (`DraftMeasure`, `DraftSegment`), `pill_filters_v3/inlineCreate.ts` |
+| New measure in a popover (Popover B/C) | `pill_filters_v3/popover_create/`: `MeasurePopover.tsx` (shared shell), one body per style, `measureDefinition.ts` |
+| New measure in a bar below (Bar below) | `pill_filters_v3/popover_create/`: `MeasureFormulaBar.tsx`, `columnMeasures.ts` (column options, dedupe), `useColumnMeasures.ts` (save, switch, rename), `ColumnMeasurePill.tsx`; `useInlineMeasures().createFromClause` |
 | Column stats in V7 drafts (histogram, value counts) | `pill_filters_v3/stats/` |
 | Starting from the metric's own query | `definition_variants/metricFilters.ts` |
 | Missing example measures | `explorer_v3/MissingMeasures.tsx` |
@@ -110,7 +119,10 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 - The Dimensions tab ignores the Definition draft. "This metric" on the Dimensions tab picks a scripted
   example, so a real metric shows other terms and columns. That is expected, not a bug.
 - `useIsV7()` alone isn't enough in `DefinitionEditor.tsx`: V7 behaviour also needs `inlineSegments`
-  passed in.
+  passed in. Popover B/C and Bar below also need a create style other than `inline`.
+- Bar below finds an existing measure for a column by its table (`MEASURE_TABLES`) and its
+  `definition_description` ("Sum of Total"), so a renamed copy is still caught. Only measures made in
+  this editor mount get the function menu on their pill.
 - A measure's table comes from `MEASURE_TABLES` by measure name, because the list endpoint doesn't
   return it. Measures created in the prototype are added to that map in memory, so only until the next
   reload. A measure created elsewhere (the real UI, the `mb` CLI) is listed under "Measures" in the

@@ -2,11 +2,14 @@ import type { ReactNode } from "react";
 
 import {
   type DefinitionVariant,
+  MeasureCreateStyleContext,
   V5Context,
   V6Context,
   V7Context,
   isV5OrLater,
   isV6OrLater,
+  isV7OrLater,
+  measureCreateStyleOf,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
@@ -61,14 +64,18 @@ export function PrototypeMetricDefinition({
         ) : (
           <V5Context.Provider value={isV5OrLater(variant)}>
             <V6Context.Provider value={isV6OrLater(variant)}>
-              <V7Context.Provider value={variant === "v7"}>
-                <FiltersInPillDefinition
-                  card={card}
-                  exampleId={exampleId}
-                  sessionKey={sessionKey}
-                  tab={tab}
-                  renderHeader={renderHeader}
-                />
+              <V7Context.Provider value={isV7OrLater(variant)}>
+                <MeasureCreateStyleContext.Provider
+                  value={measureCreateStyleOf(variant)}
+                >
+                  <FiltersInPillDefinition
+                    card={card}
+                    exampleId={exampleId}
+                    sessionKey={sessionKey}
+                    tab={tab}
+                    renderHeader={renderHeader}
+                  />
+                </MeasureCreateStyleContext.Provider>
               </V7Context.Provider>
             </V6Context.Provider>
           </V5Context.Provider>
