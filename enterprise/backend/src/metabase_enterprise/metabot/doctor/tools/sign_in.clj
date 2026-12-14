@@ -39,10 +39,9 @@
   "`time` as an `OffsetDateTime`, in UTC when it is an `Instant`, or nil."
   [time]
   (cond
-    (nil? time)                     nil
-    (instance? Instant time)        (OffsetDateTime/ofInstant time ZoneOffset/UTC)
-    (instance? OffsetDateTime time) time
-    :else                           (OffsetDateTime/parse (str time))))
+    (nil? time)              nil
+    (instance? Instant time) (OffsetDateTime/ofInstant time ZoneOffset/UTC)
+    :else                    (t/offset-date-time time)))
 
 (defn- time-text [time]
   (doctor.common/format-time (->offset-time time)))
@@ -104,8 +103,9 @@
   (let [totp (some #(when (= "totp" (:provider %)) %) identities)]
     (str "  - Two-factor authentication (authenticator app): "
          (cond
-           (:confirmed_at totp) (str "set up " (time-text (:confirmed_at totp)) ". Unless two-factor enforcement is off, each "
-                                     "password or LDAP sign-in asks for a code from the app or a recovery code")
+           (:confirmed_at totp) (str "set up " (time-text (:confirmed_at totp)) ". Unless two-factor enforcement "
+                                     "is off, each password or LDAP sign-in asks for a code from the app or a "
+                                     "recovery code")
            totp                 "setup started, not finished"
            :else                "not set up"))))
 
@@ -167,7 +167,7 @@
         [(str "- none. Call again with a part of the name or of the email address, to find an account under another "
               "or a mistyped address.")])
       (when more?
-        [(str "(More accounts match. Call again with a longer part of the name or the email address.)")])
+        ["(More accounts match. Call again with a longer part of the name or the email address.)"])
       [(str "An account matches by its email address, ignoring case. An SSO sign-in with an address that no account "
             "has makes a new account when user provisioning of that SSO method is on, else it is refused.")]))))
 

@@ -11,8 +11,9 @@ Check first:
 - When the admin names a person, call `user_status` with their email address. It also finds accounts with the same part before `@`, so a mistyped or changed address shows up. When no account matches, call it again with a part of the name.
 - Call `sign_in_settings`. It shows which sign-in methods are on, so you do not ask which method they use when only one is on.
 - Call `read_logs` with level `warn` for the minutes of the failed sign-in, and the text `sso` for errors of LDAP, Google, OIDC, SAML and JWT, or `Authentication endpoint error` for refused sign-ins, wrong passwords too. The logs do not always say who tried to sign in, so match a line by its time and its text.
-- When an invite or a password reset email does not arrive, call `notification_channels`. With no SMTP host, Metabase sends no email at all.
+- When an invite or a password reset email does not arrive, or a person needs a reset link (an admin forced a reset, or the password is wrong), call `notification_channels`. With no SMTP host, Metabase sends no email at all, so the person gets no link by email, and an admin must give them one from Admin > People.
 - When the facts of one account or one setting explain the problem, say so, and stop looking for other causes. When two facts each block the person, name both.
+- When `user_status` and `sign_in_settings` show that nothing blocks the person (the account is active, its sign-in method is on, no forced reset, no two-factor problem), say that as your finding: the password that the person types does not match. Give the fix: the person resets the password, or an admin gives them a reset link or sets a new password in Admin > People. Do not list other causes as equally likely.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Is it everyone, or specific people?
@@ -24,7 +25,7 @@ Causes to check, most common first:
 One person: the account
 - The account is deactivated (`user_status`). No method signs in a deactivated account, and a password reset does not help. An admin reactivates it in Admin > People. A reactivated account loses its admin rights.
 - No account has the address that the person types. `user_status` shows an account under another or a mistyped address. An admin corrects the address of the account.
-- An admin forced a password reset (`user_status`): the old password no longer works, and the person needs a reset link.
+- An admin forced a password reset (`user_status`): the old password no longer works, and the person needs a reset link. Check `notification_channels`: with no SMTP host, the person got no link by email, so an admin gives them a reset link from Admin > People, or sets up email.
 - The account signs in only with SSO (`user_status`): it has no password, so a password reset email only tells the person to sign in with SSO.
 - The account has two-factor authentication (`user_status`), and the person lost the app. They sign in with one of their recovery codes. Without one, an admin removes that person's two-factor authentication, so that they set it up again.
 - Nothing on the account or the settings blocks the person: the account is active, its method is on, and the logs show only a wrong password. Then the password is wrong. The person resets it, or an admin gives them a reset link.
@@ -35,6 +36,7 @@ Invites and password resets
 
 Everyone with a password
 - Password sign-in is off (`sign_in_settings`), so only SSO signs people in. The admin turns it on again, or the people sign in with SSO. When an environment variable sets it, the admin changes that variable and restarts Metabase.
+- Nobody can sign in, because password sign-in is off and SSO is broken, on this or another self-hosted Metabase: the admin sets the environment variable `MB_ENABLE_PASSWORD_LOGIN` to `true` and restarts that Metabase. An environment variable takes precedence over the saved setting, so an admin can then sign in with a password and fix SSO. On Metabase Cloud, Metabase support sets it.
 
 SSO: everyone
 - New setup: a setting does not match the identity provider: the issuer or entity ID, the sign-in URL, the certificate, or the attribute or claim that holds the email. `sign_in_settings` shows the values in Metabase; ask the admin for the values in the identity provider.
@@ -43,7 +45,7 @@ SSO: everyone
 
 SSO: specific people
 - New people are refused: user provisioning of that method is off, or for Google their domain is not in the domains that get new accounts (`sign_in_settings`). An admin adds their accounts first, or turns on provisioning.
-- The person's address changed in the identity provider: Metabase matches an SSO sign-in by email address, so the new address made a second, empty account, or was refused. `user_status` with the part before `@` shows both accounts. An admin changes the address of the old account to the new one, and deactivates the new account.
+- The person's address changed in the identity provider: Metabase matches an SSO sign-in by email address, so the new address made a second, empty account, or was refused. `user_status` with the part before `@` shows both accounts. The old account still has the person's questions and groups. The fix: in Admin > People, an admin changes the address of the new, empty account to another address with **Edit user** and deactivates it, then changes the address of the old account to the new address. Two accounts cannot have the same address, so the new account must give it up first. The person then signs in to the old account.
 - Groups or admin rights change at each sign-in: group sync is on (`sign_in_settings`), and its notes say which groups each method changes.
 - An account that an admin reactivated is deactivated again, and `user_status` says SCIM manages it: the identity provider deactivates it through SCIM. The person must be assigned to Metabase in the identity provider.
 

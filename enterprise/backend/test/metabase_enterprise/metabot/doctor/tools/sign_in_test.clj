@@ -38,7 +38,8 @@
   (testing "an email address also matches the accounts with the same part before @, so a mistyped domain shows"
     (mt/with-temp [:model/User _ {:first_name "Ibis" :last_name "Glossy" :email "ibis.glossy@exmaple.com"}]
       (let [out (user-status "ibis.glossy@example.com")]
-        (is (str/includes? out "Accounts whose email or name contains \"ibis.glossy@example.com\" or \"ibis.glossy\" (1):"))
+        (is (str/includes? out (str "Accounts whose email or name contains \"ibis.glossy@example.com\" or "
+                                    "\"ibis.glossy\" (1):")))
         (is (str/includes? out "- \"Ibis Glossy\", ibis.glossy@exmaple.com (user id ")))))
   (testing "with no match, it says how to search again"
     (is (str/includes? (user-status "nobody.at.all@example.com")
