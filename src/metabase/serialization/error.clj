@@ -14,23 +14,17 @@
     (when (mr/validate ::serialization.schema/error-type error-type)
       error-type)))
 
-(defn target-not-found
-  "The error of the database id or reference `x` of a row of `model` that does not exist."
-  [model x]
-  (ex-info (format "%s %s was not found" (name model) (pr-str x))
-           {:type ::serialization.schema/target-not-found-error-type :model model :id x}))
-
-(defn target-not-found?
-  "Whether `e` is a [[target-not-found]] error."
-  [e]
-  (= ::serialization.schema/target-not-found-error-type (error-type e)))
-
 (defn read-error
   "The error of the file at `path` not reading, with `message` and the `cause`, if any."
   ([message path]
    (read-error message path nil))
   ([message path cause]
    (ex-info message {:type ::serialization.schema/read-error-type :file path} cause)))
+
+(defn read-error?
+  "Whether `e` is a [[read-error]]."
+  [e]
+  (= ::serialization.schema/read-error-type (error-type e)))
 
 (defn schema-error
   "The error of a value not matching its schema, with `message`, the humanized `errors` of the schema, more `data` and
@@ -63,3 +57,19 @@
   (ex-info (format "Error extracting %s %s" (name model) id)
            {:type ::serialization.schema/extract-error-type :model model :id id}
            cause))
+
+(defn extract-error?
+  "Whether `e` is an [[extract-error]]."
+  [e]
+  (= ::serialization.schema/extract-error-type (error-type e)))
+
+(defn target-not-found-error
+  "The error of the database id or reference `x` of a row of `model` that does not exist."
+  [model x]
+  (ex-info (format "%s %s was not found" (name model) (pr-str x))
+           {:type ::serialization.schema/target-not-found-error-type :model model :id x}))
+
+(defn target-not-found-error?
+  "Whether `e` is a [[target-not-found-error]]."
+  [e]
+  (= ::serialization.schema/target-not-found-error-type (error-type e)))

@@ -11,6 +11,7 @@
    [metabase.test :as mt]
    [metabase.transforms.models.transform-job :as transform-job]
    [metabase.transforms.schedule :as transforms.schedule]
+   [metabase.util :as u]
    [metabase.util.random :as u.random]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -46,7 +47,7 @@
         (let [exported (export-one :model/Card (t2/select-one :model/Card :id (-> notification :payload :card_id)))
               triggers (notification.tu/notification-triggers notification-id)]
           (is (= 1 (count triggers)))
-          (is (= [] (:errors (normalize-entities! [(assoc exported :display :bar)]))))
+          (is (= [] (:results (normalize-entities! [(assoc exported :display :bar)]))))
           (is (t2/exists? :model/Notification :id notification-id :active true))
           (is (= triggers (notification.tu/notification-triggers notification-id))))))))
 
@@ -64,7 +65,7 @@
       (mt/with-model-cleanup [:model/TransformJob]
         (let [[{job-id :id :as job}] (transform-job/create-transform-jobs! [{:name     (mt/random-name)
                                                                              :schedule "0 0 0 1 1 ? 2098"}])]
-          (is (= [] (:errors (normalize-entities! [(assoc (export-one :model/TransformJob job)
+          (is (= [] (:results (normalize-entities! [(assoc (export-one :model/TransformJob job)
                                                           :schedule "0 0 0 1 1 ? 2099")]))))
           (is (= (t2/select-one-fn :schedule :model/TransformJob :id job-id)
                  (:schedule (transforms.schedule/existing-trigger job-id)))))))
@@ -78,7 +79,7 @@
                                                                  :cache_field_values_schedule "0 0 0 1 1 ? 2098"}])
               trigger-schedule     #(get-in (quartz-tasks) [:triggers (str "metabase.task.sync-and-analyze.trigger." db-id)])]
           (is (= "0 0 0 1 1 ? 2098" (trigger-schedule)))
-          (is (= [] (:errors (normalize-entities! [(assoc (export-one :model/Database db)
+          (is (= [] (:results (normalize-entities! [(assoc (export-one :model/Database db)
                                                           :details                     details
                                                           :metadata_sync_schedule      "0 0 0 1 1 ? 2099"
                                                           :cache_field_values_schedule "0 0 0 1 1 ? 2098")]))))
@@ -90,15 +91,15 @@
     (#'task.sync-databases/job-init)
     (testing "normalizing a new TransformJob leaves the Quartz jobs and triggers as they are"
       (let [before (quartz-tasks)]
-        (is (= [] (:errors (normalize-entities! [{:serdes/meta     [{:model "TransformJob"}]
-                                                  :entity_id       (apply str (repeat 21 "j"))
+        (is (= [] (:results (normalize-entities! [{:serdes/meta     [{:model "TransformJob"}]
+                                                  :entity_id       (u/generate-nano-id)
                                                   :name            "Normalized job"
                                                   :schedule        "0 0 0 1 1 ? 2099"
                                                   :ui_display_type "cron/builder"}]))))
         (is (= before (quartz-tasks)))))
     (testing "normalizing a new Database leaves the Quartz jobs and triggers as they are"
       (let [before (quartz-tasks)]
-        (is (= [] (:errors (normalize-entities! [{:serdes/meta                 [{:model "Database" :id "normalized_db"}]
+        (is (= [] (:results (normalize-entities! [{:serdes/meta                 [{:model "Database" :id "normalized_db"}]
                                                   :name                        "normalized_db"
                                                   :engine                      "postgres"
                                                   :details                     {:let-user-control-scheduling true}

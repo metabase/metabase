@@ -3,35 +3,47 @@
    [clojure.test :refer :all]
    [metabase.serialization.core :as serialization]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
-(defn- eid [c]
-  (apply str (repeat 21 c)))
+(def ^:private serialized-parent
+  {:serdes/meta [{:model "Collection"}] :entity_id (u/generate-nano-id) :name "Normalized parent"})
 
-(defn- read-batch
-  "A fn of a batch of keys that returns those of `entities`."
-  [entities]
-  (partial mapv (into {} (map (juxt serialization/key-of identity)) entities)))
+(def ^:private serialized-child
+  {:serdes/meta [{:model "Collection"}]
+   :entity_id   (u/generate-nano-id)
+   :name        "Normalized child"
+   :parent_id   (:entity_id serialized-parent)})
+
+(def ^:private serialized-orphan
+  {:serdes/meta [{:model "Collection"}] :entity_id (u/generate-nano-id) :name "orphan" :parent_id (u/generate-nano-id)})
 
 (defn- normalize-all [entities]
-  (serialization/normalize-all (map serialization/key-of entities) (read-batch entities)))
+  (serialization/normalize-all (map serialization/key-of entities)
+                               (partial mapv (into {} (map (juxt serialization/key-of identity)) entities))))
 
 (deftest normalize-all-test
-  (let [parent {:serdes/meta [{:model "Collection"}] :entity_id (eid \p) :name "Normalized parent"}
-        child  {:serdes/meta [{:model "Collection"}] :entity_id (eid \q) :name "Normalized child" :parent_id (eid \p)}
-        orphan {:serdes/meta [{:model "Collection"}] :entity_id (eid \o) :name "orphan" :parent_id (eid \x)}
-        result (normalize-all [child orphan parent])]
+  (let [result (normalize-all [serialized-child serialized-parent])]
     (testing "returns the entities an export writes once the entities are imported, with the columns the import derives"
-      (is (=? [[["collections" "main" "normalized_parent"]
-                {:entity_id (eid \p) :slug "normalized_parent"}]
-               [["collections" "main" "normalized_parent" "normalized_child"]
-                {:entity_id (eid \q) :slug "normalized_child" :parent_id (eid \p)}]]
-              (:entities result))))
-    (testing "returns the error of each entity that fails to load"
-      (is (=? [{:model :model/Collection :id (eid \o)}]
-              (map ex-data (:errors result))))
-      (is (every? serialization/load-error? (:errors result))))
+      (is (=? {:entities [[["collections" "main" "normalized_parent"]
+                           {:entity_id (:entity_id serialized-parent) :slug "normalized_parent"}]
+                          [["collections" "main" "normalized_parent" "normalized_child"]
+                           {:entity_id (:entity_id serialized-child)
+                            :slug      "normalized_child"
+                            :parent_id (:entity_id serialized-parent)}]]
+               :errors   []}
+              (update result :entities #(sort-by (comp count first) %)))))
     (testing "imports nothing"
-      (is (not (t2/exists? :model/Collection :entity_id [:in [(eid \p) (eid \q) (eid \o)]]))))))
+      (is (not (t2/exists? :model/Collection
+                           :entity_id [:in (map :entity_id [serialized-parent serialized-child])]))))))
+
+(deftest normalize-all-load-error-test
+  (testing "returns the load error of each entity that fails to load, and the others exported"
+    (let [result (normalize-all [serialized-orphan serialized-parent])]
+      (is (=? {:entities [[["collections" "main" "normalized_parent"] {:entity_id (:entity_id serialized-parent)}]]
+               :errors   [#(and (serialization/load-error? %)
+                                (= {:model :model/Collection :id (:entity_id serialized-orphan)}
+                                   (select-keys (ex-data %) [:model :id])))]}
+              result)))))

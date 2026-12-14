@@ -86,16 +86,22 @@
   local-rows
   with-import-transaction]
  [serialization.lint
-  lint-all]
+  lint-all
+  lint-report]
  [serialization.normalize
   normalize-all]
  [serialization.error
   error-type
+  extract-error
+  extract-error?
+  load-error
   load-error?
   read-error
+  read-error?
+  schema-error
   schema-error?
-  target-not-found
-  target-not-found?]
+  target-not-found-error
+  target-not-found-error?]
  [serialization.writes
   delete!
   insert!
