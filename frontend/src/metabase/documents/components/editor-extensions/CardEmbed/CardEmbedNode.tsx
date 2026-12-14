@@ -347,6 +347,7 @@ export const CardEmbedComponent = memo(
     const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
     const hasCardPanel =
       (prototypeVersion === "b" ||
+        prototypeVersion === "vc" ||
         prototypeVersion === "d" ||
         prototypeVersion === "e") &&
       !isExternalDocument;

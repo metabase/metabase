@@ -74,6 +74,7 @@ export const CardEmbedMenuDropdown = ({
   const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const hasCardPanel =
     (prototypeVersion === "b" ||
+      prototypeVersion === "vc" ||
       prototypeVersion === "d" ||
       prototypeVersion === "e") &&
     handleEditCard != null;
