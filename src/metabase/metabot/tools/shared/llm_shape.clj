@@ -22,6 +22,7 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.quoting :as quoting]
    [ring.util.codec :as codec]
    [selmer.parser :as selmer]))
 
@@ -175,12 +176,21 @@
         (str/replace "<" "&lt;")
         (str/replace ">" "&gt;"))))
 
-(defn- escape-pipes
-  "Escape `|` so a value can't break a markdown table row.
-  Custom `:value-fn`s replace [[metabase.metabot.tmpl/markdown-table]]'s default, which does this."
-  [s]
-  (when s
-    (str/replace s "|" "\\|")))
+(defn quoted-description
+  "Render a description as quoted, XML-safe text on one line, or return nil for a blank description."
+  [description]
+  (when-not (str/blank? description)
+    (quoting/quoted (escape-xml-content description))))
+
+(defn- markdown-cell
+  "Render `v` as the text of one markdown table cell in `|safe` template output.
+  Pipes are escaped and each line break becomes a space, so the value stays in its column."
+  [v]
+  ;; The model copies these values into filters and reads them raw, so any other escape would need explaining to it.
+  (-> (str v)
+      escape-xml-content
+      (str/replace "|" "\\|")
+      (str/replace #"\R" " ")))
 
 (defn- json-cell-safe
   "Keep a JSON string valid inside a markdown table cell. Markdown `\\|` escaping is not
@@ -260,7 +270,7 @@
 
 (defn format-fields-table
   "Format fields as markdown table for LLM.
-   Matches Python render_table output format.
+   Based on Python render_table output, with cells escaped by [[markdown-cell]].
    Note: This output is used with |safe in templates, so we must escape manually."
   [fields & [{:keys [columns] :or {columns {:name          "Field Name"
                                             :field_id      "Field ID"
@@ -270,12 +280,9 @@
   (te/markdown-table
    fields columns
    {:value-fn (fn [k v]
-                (escape-pipes
-                 (escape-xml
-                  (cond
-                    (nil? v)                                  ""
-                    (and (#{:type :base-type} k) (keyword? v)) (clojure.core/name v)
-                    :else                                      (str v)))))}))
+                (markdown-cell (if (and (#{:type :base-type} k) (keyword? v))
+                                 (clojure.core/name v)
+                                 v)))}))
 
 (defn- fully-qualified-name
   "Get fully qualified name for a table."
@@ -303,7 +310,7 @@
     :field_display_name  (or display_name name)
     :field_base_type     (when type (clojure.core/name type))
     :field_database_type (database-type-or-unknown database_type)
-    :field_description   description
+    :field_description   (quoted-description description)
     :field_fk_target_fqn (when (and (vector? fk_target_portable_fk)
                                     (>= (count fk_target_portable_fk) 4))
                            (let [[_db schema table & field-path] fk_target_portable_fk]
@@ -318,7 +325,7 @@
   (render-llm-template
    :collection
    {:collection_name            (or name "Our analytics")
-    :collection_description     description
+    :collection_description     (quoted-description description)
     :collection_authority_level authority_level}))
 
 (defn- drill-in-location-context
@@ -344,7 +351,7 @@
    (merge {:measure_id                 (str id)
            :measure_name               (or name "")
            :measure_display_name       (or display-name name "")
-           :measure_description        description
+           :measure_description        (quoted-description description)
            :measure_portable_entity_id (or portable-entity-id portable_entity_id)
            :measure_definition         (repr-data->llm-block definition)
            :measure_definition_description definition-description}
@@ -362,7 +369,7 @@
    (merge {:segment_id                 (str id)
            :segment_name               (or name "")
            :segment_display_name       (or display-name name "")
-           :segment_description        description
+           :segment_description        (quoted-description description)
            :segment_portable_entity_id (or portable-entity-id portable_entity_id)
            :segment_definition         (repr-data->llm-block definition)
            :segment_definition_description definition-description}
@@ -384,8 +391,7 @@
     :related_table_related_by_id   (str (:id related_by))
     :related_table_database_name   database_name
     :related_table_fqn             (fully-qualified-name database_schema name)
-    :related_table_description     (when (not-empty description)
-                                     (truncate description max-related-table-description-length))
+    :related_table_description     (quoted-description (truncate description max-related-table-description-length))
     :related_table_fields_xml      (when (seq fields) (str/join "\n" (map field->xml fields)))}))
 
 (defn- related-tables->xml
@@ -424,6 +430,17 @@
         (str fqn " (via " table_reference ")")
         fqn))))
 
+(defn- dimension-cell
+  "Render the value under `k` for a cell of a metric dimensions table."
+  [k v]
+  (cond
+    (nil? v)         ""
+    (keyword? v)     (markdown-cell (clojure.core/name v))
+    ;; `reference` is a JSON array the LLM copies verbatim. Keep the cell valid
+    ;; JSON by encoding pipes as `\u007c` instead of markdown `\|`.
+    (= k :reference) (json-cell-safe (escape-xml-content v))
+    :else            (markdown-cell v)))
+
 (defn format-metric-dimensions-table
   "Render a metric's dimensions with their source tables and field references.
 
@@ -442,14 +459,7 @@
         dims)
    {:name "Field Name" :field_id "Field ID" :type "Type"
     :source "Source table" :reference "Reference (copy into a field clause)"}
-   {:value-fn (fn [k v]
-                (cond
-                  (nil? v)         ""
-                  (keyword? v)     (escape-pipes (clojure.core/name v))
-                  ;; `reference` is a JSON array the LLM copies verbatim. Keep the cell valid
-                  ;; JSON by encoding pipes as `\u007c` instead of markdown `\|`.
-                  (= k :reference) (json-cell-safe (escape-xml-content v))
-                  :else            (escape-pipes (escape-xml (str v)))))}))
+   {:value-fn dimension-cell}))
 
 (defn- format-join-required-dimensions-table
   "Like [[format-metric-dimensions-table]] but the Reference is the FULL alias-qualified field clause
@@ -461,12 +471,7 @@
    (map (fn [d] (assoc d :reference (some-> (:reference d) json/encode))) dims)
    {:name "Field Name" :field_id "Field ID" :type "Type"
     :reference "Reference (copy verbatim into a field clause)"}
-   {:value-fn (fn [k v]
-                (cond
-                  (nil? v)         ""
-                  (keyword? v)     (escape-pipes (clojure.core/name v))
-                  (= k :reference) (json-cell-safe (escape-xml-content v))
-                  :else            (escape-pipes (escape-xml (str v)))))}))
+   {:value-fn dimension-cell}))
 
 (defn- format-metric-join-required-dimensions
   "Render the metric's FK-less join dimensions — the columns the metric reaches through an explicit
@@ -499,7 +504,7 @@
    {:metric_id                     (str id)
     :metric_name                   name
     :metric_verified               (boolean verified)
-    :metric_description            description
+    :metric_description            (quoted-description description)
     :metric_database_name          database_name
     :metric_base_table_fqn         (when (and (vector? base_table_portable_fk)
                                               (= 3 (count base_table_portable_fk)))
@@ -534,7 +539,7 @@
       :table_database_name      database_name
       :table_database_engine    (database-engine-or-unknown database_engine)
       :table_fqn                fqn
-      :table_description        description
+      :table_description        (quoted-description description)
       :table_fields_xml         (when (seq fields)
                                   (str/join "\n" (map field->xml fields)))
       :table_related_tables_xml (related-tables->xml related_tables
@@ -579,7 +584,7 @@
       :model_database_name      database_name
       :model_database_engine    (database-engine-or-unknown database_engine)
       :model_fqn                fqn
-      :model_description        description
+      :model_description        (quoted-description description)
       :model_portable_entity_id portable_entity_id
       :model_query_json         (repr-data->llm-block query_json)
       :model_fields_xml         (when (seq fields)
@@ -601,15 +606,15 @@
   "Format query result rows as a markdown table.
    Note: Uses |safe in template, so values must be escaped."
   [columns rows]
-  (let [header    (format-markdown-row (map :name columns))
+  (let [header    (format-markdown-row (map (comp markdown-cell :name) columns))
         data-rows (map (fn [row]
-                         (format-markdown-row (map #(escape-xml (str %)) row)))
+                         (format-markdown-row (map markdown-cell row)))
                        rows)]
     (str header "\n" (str/join "\n" data-rows) "\n")))
 
 (defn query-result->xml
   "Format query result for LLM consumption.
-   Matches Python QueryResult.llm_representation exactly."
+   Based on Python QueryResult.llm_representation, with table cells escaped."
   [{:keys [result_columns rows]}]
   (render-llm-template
    :query_results
@@ -681,7 +686,7 @@
    {:question_id (str id)
     :question_verified (boolean verified)
     :question_name name
-    :question_description description
+    :question_description (quoted-description description)
     :question_display_type (some-> display clojure.core/name)
     :question_portable_entity_id portable_entity_id
     :question_collection_xml (when collection (collection->xml collection))
@@ -711,7 +716,7 @@
     :viz_card_width (str width)
     :viz_card_height (str height)
     :viz_card_title title
-    :viz_card_description description
+    :viz_card_description (quoted-description description)
     :viz_card_chart_xml (when chart (visualization->xml chart))}))
 
 (defn- dashcard->xml
@@ -778,7 +783,7 @@
      {:dashboard_id (str id)
       :dashboard_verified (boolean verified)
       :dashboard_name name
-      :dashboard_description description
+      :dashboard_description (quoted-description description)
       :dashboard_collection_xml (when collection (collection->xml collection))
       :dashboard_filters_xml (dashboard-filters->xml parameters)
       :dashboard_tabs_xml tabs-xml})))
@@ -789,7 +794,7 @@
   (render-llm-template
    :database_schema
    {:database_schema_name name
-    :database_schema_description description}))
+    :database_schema_description (quoted-description description)}))
 
 (defn database->xml
   "Format database for LLM consumption.
@@ -799,19 +804,19 @@
    :database
    {:database_id (str id)
     :database_name name
-    :database_description description
+    :database_description (quoted-description description)
     :database_schemas_xml (when (seq schemas)
                             (str/join "" (map database-schema->xml schemas)))}))
 
 (defn user->xml
   "Format user for LLM consumption.
-   Matches Python DummyGetCurrentUserResultSchema.llm_representation exactly.
+   Based on Python DummyGetCurrentUserResultSchema.llm_representation, with glossary cells escaped.
    Note: Glossary rows are used with |safe, so we must escape manually."
   [{:keys [id name email glossary]}]
   (let [glossary-rows (when (seq glossary)
                         (str/join "\n"
                                   (map (fn [[term definition]]
-                                         (str "| " (escape-xml term) " | " (escape-xml definition) " |"))
+                                         (format-markdown-row (map markdown-cell [term definition])))
                                        glossary)))]
     (render-llm-template
      :user
@@ -900,7 +905,7 @@
       :search_data_layer (some-> data_layer clojure.core/name)
       :search_data_authority (when (and data_authority (not= "unconfigured" (clojure.core/name data_authority)))
                                (clojure.core/name data_authority))
-      :search_description description
+      :search_description (quoted-description description)
       :search_collection_name (:name collection)
       :search_database_id (when database_id (str database_id))
       :search_database_name database_name
@@ -922,18 +927,25 @@
    :search_results
    {:search_results_xml (str/join "\n" (map search-result->xml results))}))
 
+(defn- sample-value-cell
+  [_key value]
+  (let [text (str value)]
+    (markdown-cell (if (or (str/starts-with? text "\"") (re-find #"\R" text))
+                     (quoting/quoted text)
+                     text))))
+
 (defn field-values-metadata->xml
   "Format field values metadata for LLM consumption.
    Matches Python FieldValuesMetadata.llm_representation exactly, plus a note on how many values the
    field has when only some of them are listed.
    Note: Tables are used with |safe in the template, so values must be escaped."
   [{:keys [field_values field_values_total has_more_values statistics]}]
-  (let [escape-value        (fn [_k v] (escape-pipes (escape-xml (str v))))
+  (let [escape-value        (fn [_k v] (markdown-cell v))
         sample-values-table (when (seq field_values)
                               (te/markdown-table
                                (map vector field_values)
                                {:value "Value"}
-                               {:value-fn escape-value}))
+                               {:value-fn sample-value-cell}))
         shown               (count field_values)
         partial?            (and field_values_total
                                  (or has_more_values (< shown field_values_total)))
@@ -1000,7 +1012,7 @@
    :transform
    {:transform_id              (str id)
     :transform_name            name
-    :transform_description     description
+    :transform_description     (quoted-description description)
     :transform_source_type     (some-> (:type source) clojure.core/name)
     :transform_source_database (when-let [db (:source-database source)] (str db))
     :transform_source_query    (transform-query->text (:query source))
@@ -1051,8 +1063,8 @@
   "Render one item from a metabot-list response."
   [{:keys [description] :as item}]
   (let [attrs (item-attrs->xml item)]
-    (if description
-      (str "<item " attrs ">" (escape-xml description) "</item>")
+    (if-let [description (quoted-description description)]
+      (str "<item " attrs ">" description "</item>")
       (str "<item " attrs "/>"))))
 
 (defn metabot-list->xml
@@ -1104,7 +1116,7 @@
   [{:keys [type description] :as entity}]
   (let [tag   (clojure.core/name (or type :entity))
         attrs (item-attrs->xml entity)]
-    (if description
+    (if-let [description (quoted-description description)]
       (str "<" tag (when-not (str/blank? attrs) (str " " attrs)) ">"
-           (escape-xml description) "</" tag ">")
+           description "</" tag ">")
       (str "<" tag (when-not (str/blank? attrs) (str " " attrs)) "/>"))))
