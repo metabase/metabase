@@ -919,6 +919,30 @@
                   :latField (tiles.api-test/encoded-implicit-join-field-ref :latitude)
                   :lonField (tiles.api-test/encoded-implicit-join-field-ref :longitude)))))))))
 
+(deftest preview-query-attribution-test
+  (mt/with-premium-features #{:audit-app}
+    (mt/with-temporary-setting-values [enable-embedding-modular true
+                                       synchronous-batch-updates true]
+      (mt/with-model-cleanup [:model/QueryExecution :model/ViewLog]
+        (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues {:limit 1})}
+                       :model/Dashboard dashboard {}
+                       :model/DashboardCard dashcard {:card_id (:id card) :dashboard_id (:id dashboard)}]
+          (mt/user-http-request :crowberto :get 200 (dashboard-url dashboard))
+          (is (nil? (t2/select-one :model/ViewLog :model "dashboard" :model_id (:id dashboard))))
+          (is (= 0 (t2/select-one-fn :view_count :model/Dashboard :id (:id dashboard))))
+          (doseq [url [(card-query-url card) (dashcard-url dashcard)]]
+            (is (= 1 (count (mt/rows (mt/user-http-request :crowberto :get 202 url))))))
+          (testing "both reads name the admin in the query log"
+            (is (= [(mt/user->id :crowberto)]
+                   (t2/select-fn-vec :executor_id :model/QueryExecution :card_id (:id card) :dashboard_id nil)))
+            (is (= [(mt/user->id :crowberto)]
+                   (t2/select-fn-vec :executor_id :model/QueryExecution :card_id (:id card) :dashboard_id (:id dashboard)))))
+          (testing "the view log keeps the users of master"
+            (is (= [(mt/user->id :crowberto)]
+                   (t2/select-fn-vec :user_id :model/ViewLog :model "card" :model_id (:id card) :context :question)))
+            (is (= [nil]
+                   (t2/select-fn-vec :user_id :model/ViewLog :model "card" :model_id (:id card) :context :dashboard)))))))))
+
 (deftest preview-question-download-test
   (mt/with-temporary-setting-values [enable-embedding-modular true]
     (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues {:limit 1})}]
@@ -930,6 +954,15 @@
           (is (= "Preview tokens must use alg none and an empty signature."
                  (mt/user-http-request :crowberto :get 400
                                        (str "preview_embed/card/" (embed-test/card-token card) "/query/json")))))))))
+
+(deftest preview-question-download-recents-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true synchronous-batch-updates true]
+    (mt/with-model-cleanup [:model/QueryExecution :model/RecentViews]
+      (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues {:limit 1})}]
+        (let [recents #(:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))
+              before  (recents)]
+          (mt/user-http-request :crowberto :get 200 (str (card-query-url card) "/csv"))
+          (is (= before (recents))))))))
 
 (deftest preview-authorization-before-decoding-test
   (mt/with-temporary-setting-values [enable-embedding-modular true]
@@ -990,3 +1023,29 @@
                 pivoted (mt/user-http-request :crowberto :get 200 url :pivot_results true)]
             (is (seq pivoted))
             (is (not= normal pivoted))))))))
+
+(deftest ^:mb/driver-tests preview-pivot-query-attribution-test
+  (mt/test-drivers (api.pivots/applicable-drivers)
+    (mt/dataset test-data
+      (mt/with-temporary-setting-values [enable-embedding-modular true synchronous-batch-updates true]
+        (mt/with-model-cleanup [:model/QueryExecution]
+          (embed-test/with-temp-dashcard [dashcard {:card (api.pivots/pivot-card)}]
+            (mt/user-http-request :crowberto :get 202 (pivot-dashcard-url dashcard))
+            (is (= (mt/user->id :crowberto)
+                   (t2/select-one-fn :executor_id :model/QueryExecution :card_id (:card_id dashcard))))))))))
+
+(deftest preview-tile-query-view-count-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true synchronous-batch-updates true]
+    (mt/with-model-cleanup [:model/QueryExecution :model/RecentViews]
+      (mt/with-temp [:model/Dashboard dashboard {}
+                     :model/Card card {:dataset_query (venues-query)}
+                     :model/DashboardCard dashcard {:card_id (:id card) :dashboard_id (:id dashboard)}]
+        (let [before (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))]
+          (is (png? (mt/user-http-request
+                     :crowberto :get 200
+                     (format "preview_embed/tiles/dashboard/%s/dashcard/%d/card/%d/1/1/1"
+                             (dash-token dashboard) (:id dashcard) (:id card))
+                     :latField (tiles.api-test/encoded-lat-field-ref)
+                     :lonField (tiles.api-test/encoded-lon-field-ref))))
+          (is (= 0 (t2/select-one-fn :view_count :model/Card :id (:id card))))
+          (is (= before (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views")))))))))

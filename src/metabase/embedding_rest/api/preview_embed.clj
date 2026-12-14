@@ -224,6 +224,7 @@
    query-params :- api.embed.common/QueryParams]
   (api.embed.common/process-query-for-dashcard-context
    (resolve-dashcard-context token dashcard-id card-id query-params)
+   :preview       true
    :export-format :api))
 
 (api.macros/defendpoint :get "/dashboard/:token/dashcard/:dashcard-id/card/:card-id/goal-values"
@@ -257,6 +258,7 @@
    query-params :- api.embed.common/QueryParams]
   (api.embed.common/process-query-for-dashcard-context
    (resolve-dashcard-context token dashcard-id card-id query-params)
+   :preview       true
    :export-format :api
    :qp            qp.pivot/run-pivot-query))
 

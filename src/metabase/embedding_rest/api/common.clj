@@ -570,6 +570,7 @@
 
 (mr/def ::dashcard-context-options
   [:map {:closed true}
+   [:preview       {:optional true} [:maybe :boolean]]
    [:export-format {:optional true} [:maybe :keyword]]
    [:middleware    {:optional true} [:maybe ::lib.schema.middleware-options/middleware-options]]
    [:constraints   {:optional true} [:maybe ::lib.schema.constraints/constraints]]
@@ -578,10 +579,11 @@
 (mu/defn process-query-for-dashcard-context
   "Run the query of a [[dashcard-context]]. Returns a `StreamingResponse`."
   [{:keys [dashboard dashcard card parameters]} :- ::dashcard-context
-   & {:keys [export-format middleware constraints qp]
+   & {:keys [export-format middleware constraints qp preview]
       :or   {constraints (qp.constraints/default-query-constraints)
              qp          qp.card/process-query-for-card-default-qp}} :- [:maybe ::dashcard-context-options]]
   (api.public/process-query-for-dashcard
+   :preview       preview
    :dashboard     dashboard
    :card          card
    :dashcard      dashcard
