@@ -60,17 +60,20 @@
 (deftest ^:parallel python-transform-multiple-dependencies-test
   (testing "Python transforms with multiple table dependencies"
     (let [schema (transforms.tu/default-schema-or-public)]
-      (mt/with-temp [:model/Table     {table1 :id} {:schema   schema :name "output_1"}
-                     :model/Field     _            {:table_id table1 :name "foo"}
-                     :model/Table     {table2 :id} {:schema   schema :name "output_2"}
-                     :model/Field     _            {:table_id table2 :name "bar"}
-                     :model/Transform {t1 :id}     (assoc (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))] "output_1")
-                                                          :target_table_id table1)
-                     :model/Transform {t2 :id}     (assoc (py-tx [(transforms.tu/source-table-entry "products" (mt/id :products))] "output_2")
-                                                          :target_table_id table2)
-                     :model/Transform {t3 :id}     (py-tx [(transforms.tu/source-table-entry "output_1" table1)
-                                                           (transforms.tu/source-table-entry "output_2" table2)]
-                                                          "final_output")]
+      (mt/with-temp [:model/Table     {table1 :id, table1-name :name} {:schema schema}
+                     :model/Field     _                               {:table_id table1 :name "foo"}
+                     :model/Table     {table2 :id, table2-name :name} {:schema schema}
+                     :model/Field     _                               {:table_id table2 :name "bar"}
+                     :model/Transform {t1 :id}
+                     (assoc (py-tx [(transforms.tu/source-table-entry "orders" (mt/id :orders))] table1-name)
+                            :target_table_id table1)
+                     :model/Transform {t2 :id}
+                     (assoc (py-tx [(transforms.tu/source-table-entry "products" (mt/id :products))] table2-name)
+                            :target_table_id table2)
+                     :model/Transform {t3 :id}
+                     (py-tx [(transforms.tu/source-table-entry table1-name table1)
+                             (transforms.tu/source-table-entry table2-name table2)]
+                            "final_output")]
         (is (= {t1 #{}
                 t2 #{}
                 t3 #{t1 t2}}
