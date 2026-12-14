@@ -314,6 +314,18 @@
                        (filter (comp #{"fieldusersettings" "segment"} :model))
                        (sort-by :model)))))))))
 
+(deftest dirty-lists-library-sub-collections-test
+  (mt/with-empty-h2-app-db!
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (let [library (collection/create-library-collection!)]
+          (collection/update-collections! [{:id (:id library) :is_remote_synced true}] nil)
+          (testing "the sub-collections of the Library are listed with the Library among their ancestors"
+            (is (=? {:data {:effective_ancestors [{:id "root"}
+                                                  {:id (:id library) :is_library_root true :is_remote_synced true}]}}
+                    (some #(when (= "library-data" (get-in % [:data :type])) %)
+                          (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))))))))))
+
 (deftest dirty-lists-trashed-sub-collection-by-name-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

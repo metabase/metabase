@@ -110,6 +110,7 @@
     [:id                   ::lib.schema.id/collection]
     [:can_write            {:optional true} :boolean]
     [:is_personal          {:optional true} [:maybe :boolean]]
+    [:is_library_root      {:optional true} :boolean]
     [:effective_location   {:optional true} [:maybe :string]]
     [:effective_ancestors  {:optional true} [:sequential [:ref ::collection-or-root]]]]])
 
