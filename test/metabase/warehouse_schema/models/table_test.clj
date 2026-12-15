@@ -931,3 +931,23 @@
                                    (is (= {:tables #{}, :fields #{}} (copy-rows db)))))))]
           (count! 1)
           (is (= (count! 1) (count! 2))))))))
+
+(deftest delete-copies-of-worktrees-statement-count-does-not-grow-with-worktrees-test
+  (testing "the delete of the copies of six worktrees takes as many statements as the delete of the copies of two"
+    (mt/with-temp [:model/Database {db :id} {}]
+      (let [count! (fn [n]
+                     (let [worktree-ids (vec (t2/insert-returning-pks! :model/RemoteSyncWorktree
+                                                                       (for [_ (range n)] {:branch (mt/random-name)})))
+                           target       (insert-target! db)]
+                       (try
+                         (run! #(insert-copy! target %) worktree-ids)
+                         (testing "premise: each worktree holds a copy"
+                           (is (= n (count (:tables (copy-rows db))))))
+                         (u/prog1 (events.tu/statement-count! #(table/delete-copies-of-worktrees! worktree-ids))
+                           (testing "premise: the delete deleted the copies"
+                             (is (= {:tables #{}, :fields #{}} (copy-rows db)))))
+                         (finally
+                           (mdb/with-all-worktrees-scope
+                             (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids]))))))]
+        (count! 1)
+        (is (= (count! 2) (count! 6)))))))

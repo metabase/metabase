@@ -647,9 +647,10 @@
   Fields. Whoever deletes a worktree calls this first: the rows of a copy name their worktree in a column that has no
   foreign key, so the database does not delete them with it."
   [worktree-ids :- [:sequential pos-int?]]
-  (doseq [worktree-id worktree-ids]
-    (mdb/with-copy-rows-scope worktree-id
-      (delete-tables! (warehouse-schema.db/copy-table-ids-of-worktree worktree-id))))
+  (when-let [copy-ids (not-empty (warehouse-schema.db/copy-table-ids-of-worktrees worktree-ids))]
+    ;; in the scope of every worktree, which reads and writes the rows of the copies of all of them at once
+    (mdb/with-all-worktrees-scope
+      (delete-tables! copy-ids)))
   nil)
 
 (mu/defn increment-view-counts! :- :int

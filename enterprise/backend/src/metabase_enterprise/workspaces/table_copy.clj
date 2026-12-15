@@ -89,9 +89,8 @@
   if any. `target` gets an inactive Field for each column of the copy that it has no Field of, and the copy an
   inactive Field for each top-level Field of `target` that it has no column of. Links nothing, and returns nil, when
   `target` has no remapping (for example, a schema change deleted it during the run), when the copy has no columns,
-  or when the remapping is gone at the link. Rows of the copy that it synced
-  and did not link stay, where no reader gets them, for the next sync of the copy, and it deletes them when the
-  remapping is gone."
+  or when the remapping is gone at the link. Rows of the copy that it synced and did not link stay, where no reader
+  gets them, for the next sync of the copy, and it deletes them when the remapping is gone."
   [database :- ::lib.schema.metadata/database
    target   :- [:map
                 [:schema         {:optional true} [:maybe :string]]
@@ -167,7 +166,8 @@
   (quick-task/submit-task! sync-unlinked-copies!)
   nil)
 
-(defmethod startup/def-startup-logic! ::SyncUnlinkedCopies [_]
+(mu/defmethod startup/def-startup-logic! ::SyncUnlinkedCopies :- :nil
+  [_ :- :keyword]
   (start-syncing-unlinked-copies!))
 
 (mu/defn deactivate-copy! :- :nil
