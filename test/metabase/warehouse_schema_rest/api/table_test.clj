@@ -1967,6 +1967,11 @@
                    :required_filter_default  {:type "relative-date" :value -7 :unit "week"}}
                   (put! {:required_filter_field_id other-date})))
           (is (not= set-at (user-table-fn :required_filter_set_at table-id)))))
+      (testing "a default takes the offset and include-current parts of a relative date"
+        (doseq [default [{:type "relative-date" :value -30 :unit "day" :include_current true}
+                         {:type "relative-date" :value -30 :unit "day" :offset_value -7 :offset_unit "day"}]]
+          (is (=? {:required_filter_default default}
+                  (put! {:required_filter_default default})))))
       (testing "the client cannot set the time"
         (let [set-at (user-table-fn :required_filter_set_at table-id)]
           (put! {:required_filter_set_at "2020-01-01T00:00:00Z"})
@@ -1992,11 +1997,14 @@
                                                     :active false}
                  :model/Field   {sensitive-id :id} {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime
                                                     :visibility_type :sensitive}
+                 :model/Field   {retired-id :id}   {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime
+                                                    :visibility_type :retired}
                  :model/Field   {foreign-id :id}   {:table_id other-table :base_type :type/DateTime :effective_type :type/DateTime}
                  :model/Segment {foreign-seg :id}  {:definition (segment-definition (mt/id) other-table)}]
     (let [path (str "table/" table-id)]
       (doseq [[desc body] [["an inactive field"          {:required_filter_field_id inactive-id}]
                            ["a sensitive field"          {:required_filter_field_id sensitive-id}]
+                           ["a retired field"            {:required_filter_field_id retired-id}]
                            ["a field of another table"   {:required_filter_field_id foreign-id}]
                            ["a field that does not exist" {:required_filter_field_id Integer/MAX_VALUE}]
                            ["a segment of another table" {:default_segment_id foreign-seg}]
@@ -2008,6 +2016,12 @@
                             {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :unit "day"}}]
                            ["a default with an unknown unit"
                             {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :value -30 :unit "fortnight"}}]
+                           ["a default with an offset value and no offset unit"
+                            {:required_filter_field_id date-id
+                             :required_filter_default  (assoc past-30-days :offset_value -7)}]
+                           ["a default with an offset unit and no offset value"
+                            {:required_filter_field_id date-id
+                             :required_filter_default  (assoc past-30-days :offset_unit "day")}]
                            ["a relative date default on a text field"
                             {:required_filter_field_id text-id :required_filter_default past-30-days}]
                            ["a default without a required field" {:required_filter_default past-30-days}]]]
@@ -2035,7 +2049,8 @@
     (let [path (str "table/" table-id)]
       (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id date-id
                                                       :required_filter_default  past-30-days})
-      ;; ON DELETE SET NULL clears the required field and leaves its default
+      ;; a delete that bypasses the Field write function, as in another remote sync worktree, where ON DELETE SET NULL
+      ;; clears only the required field
       (t2/delete! :model/Field :id date-id)
       (is (=? {:required_filter_field_id nil :required_filter_default past-30-days}
               (t2/select-one :model/Table :id table-id)))

@@ -287,7 +287,7 @@
 (defn- check-required-filter
   "Throws a 400 unless the required filter and default segment that `body` sets on `table` satisfy these rules:
 
-  - the required field is a Field of the Table, active and not sensitive
+  - the required field is a Field of the Table, active, and neither sensitive nor retired
   - a default value has a required field, and that field has a date or time effective type
   - the default segment is a Segment of the Table"
   [{table-id :id :as table} body]
@@ -305,7 +305,9 @@
         (api/check-400 (:active field)
                        (tru "The required filter field must be active."))
         (api/check-400 (not= :sensitive (keyword (:visibility_type field)))
-                       (tru "The required filter field must not be sensitive.")))
+                       (tru "The required filter field must not be sensitive."))
+        (api/check-400 (not= :retired (keyword (:visibility_type field)))
+                       (tru "The required filter field must not be retired.")))
       (when (some? default)
         (api/check-400 field
                        (tru "A default value needs a required filter field."))

@@ -1037,13 +1037,24 @@
    [:collection-id {:optional true} [:maybe ::lib.schema.id/collection]]
    [:template-tags {:optional true} [:maybe [:ref ::lib.schema.template-tag/template-tag-map]]]])
 
+(def ^:private relative-date-unit
+  "The units of a relative date, as strings."
+  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units))))
+
 (mr/def ::table.required-filter-default
-  "The default value of a Table's required filter: a relative date, as the value and unit that Lib's relative date
-  filter takes."
-  [:map {:closed true}
-   [:type  [:= "relative-date"]]
-   [:value :int]
-   [:unit  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units)))]])
+  "The default value of a Table's required filter: a relative date, as the parts that Lib's relative date filter
+  builder takes. An offset has both its value and its unit."
+  [:and
+   [:map {:closed true}
+    [:type            [:= "relative-date"]]
+    [:value           :int]
+    [:unit            relative-date-unit]
+    [:offset_value    {:optional true} :int]
+    [:offset_unit     {:optional true} relative-date-unit]
+    [:include_current {:optional true} :boolean]]
+   [:fn
+    {:error/message "An offset needs both offset_value and offset_unit."}
+    #(= (contains? % :offset_value) (contains? % :offset_unit))]])
 
 (mr/def ::table
   "Schema for metadata about a specific [[metabase.warehouse-schema.models.table]]. More or less the same but with

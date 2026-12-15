@@ -827,6 +827,13 @@
                                                 :default_segment_id [:not= nil])
                              table-ids))
 
+(mu/defn table-ids-requiring-filters-on-fields :- [:maybe [:set ::lib.schema.id/table]]
+  "The ids of the Tables whose settings require a filter on one of the Fields with `field-ids`, nil when there are
+  none."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched-set #(t2/select-fn-set :table_id :model/TableUserSettings :required_filter_field_id [:in %])
+                             field-ids))
+
 (mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
   "The Tables with `table-ids`, by id."
   [table-ids :- [:sequential ::lib.schema.id/table]]

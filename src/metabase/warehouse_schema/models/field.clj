@@ -473,6 +473,18 @@
   {:arglists '([model field-ids])}
   (fn [model _field-ids] model))
 
+(defmulti clear-for-deleted-fields!
+  "Clear what the rows of `model` hold that points at the Fields with `field-ids`, before they are deleted, which a
+  model whose namespace requires this one implements with its own write function."
+  {:arglists '([model field-ids])}
+  (fn [model _field-ids] model))
+
+(defn- clear-required-filters!
+  "Clear the required filter of every Table whose settings require a filter on one of the Fields with `field-ids`."
+  [field-ids]
+  (t2/resolve-model :model/TableUserSettings)
+  (clear-for-deleted-fields! :model/TableUserSettings field-ids))
+
 (defn- clear-user-settings-fk-targets!
   "Unset the user-set foreign keys to the Fields with `field-ids` in the settings of the Fields that target them."
   [field-ids]
@@ -782,11 +794,13 @@
 
 (mu/defn delete-fields! :- :nil
   "Delete the Fields with `ids` and the Fields nested under them, which a foreign key cannot cascade to, in one
-  transaction, publishing their delete event before the statements, which delete the most nested Fields first."
+  transaction, publishing their delete event before the statements, which delete the most nested Fields first. The
+  required filter of a Table on one of them is cleared first, its default value included."
   [ids :- [:sequential ::lib.schema.id/field]]
   (t2/with-transaction [_conn]
     (let [fields (vec (vals (fields-by-ids (field-ids-and-descendants ids))))]
       (when (seq fields)
+        (clear-required-filters! (mapv :id fields))
         (events/publish-event! :event/field-delete (events/delete-event fields))
         (run! delete-level! (deepest-first fields)))))
   nil)

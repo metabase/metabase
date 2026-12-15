@@ -18,6 +18,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.audit :as warehouse-schema.audit]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
@@ -280,6 +281,13 @@
             (write-tables! (for [id table-ids] (assoc changes :id id)) nil))
           (user-settings-writes/publish-writes! writes writes-spec)
           (count table-ids))))))
+
+(defmethod field/clear-for-deleted-fields! :model/TableUserSettings
+  [_model field-ids]
+  (when-let [table-ids (warehouse-schema.db/table-ids-requiring-filters-on-fields field-ids)]
+    (upsert-table-user-settings-for-tables! table-ids {:required_filter_field_id nil
+                                                       :required_filter_default  nil
+                                                       :required_filter_set_at   nil})))
 
 (defn- valid-field-order?
   "Field ordering is valid if all the fields from a given table are present and only from that table."
