@@ -78,9 +78,7 @@
           (is (sandbox.api.util/sandboxed-user?)))))))
 
 (deftest no-sandboxes-statement-count-test
-  (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
-                 :model/PermissionsGroupMembership {user-id :user_id} {:group_id group-id
-                                                                       :user_id (mt/user->id :rasta)}]
+  (let [user-id (mt/user->id :rasta)]
     (t2/with-call-count [call-count]
       (is (empty? (sandbox.api.util/enforced-sandboxes-for-user user-id)))
       (is (= 1 (call-count))))))
