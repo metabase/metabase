@@ -37,6 +37,8 @@ import {
 import { Box, Flex, Icon, Text, UnstyledButton } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
+import { getInitialOperator, isExpressionAggregation } from "./utils";
+
 export interface AggregationPickerProps {
   className?: string;
   query: Lib.Query;
@@ -512,17 +514,6 @@ function omitItemDescription() {
   return null;
 }
 
-function getInitialOperator(
-  query: Lib.Query,
-  stageIndex: number,
-  operators: Lib.AggregationOperator[],
-) {
-  const operator = operators.find(
-    (operator) => Lib.displayInfo(query, stageIndex, operator).selected,
-  );
-  return operator ?? null;
-}
-
 function isExpressionEditorInitiallyOpen({
   query,
   stageIndex,
@@ -544,12 +535,7 @@ function isExpressionEditorInitiallyOpen({
     return false;
   }
 
-  const initialOperator = getInitialOperator(query, stageIndex, operators);
-  const isCustomExpression = initialOperator === null;
-  const displayInfo = Lib.displayInfo(query, stageIndex, clause);
-  const hasCustomName = Boolean(displayInfo?.isNamed);
-
-  return isCustomExpression || hasCustomName;
+  return isExpressionAggregation(query, stageIndex, clause, operators);
 }
 
 function getOperatorListItem(
