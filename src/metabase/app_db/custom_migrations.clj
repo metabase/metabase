@@ -1706,6 +1706,25 @@
 (define-migration MigrateAlertToNotification
   (pulse-to-notification/migrate-alerts!))
 
+;; Migrate dashboard subscriptions from pulse to dashboard notifications. Intentionally not using
+;; define-migration, which wraps the run in one transaction: each pulse migrates in its own, and the SendPulse triggers
+;; of the migrated schedules are deleted after they are all in, as Quartz cannot join the app DB transaction. The pulse
+;; rows stay, so there is nothing to undo.
+(defrecord MigrateDashboardSubscriptionsToNotifications []
+  CustomTaskChange
+  (execute [_ _database]
+    (pulse-to-notification/migrate-dashboard-subscriptions!))
+  (getConfirmationMessage [_]
+    "Custom migration: MigrateDashboardSubscriptionsToNotifications")
+  (setUp [_])
+  (validate [_ _database]
+    (ValidationErrors.))
+  (setFileOpener [_ _resourceAccessor])
+
+  CustomTaskRollback
+  (rollback [_ _database]
+    (no-op "MigrateDashboardSubscriptionsToNotifications")))
+
 (define-reversible-migration MigrateClickHouseDetailsToMultiDB
   (let [update-one! (fn [{:keys [id details]}]
                       (let [stored details

@@ -4,8 +4,12 @@
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
+   [metabase.util.encryption :as encryption]
    [metabase.util.json :as json]
-   [toucan2.core :as t2]))
+   [metabase.util.log :as log]
+   [toucan2.core :as t2])
+  (:import
+   (java.sql SQLException SQLNonTransientConnectionException SQLTimeoutException SQLTransientConnectionException)))
 
 (defn- cron-string
   "Build a cron string from key-value pair parts."
@@ -159,6 +163,307 @@
           (t2/reducible-query {:select [:*]
                                :from   [:pulse]
                                :where  [:and [:in :alert_condition ["rows" "goal"]] [:not :archived]]}))))
+
+;;; ------------------------------------------- Dashboard subscriptions -------------------------------------------
+;;; Pulses with a dashboard and no alert condition become dashboard notifications, one per distinct schedule of their
+;;; channels, all with the pulse id as `legacy_pulse_id`. The pulse rows stay as they are.
+
+(def ^:private subscription-page-size 200)
+
+(def ^:private in-partition-size 1000)
+
+(defn- subscription-cron
+  "The cron string of a pulse channel schedule: seconds and minute 0, which the `cron-string->schedule-map` of
+  `metabase.util.cron` reads back as the same schedule. Nil for a schedule no legacy kind describes. A missing hour
+  is kept as the legacy trigger had it: hour 0 for daily, any hour for the others."
+  [{:keys [schedule_type schedule_hour schedule_day schedule_frame]}]
+  (let [dow (day-of-week->cron schedule_day)]
+    (case schedule_type
+      "hourly"  (cron-string {})
+      "daily"   (cron-string {:hours (or schedule_hour 0)})
+      "weekly"  (when dow
+                  (cron-string {:hours schedule_hour :day-of-week dow :day-of-month "?"}))
+      "monthly" (if schedule_day
+                  (when (and dow (#{"first" "last"} schedule_frame))
+                    (cron-string (assoc (frame->cron schedule_frame schedule_day) :hours schedule_hour)))
+                  (when (#{"first" "mid" "last"} schedule_frame)
+                    (cron-string (assoc (frame->cron schedule_frame nil) :hours schedule_hour))))
+      nil)))
+
+(defn- dashboard-trigger-key
+  [pulse-id cron]
+  (triggers/key (format "metabase.task.send-pulse.trigger.%d.%s" pulse-id (str/replace cron " " "_"))))
+
+(defn- decode-details
+  "The decoded `details` of a pulse channel, which is encrypted at rest when there is a key. An empty map when it
+  cannot be read."
+  [pulse-id pc]
+  (try
+    (let [details (some-> (:details pc) encryption/maybe-decrypt-accepting-plaintext json/decode)]
+      (if (map? details) details {}))
+    (catch Throwable e
+      (log/warnf "Pulse %d: cannot read the details of its channel %d, treating them as empty: %s"
+                 pulse-id (:id pc) (ex-message e))
+      {})))
+
+(defn- clean-subject
+  "The subject as the handler details schema accepts it: trimmed, line breaks as spaces, at most 255 characters.
+  Nil when nothing is left. Logs a change."
+  [pulse-id pc-id subject]
+  (when (some? subject)
+    (let [cleaned (when (string? subject)
+                    (let [s (-> subject str/trim (str/replace #"\r\n|\r|\n" " "))]
+                      (not-empty (str/trim (subs s 0 (min 255 (count s)))))))]
+      (when-not (= subject cleaned)
+        (log/infof "Pulse %d: the subject of its channel %d was changed from %s to %s"
+                   pulse-id pc-id (pr-str subject) (pr-str cleaned)))
+      cleaned)))
+
+(defn- clean-parameters
+  "The pulse parameters as a JSON string for a notification, without the entries that have no id."
+  [pulse-id parameters]
+  (let [decoded (try (some-> parameters json/decode)
+                     (catch Throwable _ ::unreadable))]
+    (if-not (sequential? decoded)
+      (do (log/warnf "Pulse %d: its parameters are not a list, so none are migrated" pulse-id)
+          "[]")
+      (let [valid? (fn [p] (let [id (when (map? p) (get p "id"))]
+                             (and (string? id) (not (str/blank? id)))))
+            kept   (filterv valid? decoded)]
+        (when (not= (count kept) (count decoded))
+          (log/warnf "Pulse %d: dropped %d parameter(s) without an id" pulse-id (- (count decoded) (count kept))))
+        (json/encode kept)))))
+
+(defn- recipient-details
+  [m]
+  (encryption/maybe-encrypt (json/encode m)))
+
+(defn- channel->handler
+  "The handler of the pulse channel `pc`, with its recipients, or nil, with a log, when it cannot be migrated. The
+  handler of an archived pulse is active, as archiving turned its channels off."
+  [pulse pc user-ids]
+  (let [pulse-id (:id pulse)
+        details  (decode-details pulse-id pc)
+        base     {:active     (if (:archived pulse) true (boolean (:enabled pc)))
+                  :created_at (:created_at pc)
+                  :updated_at (:updated_at pc)
+                  :details    (json/encode
+                               (let [subject (clean-subject pulse-id (:id pc) (get details "subject"))]
+                                 (cond-> {:attachment_only (true? (get details "attachment_only"))
+                                          :include_pdf     (true? (get details "include_pdf"))}
+                                   subject (assoc :subject subject))))}]
+    (case (:channel_type pc)
+      "email"
+      (let [emails     (distinct (filter #(and (string? %) (not (str/blank? %))) (get details "emails")))
+            recipients (concat
+                        (map (fn [user-id] {:type "notification-recipient/user" :user_id user-id}) user-ids)
+                        (map (fn [email] {:type    "notification-recipient/raw-value"
+                                          :details (recipient-details {:value email})})
+                             emails))]
+        (if (seq recipients)
+          (assoc base :channel_type "channel/email" :recipients recipients)
+          (log/infof "Pulse %d: skipped its email channel %d, it has no recipients" pulse-id (:id pc))))
+
+      "slack"
+      (let [channel    (get details "channel")
+            channel-id (get details "channel_id")]
+        (if (and (string? channel) (not (str/blank? channel)))
+          (assoc base
+                 :channel_type "channel/slack"
+                 :recipients   [{:type    "notification-recipient/raw-value"
+                                 :details (recipient-details (cond-> {:value channel}
+                                                               (string? channel-id) (assoc :channel_id channel-id)))}])
+          (log/infof "Pulse %d: skipped its Slack channel %d, it has no channel" pulse-id (:id pc))))
+
+      (log/infof "Pulse %d: skipped its %s channel %d, only email and Slack subscriptions are migrated"
+                 pulse-id (pr-str (:channel_type pc)) (:id pc)))))
+
+(defn- pulse-groups
+  "The schedule groups of a pulse: a vector of `{:cron .. :channels [[pc handler] ..]}`, one for each distinct
+  schedule of its channels that can be migrated."
+  [pulse pcs pc-id->user-ids]
+  (let [pulse-id (:id pulse)]
+    (into []
+          (keep (fn [pcs+handlers]
+                  (let [pc   (ffirst pcs+handlers)
+                        cron (subscription-cron pc)]
+                    (if cron
+                      {:cron cron :channels pcs+handlers}
+                      (log/infof "Pulse %d: skipped its channels %s, their schedule %s has no cron form"
+                                 pulse-id (pr-str (mapv (comp :id first) pcs+handlers))
+                                 (pr-str (select-keys pc [:schedule_type :schedule_hour :schedule_day :schedule_frame])))))))
+          (vals (group-by (comp (juxt :schedule_type :schedule_hour :schedule_day :schedule_frame) first)
+                          (keep (fn [pc]
+                                  (when-let [handler (channel->handler pulse pc (get pc-id->user-ids (:id pc)))]
+                                    [pc handler]))
+                                pcs))))))
+
+(defn- insert-group!
+  "Insert the notification of one schedule `group` of `pulse` and what it holds."
+  [pulse parameters dashcards {:keys [cron channels]}]
+  (let [worktree-id (:worktree_id pulse)
+        timestamps  {:created_at (:created_at pulse) :updated_at (:updated_at pulse)}
+        payload-id  (t2/insert-returning-pk! :notification_dashboard
+                                             (assoc timestamps
+                                                    :dashboard_id    (:dashboard_id pulse)
+                                                    :parameters      parameters
+                                                    :skip_if_empty   (boolean (:skip_if_empty pulse))
+                                                    :disable_links   (:disable_links pulse)
+                                                    :legacy_pulse_id (:id pulse)
+                                                    :worktree_id     worktree-id))
+        _           (when (seq dashcards)
+                      (t2/insert! :notification_dashboard_card
+                                  (map #(assoc % :notification_dashboard_id payload-id :worktree_id worktree-id)
+                                       dashcards)))
+        id          (t2/insert-returning-pk! :notification
+                                             (assoc timestamps
+                                                    :payload_type "notification/dashboard"
+                                                    :payload_id   payload-id
+                                                    :active       (not (:archived pulse))
+                                                    :creator_id   (:creator_id pulse)
+                                                    :worktree_id  worktree-id))]
+    (t2/insert! :notification_subscription {:notification_id id
+                                            :type            "notification-subscription/cron"
+                                            :cron_schedule   cron
+                                            :created_at      (:created_at (ffirst channels))
+                                            :worktree_id     worktree-id})
+    (doseq [[_pc handler] channels]
+      (let [handler-id (t2/insert-returning-pk! :notification_handler
+                                                (-> handler
+                                                    (dissoc :recipients)
+                                                    (assoc :notification_id id :worktree_id worktree-id)))]
+        (t2/insert! :notification_recipient
+                    (map #(assoc % :notification_handler_id handler-id :worktree_id worktree-id)
+                         (:recipients handler)))))))
+
+(defn- dashcard-rows
+  "The notification_dashboard_card rows of a pulse's cards, in their order, without the cards that do not exist."
+  [pulse-id pulse-cards card-ids dashcard-ids]
+  (into []
+        (keep (fn [{:keys [card_id dashboard_card_id] :as pc}]
+                (cond
+                  (not (contains? card-ids card_id))
+                  (log/infof "Pulse %d: skipped its card %d, it does not exist" pulse-id card_id)
+
+                  :else
+                  (do
+                    (when (and dashboard_card_id (not (contains? dashcard-ids dashboard_card_id)))
+                      (log/infof "Pulse %d: its card %d points to the missing dashboard card %d, which is cleared"
+                                 pulse-id card_id dashboard_card_id))
+                    (-> (select-keys pc [:card_id :position :include_csv :include_xls :format_rows :pivot_results])
+                        (assoc :dashboard_card_id (when (contains? dashcard-ids dashboard_card_id)
+                                                    dashboard_card_id)))))))
+        (sort-by (juxt :position :id) pulse-cards)))
+
+(defn- existing-ids
+  "The ids among `ids` of `table`."
+  [table ids]
+  (into #{} (mapcat #(t2/select-fn-set :id table :id [:in %])) (partition-all in-partition-size (distinct ids))))
+
+(defn- connection-failure?
+  "Whether `e` is the app DB being unreachable, which stops the migration, not one pulse failing."
+  [e]
+  (boolean
+   (some (fn [^Throwable t]
+           (or (instance? SQLTransientConnectionException t)
+               (instance? SQLNonTransientConnectionException t)
+               (instance? SQLTimeoutException t)
+               (and (instance? SQLException t)
+                    (some-> ^SQLException t .getSQLState (str/starts-with? "08")))))
+         (take-while some? (iterate ex-cause e)))))
+
+(defn- migrate-pulse!
+  "Migrate `pulse`, in one transaction, and return `{:outcome ..., :trigger-keys [..]}`. The outcome is `:migrated`,
+  `:already-migrated`, a keyword for why it is `:skipped`, or `:failed`. The trigger keys are those of the SendPulse
+  triggers of the schedule groups the pulse has as notifications."
+  [pulse {:keys [pcs pc-id->user-ids pulse-cards dashboard-ids card-ids dashcard-ids migrated-pulse-ids]}]
+  (let [pulse-id (:id pulse)]
+    (cond
+      (nil? (:dashboard_id pulse))
+      (do (log/infof "Pulse %d: skipped, it has no dashboard" pulse-id)
+          {:outcome :no-dashboard})
+
+      (not (contains? dashboard-ids (:dashboard_id pulse)))
+      (do (log/infof "Pulse %d: skipped, its dashboard %d does not exist" pulse-id (:dashboard_id pulse))
+          {:outcome :missing-dashboard})
+
+      :else
+      (let [already? (contains? migrated-pulse-ids pulse-id)
+            groups   (pulse-groups pulse pcs pc-id->user-ids)
+            keys*    (mapv #(dashboard-trigger-key pulse-id (:cron %)) groups)]
+        (cond
+          already?
+          {:outcome :already-migrated :trigger-keys keys*}
+
+          (empty? groups)
+          (do (log/infof "Pulse %d: skipped, it has no channel that can be migrated" pulse-id)
+              {:outcome :no-channel})
+
+          :else
+          (try
+            (let [parameters (clean-parameters pulse-id (:parameters pulse))
+                  dashcards  (dashcard-rows pulse-id pulse-cards card-ids dashcard-ids)]
+              (t2/with-transaction [_conn]
+                (doseq [group groups]
+                  (insert-group! pulse parameters dashcards group)))
+              {:outcome :migrated :trigger-keys keys*})
+            (catch Throwable e
+              (when (connection-failure? e)
+                (throw e))
+              (log/errorf e "Pulse %d: not migrated, the failure rolled back its rows" pulse-id)
+              {:outcome :failed})))))))
+
+(defn- page-context
+  "What `migrate-pulse!` reads about the pulses of a page, read for the whole page."
+  [pulses]
+  (let [pulse-ids   (mapv :id pulses)
+        pcs         (t2/select :pulse_channel :pulse_id [:in pulse-ids] {:order-by [[:id :asc]]})
+        pulse-cards (t2/select :pulse_card :pulse_id [:in pulse-ids])
+        pcr         (when (seq pcs)
+                      (t2/select :pulse_channel_recipient :pulse_channel_id [:in (map :id pcs)]))]
+    {:pcs                 (group-by :pulse_id pcs)
+     :pc-id->user-ids     (update-vals (group-by :pulse_channel_id pcr) #(vec (distinct (map :user_id %))))
+     :pulse-cards         (group-by :pulse_id pulse-cards)
+     :dashboard-ids       (existing-ids :report_dashboard (keep :dashboard_id pulses))
+     :card-ids            (existing-ids :report_card (map :card_id pulse-cards))
+     :dashcard-ids        (existing-ids :report_dashboardcard (keep :dashboard_card_id pulse-cards))
+     :migrated-pulse-ids  (into #{} (mapcat #(t2/select-fn-set :legacy_pulse_id :notification_dashboard
+                                                                :legacy_pulse_id [:in %]))
+                                (partition-all in-partition-size pulse-ids))}))
+
+(defn- migrate-subscriptions!
+  "Migrate every dashboard subscription. Return the number of pulses by outcome and the keys of the SendPulse
+  triggers to delete."
+  []
+  (loop [last-id 0, trigger-keys [], counts {}]
+    (let [pulses (t2/select :pulse {:where    [:and [:= :alert_condition nil] [:> :id last-id]]
+                                    :order-by [[:id :asc]]
+                                    :limit    subscription-page-size})]
+      (if (empty? pulses)
+        {:counts counts :trigger-keys trigger-keys}
+        (let [ctx     (page-context pulses)
+              results (mapv (fn [pulse]
+                              (migrate-pulse! pulse
+                                              (-> ctx
+                                                  (update :pcs get (:id pulse))
+                                                  (update :pulse-cards get (:id pulse)))))
+                            pulses)]
+          (recur (:id (last pulses))
+                 (into trigger-keys (mapcat :trigger-keys) results)
+                 (reduce (fn [m {:keys [outcome]}] (update m outcome (fnil inc 0))) counts results)))))))
+
+(defn migrate-dashboard-subscriptions!
+  "Migrate the dashboard subscriptions of `pulse` to dashboard notifications, one transaction for each pulse, and
+  delete the SendPulse triggers of the migrated schedules once they are all in. A pulse that cannot be migrated is
+  logged and skipped; one already migrated, which has a notification with its `legacy_pulse_id`, only has its triggers
+  deleted again."
+  []
+  (let [{:keys [counts trigger-keys]} (migrate-subscriptions!)]
+    ;; kondo can't see that with-temp-schedule! binds scheduler
+    #_{:clj-kondo/ignore [:unresolved-symbol]}
+    (custom-migrations.util/with-temp-schedule! [scheduler]
+      (run! #(qs/delete-trigger scheduler %) trigger-keys))
+    (log/infof "Migrated dashboard subscriptions to notifications: %s" (pr-str counts))))
 
 (comment
   (t2/delete! :model/Notification)
