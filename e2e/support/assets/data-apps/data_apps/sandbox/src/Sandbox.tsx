@@ -23,11 +23,8 @@ const BLOCKED_PROBES: Probe[] = [
   },
   {
     id: "link-click",
-    run: () => {
-      const link = document.createElement("a");
-      link.href = "#sandbox-link";
-      link.click();
-    },
+    run: () =>
+      document.querySelector<HTMLAnchorElement>("#probe-link")?.click(),
   },
 ];
 
@@ -43,7 +40,8 @@ const ALLOWED_PROBES: Probe[] = [
   { id: "click", run: () => document.createElement("button").click() },
   {
     id: "request-submit",
-    run: () => document.createElement("form").requestSubmit(),
+    run: () =>
+      document.querySelector<HTMLFormElement>("#probe-form")?.requestSubmit(),
   },
   {
     id: "adopted-stylesheets",
@@ -59,6 +57,24 @@ const ALLOWED_PROBES: Probe[] = [
 ];
 
 const PROBES = [...BLOCKED_PROBES, ...ALLOWED_PROBES];
+
+type ProbeListProps = {
+  testId: string;
+  probes: Probe[];
+  results: Record<string, string>;
+};
+
+function ProbeList({ testId, probes, results }: ProbeListProps) {
+  return (
+    <div data-testid={testId}>
+      {probes.map((probe) => (
+        <div key={probe.id} data-testid={`probe-${probe.id}`}>
+          {results[probe.id] ?? "pending"}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Sandbox() {
   const [probeResults, setProbeResults] = useState<Record<string, string>>({});
@@ -119,11 +135,23 @@ export function Sandbox() {
   return (
     <div data-testid="data-app-sandbox" style={{ padding: 24 }}>
       <h1 style={{ margin: "0 0 16px" }}>Sandbox</h1>
-      {PROBES.map((probe) => (
-        <div key={probe.id} data-testid={`probe-${probe.id}`}>
-          {probeResults[probe.id] ?? "pending"}
-        </div>
-      ))}
+      {/* The app can't create a link or a form itself, so React renders them. */}
+      <a id="probe-link" href="#sandbox-link" hidden />
+      <form
+        id="probe-form"
+        hidden
+        onSubmit={(event) => event.preventDefault()}
+      />
+      <ProbeList
+        testId="blocked-probes"
+        probes={BLOCKED_PROBES}
+        results={probeResults}
+      />
+      <ProbeList
+        testId="allowed-probes"
+        probes={ALLOWED_PROBES}
+        results={probeResults}
+      />
       <div data-testid="probe-innerhtml">{innerHtml}</div>
       <div data-testid="blocked-fetch-result">{blockedFetch}</div>
       <div data-testid="allowed-fetch-result">{allowedFetch}</div>
