@@ -2470,6 +2470,8 @@
                           ["agent:content:read" "agent:question:create"] ["agent:content:read"]]
                          ["a scope that was never registered"
                           ["agent:content:read" "bogus:nonsense"] ["agent:content:read"]]
+                         ["a wildcard"
+                          ["agent:content:read" "*" "agent:*"] ["agent:content:read"]]
                          ["no scope outside the ceiling, with a repeated scope and extra whitespace"
                           ["agent:content:read" "" "agent:query:run" "agent:content:read"]
                           ["agent:content:read" "agent:query:run"]]
