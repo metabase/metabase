@@ -41,6 +41,11 @@
     (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields}]
            (diagnostics table projection)))))
 
+(deftest ^:parallel first-stage-implicit-join-field-test
+  (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}]
+         (diagnostics (assoc table :fields [[:field {} 2]
+                                            [:field {:source-field 3} 4]])))))
+
 (deftest ^:parallel after-ungrouped-summary-test
   (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}
         empty-stage {:lib/type :mbql.stage/mbql}]
