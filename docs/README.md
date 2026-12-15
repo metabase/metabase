@@ -50,7 +50,7 @@ Metabase's reference documentation.
 - [Migrating to a production application database](./installation-and-operation/migrating-from-h2.md)
 - [Development instances](./installation-and-operation/development-instance.md)
 - [Serialization](./installation-and-operation/serialization.md)
-- [Remote sync](./data-modeling/semantic-layer/remote-sync.md)
+- [Git integration](./data-modeling/semantic-layer/git-integration.md)
 - [Metabase CLI](./installation-and-operation/metabase-cli.md)
 - [Metabase JAR commands](./installation-and-operation/commands.md)
 - [Supported browsers](./installation-and-operation/supported-browsers.md)
