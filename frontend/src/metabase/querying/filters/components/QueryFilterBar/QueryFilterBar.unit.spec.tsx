@@ -476,7 +476,11 @@ describe("QueryFilterBar", () => {
       await focusBar();
       await typeText(column);
       await userEvent.keyboard("{Enter}");
-      await userEvent.click(screen.getByText(operator, { exact: true }));
+      await userEvent.click(
+        within(screen.getByRole("listbox")).getByText(operator, {
+          exact: true,
+        }),
+      );
     };
 
     const getValueOption = (name: string) =>
