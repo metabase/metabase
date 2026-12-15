@@ -303,27 +303,33 @@
   "A Metabot as selected from the app DB: every column of `:metabot`."
   ::metabot.update)
 
+(def ^:private metabot-properties
+  "The schema of each property of a Metabot, with the keys that hydration and serialization add."
+  {:id                   ms/PositiveInt
+   :name                 :string
+   :description          :string
+   :entity_id            :string
+   :created_at           ms/TemporalInstant
+   :updated_at           ms/TemporalInstant
+   :use_verified_content [:boolean {:default false}]
+   :collection_id        ::lib.schema.id/collection
+   :serdes/meta          ::models.schema/external-meta
+   :prompts              [:sequential [:ref ::external-metabot-prompt]]})
+
 (mr/def ::metabot.update
   "What an update of a Metabot takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id                   ms/PositiveInt]
-   [:name                 {:optional true} [:maybe :string]]
-   [:description          {:optional true} [:maybe :string]]
-   [:entity_id            {:optional true} [:maybe :string]]
-   [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:use_verified_content {:optional true} [:maybe :boolean]]
-   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+  (models.schema/map-of
+   metabot-properties
+   {:required [:id]
+    :optional [:name :description :entity_id :created_at :updated_at :use_verified_content :collection_id]}))
 
 (mr/def ::metabot.create
   "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
   only verified content."
-  [:map {:closed true}
-   [:name                 :string]
-   [:description          {:optional true} [:maybe :string]]
-   [:entity_id            {:optional true} [:maybe :string]]
-   [:use_verified_content {:optional true} [:maybe :boolean]]
-   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+  (models.schema/map-of
+   metabot-properties
+   {:required [:name]
+    :optional [:description :entity_id :use_verified_content :collection_id]}))
 
 (mr/def ::metabot-conversation
   "A MetabotConversation as selected from the app DB: every column of `:metabot_conversation`."
@@ -495,28 +501,34 @@
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."
   ::metabot-prompt.update)
 
+(def ^:private metabot-prompt-properties
+  "The schema of each property of a MetabotPrompt, with the keys that hydration and serialization add."
+  {:id          ms/PositiveInt
+   :model       ::lib.schema.common/keyword
+   :card_id     ::lib.schema.id/card
+   :entity_id   :string
+   :prompt      :string
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :metabot_id  ms/PositiveInt
+   :serdes/meta ::models.schema/external-meta})
+
 (mr/def ::metabot-prompt.update
   "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional.
   The write function sets `:model` and ignores one given here."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:card_id    {:optional true} ::lib.schema.id/card]
-   [:entity_id  {:optional true} [:maybe :string]]
-   [:prompt     {:optional true} [:maybe :string]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:metabot_id {:optional true} [:maybe ms/PositiveInt]]])
+  (models.schema/map-of
+   metabot-prompt-properties
+   {:required [:id]
+    :optional [:model :entity_id :prompt :created_at :updated_at :metabot_id]
+    :non-nil  [:card_id]}))
 
 (mr/def ::metabot-prompt.create
   "What creating a MetabotPrompt takes: its Metabot, its Card and its text, and for an import its entity id and model. Its
   model follows the type of its Card."
-  [:map {:closed true}
-   [:metabot_id ms/PositiveInt]
-   [:card_id    ::lib.schema.id/card]
-   [:prompt     :string]
-   [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:entity_id  {:optional true} [:maybe :string]]])
+  (models.schema/map-of
+   metabot-prompt-properties
+   {:required [:card_id :prompt :metabot_id]
+    :optional [:model :entity_id]}))
 
 (mr/def ::metabot-source-feedback
   "A MetabotSourceFeedback as selected from the app DB: every column of `:metabot_source_feedback`."
@@ -646,16 +658,15 @@
 (mr/def ::external-metabot
   "A Metabot as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::metabot [:name :description :entity_id :use_verified_content :collection_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:prompts {:optional true} [:maybe [:sequential [:ref ::external-metabot-prompt]]]]]]])
+   (models.schema/map-of
+    metabot-properties
+    {:required [:name :entity_id :use_verified_content]
+     :optional [:description :collection_id :serdes/meta :prompts]})])
 
 (mr/def ::external-metabot-prompt
   "A MetabotPrompt as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::metabot-prompt [:entity_id :prompt :model :card_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (models.schema/map-of
+    metabot-prompt-properties
+    {:required [:model :card_id :prompt]
+     :optional [:entity_id :serdes/meta]})])

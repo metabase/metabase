@@ -83,23 +83,34 @@
    bytes?
    [:fn {:error/message "must be less than 10 MiB"} #(<= (alength ^bytes %) max-bundle-bytes)]])
 
+(def ^:private properties
+  "The schema of each property of a DataApp, with the keys that hydration and serialization add."
+  {:id                     ms/PositiveInt
+   :entity_id              :string
+   :slug                   ::slug
+   :name                   ::name
+   :allowed_hosts          ::allowed-hosts
+   :bundle_path            ::bundle-path
+   :bundle                 ::bundle
+   :bundle_hash            :string
+   :enabled                :boolean
+   :created_at             ms/TemporalInstant
+   :updated_at             ms/TemporalInstant
+   :description            ::description
+   :version                ::version
+   :resource_collection_id ms/PositiveInt
+   :serdes/meta            ::models.schema/external-meta
+   :collection             ::lib.schema.id/collection
+   :path                   ::bundle-path
+   :serdes/resources       [:map-of :string :string]})
+
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
-  [:map {:closed true}
-   [:id              ms/PositiveInt]
-   [:entity_id       {:optional true} [:maybe :string]]
-   [:slug            {:optional true} ::slug]
-   [:name            {:optional true} ::name]
-   [:allowed_hosts   {:optional true} ::allowed-hosts]
-   [:bundle_path     {:optional true} ::bundle-path]
-   [:bundle          {:optional true} [:maybe ::bundle]]
-   [:bundle_hash     {:optional true} [:maybe :string]]
-   [:enabled         {:optional true} [:maybe :boolean]]
-   [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:description     {:optional true} ::description]
-   [:version         {:optional true} ::version]
-   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
+  (models.schema/map-of
+   properties
+   {:required [:id]
+    :optional [:entity_id :bundle :bundle_hash :enabled :created_at :updated_at :resource_collection_id]
+    :non-nil  [:slug :name :allowed_hosts :bundle_path :description :version]}))
 
 (mr/def ::data-app-preview
   "A data app's dev preview: the slug its manifest declares, whether or not the app exists on the instance."
@@ -163,10 +174,8 @@
   "A DataApp as serialization writes it, with portable references in place of ids, its bundle path under the key of its
   manifest, and its bundle as a resource file."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::data-app [:entity_id :slug :name :description :version :allowed_hosts]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:collection       {:optional true} [:maybe ::lib.schema.id/collection]]
-     [:path             {:optional true} ::bundle-path]
-     [:serdes/resources {:optional true} [:map-of :string :string]]]]])
+   (models.schema/map-of
+    properties
+    {:required [:entity_id :slug :name :path]
+     :optional [:serdes/meta :collection]
+     :non-nil  [:allowed_hosts :description :version :serdes/resources]})])
