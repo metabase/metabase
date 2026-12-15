@@ -4,9 +4,8 @@ import { useCallback, useMemo, useState } from "react";
 
 import type * as Lib from "metabase-lib";
 
-import type { NotebookEditorTarget } from "../../NotebookEditorProvider";
-
-import { useAiFormulaGeneration } from "./use-ai-formula-generation";
+import { useAiFormulaGeneration } from "../../../notebook/components/ExpressionStep/InlineExpressionEditor/use-ai-formula-generation";
+import type { NotebookEditorTarget } from "../../../notebook/components/NotebookEditorProvider";
 
 export type EditorMode = "ai" | "code";
 

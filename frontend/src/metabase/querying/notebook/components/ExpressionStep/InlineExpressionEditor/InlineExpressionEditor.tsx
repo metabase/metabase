@@ -28,29 +28,29 @@ import { useFunctionHover } from "../../../../components/expressions/Editor/Func
 import { SuggestionPopover } from "../../../../components/expressions/Editor/SuggestionPopover";
 import { useCustomTooltip } from "../../../../components/expressions/Editor/custom-tooltip";
 import { useExtensions } from "../../../../components/expressions/Editor/extensions";
+import { AiPrompt } from "../../../../components/expressions/FormulaDraftEditor/AiPrompt";
 import { DraftActionButton } from "../../../../components/expressions/FormulaDraftEditor/DraftActionButton";
 import { EditorFrame } from "../../../../components/expressions/FormulaDraftEditor/EditorFrame";
 import { ErrorBar } from "../../../../components/expressions/FormulaDraftEditor/ErrorBar";
 import { ExpressionListButton } from "../../../../components/expressions/FormulaDraftEditor/ExpressionListButton";
 import S from "../../../../components/expressions/FormulaDraftEditor/FormulaDraftEditor.module.css";
+import { ModeSwitch } from "../../../../components/expressions/FormulaDraftEditor/ModeSwitch";
+import { StopGenerationButton } from "../../../../components/expressions/FormulaDraftEditor/StopGenerationButton";
 import {
   type ErrorRange,
   setErrorRange,
   useInlineEditorExtensions,
 } from "../../../../components/expressions/FormulaDraftEditor/extensions";
+import { useAskAi } from "../../../../components/expressions/FormulaDraftEditor/use-ask-ai";
 import { useExpressionList } from "../../../../components/expressions/FormulaDraftEditor/use-expression-list";
+import { useGenerationFocus } from "../../../../components/expressions/FormulaDraftEditor/use-generation-focus";
 import type { NotebookStepDraftPreview } from "../../../types";
 import {
   type NotebookEditorTarget,
   useNotebookEditor,
 } from "../../NotebookEditorProvider";
 
-import { AiPrompt } from "./AiPrompt";
-import { ModeSwitch } from "./ModeSwitch";
-import { StopGenerationButton } from "./StopGenerationButton";
-import { useAskAi } from "./use-ask-ai";
 import { useExpressionDraft } from "./use-expression-draft";
-import { useGenerationFocus } from "./use-generation-focus";
 
 const BASIC_SETUP = {
   lineNumbers: false,
