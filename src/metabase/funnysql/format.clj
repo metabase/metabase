@@ -1205,10 +1205,21 @@
   (assignments! kvs context))
 
 (defn- clause-delete-from!
-  "Compile `DELETE FROM table [alias]`."
+  "Compile a delete target, using MySQL's multi-table syntax when an index hint is present."
   [identifier context]
-  (append-sql! context "DELETE FROM ")
-  (identifier-with-optional-alias! identifier context :check-lhs check-identifier-form, :include-as? false))
+  (let [[_ alias {:keys [force-index]}] (when (vector? identifier) identifier)]
+    (append-sql! context "DELETE ")
+    (when force-index
+      (require-mysql! "FORCE INDEX" context)
+      (alias! alias context)
+      (append-sql! context " "))
+    (append-sql! context "FROM ")
+    (identifier-with-optional-alias! identifier context :check-lhs check-identifier-form, :include-as? false)
+    (when force-index
+      (check-identifier-form force-index)
+      (append-sql! context " FORCE INDEX (")
+      (identifier-part! (name force-index) context)
+      (append-sql! context ")"))))
 
 (defn- select-items!
   "Compile `<sql>` followed by select items."

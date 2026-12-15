@@ -681,6 +681,14 @@
          (funnysql.format/format {:delete-from [:card :c]
                                   :where       [:= :c/database_id 1]} :postgres))))
 
+(deftest ^:parallel delete-from-force-index-test
+  (let [query {:delete-from [:card :c {:force-index :card_idx}]
+               :where       [:= :c/name "Orders"]}]
+    (is (= ["DELETE `c` FROM `card` `c` FORCE INDEX (`card_idx`) WHERE `c`.`name` = ?" "Orders"]
+           (funnysql.format/format query :mysql)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FORCE INDEX requires MySQL"
+                          (funnysql.format/format query :postgres)))))
+
 (deftest ^:parallel returning-test
   (is (= ["DELETE FROM \"card\" WHERE \"database_id\" = 1 RETURNING \"id\", \"x\""]
          (funnysql.format/format {:delete-from :card
