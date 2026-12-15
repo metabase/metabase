@@ -66,10 +66,18 @@
       (is (= "@metabase/cli@latest" (get-in calls [0 2]))))))
 
 (deftest package-without-reference-test
-  (testing "a release from before the CLI shipped its docs leaves them as they are"
+  (testing "a package with no landing page fails the suite and leaves the docs as they are"
     (let [{:keys [exit files]} (copy! {"start.md" "old"} {"index.md" "new"})]
-      (is (= 0 exit))
+      (is (= 1 exit))
       (is (= {"start.md" "old"} files)))))
+
+(deftest package-name-test
+  (let [package-name #'docs-cli/package-name]
+    (testing "an unset or blank env var means the latest release"
+      (is (= "@metabase/cli@latest" (package-name nil)))
+      (is (= "@metabase/cli@latest" (package-name ""))))
+    (testing "a set env var names the package"
+      (is (= "@metabase/cli@1.2.0" (package-name "@metabase/cli@1.2.0"))))))
 
 (deftest failed-download-test
   (testing "a failed `npm pack` fails the suite and leaves the docs as they are"

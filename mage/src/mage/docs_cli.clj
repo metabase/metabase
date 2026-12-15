@@ -20,8 +20,13 @@
 ;; `npm pack` puts a package's files under `package/` in its tarball.
 (def ^:private package-docs-dir "package/dist/docs")
 
-;; A package without this page has no reference the site can serve, as with CLI releases before the docs shipped.
+;; A package without this page has no reference the site can serve, so its layout or name is not what this expects.
 (def ^:private landing-page "start.md")
+
+(defn- package-name
+  "The package to copy from: `value`, the env var's, or [[default-package]] when that is unset or blank."
+  [value]
+  (or (not-empty value) default-package))
 
 (defn- run-each!
   "Run each command with `sh` until one fails, and return the exit code of the last one run."
@@ -45,10 +50,10 @@
 (defn copy!
   "Replace the docs in [[target-dir]] with the reference in the CLI's npm package, and return the exit code.
   `sh`, a [[mage.shell/sh*]]-compatible function, runs each command in the checkout to change.
-  A package with no reference leaves the docs as they are."
+  A package with no reference fails and leaves the docs as they are."
   [sh]
   (fs/with-temp-dir [tmp-path {}]
-    (let [package (u/env package-env-var (constantly default-package))
+    (let [package (package-name (u/env package-env-var (constantly nil)))
           tmp     (str tmp-path)
           docs    (str (fs/path tmp package-docs-dir))
           exit    (unpack! sh package tmp)]
@@ -57,8 +62,8 @@
         exit
 
         (not (fs/exists? (fs/path docs landing-page)))
-        (do (println package "has no" landing-page "in its docs -- leaving" target-dir "as it is")
-            0)
+        (do (println "Error:" package "has no" (str package-docs-dir "/" landing-page) "-- leaving" target-dir "as it is")
+            1)
 
         :else
         (run-each! sh [["rm" "-rf" target-dir]
