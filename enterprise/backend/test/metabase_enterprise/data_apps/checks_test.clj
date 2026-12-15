@@ -56,8 +56,8 @@
 (defn- action-error
   "The error message for a data app's run of the action with `action-id`."
   [action-id]
-  (format (str "A data app can run only the actions in its own collection and implicit actions on a table, "
-               "not the action %d.")
+  (format (str "A data app can run only the actions in its own collection and the implicit actions on a table in the "
+               "data actions collections, not the action %d.")
           action-id))
 
 (defn- run-query
@@ -537,6 +537,36 @@
                        (mt/user-http-request :crowberto :post 200 (format "action/%d/execute" action-id) as-data-app
                                              {:parameters category-parameters}))))))))))))
 
+(deftest action-endpoints-run-shared-action-the-viewer-can-read-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (do-with-app-collection
+     (fn [_collection-id]
+       (group-access/add-groups! (t2/select-one :model/DataApp :slug "birds") [(:id (perms/all-users-group))])
+       (mt/with-temp [:model/Collection {shared-collection-id :id} {:namespace :data-actions}]
+         (do-with-rename-action!
+          nil
+          (fn [root-action-id]
+            (testing "a viewer who cannot read the data actions root cannot run its actions"
+              (is (= "You don't have permissions to do that."
+                     (mt/user-http-request :rasta :post 403 (format "action/%d/execute" root-action-id) as-data-app
+                                           {:parameters category-parameters}))))
+            (mt/with-all-users-permission "/collection/namespace/data-actions/root/read/"
+              (testing "a viewer who can read it runs them, and reads their values"
+                (is (= {:rows-updated 1}
+                       (mt/user-http-request :rasta :post 200 (format "action/%d/execute" root-action-id) as-data-app
+                                             {:parameters category-parameters})))
+                (is (= category-parameters
+                       (mt/user-http-request :rasta :post 200 (format "action/%d/execute/values" root-action-id)
+                                             as-data-app {:parameters category-parameters})))))))
+         (do-with-rename-action!
+          shared-collection-id
+          (fn [action-id]
+            (perms/revoke-collection-permissions! (perms/all-users-group) shared-collection-id)
+            (testing "a viewer who cannot read a data actions collection cannot run its actions"
+              (is (= "You don't have permissions to do that."
+                     (mt/user-http-request :rasta :post 403 (format "action/%d/execute" action-id) as-data-app
+                                           {:parameters category-parameters})))))))))))
+
 (deftest action-endpoints-refuse-other-actions-test
   (mt/with-actions-test-data-and-actions-enabled
     (do-with-app-collection
@@ -620,20 +650,36 @@
                  (is (=? {:id elsewhere-id}
                          (mt/user-http-request :crowberto :get 200 (format "action/%d" elsewhere-id) as-data-app)))))))))))))
 
-(deftest app-without-collection-runs-no-action-test
+(deftest app-without-collection-runs-only-shared-actions-test
   (mt/with-actions-test-data-and-actions-enabled
     (do-with-app-collection
-     (fn [elsewhere-collection-id]
-       (mt/with-temp [:model/Collection {wasps-id :id} {:namespace :data-apps}
-                      :model/DataApp    app            {:slug "wasps" :resource_collection_id wasps-id}]
+     (fn [birds-collection-id]
+       (mt/with-temp [:model/Collection  {wasps-id :id}        {:namespace :data-apps}
+                      :model/DataApp     app                   {:slug "wasps" :resource_collection_id wasps-id}
+                      :model/Action      {query-action-id :id} {:type :query}
+                      :model/QueryAction _                     {:action_id     query-action-id
+                                                                :database_id   (mt/id)
+                                                                :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                                 "SELECT 1")}]
+         (collection/delete-collections! [(:resource_collection_id app)])
          (do-with-rename-action!
-          elsewhere-collection-id
-          (fn [elsewhere-id]
-            (collection/delete-collections! [(:resource_collection_id app)])
+          birds-collection-id
+          (fn [birds-action-id]
             (testing "an app without a collection runs no action of another app"
-              (is (= (action-error elsewhere-id)
-                     (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" elsewhere-id) (as-app "wasps")
-                                           {:parameters category-parameters})))))))))))
+              (is (= (action-error birds-action-id)
+                     (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" birds-action-id)
+                                           (as-app "wasps") {:parameters category-parameters}))))))
+         (testing "nor a query action in the root of the data actions, whose collection is nil like the app's"
+           (is (= (action-error query-action-id)
+                  (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" query-action-id)
+                                        (as-app "wasps") {:parameters {}}))))
+         (do-with-rename-action!
+          nil
+          (fn [shared-action-id]
+            (testing "but it runs a shared action"
+              (is (= {:rows-updated 1}
+                     (mt/user-http-request :crowberto :post 200 (format "action/%d/execute" shared-action-id)
+                                           (as-app "wasps") {:parameters category-parameters})))))))))))
 
 (deftest table-and-field-endpoints-read-unpublished-tables-test
   (do-with-app-collection

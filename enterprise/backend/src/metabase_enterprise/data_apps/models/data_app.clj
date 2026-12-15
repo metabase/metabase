@@ -215,9 +215,8 @@
   the app that owns it."
   :feature :none
   [collection]
-  (if (map? collection)
-    (= "data-apps" (some-> (:namespace collection) name))
-    (data-apps.db/data-apps-namespace-collection? collection)))
+  (= collection/data-apps-ns
+     (some-> (if (map? collection) (:namespace collection) (data-apps.db/collection-namespace collection)) keyword)))
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 

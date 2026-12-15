@@ -1,13 +1,16 @@
 (ns metabase-enterprise.data-apps.checks
   "The checks on the requests through which a data app runs queries and actions. A dev preview, which has no app on the
   instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards in its collection, and
-  runs only the actions there and the shared ones, the implicit actions on a table in the data actions collections."
+  runs only the actions there and the shared ones, the implicit actions on a table in the data actions collections.
+  Every app may run every shared action: read access to the action's collection decides who runs it, through an app or
+  not."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
+   [metabase.collections.core :as collections]
    [metabase.data-apps.core :as data-apps]
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib-be.schema :as lib-be.schema]
@@ -142,12 +145,17 @@
                           (tru "A data app cannot use measures, not the measure {0}." (str measure-id))])
                        measures)))))
 
+(defn- implicit-without-model?
+  "Whether `action` is an implicit action on a table rather than on a model."
+  [action]
+  (and (= :implicit (keyword (:type action))) (nil? (:model_id action))))
+
 (defn- shared-action?
-  "Whether `action` is an implicit action on a table, of no model, in the data actions collections."
-  [{collection-id :collection_id, model-id :model_id, :as action}]
-  (and (= :implicit (keyword (:type action)))
-       (nil? model-id)
-       (or (nil? collection-id) (data-apps.db/data-actions-namespace-collection? collection-id))))
+  "Whether `action` is an implicit action on a table in the data actions collections."
+  [{collection-id :collection_id, :as action}]
+  (and (implicit-without-model? action)
+       (or (nil? collection-id)
+           (= collections/data-actions-ns (data-apps.db/collection-namespace collection-id)))))
 
 (defenterprise-schema check-action :- :nil
   "Throws a 400 unless `data-app` is an app and the action with `action-id` is in its collection or
@@ -159,8 +167,8 @@
     (throw (data-app-error (tru "A data app''s dev preview can run only ad-hoc actions, not the action {0}." (str action-id)))))
   (let [action (api/read-check :model/Action action-id)]
     (when-not (or (in-app-collection? data-app action) (shared-action? action))
-      (throw (data-app-error (tru (str "A data app can run only the actions in its own collection and implicit actions "
-                                       "on a table, not the action {0}.")
+      (throw (data-app-error (tru (str "A data app can run only the actions in its own collection and the implicit "
+                                       "actions on a table in the data actions collections, not the action {0}.")
                                   (str action-id))))))
   nil)
 
@@ -171,6 +179,6 @@
    action   :- ::actions.schema/action.adhoc]
   (when-not (preview? data-app)
     (throw (data-app-error (tru "A data app can run only the actions in its own collection, not ad-hoc ones."))))
-  (when-not (and (= :implicit (keyword (:type action))) (nil? (:model_id action)) (:table_id action))
+  (when-not (and (implicit-without-model? action) (:table_id action))
     (throw (data-app-error (tru "A data app''s dev preview can run only implicit actions on a table."))))
   nil)
