@@ -113,6 +113,7 @@
    [:update!             fn?]
    [:delete!             fn?]
    [:entity-ref          {:optional true} fn?]
+   [:built-in-refs       {:optional true} [:set :string]]
    [:rows-by-refs        {:optional true} fn?]
    [:rows-by-parent-pks  {:optional true} fn?]])
 
@@ -197,6 +198,11 @@
   "The ref of `entity`, an entity of `model`, by the `:entity-ref` of its spec, or by `default`, a fn of the entity."
   [model entity default]
   (call model :entity-ref default entity))
+
+(defn built-in-refs
+  "The refs of the rows of `model` that every instance has, by the `:built-in-refs` of its spec, none by default."
+  [model]
+  (:built-in-refs (spec model) #{}))
 
 (defn rows-by-refs
   "The map from each of `refs` to the row of `model` with that ref, with only `columns` unless nil, by the

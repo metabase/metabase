@@ -9,10 +9,10 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (defn- lint
-  "The ex-data of the errors [[serialization/lint-all]] finds in `entities`, a map from key to entity, or to the error of
+  "The ex-data of the errors that [[serialization/lint-all]] finds in `entities`, a map from key to entity, or to the error of
   reading it."
   [entities]
-  (map ex-data
+  (map (comp ex-data second)
        (serialization/lint-all (keys entities)
                                (partial mapv (fn [k]
                                                (let [entity (entities k)]
@@ -65,3 +65,43 @@
       (assoc serialized-card :collection_id "short")                               {:collection_id some?}
       (assoc-in serialized-card [:dataset_query :stages] [{:lib/type "nonsense"}]) some?
       (assoc-in serialized-card [:dataset_query :stages 0 :source-card] "short")   some?)))
+
+(deftest lint-missing-entity-test
+  (let [card-id      (u/generate-nano-id)
+        tab-id       (u/generate-nano-id)
+        missing-id   (u/generate-nano-id)
+        source-card  (assoc serialized-card :entity_id card-id)
+        card         (assoc-in serialized-card [:dataset_query :stages 0]
+                               {:lib/type "mbql.stage/mbql" :source-card card-id})
+        dashboard    {:serdes/meta [{:model "Dashboard"}]
+                      :entity_id   (u/generate-nano-id)
+                      :name        "dashboard"
+                      :creator_id  "user@example.com"
+                      :tabs        [{:entity_id tab-id :name "tab" :position 0}]
+                      :dashcards   []}
+        link-to-tab  (assoc serialized-card :visualization_settings
+                            {:click_behavior {:type     "link"
+                                              :linkType "dashboard"
+                                              :targetId (:entity_id dashboard)
+                                              :tabId    tab-id}})
+        not-found    (fn [model id] {:type ::serialization.schema/target-not-found-error-type :model model :id id})]
+    (testing "returns no error for references to the other entities and their child entities"
+      (is (= [] (lint-entities [source-card card])))
+      (is (= [] (lint-entities [dashboard link-to-tab]))))
+    (testing "returns an error for each entity id that none of the entities has, with the key of the entity naming it"
+      (is (= [(not-found :model/Card card-id)] (lint-entities [card])))
+      (is (= [(not-found :model/Card card-id) (not-found :model/Collection missing-id)]
+             (lint-entities [(assoc card :collection_id missing-id)])))
+      (is (= [(serialization/key-of card)]
+             (map first (serialization/lint-all [(serialization/key-of card)] (constantly [card]))))))
+    (testing "an entity that does not match its schema is found"
+      (is (=? [{:type ::serialization.schema/schema-error-type}]
+              (lint-entities [card (assoc source-card :name 42)]))))
+    (testing "returns no error for entities that every instance has"
+      (is (= [(not-found :model/TransformTag missing-id)]
+             (lint-entities [{:serdes/meta [{:model "TransformJob"}]
+                              :entity_id   (u/generate-nano-id)
+                              :name        "job"
+                              :schedule    "0 0 0 * * ? *"
+                              :job_tags    [{:tag_id "wYLcUPbtF7jVPO0duGGHR" :position 0}
+                                            {:tag_id missing-id :position 1}]}]))))))

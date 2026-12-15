@@ -20,10 +20,10 @@
 
 (mr/def ::lint-rule-id
   "The rule an entity file breaks: the name of the `::error-type` of its error."
-  [:enum "read-error-type" "schema-error-type"])
+  [:enum "read-error-type" "schema-error-type" "target-not-found-error-type"])
 
 (mr/def ::lint-result
-  "The error of one entity file, at its `/`-separated `file` path relative to the export root."
+  "An error of one entity file, at its `/`-separated `file` path relative to the export root."
   [:map {:closed true}
    [:rule_id ::lint-rule-id]
    [:file    :string]

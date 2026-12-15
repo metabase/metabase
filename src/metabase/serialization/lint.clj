@@ -1,9 +1,13 @@
 (ns metabase.serialization.lint
-  "Lint: the entities an import would load, checked against the schemas of their models without loading them."
+  "Lint: the entities an import would load, checked against the schemas of their models and for references to entities
+  that are not among them, without loading them."
   (:require
+   [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.error :as serialization.error]
+   [metabase.serialization.protocol.util :as protocol.util]
    [metabase.serialization.schema :as serialization.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
@@ -11,33 +15,64 @@
 (set! *warn-on-reflection* true)
 
 (defn- lint-entity
-  "The error of the entity with the `[model ref]` key `k` failing to read by `read-batch` or not matching the schema of
-  `model`, or nil."
+  "Lints the entity with the `[model ref]` key `k`, which `read-batch` reads, by itself: `{:k k :error e}` when it fails
+  to read or does not match the schema of its model, else `{:k k :references ks}` with the keys of what it refers to.
+  `:children` holds the keys of its child entities, when it reads."
   [[model :as k] read-batch]
   (try
-    (let [[entity] (read-batch [k])]
-      (serialization.entity/check-entity model entity)
-      nil)
+    (let [[entity] (read-batch [k])
+          children (serialization.dependencies/child-keys model entity)]
+      (try
+        (serialization.entity/check-entity model entity)
+        {:k k :children children :references (serialization.dependencies/entity-references model entity)}
+        (catch Exception e
+          (if (serialization.error/schema-error? e)
+            {:k k :children children :error e}
+            (throw e)))))
     (catch Exception e
-      (if (or (serialization.error/read-error? e) (serialization.error/schema-error? e))
-        e
+      (if (serialization.error/read-error? e)
+        {:k k :error e}
         (throw e)))))
+
+(defn- checked-reference?
+  "Whether a lint reports the `[model ref]` reference when it is missing: when `ref` is an entity id, and not of an entity
+  that every instance has."
+  [[model ref]]
+  (and (= [:entity_id] (protocol.util/ref-columns model))
+       (not (contains? (serialization.spec/built-in-refs model) ref))))
 
 (defn lint-all
   "Checks the entities with the `[model ref]` keys `ks` without loading them. `read-batch` is a fn of a batch of keys
   returning their entities, as for [[metabase.serialization.load/load-all]], which throws a
-  [[serialization.error/read-error]] for an entity that does not read. Returns that error, or the
-  [[serialization.error/schema-error]] of each entity that does not match the whole schema of its model, as every
-  export is checked: its queries and references included, and with no other keys."
+  [[serialization.error/read-error]] for an entity that does not read. Returns the `[k e]` of each error of the entity
+  with the key `k`:
+
+  - the error of it failing to read
+  - the [[serialization.error/schema-error]] of it not matching the whole schema of its model, as every export is
+    checked: its queries and references included, and with no other keys
+  - otherwise the [[serialization.error/target-not-found-error]] of each entity id it refers to that is not of one of
+    the entities or their child entities, nor of one every instance has. Databases, Tables, Fields and Users are not
+    checked."
   [ks read-batch]
-  (into [] (keep #(lint-entity % read-batch)) ks))
+  (let [results (mapv #(lint-entity % read-batch) ks)
+        found   (into (set ks) (mapcat :children) results)]
+    (into []
+          (mapcat (fn [{:keys [k error references]}]
+                    (if error
+                      [[k error]]
+                      (for [[model ref] (sort (remove found (filter checked-reference? references)))]
+                        [k (serialization.error/target-not-found-error model ref)]))))
+          results)))
 
 (def ^:private lint-rules
   "The rule of each `::serialization.schema/lint-rule-id`."
   {"read-error-type"   {:severity    :error
                         :description "The file does not read as an entity of a model that serialization supports."}
    "schema-error-type" {:severity    :error
-                        :description "The entity does not match the schema of its model."}})
+                        :description "The entity does not match the schema of its model."}
+   "target-not-found-error-type"
+   {:severity    :error
+    :description "The entity refers to an entity by an entity id that no other file has."}})
 
 (defn- lint-result
   "The result of the entity file at `file` with the serialization error `e`, with what the schema rejects, or why the

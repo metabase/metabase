@@ -4,7 +4,7 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
-   [metabase.warehouses.db :as warehouses.db]
+   [metabase.serialization.core :as serialization]
    [metabase.warehouses.schema :as warehouses.schema]))
 
 (set! *warn-on-reflection* true)
@@ -33,11 +33,11 @@
 (defn- import-settings
   "Imports the `:settings` of Databases normalized by their schema, keeping the [[instance-local-settings]] of the
   Databases they update, and the raw ciphertext of settings the model could not decrypt as it is."
-  [_store entities values _opts]
-  (let [name->target (warehouses.db/database-settings-by-name (into [] (keep :name) entities))]
+  [store entities values _opts]
+  (let [targets (serialization/select-by-refs store :model/Database (into #{} (keep :name) entities) [:settings])]
     (mapv (fn [{db-name :name} settings]
             (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
-                  target   (name->target db-name)
+                  target   (:settings (get targets db-name))
                   kept     (when (map? target) (select-keys target instance-local-settings))]
               (if (map? settings)
                 (not-empty (merge (apply dissoc settings instance-local-settings) kept))

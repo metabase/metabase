@@ -362,9 +362,11 @@
 
 (api.macros/defendpoint :post "/lint" :- ::serialization.schema/lint-report
   "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one file: it does not read as an entity of a model that serialization supports (`read-error-type`), or its
-  entity does not match the schema of its model (`schema-error-type`). The check is the one every export passes: it
-  includes queries and references, and rejects unknown keys. /lint reads the files as /import does, so of several
+  error of one file: it does not read as an entity of a model that serialization supports (`read-error-type`), its
+  entity does not match the schema of its model (`schema-error-type`), or its entity refers to an entity by an entity id
+  that no file in the archive has (`target-not-found-error-type`), even if the instance has that entity. The schema
+  check is the one every export passes: it includes queries and references, and rejects unknown keys. References to
+  databases, tables, fields and users are not looked up. /lint reads the files as /import does, so of several
   files that hold the same entity it checks one, and it does not check `settings.yaml`.
   `summary.files` counts the entity files checked.
 

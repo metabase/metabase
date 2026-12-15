@@ -22,4 +22,4 @@
         lint-errors   (serialization/lint-all ks #(v2.ingest/ingest-many ingestion %))]
     (serialization/lint-report (+ (count ks) (count ingest-errors))
                                (concat (map (juxt (comp :file ex-data) identity) ingest-errors)
-                                       (map (juxt (comp path (juxt :model :id) ex-data) identity) lint-errors)))))
+                                       (map (fn [[k e]] [(path k) e]) lint-errors)))))

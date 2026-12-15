@@ -2054,9 +2054,11 @@
   "A transform fn importing parent Collection entity ids as the locations of their children."
   [store _entities parent-eids opts]
   (let [parent-ids (serialization/column-ids store :model/Collection parent-eids opts)
-        locations  (when-let [ids (seq (filter some? parent-ids))]
-                     (collections.db/collection-locations (vec (distinct ids))))]
-    (mapv #(if % (str (get locations %) % "/") "/") parent-ids)))
+        locations  (into {}
+                         (map (juxt :id :location))
+                         (serialization/select-by-pks store :model/Collection (into #{} (filter some?) parent-ids)
+                                                      [:id :location]))]
+    (mapv #(if % (str (get locations % "/") % "/") "/") parent-ids)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Perms Checking Helper Fns                                            |

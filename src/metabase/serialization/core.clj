@@ -150,6 +150,9 @@
   found-or-nil
   import-in-bulk
   visit-some]
+ [protocol
+  select-by-pks
+  select-by-refs]
  [protocol.app-db
   channel-rows-by-refs
   database-rows-by-refs

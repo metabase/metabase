@@ -11,6 +11,7 @@
    [clojure.set :as set]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.mbql :as mbql]
+   [metabase.serialization.protocol.memory :as protocol.memory]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.visualization-settings :as viz]
@@ -282,12 +283,25 @@
                {:seen ks
                 :deps (map vector ks (export-dependencies model rows))}))))
 
+(defn entity-references
+  "The `[model ref]` keys of what `entity`, an entity of `model`, and its child entities refer to outside themselves,
+  which importing it into a memory store looks up. One an import leaves out refers to nothing, and one it fails on, as
+  the import reports, to what it looked up until then."
+  [model entity]
+  (let [store (protocol.memory/store)]
+    (when (seq (serialization.spec/loaded-entities model [entity]))
+      (try
+        (protocol.memory/add-entity! store model entity {:skip-schema-validation? true})
+        (catch Exception _ nil)))
+    (protocol.memory/missing-keys store)))
+
 (defn import-escapes
-  "The map from each `[model ref]` dependency of the entities of `entities-by-model`, a map of model to a reducible of
-  them, and of their child entities, that is not among them to the set of the keys of the entities depending on it."
+  "The map from the `[model ref]` of each row that an import of the entities of `entities-by-model`, a map of model to
+  a reducible of them, looks up and that is not among them or their child entities, to the set of the keys of the
+  entities that refer to it. That includes the Databases, Tables, Fields and Users they name."
   [entities-by-model]
   (escapes entities-by-model
            (fn [model entities]
              (let [ks (mapv #(vector model (serialization.entity/entity-ref model %)) entities)]
                {:seen (into ks (mapcat #(child-keys model %)) entities)
-                :deps (map vector ks (import-dependencies-with-children model entities))}))))
+                :deps (mapv #(vector %1 (entity-references model %2)) ks entities)}))))
