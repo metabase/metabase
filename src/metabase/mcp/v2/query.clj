@@ -413,11 +413,9 @@
           (when-let [tiebreakers (seq (tiebreaker-specs serialized-query query columns ordered-indexes))]
             (apply-order-specs query columns tiebreakers)))))))
 
-(defn with-total-order
-  "Append any missing tiebreakers to the last stage before executing a query that may need a cursor.
-   The returned query preserves the caller's parameters and order-bys.
-   Return the original query if it needs no tiebreakers, no safe total order can be derived, or rewriting fails.
-   Apply this before execution so [[next-page-cursor!]] can seek past rows in the order they were returned."
+(defn total-order-result
+  "Return the serialized query and whether paging added an order-by to its last stage.
+   Compare the order-by counts after normalizing the input query."
   [serialized-query]
   (or (when (and (map? serialized-query)
                  (pos-int? (:database serialized-query))
@@ -427,12 +425,23 @@
         (try
           (let [mp (lib-be/application-database-metadata-provider (:database serialized-query))]
             (when-not (fan-out-join? mp serialized-query)
-              (some->> (add-tiebreakers serialized-query (lib/query mp serialized-query))
-                       (serialize-preserving-parameters serialized-query))))
+              (let [query (lib/query mp serialized-query)]
+                (when-let [ordered (add-tiebreakers serialized-query query)]
+                  {:query           (serialize-preserving-parameters serialized-query ordered)
+                   :added-order-by? (> (count (lib/order-bys ordered -1))
+                                       (count (lib/order-bys query -1)))}))))
           (catch Exception e
             (log/warn e "Failed to impose a total order on the query")
             nil)))
-      serialized-query))
+      {:query serialized-query, :added-order-by? false}))
+
+(defn with-total-order
+  "Append any missing tiebreakers to the last stage before executing a query that may need a cursor.
+   The returned query preserves the caller's parameters and order-bys.
+   Return the original query if it needs no tiebreakers, no safe total order can be derived, or rewriting fails.
+   Apply this before execution so [[next-page-cursor!]] can seek past rows in the order they were returned."
+  [serialized-query]
+  (:query (total-order-result serialized-query)))
 
 (defn next-page-cursor!
   "For a truncated MBQL page, build the next-page query (the same resolved query with a

@@ -41,11 +41,20 @@
     (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields}]
            (diagnostics table projection)))))
 
-(deftest ^:parallel first-stage-implicit-join-field-test
-  (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}]
-         (diagnostics (assoc table :fields [[:field {} 2]
-                                            [:field {:source-field 3, :source-field-join-alias "Accounts"} 4]
-                                            [:field {:source-field 3, :join-alias "People"} 4]])))))
+(deftest ^:parallel first-stage-join-fields-test
+  (let [join  {:alias "People", :stages [table]}
+        field [:field {:source-field 3, :join-alias "People"} 4]
+        stage (assoc table :fields [[:field {} 2]
+                                    [:field {:source-field 3, :source-field-join-alias "Accounts"} 4]
+                                    field])]
+    (testing "An explicit join field is hidden when the Join step does not select it"
+      (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}
+              {:path [:stages 0 :fields 2], :reason :explicit-join-field}]
+             (diagnostics (assoc stage :joins [(assoc join :fields :none)])))))
+    (testing "The Join step shows fields selected by the join"
+      (doseq [fields [:all [[:field {:join-alias "People"} 4]]]]
+        (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}]
+               (diagnostics (assoc stage :joins [(assoc join :fields fields)]))))))))
 
 (deftest ^:parallel after-ungrouped-summary-test
   (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}

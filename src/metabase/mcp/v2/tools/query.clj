@@ -285,14 +285,13 @@ Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/t
         ;; The total order goes on before the query runs, not when the cursor is minted: a page
         ;; is continuable only if it was served in the order the keyset seeks past. Handles are
         ;; minted from this query, so what a later call re-runs is what ran here.
-        serialized-query (v2.query/with-total-order resolved)
-        stage-index      (dec (count (:stages serialized-query)))
-        warnings         (cond-> (vec notebook-warnings)
-                           (and (> (count (:order-by (last (:stages serialized-query))))
-                                   (count (:order-by (last (:stages resolved)))))
-                                (lib/step-restriction serialized-query stage-index :order-by))
-                           (conj (format "The notebook has no control for stages[%d].order-by added by MCP for paging."
-                                         stage-index)))]
+        {serialized-query :query, :keys [added-order-by?]} (v2.query/total-order-result resolved)
+        stage-index (dec (count (:stages serialized-query)))
+        warnings    (cond-> (vec notebook-warnings)
+                      (and added-order-by?
+                           (lib/step-restriction serialized-query stage-index :order-by))
+                      (conj (format "The notebook has no control for stages[%d].order-by added by MCP for paging."
+                                    stage-index)))]
     (if (true? validate_only)
       (validate-only-response! session-id serialized-query prompt warnings)
       (execute-response! session-id serialized-query prompt (or row_limit default-row-limit) warnings))))

@@ -200,21 +200,28 @@
 
 (deftest hidden-notebook-step-warning-test
   (mt/with-full-data-perms-for-all-users!
-    (mt/with-current-user (mt/user->id :rasta)
-      (mt/with-model-cleanup [:model/McpQueryHandle]
-        (doseq [validate-only? [true false]
-                limit [0 1]]
-          (testing (str "validate_only " validate-only? ", limit " limit)
-            (let [query (orders-query {:aggregation [["count" {}]], :limit limit})
-                  body  (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?}))]
-              (is (string? (:query_handle body)))
-              (is (= (if validate-only? 0 limit) (:returned body)))
-              (if (zero? limit)
-                (is (nil? (:notebook_warnings body)))
-                (let [[warning] (:notebook_warnings body)]
-                  (is (= 1 (count (:notebook_warnings body))))
-                  (is (str/includes? warning "stages[0].limit"))
-                  (is (str/includes? warning "Safe rewrite:")))))))))))
+    (let [user-id (mt/user->id :rasta)]
+      (mt/with-current-user user-id
+        (mt/with-model-cleanup [:model/McpQueryHandle]
+          (doseq [validate-only? [true false]
+                  limit [0 1]]
+            (testing (str "validate_only " validate-only? ", limit " limit)
+              (let [sid    (str (random-uuid))
+                    query  (orders-query {:aggregation [["count" {}]], :limit limit})
+                    body   (payload (call! sid {:query query, :validate_only validate-only?}))
+                    handle (:query_handle body)]
+                (is (string? handle))
+                (is (= (if validate-only? 0 limit) (:returned body)))
+                (if (zero? limit)
+                  (do
+                    (is (nil? (:notebook_warnings body)))
+                    (is (= 0 (:returned (payload (call! sid {:query_handle handle})))))
+                    (is (= 0 (get-in (v2.queries/resolve-query-handle-for-save! sid user-id handle)
+                                     [:query :stages 0 :limit]))))
+                  (let [[warning] (:notebook_warnings body)]
+                    (is (= 1 (count (:notebook_warnings body))))
+                    (is (str/includes? warning "stages[0].limit"))
+                    (is (str/includes? warning "Safe rewrite:"))))))))))))
 
 (deftest single-row-summary-handle-keeps-only-explicit-sort-test
   (mt/with-full-data-perms-for-all-users!
@@ -837,11 +844,21 @@
         (let [sid           (str (random-uuid))
               user-id       (mt/user->id :rasta)
               external      (numeric-orders-query {:aggregation [["measure" {} measure-id]]})
-              serialized    (lib/prepare-for-serialization
-                             (get-in (v2.queries/execute-representations-query external) [:structured-output :query]))
-              unsorted      (v2.queries/mint-query-handle! sid user-id (v2.queries/encode-serialized-query serialized))]
+              serialize     (fn [query]
+                              (lib/prepare-for-serialization
+                               (get-in (v2.queries/execute-representations-query query) [:structured-output :query])))
+              mint-handle   (fn [serialized]
+                              (v2.queries/mint-query-handle! sid user-id
+                                                             (v2.queries/encode-serialized-query serialized)))
+              unsorted      (mint-handle (serialize external))
+              duplicate-sort (mint-handle
+                              (-> (numeric-orders-query {:aggregation [["measure" {} measure-id] ["count" {}]]
+                                                         :order-by    [["asc" {} ["aggregation" {} 0]]]})
+                                  serialize
+                                  (update-in [:stages 0 :order-by] #(conj % (first %)))))]
           (doseq [[label args] [["Inline query" {:query external}]
-                                ["Unsorted query handle" {:query_handle unsorted}]]]
+                                ["Unsorted query handle" {:query_handle unsorted}]
+                                ["Handle with a duplicate sort" {:query_handle duplicate-sort}]]]
             (testing label
               (let [body   (payload (call! sid args))
                     stored (:query (v2.queries/resolve-query-handle-for-save! sid user-id (:query_handle body)))]
