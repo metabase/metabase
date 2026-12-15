@@ -56,6 +56,31 @@ describe("Notebook > custom summary editor", () => {
     expect(Lib.displayInfo(updatedQuery, 0, editedSummary).isNamed).toBeFalsy();
   });
 
+  it("should keep the changed formula of a standard summary when its pill is clicked again, and apply it once on Done", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+    const pill = within(getSummarizeStep()).getByText("Count");
+    await userEvent.click(pill);
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveValue("Count()"));
+    await typeFormula(input, "Count() * 2");
+
+    await userEvent.click(pill);
+
+    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
+    expect(screen.getByTestId("custom-expression-query-editor")).toBe(input);
+    expect(input).toHaveValue("Count() * 2");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const originalNames = getClauseNames(query);
+    const { aggregations } = getClauseNames(getUpdatedQuery());
+    expect(aggregations[0]).not.toBe("Count");
+    expect(aggregations.slice(1)).toEqual(originalNames.aggregations.slice(1));
+  });
+
   it("should keep the popover for a standard summary", async () => {
     setup();
 

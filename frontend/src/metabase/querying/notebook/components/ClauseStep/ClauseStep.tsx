@@ -146,7 +146,7 @@ export const ClauseStep = <T,>({
           return (
             <ClausePopover
               key={index}
-              disabled={readOnly}
+              disabled={readOnly || (isItemEdited?.(item) ?? false)}
               renderItem={(onOpen, hasPopover) =>
                 renderItem({ item, index, onOpen, hasPopover })
               }

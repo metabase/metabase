@@ -54,6 +54,34 @@ describe("Notebook > custom filter editor", () => {
     expect(quantityPill).toHaveAttribute("aria-current", "true");
   });
 
+  it("should keep the changed formula of a standard filter when its pill is clicked again, and apply it once on Done", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+    const pill = within(getFilterStep()).getByText(
+      "Quantity is greater than 2",
+    );
+    await userEvent.click(pill);
+    await userEvent.click(await screen.findByLabelText("Back"));
+    await userEvent.click(await screen.findByText(/Custom expression/i));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "[Quantity] > 5");
+
+    await userEvent.click(pill);
+
+    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
+    expect(screen.getByTestId("custom-expression-query-editor")).toBe(input);
+    expect(input).toHaveValue("[Quantity] > 5");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      filters: ["Quantity is greater than 5", originalNames.filters[1]],
+    });
+  });
+
   it("should keep the popover for a standard filter", async () => {
     setup();
 
