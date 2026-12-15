@@ -4,9 +4,10 @@
   --cell-item-padding: 10px;
   --cell-item-line-height: 17px;
   --row-gap: var(--mantine-spacing-sm);
+  /* the offset matches the rendered height of the other steps' NotebookCellItem pills */
   --filter-bar-pill-height: calc(
     2 * (var(--cell-item-border-width) + var(--cell-item-padding)) +
-      var(--cell-item-line-height)
+      var(--cell-item-line-height) - 4px
   );
   --filter-bar-row-height: calc(var(--filter-bar-pill-height) + var(--row-gap));
   --filter-bar-editor-padding: calc(var(--cell-padding) - var(--row-gap) / 2)
@@ -18,7 +19,12 @@
   --filter-bar-pill-padding: 0 var(--cell-item-padding);
   --filter-bar-pill-radius: 6px;
   --filter-bar-pill-bg: var(--mb-color-core-filter);
-  --filter-bar-pill-hover-bg: var(--mb-color-button-filled-filter-default);
+  /* same as NotebookCellItem's hover */
+  --filter-bar-pill-hover-bg: color-mix(
+    in srgb,
+    var(--mb-color-core-filter),
+    transparent 20%
+  );
   --filter-bar-pill-color: var(--mb-color-text-primary-inverse);
   --filter-bar-pill-shadow: 0 0 transparent;
   --filter-bar-pill-hover-shadow: 0 0 transparent;
@@ -39,7 +45,7 @@
   --filter-bar-operator-font-weight: bold;
   --filter-bar-operator-opacity: 0.8;
   --filter-bar-value-color: currentcolor;
-  --filter-bar-part-hover-bg: var(--mb-color-button-filled-filter-pressed);
+  --filter-bar-part-hover-bg: var(--mb-color-button-filled-filter-default);
   --filter-bar-draft-part-hover-bg: var(--mb-color-button-light-filter-hover);
   --filter-bar-input-bg: transparent;
   --filter-bar-input-color: var(--mb-color-core-filter);
