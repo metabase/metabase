@@ -249,6 +249,30 @@
         (is (str/includes? out (str "LDAP group mappings: \"cn=Admins,ou=groups,dc=example,dc=org\" -> \""
                                     (:name (perms/admin-group)) "\"")))))))
 
+(deftest sign-in-status-oidc-test
+  (testing "an OIDC provider with group sync shows its fields that are not secret, and its group mappings"
+    (mt/with-premium-features #{:sso-oidc}
+      (mt/with-temporary-setting-values [oidc-providers
+                                         [{:key           "okta-heron"
+                                           :login-prompt  "Sign in with Okta"
+                                           :enabled       true
+                                           :issuer-uri    "https://heron.okta.example.com"
+                                           :client-id     "client-id-heron-123"
+                                           :client-secret "client-secret-heron-456"
+                                           :group-sync    {:enabled         true
+                                                           :group-attribute "groups"
+                                                           :group-mappings  {"okta-admins" [(:id (perms/admin-group))]}}}]]
+        (let [out (status-out)]
+          (is (str/includes? out "- OIDC: on, set up. `settings` with query \"oidc\" reads its settings"))
+          (is (str/includes? out (str "OIDC providers:\n"
+                                      "- \"okta-heron\": on, button \"Sign in with Okta\", issuer URI "
+                                      "\"https://heron.okta.example.com\", client ID set: yes, client secret set: yes\n"
+                                      "  - Group sync: on, group attribute \"groups\"\n"
+                                      "  - Its group mappings: \"okta-admins\" -> \"" (:name (perms/admin-group)) "\"")))
+          (testing "it never shows the client ID or the client secret"
+            (is (not (str/includes? out "client-id-heron-123")))
+            (is (not (str/includes? out "client-secret-heron-456")))))))))
+
 (deftest sign-in-status-saml-certificate-test
   (let [certificate (slurp "test_resources/sso/auth0-public-idp.cert")]
     (mt/with-premium-features #{:sso-saml}
