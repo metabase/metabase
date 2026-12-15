@@ -228,6 +228,34 @@ describe("TestFixturePage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["rows", Urls.dataStudioTestFixture(FIXTURE.id), "Two orders"],
+    [
+      "used by",
+      Urls.dataStudioTestFixtureTests(FIXTURE.id),
+      "No tests use this fixture",
+    ],
+  ])(
+    "shows the fixture's entity id on the %s tab and copies it",
+    async (_tabName, initialRoute, loadedText) => {
+      const { click } = userEvent.setup();
+      setup({ initialRoute });
+      expect((await screen.findAllByText(loadedText)).length).toBeGreaterThan(
+        0,
+      );
+
+      await click(
+        await screen.findByRole("button", {
+          name: `Copy entity ID ${FIXTURE.entity_id}`,
+        }),
+      );
+
+      expect(screen.getByText("Entity ID")).toBeInTheDocument();
+      expect(screen.getByText(FIXTURE.entity_id)).toBeInTheDocument();
+      expect(await navigator.clipboard.readText()).toBe(FIXTURE.entity_id);
+    },
+  );
+
   describe("export", () => {
     let downloadCapture: ReturnType<typeof setupDownloadCapture>;
 
@@ -497,6 +525,17 @@ describe("TestFixturePage", () => {
       ).toBeInTheDocument();
       expect(
         screen.queryByText("No tests use this fixture"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("does not offer the export on the used by tab", async () => {
+      setup({ initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id) });
+
+      expect(
+        await screen.findByText("No tests use this fixture"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Export/ }),
       ).not.toBeInTheDocument();
     });
 

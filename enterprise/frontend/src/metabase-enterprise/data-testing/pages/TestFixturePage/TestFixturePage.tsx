@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
+import { EntityIdCopyButton } from "metabase/common/components/EntityIdFooter";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
@@ -12,7 +13,7 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useParams } from "metabase/router";
-import { Center } from "metabase/ui";
+import { Center, Group, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useGetTestFixtureQuery } from "metabase-enterprise/api";
 import type { TestFixture } from "metabase-types/api";
@@ -82,7 +83,17 @@ function TestFixtureView({ fixture, tab }: TestFixtureViewProps) {
             {fixture.name}
           </DataStudioBreadcrumbs>
         }
-        actions={<TestFixtureExportMenu fixture={fixture} />}
+        actions={
+          <Group
+            h="var(--mantine-h3-line-height)"
+            gap="lg"
+            align="center"
+            wrap="nowrap"
+          >
+            <TestFixtureEntityId entityId={fixture.entity_id} />
+            {tab === "rows" && <TestFixtureExportMenu fixture={fixture} />}
+          </Group>
+        }
         tabs={<TestFixtureTabs fixtureId={fixture.id} />}
       />
       {tab === "rows" ? (
@@ -91,6 +102,19 @@ function TestFixtureView({ fixture, tab }: TestFixtureViewProps) {
         <TestFixtureTestList fixtureId={fixture.id} />
       )}
     </PageContainer>
+  );
+}
+
+type TestFixtureEntityIdProps = {
+  entityId: TestFixture["entity_id"];
+};
+
+function TestFixtureEntityId({ entityId }: TestFixtureEntityIdProps) {
+  return (
+    <Group gap="sm" align="center" wrap="nowrap">
+      <Text size="sm" lh="1rem" c="text-secondary">{t`Entity ID`}</Text>
+      <EntityIdCopyButton entityId={entityId} />
+    </Group>
   );
 }
 
