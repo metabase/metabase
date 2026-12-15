@@ -1697,16 +1697,18 @@
                                     :base_type :type/DateTime)
                 segment (ts/create! :model/Segment :name "Not deleted" :table_id (:id table)
                                     :definition (mbql5-segment-definition (:id db) (:id table) (:id field)))
-                rule-of {:required_filter_field_id (:id field)
-                         :required_filter_default  rule
-                         :required_filter_set_at   old-time}]
-            (t2/update! :model/Table :id (:id table) rule-of)
-            (ts/create! :model/TableUserSettings (assoc rule-of :table_id (:id table) :default_segment_id (:id segment)))
+                rule-columns {:required_filter_field_id (:id field)
+                              :required_filter_default  rule
+                              :required_filter_set_at   old-time}]
+            (t2/update! :model/Table :id (:id table) rule-columns)
+            (ts/create! :model/TableUserSettings
+                        (assoc rule-columns :table_id (:id table) :default_segment_id (:id segment)))
             (reset! serialized (into [] (serdes.extract/extract {:include-h2? true})))
             (testing "the field exports as its path, the segment by entity id, and the time of the rule not at all"
               (let [field-ref ["my-db" nil "orders" "created_at"]
                     entity    (m/find-first #(= "orders" (:name %)) (by-model @serialized "Table"))
-                    settings  (m/find-first #(= "orders" (last (:table_id %))) (by-model @serialized "TableUserSettings"))]
+                    settings  (m/find-first #(= "orders" (last (:table_id %)))
+                                            (by-model @serialized "TableUserSettings"))]
                 (is (=? {:required_filter_field_id field-ref :required_filter_default rule} entity))
                 (is (=? {:required_filter_field_id field-ref :required_filter_default rule
                          :default_segment_id       (:entity_id segment)}
@@ -1743,9 +1745,13 @@
                 (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)}
                         (t2/select-one :model/Table :id (:id table))))))
             (testing "an import that clears the field clears the time of the rule"
-              (let [cleared (mapv #(cond-> %
-                                     (#{"Table" "TableUserSettings"} (-> % :serdes/meta last :model))
-                                     (assoc :required_filter_field_id nil :required_filter_default nil))
+              (let [orders? (fn [entity]
+                              (case (-> entity :serdes/meta last :model)
+                                "Table"             (= "orders" (:name entity))
+                                "TableUserSettings" (= "orders" (last (:table_id entity)))
+                                false))
+                    cleared (mapv #(cond-> %
+                                     (orders? %) (assoc :required_filter_field_id nil :required_filter_default nil))
                                   @serialized)]
                 (serdes.load/load-metabase! (ts/ingestion-in-memory cleared))
                 (is (=? {:required_filter_field_id nil :required_filter_set_at nil}
