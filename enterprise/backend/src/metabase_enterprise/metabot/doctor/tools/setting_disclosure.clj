@@ -6,8 +6,6 @@
   `:sensitive?` setting never shows its value, whatever its type: it is `:secret`, or `:sign-in-status` when its
   decision in [[text-settings]] is `:sign-in-status`, because `sign_in_status` reads its fields that are not secret.
   Every other setting holds text or JSON, and [[text-settings]] decides for each one.
-  `metabase-enterprise.metabot.doctor.tools.settings-test` fails when a registered setting of this kind has no
-  decision, so the person who adds a setting decides whether the doctor shows its value.
 
   The visibility of a setting does not change the decision. Metabase shows an `:internal` setting to nobody, but such
   a setting can be the cause of a problem, for example a network policy. So the tool shows it and marks it `internal`."
@@ -15,8 +13,7 @@
    [metabase.util.malli :as mu]))
 
 (def ^:private plain-types
-  "The setting types whose values cannot hold a secret, so they need no decision in [[text-settings]]. Metabase also
-  stores them without encryption by default."
+  "The setting types whose values cannot hold a secret, so they need no decision in [[text-settings]]."
   #{:boolean :integer :positive-integer :double :keyword :timestamp})
 
 (def disclosures
