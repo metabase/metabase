@@ -4,7 +4,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.js.metadata :as lib.js.metadata]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.test-runner.assert-exprs.approximately-equal]))
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.test-runner.assert-exprs.approximately-equal]
+   [metabase.util.malli.registry :as mr]))
 
 (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me)
 
@@ -150,7 +152,17 @@
                                                 :required_filter_field_id nil
                                                 :required_filter_default  nil
                                                 :required_filter_set_at   nil
-                                                :default_segment_id       nil}}}
+                                                :default_segment_id       nil}
+                                      "12" #js {:id                       12
+                                                :db_id                    1
+                                                :name                     "WITH_OFFSET"
+                                                :required_filter_field_id 101
+                                                :required_filter_default  #js {:type            "relative-date"
+                                                                               :value           -7
+                                                                               :unit            "day"
+                                                                               :offset_value    -1
+                                                                               :offset_unit     "month"
+                                                                               :include_current true}}}}
         mp       (lib.js.metadata/metadata-provider 1 metadata)]
     (testing "a Table with a rule returns its required filter and default segment"
       (is (=? {:required-filter-field-id 100
@@ -158,6 +170,16 @@
                :required-filter-set-at   "2026-12-15T00:00:00Z"
                :default-segment-id       200}
               (lib.metadata/table mp 10))))
+    (testing "a default with an offset keeps its snake_case keys and matches the Lib schema"
+      (let [table (lib.metadata/table mp 12)]
+        (is (= {:type            "relative-date"
+                :value           -7
+                :unit            "day"
+                :offset_value    -1
+                :offset_unit     "month"
+                :include_current true}
+               (:required-filter-default table)))
+        (is (mr/validate ::lib.schema.metadata/table table))))
     (testing "a Table with no rule returns the keys as nil"
       (is (= {:required-filter-field-id nil
               :required-filter-default  nil

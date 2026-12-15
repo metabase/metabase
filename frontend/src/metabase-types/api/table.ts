@@ -72,10 +72,18 @@ export type Table = {
   default_segment_id?: SegmentId | null;
 };
 
+export type TableRequiredFilterDefaultUnit =
+  | "millisecond"
+  | "second"
+  | DateTimeAbsoluteUnit;
+
 export type TableRequiredFilterDefault = {
   type: "relative-date";
   value: number;
-  unit: "millisecond" | "second" | DateTimeAbsoluteUnit;
+  unit: TableRequiredFilterDefaultUnit;
+  offset_value?: number;
+  offset_unit?: TableRequiredFilterDefaultUnit;
+  include_current?: boolean;
 };
 
 export type TableOwner = Pick<
