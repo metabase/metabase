@@ -106,7 +106,15 @@
         (is (= (str "- site-url = \"https://metabase.example.com\"; set by the environment variable MB_SITE_URL on "
                     "this node, so it cannot be changed in Admin settings")
                (plain-line :site-url)))
-        (is (str/starts-with? (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url") (plain-line :site-url)))))))
+        (is (str/starts-with? (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url") (plain-line :site-url))))))
+  (testing "the environment variable of the deprecated name of a setting finds the setting"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temp-env-var-value! [mb-remote-sync-url "https://git.example.com/acme/metabase.git"]
+        (let [out (settings-out {:keys ["MB_REMOTE_SYNC_URL"]})]
+          (is (str/starts-with? (line out "git-sync-url")
+                                (str "- git-sync-url = \"https://git.example.com/acme/metabase.git\"; set by the "
+                                     "environment variable MB_REMOTE_SYNC_URL on this node")))
+          (is (not (str/includes? out "no setting reads this environment variable"))))))))
 
 (deftest secrets-test
   (testing "a secret shows only where it comes from, also when it is not `:sensitive?`"
