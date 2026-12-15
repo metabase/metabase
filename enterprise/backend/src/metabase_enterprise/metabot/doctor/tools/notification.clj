@@ -28,9 +28,6 @@
 
 ;;; ---------------------------------------------- notification_channels ----------------------------------------------
 
-(defn- yes-no [x]
-  (if x "yes" "no"))
-
 (defn- email-lines
   "The SMTP setup: the Metabase Cloud custom server when it is in use, else the standard settings."
   []
@@ -49,10 +46,11 @@
         (str "- SMTP host set: no. Metabase sends no email, but its task history still shows each email of an "
              "alert or a dashboard subscription as a successful channel-send."))]
      (when (premium-features/is-hosted?)
-       [(str "- Custom SMTP server of Metabase Cloud in use: " (yes-no override?))])
+       [(str "- Custom SMTP server of Metabase Cloud in use: " (doctor.common/yes-no (boolean override?)))])
      [(str "- SMTP port: " (or (port) "not set"))
       (str "- SMTP security: " (name (security)))
-      (str "- SMTP user set: " (yes-no (user)) ", SMTP password set: " (yes-no (password)))])))
+      (str "- SMTP user set: " (doctor.common/yes-no (some? (user)))
+           ", SMTP password set: " (doctor.common/yes-no (some? (password))))])))
 
 (defn- slack-lines
   "The Slack setup, with the refused state only when a token is set."
