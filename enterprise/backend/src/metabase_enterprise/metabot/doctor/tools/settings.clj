@@ -143,9 +143,9 @@
   "Why the value in effect is not the one that an environment variable or Metabase stores. It shows the stored value
   only when the disclosure `kind` is `:show`."
   [{:keys [setting source-value]} kind]
-  (str (if (= :show kind)
-         (str "; the stored value is " (value-text source-value) ", but ")
-         ", but ")
+  (str (when (= :show kind)
+         (str "; the stored value is " (value-text source-value)))
+       ", but "
        (if-let [feature (missing-feature setting)]
          (str "the license has no `" feature "` feature, so Metabase uses the default")
          "Metabase computes the value in effect from it and from other settings")))
@@ -245,11 +245,16 @@
   (u/lower-case-en (str/join " " [(name setting-name) (setting/env-var-name setting-name) setting-ns
                                   (description-text setting)])))
 
+(defn- query-words
+  "The words of the trimmed `query`, in lower case."
+  [query]
+  (str/split (u/lower-case-en query) #"\s+"))
+
 (defn- matches?
-  "Whether each word of `query` is in the [[haystack]] of `setting`."
-  [query setting]
+  "Whether each of `words`, the [[query-words]] of a query, is in the [[haystack]] of `setting`."
+  [words setting]
   (let [text (haystack setting)]
-    (every? #(str/includes? text %) (str/split (u/lower-case-en (str/trim query)) #"\s+"))))
+    (every? #(str/includes? text %) words)))
 
 (defn- by-key
   "The setting definition of `k`, a setting name or an environment variable, from `settings`, or nil. The environment
@@ -320,7 +325,7 @@
             (when query
               (str " that match " (doctor.common/quoted-name query))))
        (ordered (cond->> (map reading (cond->> (vals settings)
-                                        query (filter (partial matches? query))))
+                                        query (filter (partial matches? (query-words query)))))
                   only-set? (filter not-default?)))
        nil])))
 

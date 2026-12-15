@@ -22,8 +22,9 @@
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
+   [metabase.request.core :as request]
    [metabase.settings.core :as setting]
+   [metabase.sso.core :as sso]
    [metabase.sso.settings :as sso.settings]
    [metabase.tenants.core :as tenants]
    [metabase.users.core :as users]
@@ -57,15 +58,15 @@
   account under a mistyped domain or a changed address matches too."
   [query]
   (let [[local-part domain] (str/split query #"@" 2)]
-    (distinct (cond-> [query]
-                (and (seq local-part) (seq domain)) (conj local-part)))))
+    (cond-> [query]
+      (and (seq local-part) (seq domain)) (conj local-part))))
 
 (defn- matching-users
-  "The accounts whose name or email contains one of the [[search-texts]] of `query`, at most [[max-accounts]], and
-  whether there are more. The account whose email is `query`, ignoring case, is first, so the limit never leaves it
-  out."
-  [query]
-  (let [found (->> (search-texts query)
+  "The accounts whose name or email contains one of `texts`, the [[search-texts]] of `query`, at most
+  [[max-accounts]], and whether there are more. The account whose email is `query`, ignoring case, is first, so the
+  limit never leaves it out."
+  [query texts]
+  (let [found (->> texts
                    (mapcat #(users/users-matching user-columns % (inc max-accounts)))
                    (concat (users/users-with-email user-columns query))
                    (m/distinct-by :id))]
@@ -99,12 +100,13 @@
   (= sso.settings/slack-connect-auth-mode-link-only (setting/read-setting :slack-connect-authentication-mode)))
 
 (defn- sign-in-method-line
-  "The sign-in methods of an account, from its `identities`: each with the time it was last used. A Slack account that
-  is only linked is not a sign-in method. A provider that has no name in [[sign-in-providers]] shows as it is stored."
-  [identities]
+  "The sign-in methods of an account, from its `identities`: each with the time it was last used. When
+  `slack-links-only?`, a Slack account is only linked, and is not a sign-in method. A provider that has no name in
+  [[sign-in-providers]] shows as it is stored."
+  [identities slack-links-only?]
   (let [method-texts (keep (fn [{:keys [provider] created-at :created_at last-used-at :last_used_at}]
                              (when-not (or (other-providers provider)
-                                           (and (= "slack-connect" provider) (slack-links-only?)))
+                                           (and (= "slack-connect" provider) slack-links-only?))
                                (str (get sign-in-providers provider provider)
                                     " (added " (doctor.common/format-time created-at)
                                     ", last used " (if last-used-at (doctor.common/format-time last-used-at) "never")
@@ -125,12 +127,10 @@
            :else                "not set up"))))
 
 (defn- sso-only?
-  "Whether an account signs in only with SSO: the SSO method or the SCIM that made it is on, and it never used a
-  password. An account that the LDAP directory finds also signs in only with LDAP, which this does not check."
+  "Whether an account signs in only with SSO, by [[sso/sso-source-only?]]. An account that the LDAP directory finds
+  also signs in only with LDAP, which this does not check."
   [{sso-source :sso_source} identities]
-  (and sso-source
-       (sso.settings/sso-source-enabled? sso-source)
-       (not (some #(and (= "password" (:provider %)) (:last_used_at %)) identities))))
+  (sso/sso-source-only? sso-source (boolean (some #(and (= "password" (:provider %)) (:last_used_at %)) identities))))
 
 (defn- tenant-line
   "The tenant of a tenant account, and whether it is active. `tenant` is the `:name` and `:is_active` of the tenant,
@@ -169,59 +169,65 @@
 (defn- made-by-line
   "What made or manages an account: an admin or an invite, an SSO method, or SCIM."
   [{sso-source :sso_source}]
-  (str "  - Made or managed by: " (case (some-> sso-source name)
-                                    nil    "an admin or an invite, not by SSO"
-                                    "scim" (str "SCIM. The identity provider deactivates, reactivates and changes "
-                                                "this account through SCIM, also after an admin changes it")
-                                    (str (get sso-sources (name sso-source) (name sso-source)) " SSO"))))
+  (let [source (some-> sso-source name)]
+    (str "  - Made or managed by: " (case source
+                                      nil    "an admin or an invite, not by SSO"
+                                      "scim" (str "SCIM. The identity provider deactivates, reactivates and changes "
+                                                  "this account through SCIM, also after an admin changes it")
+                                      (str (get sso-sources source source) " SSO")))))
 
 (defn- account-lines
-  "The lines of one account. `groups` maps the id of each group to its name. `tenant` is the `:name` and `:is_active`
-  of the tenant of a tenant account. `reset-required?` is whether an admin forced a password reset."
+  "The lines of one account. Of `facts`, by user id: `group-ids`, the groups of each account; `identities`, its
+  AuthIdentity rows; `reset-ids`, the accounts with a password reset that an admin forced. By other id: `groups`, the
+  name of each group; `tenants`, the `:name` and `:is_active` of each tenant. `slack-links-only?` is whether Slack only
+  links accounts."
   [{:keys [id email] common-name :common_name superuser? :is_superuser date-joined :date_joined
     last-login :last_login tenant-id :tenant_id :as user}
-   group-ids groups identities tenant reset-required?]
-  (concat
-   [(str "- " (doctor.common/quoted-name common-name) ", " email " (user id " id ")")
-    (active-line user)
-    (str "  - Admin: " (doctor.common/yes-no (boolean superuser?)))
-    (str "  - Groups: " (if (seq group-ids)
-                          (str/join ", " (sort (map (partial group-label groups) group-ids)))
-                          "none"))
-    (str "  - Joined " (doctor.common/format-time date-joined)
-         ", last sign-in " (if last-login (doctor.common/format-time last-login) "never"))
-    (made-by-line user)]
-   (when tenant-id
-     [(tenant-line user tenant)])
-   [(sign-in-method-line identities)]
-   (when (sso-only? user identities)
-     [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
-           "reset link")])
-   (when reset-required?
-     [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set a "
-           "new one from a reset link")])
-   [(two-factor-line identities)]))
+   {:keys [groups tenants reset-ids slack-links-only?] :as facts}]
+  (let [group-ids  (get-in facts [:group-ids id])
+        identities (get-in facts [:identities id])]
+    (concat
+     [(str "- " (doctor.common/quoted-name common-name) ", " email " (user id " id ")")
+      (active-line user)
+      (str "  - Admin: " (doctor.common/yes-no (boolean superuser?)))
+      (str "  - Groups: " (if (seq group-ids)
+                            (str/join ", " (sort (map (partial group-label groups) group-ids)))
+                            "none"))
+      (str "  - Joined " (doctor.common/format-time date-joined)
+           ", last sign-in " (if last-login (doctor.common/format-time last-login) "never"))
+      (made-by-line user)]
+     (when tenant-id
+       [(tenant-line user (get tenants tenant-id))])
+     [(sign-in-method-line identities slack-links-only?)]
+     (when (sso-only? user identities)
+       [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
+             "reset link")])
+     (when (contains? reset-ids id)
+       [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set "
+             "a new one from a reset link")])
+     [(two-factor-line identities)])))
 
 (defn- user-status
   "The accounts that match `query`, as text for the model."
   [query]
   (let [query         (str/trim query)
-        [users more?] (matching-users query)
+        texts         (search-texts query)
+        [users more?] (matching-users query texts)
         user-ids      (set (map :id users))
         group-ids     (u/group-by :user_id :group_id (users/user-group-ids-for-users user-ids))
-        groups        (group-names (mapcat val group-ids))
-        identities    (group-by :user_id (auth-identity/auth-identity-times-of-users user-ids))
-        tenants       (tenants/tenants-by-ids (into #{} (keep :tenant_id) users))
-        reset-ids     (auth-identity/user-ids-with-password-reset-required user-ids)
-        texts         (str/join " or " (map doctor.common/quoted-name (search-texts query)))]
+        facts         {:group-ids         group-ids
+                       :groups            (group-names (mapcat val group-ids))
+                       :identities        (group-by :user_id (auth-identity/auth-identity-times-of-users user-ids))
+                       :tenants           (tenants/tenants-by-ids (into #{} (keep :tenant_id) users))
+                       :reset-ids         (auth-identity/user-ids-with-password-reset-required user-ids)
+                       :slack-links-only? (slack-links-only?)}]
     (str/join
      "\n"
      (concat
-      [(str "Accounts whose email or name contains " texts " (" (count users) (when more? " shown") "):")]
+      [(str "Accounts whose email or name contains " (str/join " or " (map doctor.common/quoted-name texts))
+            " (" (count users) (when more? " shown") "):")]
       (if (seq users)
-        (mapcat #(account-lines % (get group-ids (:id %)) groups (get identities (:id %)) (get tenants (:tenant_id %))
-                                (contains? reset-ids (:id %)))
-                users)
+        (mapcat #(account-lines % facts) users)
         [(str "- none. Call again with a part of the name or of the email address, to find an account under another "
               "or a mistyped address.")])
       (when more?
@@ -255,9 +261,10 @@
 ;;; -------------------------------------------------- sign_in_status --------------------------------------------------
 
 (defn- source-note
-  "A note when an environment variable sets the setting `k`, or when its stored value is not in effect, else nil."
-  [k]
-  (when-let [note (doctor.settings/origin-note (setting/resolve-setting k))]
+  "A note when an environment variable sets `setting`, a setting name or definition, or when its stored value is not
+  in effect, else nil."
+  [setting]
+  (when-let [note (doctor.settings/origin-note (setting/resolve-setting setting))]
     (str " (" note ")")))
 
 (defn- on-off [on?]
@@ -270,7 +277,8 @@
 
 (def ^:private sso-methods
   "The SSO methods: the title, the setting that turns it on, the setting that says whether it is set up, the `settings`
-  query that finds its settings, and the setting of its group mappings. Each OIDC provider has its own group mappings."
+  query that finds its settings, and the setting of its group mappings. OIDC has the setting of its providers instead,
+  and each provider has its own group mappings."
   [{:title "Google sign-in" :enabled :google-auth-enabled :configured :google-auth-configured :query "google-auth"}
    {:title "LDAP" :enabled :ldap-enabled :configured :ldap-configured? :query "ldap"
     :group-mappings :ldap-group-mappings}
@@ -278,23 +286,34 @@
     :group-mappings :saml-group-mappings}
    {:title "JWT" :enabled :jwt-enabled :configured :jwt-configured :query "jwt"
     :group-mappings :jwt-group-mappings}
-   {:title "OIDC" :enabled :oidc-enabled :configured :oidc-configured :query "oidc"}
+   {:title "OIDC" :enabled :oidc-enabled :configured :oidc-configured :query "oidc" :providers :oidc-providers}
    {:title "Slack" :enabled :slack-connect-enabled :configured :slack-connect-configured :query "slack-connect"}])
 
-(defn- method-lines []
+(defn- method-states
+  "Each of [[sso-methods]], with whether it is on (`:on?`) and whether it is set up (`:set-up?`)."
+  []
+  (for [{:keys [enabled configured] :as method} sso-methods]
+    (assoc method
+           :on?     (boolean (setting/read-setting enabled))
+           :set-up? (boolean (setting/read-setting configured)))))
+
+(defn- method-lines
+  "The lines of the sign-in methods, from `methods`, the [[method-states]]."
+  [methods]
   (concat
    ["Sign-in methods:"
     (str "- Password: " (setting-on-off :enable-password-login))]
-   (for [{:keys [title enabled configured query]} sso-methods
-         :let [settings-query (str ". `settings` with query " (pr-str query) " reads its settings")]]
+   (for [{:keys [title enabled query on? set-up?]} methods
+         :let [enabled-setting (setting/resolve-setting enabled)
+               settings-query  (str ". `settings` with query " (pr-str query) " reads its settings")]]
      (str "- " title ": "
           ;; Without its feature a method is off and not set up, also when its settings are saved.
-          (if-let [feature (doctor.settings/missing-feature (setting/resolve-setting enabled))]
+          (if-let [feature (doctor.settings/missing-feature enabled-setting)]
             (str "off, the license has no `" feature "` feature" settings-query)
-            (str (setting-on-off enabled)
-                 (when (and (= :slack-connect-enabled enabled) (setting/read-setting enabled) (slack-links-only?))
+            (str (on-off on?) (source-note enabled-setting)
+                 (when (and (= :slack-connect-enabled enabled) on? (slack-links-only?))
                    ", but it only links the Slack accounts of people who are signed in, so nobody signs in with it")
-                 (if (setting/read-setting configured)
+                 (if set-up?
                    (str ", set up" settings-query)
                    ", not set up")))))
    [(str "- SCIM user provisioning: " (setting-on-off :scim-enabled))
@@ -306,7 +325,7 @@
     (str "Session timeout: "
          (if amount
            (str "signs a person out after " amount " " unit " without activity" (source-note :session-timeout)
-                (when-not (premium-features/enable-session-timeout-config?)
+                (when-not (request/enabled-session-timeout-seconds)
                   ", but the license has no session timeout feature, so Metabase does not apply it"))
            "none, so no time without activity signs a person out"))))
 
@@ -337,17 +356,17 @@
     (str idp-group)))
 
 (defn- group-mappings-line
-  "The group mappings of an SSO method, from identity provider group to Metabase groups, by name."
-  [title mappings]
-  (let [groups (group-names (mapcat val mappings))]
-    (str title " group mappings: "
-         (if (seq mappings)
-           (str/join "; " (for [[idp-group group-ids] (sort-by (comp idp-group-name key) mappings)]
-                            (str (doctor.common/quoted-name (idp-group-name idp-group)) " -> "
-                                 (if (seq group-ids)
-                                   (str/join ", " (map (partial group-label groups) group-ids))
-                                   "no groups"))))
-           "none"))))
+  "The group mappings of an SSO method, from identity provider group to Metabase groups, by name. `groups` maps the id
+  of each group to its name."
+  [groups title mappings]
+  (str title " group mappings: "
+       (if (seq mappings)
+         (str/join "; " (for [[idp-group group-ids] (sort-by (comp idp-group-name key) mappings)]
+                          (str (doctor.common/quoted-name (idp-group-name idp-group)) " -> "
+                               (if (seq group-ids)
+                                 (str/join ", " (map (partial group-label groups) group-ids))
+                                 "no groups"))))
+         "none")))
 
 (defn- certificate-expiry
   "The end of validity of the X.509 certificate in the PEM or base64 text `certificate`, or nil when SAML sign-in
@@ -372,9 +391,16 @@
                        "When the logs show a refused SAML signature, the identity provider signs with another key")))
            "set, but Metabase cannot read it as an X.509 certificate"))))
 
+(defn- synced-group-mappings
+  "The group mappings of an OIDC `provider`, when its group sync is on."
+  [{:keys [group-sync]}]
+  (when (:enabled group-sync)
+    (:group-mappings group-sync)))
+
 (defn- oidc-provider-lines
-  "The lines of one OIDC provider, from its fields that are not secret."
-  [{provider-key :key :keys [login-prompt enabled issuer-uri client-id client-secret group-sync]}]
+  "The lines of one OIDC provider, from its fields that are not secret. `groups` maps the id of each group to its
+  name."
+  [groups {provider-key :key :keys [login-prompt enabled issuer-uri client-id client-secret group-sync] :as provider}]
   (concat
    [(str "- " (doctor.common/quoted-name provider-key) ": " (on-off enabled)
          ", button " (doctor.common/quoted-name login-prompt)
@@ -385,32 +411,36 @@
          (when (:enabled group-sync)
            (str ", group attribute " (doctor.common/quoted-name (:group-attribute group-sync)))))]
    (when (:enabled group-sync)
-     [(str "  - " (group-mappings-line "Its" (:group-mappings group-sync)))])))
-
-(defn- oidc-lines []
-  (concat [(str "OIDC providers" (source-note :oidc-providers) ":")]
-          (mapcat oidc-provider-lines (setting/read-setting :oidc-providers))))
+     [(str "  - " (group-mappings-line groups "Its" (synced-group-mappings provider)))])))
 
 (defn- sign-in-status
   "How this instance signs people in, as text for the model."
   []
-  (str/join
-   "\n"
-   (concat
-    (method-lines)
-    [(session-timeout-line)
-     (max-session-age-line)]
-    ;; SAML cannot be on when it is not set up, and it is set up only with a certificate.
-    (when (setting/read-setting :saml-configured)
-      [(certificate-line)])
-    ;; A method that is off but set up can still be the cause, for example of a group mapping.
-    (for [{:keys [title enabled configured group-mappings]} sso-methods
-          :when (and group-mappings
-                     (or (setting/read-setting enabled) (setting/read-setting configured)))]
-      (group-mappings-line title (setting/read-setting group-mappings)))
-    ;; A provider makes OIDC on or set up.
-    (when (or (setting/read-setting :oidc-enabled) (setting/read-setting :oidc-configured))
-      (oidc-lines)))))
+  (let [methods       (method-states)
+        ;; A method that is off but set up can still be the cause, for example of a group mapping.
+        in-use        (filter #(or (:on? %) (:set-up? %)) methods)
+        mappings      (for [{:keys [title group-mappings]} in-use
+                            :when group-mappings]
+                        [title (setting/read-setting group-mappings)])
+        ;; A provider makes OIDC on or set up.
+        providers-key (some :providers in-use)
+        providers     (some-> providers-key setting/read-setting)
+        groups        (group-names (mapcat val (concat (mapcat second mappings)
+                                                       (mapcat synced-group-mappings providers))))]
+    (str/join
+     "\n"
+     (concat
+      (method-lines methods)
+      [(session-timeout-line)
+       (max-session-age-line)]
+      ;; SAML cannot be on when it is not set up, and it is set up only with a certificate.
+      (when (setting/read-setting :saml-configured)
+        [(certificate-line)])
+      (for [[title group-mappings] mappings]
+        (group-mappings-line groups title group-mappings))
+      (when providers-key
+        (concat [(str "OIDC providers" (source-note providers-key) ":")]
+                (mapcat (partial oidc-provider-lines groups) providers)))))))
 
 (defrecord SignInStatusTool []
   tools/Tool
