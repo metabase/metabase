@@ -63,9 +63,9 @@
    :updated_at                                [:or ms/TemporalInstant [:= :updated_at]]
    :name                                      ::card.name
    :description                               :string
-   :display                                   ::lib.schema.common/keyword
+   :display                                   [:schema {:default :table} ::lib.schema.common/keyword]
    :dataset_query                             ::card.dataset-query
-   :visualization_settings                    ::card.visualization-settings
+   :visualization_settings                    [:schema {:default {}} ::card.visualization-settings]
    :creator_id                                ::lib.schema.id/user
    :database_id                               ::lib.schema.id/database
    :table_id                                  ::lib.schema.id/table
@@ -82,10 +82,10 @@
                                                [:sequential ::card.result-metadata.model-override]]
    :collection_position                       [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]
    :entity_id                                 ms/NanoIdString
-   :parameters                                [:sequential ::card.parameter]
-   :parameter_mappings                        [:sequential ::card.parameter-mapping]
+   :parameters                                [:sequential {:default []} ::card.parameter]
+   :parameter_mappings                        [:sequential {:default []} ::card.parameter-mapping]
    :metabase_version                          :string
-   :type                                      ::lib.schema.metadata/card.type
+   :type                                      [:schema {:default :question} ::lib.schema.metadata/card.type]
    :initially_published_at                    ms/TemporalInstant
    :cache_invalidated_at                      ms/TemporalInstant
    :last_used_at                              ms/TemporalInstant
@@ -529,8 +529,8 @@
   [:schema {:registry lib-be.schema/external-registry}
    (models.schema/map-of
     properties
-    {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly]
-     :optional [:description :display :visualization_settings :database_id :collection_id :public_uuid
-                :made_public_by_id :embedding_params :result_metadata :collection_position :parameters
-                :parameter_mappings :type :dashboard_id :card_schema :document_id :embedding_type :dimensions
-                :dimension_mappings :curated_dimensions :serdes/meta]})])
+    {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
+                :type :visualization_settings :parameters :parameter_mappings]
+     :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
+                :result_metadata :collection_position :dashboard_id :card_schema :document_id :embedding_type
+                :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])

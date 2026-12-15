@@ -1,6 +1,7 @@
 (ns metabase.transforms.schema
   (:require
    [malli.util :as mut]
+   [metabase.config.core :as config]
    [metabase.indexes.schema :as indexes.schema]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -278,7 +279,7 @@
    :created_at      ms/TemporalInstant
    :updated_at      ms/TemporalInstant
    :built_in_type   [:string {:decode/normalize lib.schema.common/normalize-string-key}]
-   :ui_display_type ::lib.schema.common/keyword
+   :ui_display_type [:schema {:default :cron/raw} ::lib.schema.common/keyword]
    :active          :boolean
    :tag_ids         [:sequential ms/PositiveInt]
    :serdes/meta     ::models.schema/external-meta
@@ -558,10 +559,10 @@
   "A Transform as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    (models.schema/map-of
-    transform-properties
-    {:required [:name :source :target :entity_id]
-     :optional [:description :creator_id :source_database_id :collection_id :owner_user_id :owner_email
-                :serdes/meta :tags :indexes]})])
+    (assoc transform-properties :creator_id [:schema {:default config/internal-mb-user-email} ::lib.schema.id/user])
+    {:required [:name :source :target :entity_id :creator_id]
+     :optional [:description :source_database_id :collection_id :owner_user_id :owner_email :serdes/meta :tags
+                :indexes]})])
 
 (mr/def ::external-transform-transform-tag
   "A TransformTransformTag as serialization writes it, with portable references in place of ids."
@@ -576,8 +577,8 @@
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
     transform-job-properties
-    {:required [:name :schedule :entity_id]
-     :optional [:description :built_in_type :ui_display_type :serdes/meta :job_tags]})])
+    {:required [:name :schedule :entity_id :ui_display_type]
+     :optional [:description :built_in_type :serdes/meta :job_tags]})])
 
 (mr/def ::external-transform-job-transform-tag
   "A TransformJobTransformTag as serialization writes it, with portable references in place of ids."

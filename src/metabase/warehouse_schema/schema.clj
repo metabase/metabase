@@ -85,11 +85,11 @@
    :active                     [:boolean {:default true}]
    :description                :string
    :preview_display            [:boolean {:default true}]
-   :position                   :int
+   :position                   [:int {:default 0}]
    :table_id                   ::lib.schema.id/table
    :parent_id                  ::lib.schema.id/field
    :display_name               :string
-   :visibility_type            ::lib.schema.common/keyword
+   :visibility_type            [:schema {:default :normal} ::lib.schema.common/keyword]
    :fk_target_field_id         ::lib.schema.id/field
    :last_analyzed              ms/TemporalInstant
    :points_of_interest         :string
@@ -99,7 +99,7 @@
    :database_type              [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :has_field_values           ::lib.schema.common/keyword
    :settings                   ::field.settings
-   :database_position          :int
+   :database_position          [:int {:default 0}]
    :custom_position            :int
    :effective_type             ::lib.schema.common/keyword
    :coercion_strategy          ::lib.schema.common/keyword
@@ -246,10 +246,10 @@
    :created_at            ms/TemporalInstant
    :updated_at            ms/TemporalInstant
    :values                ms/FieldValues
-   :human_readable_values ::field-values.human-readable-values
+   :human_readable_values [:schema {:default []} ::field-values.human-readable-values]
    :field_id              ::lib.schema.id/field
    :has_more_values       [:boolean {:default false}]
-   :type                  ::lib.schema.common/keyword
+   :type                  [:schema {:default :full} ::lib.schema.common/keyword]
    :hash_key              :string
    :last_used_at          ms/TemporalInstant
    :serdes/meta           ::models.schema/external-meta})
@@ -370,7 +370,7 @@
    :points_of_interest      :string
    :caveats                 :string
    :show_in_getting_started [:boolean {:default false}]
-   :field_order             ::lib.schema.common/keyword
+   :field_order             [:schema {:default :database} ::lib.schema.common/keyword]
    :initial_sync_status     [:or :keyword :string]
    :is_upload               [:boolean {:default false}]
    :database_require_filter :boolean
@@ -380,9 +380,9 @@
    :deactivated_at          ms/TemporalInstant
    :archived_at             ms/TemporalInstant
    :is_writable             :boolean
-   :data_authority          ::lib.schema.common/keyword
+   :data_authority          [:schema {:default :unconfigured} ::lib.schema.common/keyword]
    :data_source             ::lib.schema.common/keyword
-   :data_layer              ::lib.schema.common/keyword
+   :data_layer              [:schema {:default :internal} ::lib.schema.common/keyword]
    :owner_email             :string
    :owner_user_id           ::lib.schema.id/user-or-older-export-id
    :transform_target        :boolean
@@ -442,6 +442,16 @@
     [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
     (models.schema/map-of
      dimension-properties
+     {:required [:name :type :entity_id :field_id]
+      :optional [:human_readable_field_id :serdes/meta]})]])
+
+(mr/def ::external-nested-dimension
+  "A Dimension as older exports write it, nested in its Field."
+  [:schema {:registry lib.schema.id/external-registry}
+   [:merge
+    [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
+    (models.schema/map-of
+     dimension-properties
      {:required [:name :type :entity_id]
       :optional [:field_id :human_readable_field_id :serdes/meta]})]])
 
@@ -449,14 +459,13 @@
   "A Field as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
-    (assoc field-properties :dimensions [:sequential [:ref ::external-dimension]])
+    (assoc field-properties :dimensions [:sequential [:ref ::external-nested-dimension]])
     {:required [:name :base_type :active :preview_display :table_id :database_type :database_required
-                :json_unfolding :database_is_auto_increment]
-     :optional [:semantic_type :description :position :parent_id :display_name :visibility_type
-                :fk_target_field_id :points_of_interest :caveats :has_field_values :settings :database_position
-                :effective_type :coercion_strategy :nfc_path :database_indexed :database_partitioned
-                :database_is_pk :database_is_nullable :database_is_generated :database_default :data_sensitivity
-                :dimensions :serdes/meta]})])
+                :json_unfolding :database_is_auto_increment :position :database_position :visibility_type]
+     :optional [:semantic_type :description :parent_id :display_name :fk_target_field_id :points_of_interest :caveats
+                :has_field_values :settings :effective_type :coercion_strategy :nfc_path :database_indexed
+                :database_partitioned :database_is_pk :database_is_nullable :database_is_generated :database_default
+                :data_sensitivity :dimensions :serdes/meta]})])
 
 (mr/def ::external-field-user-settings
   "A FieldUserSettings as serialization writes it, with portable references in place of ids."
@@ -475,8 +484,8 @@
     [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
     (models.schema/map-of
      field-values-properties
-     {:required [:field_id :has_more_values]
-      :optional [:values :human_readable_values :type :hash_key :serdes/meta]})]])
+     {:required [:field_id :has_more_values :human_readable_values :type]
+      :optional [:values :hash_key :serdes/meta]})]])
 
 (mr/def ::external-table-user-settings
   "A TableUserSettings as serialization writes it, with portable references in place of ids."
@@ -495,7 +504,6 @@
     (assoc table-properties
            :deactivated_at ::models.schema/external-date
            :archived_at    ::models.schema/external-date)
-    {:required [:name :active :db_id :show_in_getting_started :is_upload]
-     :optional [:description :entity_type :display_name :schema :points_of_interest :caveats :field_order
-                :database_require_filter :deactivated_at :archived_at :is_writable :data_authority :data_source
-                :data_layer :owner_email :owner_user_id :serdes/meta]})])
+    {:required [:name :active :db_id :show_in_getting_started :is_upload :field_order :data_authority :data_layer]
+     :optional [:description :entity_type :display_name :schema :points_of_interest :caveats :database_require_filter
+                :deactivated_at :archived_at :is_writable :data_source :owner_email :owner_user_id :serdes/meta]})])

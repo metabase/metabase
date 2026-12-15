@@ -20,7 +20,7 @@
   {:id                ms/PositiveInt
    :name              ::name
    :description       :string
-   :icon              ::icon
+   :icon              [:schema {:default "star"} ::icon]
    :collection_id     ::lib.schema.id/collection
    :archived          [:boolean {:default false}]
    :archived_directly [:boolean {:default false}]
@@ -106,9 +106,8 @@
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
     timeline-properties
-    {:required [:name :archived :archived_directly :creator_id :default :entity_id]
-     :optional [:description :collection_id :serdes/meta :events]
-     :non-nil  [:icon]})])
+    {:required [:name :archived :archived_directly :creator_id :default :entity_id :icon]
+     :optional [:description :collection_id :serdes/meta :events]})])
 
 (mr/def ::external-timeline-event
   "A TimelineEvent as serialization writes it, with portable references in place of ids."

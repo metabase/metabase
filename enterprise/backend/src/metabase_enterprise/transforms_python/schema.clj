@@ -48,5 +48,5 @@
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
     properties
-    {:required [:path :entity_id]
-     :optional [:source :serdes/meta]})])
+    {:required [:path :source :entity_id]
+     :optional [:serdes/meta]})])

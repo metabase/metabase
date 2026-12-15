@@ -177,8 +177,8 @@
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
     properties
-    {:required [:name :type :active]
-     :optional [:description :details :serdes/meta]})])
+    {:required [:name :type :details :active]
+     :optional [:description :serdes/meta]})])
 
 (mr/def ::bug-report.object
   "A JSON object of diagnostic information in a bug report, forwarded as it arrived."
