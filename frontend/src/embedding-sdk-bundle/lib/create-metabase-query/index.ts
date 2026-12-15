@@ -31,7 +31,6 @@ import type {
   TestColumnSpec,
   TestExpressionSpec,
   TestOperatorArgSpec,
-  TestQuerySpec,
   TestStageSpec,
   TestStageWithSourceSpec,
 } from "metabase-types/api";
@@ -114,21 +113,33 @@ async function resolveRepositoryQuery(
     store.getState(),
     datasetQuery.database,
   );
-  const query = Lib.fromJsQuery(provider, datasetQuery);
 
+  return Lib.toJsQuery(
+    appendDynamicStage(Lib.fromJsQuery(provider, datasetQuery), dynamicQuery),
+  );
+}
+
+/**
+ * `query` with the dynamic clauses as a stage of their own, so that they act
+ * on its result columns rather than run before its aggregation. Only that
+ * stage's column names are checked: a saved question may already return two
+ * columns named apart by a suffix.
+ */
+function appendDynamicStage(
+  query: Lib.Query,
+  dynamicQuery: DynamicQueryInput | undefined,
+): Lib.Query {
   if (!dynamicQuery) {
-    return Lib.toJsQuery(query);
+    return query;
   }
 
-  // A saved question may already return two columns named apart by a suffix,
-  // so only the appended stage is checked.
   const dynamicStage = toResultColumnStageSpec(dynamicQuery);
   validateUniqueColumnNames(
     Lib.appendTestStage(query, withoutOrderBys(dynamicStage)),
     [Lib.stageCount(query)],
   );
 
-  return Lib.toJsQuery(Lib.appendTestStage(query, dynamicStage));
+  return Lib.appendTestStage(query, dynamicStage);
 }
 
 async function resolveSourceQuery(
@@ -236,23 +247,16 @@ function resolveQueryFromLoadedMetadata(
   const provider = selectMetadataProviderUnfiltered(state, databaseId);
   const sourceStage = toStageSpec(input);
 
-  // Merged into the source stage, the dynamic clauses would run before its
-  // aggregation; as their own stage they act on its result columns.
-  const dynamicStage = dynamicQuery && toResultColumnStageSpec(dynamicQuery);
-
   validateUniqueColumnNames(
-    Lib.createTestQuery(provider, {
-      stages: dynamicStage
-        ? [withoutOrderBys(sourceStage), withoutOrderBys(dynamicStage)]
-        : [withoutOrderBys(sourceStage)],
-    } satisfies TestQuerySpec),
+    Lib.createTestQuery(provider, { stages: [withoutOrderBys(sourceStage)] }),
   );
 
-  const query = Lib.createTestQuery(provider, {
-    stages: dynamicStage ? [sourceStage, dynamicStage] : [sourceStage],
-  } satisfies TestQuerySpec);
-
-  const datasetQuery = Lib.toJsQuery(query);
+  const datasetQuery = Lib.toJsQuery(
+    appendDynamicStage(
+      Lib.createTestQuery(provider, { stages: [sourceStage] }),
+      dynamicQuery,
+    ),
+  );
 
   // Lib reads the database off the metadata provider, and a user who may read a
   // card but not create queries gets none from `/api/card/:id/query_metadata` —
