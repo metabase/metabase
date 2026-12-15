@@ -12,6 +12,25 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/pulse/test` ignores the alert fields `alert_condition`, `alert_first_only` and `alert_above_goal`, which have no effect, and it requires `dashboard_id`: it only sends a test of a dashboard subscription, and returns `400 Bad Request` without `dashboard_id`. To test an alert, use `POST /api/notification/send`.
 - Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
   or `null`, of options that depend on the handler's channel. Other keys are ignored, and an update replaces it whole.
+- `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and `GET /api/notification`
+  accept or return dashboard notifications, with `payload_type` `notification/dashboard`. Their `payload` has
+  `dashboard_id`, which is required, and optional `parameters`, `skip_if_empty`, `disable_links` and
+  `dashboard_subscription_dashcards`: an ordered list of cards, each with a required `card_id` and optional
+  `dashboard_card_id`, `include_csv`, `include_xls`, `format_rows` and `pivot_results`. On `PUT`, a
+  `dashboard_subscription_dashcards` replaces the stored cards, in its order, and omitting it keeps them. Handler
+  `details` apply as for card notifications. `POST`, `PUT` and `POST /api/notification/send` return
+  `400 Bad Request` for a dashboard notification with a group recipient, without exactly one cron subscription, or
+  whose cron is not hourly, daily, weekly or monthly at second 0 and minute 0. `PUT` also returns `400 Bad Request`
+  for a change of `payload.dashboard_id`.
+- `GET /api/notification` takes an optional `dashboard_id`, and then returns only the dashboard notifications of that
+  dashboard. Without `payload_type` the list includes dashboard notifications; pass `payload_type=notification/card`
+  for alerts only.
+- For a caller who is not a superuser, `/api/notification` responses cut the creator and the user recipients to `id`,
+  `email`, `first_name`, `last_name` and `common_name`, and group recipients to `id` and `name`, without members.
+  They leave out user recipients outside the caller's tenant (internal users see only internal users), all user
+  recipients but the caller for a sandboxed or impersonated caller, and, for a sandboxed, impersonated or tenant
+  caller, the group recipients of groups it is not in.
+  A `PUT` keeps the recipients hidden from the caller.
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
