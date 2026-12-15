@@ -9,7 +9,7 @@ import {
   HeaderCellWrapper,
   useDataGridInstance,
 } from "metabase/data-grid";
-import { Card, Stack, Text } from "metabase/ui";
+import { Box, Card, Stack, Text } from "metabase/ui";
 import type { DataTestColumn, DataTestRowValue } from "metabase-types/api";
 
 import type { TestFixtureDraft } from "../../test-fixtures";
@@ -44,7 +44,7 @@ export function TestFixtureGrid({ columns, rows }: TestFixtureDraft) {
   const instance = useDataGridInstance({
     data: rows,
     columnsOptions,
-    minGridWidth: Math.max(width - 2 * GRID_BORDER_WIDTH, 0),
+    minGridWidth: width,
   });
   const height = Math.min(
     GRID_HEADER_HEIGHT +
@@ -54,19 +54,21 @@ export function TestFixtureGrid({ columns, rows }: TestFixtureDraft) {
   );
 
   return (
-    <Card ref={ref} withBorder p={0} h={height}>
-      <DataGrid
-        {...instance}
-        styles={GRID_STYLES}
-        isColumnReorderingDisabled
-        emptyState={
-          <Text
-            c="text-secondary"
-            px="md"
-            py="sm"
-          >{t`This fixture has no rows.`}</Text>
-        }
-      />
+    <Card withBorder p={0} h={height}>
+      <Box ref={ref} h="100%">
+        <DataGrid
+          {...instance}
+          styles={GRID_STYLES}
+          isColumnReorderingDisabled
+          emptyState={
+            <Text
+              c="text-secondary"
+              px="md"
+              lh={`${GRID_ROW_HEIGHT}px`}
+            >{t`This fixture has no rows.`}</Text>
+          }
+        />
+      </Box>
     </Card>
   );
 }
