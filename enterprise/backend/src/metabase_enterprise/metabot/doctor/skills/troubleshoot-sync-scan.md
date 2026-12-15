@@ -42,6 +42,6 @@ Causes to check, most common first:
 - Self-hosted with a community database driver: the driver may be out of date.
 
 Docs pages for this problem:
-- troubleshooting-guide/sync-fingerprint-scan.md
-- databases/sync-scan.md
-- troubleshooting-guide/cant-see-tables.md
+- https://www.metabase.com/docs/latest/troubleshooting-guide/sync-fingerprint-scan.html
+- https://www.metabase.com/docs/latest/databases/sync-scan.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/cant-see-tables.html
