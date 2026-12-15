@@ -253,6 +253,7 @@ describe("rewriteMarkdown", () => {
   it("leaves external, site-root and unknown links alone", () => {
     const text = [
       "![x](https://example.com/a.png)",
+      "![x](https://cdn.metabase.com/docs/h9/other.png)",
       "![x](/questions/images/a.png)",
       "![x](./images/other.png)",
       "[page](./other.md)",

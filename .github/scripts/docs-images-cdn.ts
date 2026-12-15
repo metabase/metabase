@@ -102,12 +102,10 @@ export function rewriteMarkdown(
       if (!size) {
         return match;
       }
-      const kept = query
-        .slice(1)
-        .split("&")
-        .filter((p) => !/^([wh]=|$)/.test(p));
-      const params = [...kept, `w=${size.width}`, `h=${size.height}`];
-      return `${before}${url}?${params.join("&")}`;
+      const params = new URLSearchParams(query);
+      params.set("w", String(size.width));
+      params.set("h", String(size.height));
+      return `${before}${url}?${params}`;
     },
   );
   return {
