@@ -139,9 +139,10 @@
 
 (deftest ^:parallel database-log-context-test
   (testing "the QP puts the database of the query in the log context, and takes it out after"
-    (let [mp (mt/metadata-provider)]
-      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))}
-             (qp.setup/with-qp-setup [_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+    (let [mp       meta/metadata-provider
+          database (lib.metadata/database mp)]
+      (is (= {"mb-db-id" (str (:id database)), "mb-db-name" (:name database)}
+             (qp.setup/with-qp-setup [_query (lib/query mp (meta/table-metadata :venues))]
                (db-log-context)))))
     (is (= {} (db-log-context))))
   (testing "an internal query has no database"
@@ -152,7 +153,9 @@
   (testing "the error that a failed userland query logs names its database"
     (mt/test-driver :h2
       (let [marker (str "MARKER_" (abs (hash (random-uuid))))]
-        (is (= :failed (:status (qp/process-query (qp/userland-query (mt/native-query {:query (str "SELECT " marker)}))))))
+        (is (= :failed (:status (qp/process-query
+                                 (qp/userland-query
+                                  (lib/native-query (mt/metadata-provider) (str "SELECT " marker)))))))
         (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
                (some #(when (and (str/starts-with? (str (:msg %)) "Error processing query")
                                  (str/includes? (str (:msg %)) marker))
