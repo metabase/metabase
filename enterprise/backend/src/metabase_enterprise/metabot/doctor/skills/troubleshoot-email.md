@@ -25,7 +25,7 @@ No SMTP host
 - `notification_channels` says that no SMTP host is set. The admin sets up email in Admin > Settings > Email.
 
 Test email fails, or email sends fail
-- The SMTP host, port, security or credentials are wrong. When SMTP settings are saved and the connection fails, the server logs have "Problem connecting to mail server" with the reason, and up to four "Error testing SMTP connection" lines, because Metabase tries each security option. The first of those lines is for the settings that they entered. `read_logs` with the namespace `metabase.channel.email` gives these lines.
+- The SMTP host, port, security or credentials are wrong. `notification_channels` gives the host, port and security: look for a typo in the host, and ask the admin to compare them with the settings that their mail provider gives. When SMTP settings are saved and the connection fails, the server logs have "Problem connecting to mail server" with the reason, and up to four "Error testing SMTP connection" lines, because Metabase tries each security option. The first of those lines is for the settings that they entered. `read_logs` with the namespace `metabase.channel.email` gives these lines.
 - Self-hosted: a firewall blocks outgoing mail from the Metabase server to the SMTP port.
 - The SMTP server refuses the sender address or limits how many emails it accepts. The error of the failed send in `notification_task_history` says so.
 
