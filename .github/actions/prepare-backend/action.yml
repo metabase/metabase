@@ -17,6 +17,11 @@ runs:
       with:
         java-version: ${{ inputs.java-version }}
         distribution: "temurin"
+    # setup-java can reuse the runner's preinstalled JDK and expose it through a symlink in the tool cache. The JVM
+    # reports the resolved path as `java.home`, so environ warns that `JAVA_HOME` was overwritten. Resolve it here.
+    - name: Resolve JAVA_HOME to the JDK's real path
+      shell: bash
+      run: echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" >> "$GITHUB_ENV"
     - name: Cache spec
       id: cache-spec
       shell: bash
