@@ -1,5 +1,6 @@
 (ns metabase-enterprise.metabot.doctor.docs-test
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.docs :as doctor.docs]
@@ -9,6 +10,8 @@
   (:import
    (java.io File FileOutputStream)
    (java.net URL URLClassLoader)
+   (java.nio.file Files OpenOption)
+   (java.nio.file.attribute FileAttribute)
    (java.util.zip ZipEntry ZipOutputStream)))
 
 (set! *warn-on-reflection* true)
@@ -376,14 +379,39 @@
                 ["set-mb_db_type" "Set MB_DB_TYPE"]]
                (:sections (doctor.docs/read-doc "emphasis.md"))))))))
 
+(deftest ^:parallel read-md-tree-test
+  (testing "the doc files of a folder: the Markdown files, without the parts that are not docs, with `\\n` line ends"
+    (let [root (Files/createTempDirectory "doctor docs tree" (make-array FileAttribute 0))]
+      (try
+        (doseq [[path text] {"a.md"                                   "# A"
+                             "sub/b.md"                               "# B\r\nText."
+                             "notes.txt"                              "Not Markdown."
+                             "CONTRIBUTING.md"                        "# Contributing"
+                             "developers-guide/start.md"              "# Developers"
+                             "util/c.md"                              "# Util"
+                             "embedding/node_modules/react/README.md" "# React"}]
+          (io/make-parents (io/file (str root) path))
+          (spit (io/file (str root) path) text))
+        ;; Bytes that are not UTF-8.
+        (Files/write (.resolve root "bad.md") (byte-array [(unchecked-byte 0xC3) (unchecked-byte 0x28)])
+                     ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0))
+        (is (= {"a.md" "# A", "sub/b.md" "# B\nText."}
+               (#'doctor.docs/read-md-tree root)))
+        (finally
+          (doseq [^File f (reverse (file-seq (.toFile root)))]
+            (.delete f)))))))
+
 (deftest ^:parallel read-docs-from-jar-test
-  (testing "the docs in a jar are read from its `bundled-docs` folder, without the parts that are not docs"
+  (testing "in a jar, the docs come from its `bundled-docs` folder, also when the working directory has a `docs/` folder"
+    (is (.isDirectory (io/file "docs")))
     (mt/with-temp-file [jar "doctor bundled docs test.jar"]
       (with-open [zip (ZipOutputStream. (FileOutputStream. jar))]
         ;; A class loader finds a folder of a jar only when the jar has an entry for the folder, as the uberjar has.
         (.putNextEntry zip (ZipEntry. "bundled-docs/"))
         (.closeEntry zip)
-        (doseq [[path text] {"bundled-docs/a.md"      "# A"
+        (doseq [[path text] {;; `u.files/running-from-jar?` looks for this resource.
+                             ".keep-me"               ""
+                             "bundled-docs/a.md"      "# A"
                              "bundled-docs/sub/b.md"  "# B"
                              "bundled-docs/util/c.md" "# C"
                              "other/d.md"             "# D"}]
@@ -392,9 +420,10 @@
           (.closeEntry zip)))
       (let [before (.getContextClassLoader (Thread/currentThread))]
         (try
+          ;; No parent, so that the class loader finds the `.keep-me` of the jar, not the one of `resources/`.
           (.setContextClassLoader (Thread/currentThread)
-                                  (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar)))]) before))
+                                  (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar)))]) nil))
           (is (= {"a.md" "# A", "sub/b.md" "# B"}
-                 (#'doctor.docs/read-bundle)))
+                 (#'doctor.docs/read-files)))
           (finally
             (.setContextClassLoader (Thread/currentThread) before)))))))

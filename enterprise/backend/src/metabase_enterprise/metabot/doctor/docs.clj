@@ -22,6 +22,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.yaml :as yaml])
   (:import
+   (java.io IOException)
    (java.nio.file FileVisitOption Files Path)
    (java.util.regex Pattern)))
 
@@ -38,15 +39,28 @@
   ["developers-guide/" "util/" "CONTRIBUTING.md"])
 
 (defn- doc-path?
+  "True for a doc file, by its path from the docs root. The `node_modules` folders that a script of the docs can leave
+  in a source checkout are not docs."
   [^String relative-path]
   (and (str/ends-with? relative-path ".md")
-       (not-any? #(str/starts-with? relative-path %) excluded-prefixes)))
+       (not-any? #(str/starts-with? relative-path %) excluded-prefixes)
+       (not (re-find #"(^|/)node_modules/" relative-path))))
 
 (defn- snippet-path?
   "True for a file in a `snippets` folder. Such a file is not a page of the docs site: pages add its text with an
   `include_file` tag."
   [path]
   (boolean (re-find #"(^|/)snippets/" path)))
+
+(defn- read-doc-file
+  "The text of the doc file `p`, with `\\n` line ends. Nil, with a warning, when the file cannot be read, for example
+  because it is not UTF-8."
+  [^Path p relative-path]
+  (try
+    (str/replace (Files/readString p) "\r\n" "\n")
+    (catch IOException e
+      (log/warnf e "The doctor cannot read the doc file %s" relative-path)
+      nil)))
 
 (defn- read-md-tree
   "`{relative-path text}` for each doc file under `root`: the pages and the snippets that they include."
@@ -57,8 +71,7 @@
                   (let [relative-path (str/replace (str (.relativize root p)) "\\" "/")]
                     (when (and (u.files/regular-file? p)
                                (doc-path? relative-path))
-                      [relative-path (-> (Files/readString p)
-                                         (str/replace "\r\n" "\n"))]))))
+                      (some->> (read-doc-file p relative-path) (vector relative-path))))))
           (iterator-seq (.iterator stream)))))
 
 (defn- read-bundle
@@ -320,7 +333,8 @@
 (defn- load-index []
   (let [index (index-pages (read-files))]
     (if (empty? index)
-      (log/warn "The doctor found no doc pages, so it cannot search the docs. Only the EE uberjar has them.")
+      (log/warn (str "The doctor found no doc pages, so it cannot search the docs. The EE uberjar has them, and a run "
+                     "from source reads the docs/ folder of the working directory."))
       (log/infof "The doctor indexed %d doc pages" (count index)))
     index))
 

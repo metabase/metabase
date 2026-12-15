@@ -237,9 +237,8 @@
   (for [driver drivers-excluded-from-aot
         :let   [src-dir (io/file (u/filename u/project-root-directory "modules" "drivers" driver "src"))]
         :when  (.isDirectory src-dir)
-        ^File f (file-seq src-dir)
-        :when  (.isFile f)]
-    [(str/replace (str (.relativize (.toPath src-dir) (.toPath f))) \\ \/) f]))
+        entry  (u/relative-files src-dir (constantly true))]
+    entry))
 
 (defn- create-uberjar! [edition basis]
   (u/step "Create uberjar"
