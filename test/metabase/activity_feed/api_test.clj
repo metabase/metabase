@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.activity-feed.api :as activity-feed.api]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.events.core :as events]
    [metabase.permissions.core :as perms]
@@ -101,7 +102,7 @@
                                         :creator_id  (mt/user->id :crowberto)}
                  :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                  :model/Table     hidden-table {:name            "hidden table"
-                                                :visibility_type "hidden"}
+                                                :data_layer :hidden}
                  :model/Card      dataset {:name                   "rand-name"
                                            :type                   :model
                                            :creator_id             (mt/user->id :crowberto)
@@ -168,7 +169,7 @@
                                             :creator_id  (mt/user->id :crowberto)}
                      :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                      :model/Table     hidden-table {:name            "hidden table"
-                                                    :visibility_type "hidden"}
+                                                    :data_layer :hidden}
                      :model/Card      dataset {:name                   "rand-name"
                                                :type                   :model
                                                :creator_id             (mt/user->id :crowberto)
@@ -242,7 +243,7 @@
                                             :creator_id  (mt/user->id :crowberto)}
                      :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                      :model/Table     hidden-table {:name            "hidden table"
-                                                    :visibility_type "hidden"}
+                                                    :data_layer :hidden}
                      :model/Card      dataset {:name                   "rand-name"
                                                :type                   :model
                                                :creator_id             (mt/user->id :crowberto)
@@ -327,7 +328,7 @@
                                                  :archived true}
                  :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                  :model/Table     hidden-table {:name            "hidden table"
-                                                :visibility_type "hidden"}
+                                                :data_layer :hidden}
                  :model/Table     inactive-table {:name            "inactive table"
                                                   :active false}
                  :model/Card      dataset {:name                   "rand-name"
@@ -438,6 +439,17 @@
             (events/publish-event! :event/card-query {:user-id (mt/user->id :crowberto) :card-id card-id :context ctx}))
           (is (empty? (filter (comp #{card-id} :id)
                               (:recents (mt/user-http-request :crowberto :get 200 "activity/recents?context=views"))))))))))
+
+(deftest popular-items-score-remote-synced-collections-as-official-test
+  (let [score (fn [model-object]
+                (:score (first (#'activity-feed.api/score-items [{:cnt 1 :model_object model-object}]))))]
+    (testing "a remote-synced item scores as an official one, and an item with both flags scores the same"
+      (is (= [6.0 7.0 7.0 7.0 7.0]
+             (mapv score [{}
+                          {:collection_is_remote_synced true}
+                          {:collection_is_remote_synced 1}
+                          {:authority_level "official"}
+                          {:authority_level "official" :collection_is_remote_synced true}]))))))
 
 (deftest recent-views-verified-status-test
   (testing "moderated_status reflects a verified moderation review (metabase#18021)"

@@ -1,4 +1,4 @@
-(ns metabase.change-log.db
+(ns ^{:instrument/args true} metabase.change-log.db
   "Application database queries for the change-log module."
   (:require
    [metabase.app-db.core :as mdb]

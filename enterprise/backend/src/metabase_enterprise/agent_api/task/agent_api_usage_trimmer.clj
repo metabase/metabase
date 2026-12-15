@@ -33,7 +33,8 @@
 (task/defjob AgentApiUsageTrimmer
   "Delete old Agent API usage log rows"
   {:saved-class "metabase_enterprise.agent_api.task.agent_api_usage_trimmer.AgentApiUsageTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-agent-api-usage-data!))
 

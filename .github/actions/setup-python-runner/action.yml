@@ -8,7 +8,7 @@ runs:
   using: composite
   steps:
     - name: Checkout metabase/python-runner-container
-      uses: actions/checkout@v7
+      uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       with:
         repository: metabase/python-runner-container
         path: python-runner

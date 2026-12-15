@@ -187,6 +187,7 @@
                 :database/settings
                 :database/is_audit
                 :database/is_attached_dwh
+                :database/is_stub
                 :database/details
                 :database/write_data_details
                 :database/admin_details
@@ -222,7 +223,7 @@
                                          #_resolved-query clojure.lang.IPersistentMap]
   [query-type model parsed-args honeysql]
   (merge (next-method query-type model parsed-args honeysql)
-         {:select [:id :db_id :name :display_name :schema :active :visibility_type :database_require_filter]
+         {:select [:id :db_id :name :display_name :schema :active :data_layer :database_require_filter]
           :from   [(t2/table-name :model/Table)]}))
 
 (t2/define-after-select :metadata/table
@@ -364,13 +365,11 @@
    (next-method query-type model parsed-args honeysql)
    {:select    [:card/collection_id
                 :card/created_at   ; Needed for backfilling :entity_id on demand; see [[metabase.queries.models.card]].
-                ;; :card_schema and every column the Card schema upgrade reads must be selected together,
-                ;; or `upgrade-card-schema-to-latest` cannot run. See [[metabase.queries.models.card]].
+                ;; :card_schema, :dataset_query and :result_metadata must be selected together, or
+                ;; [[metabase.queries.models.card/upgrade-card-schema-to-latest]] throws.
                 :card/card_schema
                 :card/database_id
                 :card/dataset_query
-                :card/dimensions
-                :card/dimension_mappings
                 :card/id
                 :card/entity_id
                 :card/name

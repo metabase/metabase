@@ -401,8 +401,20 @@
 
 ;;; ------------------------------------------------ card→table for native queries ------------------------------------------------
 
+(deftest ^:parallel replace-card-with-table-in-native-subquery-test
+  (doseq [sql-template ["SELECT * FROM %s"
+                        "SELECT target.* FROM %s AS target"
+                        "SELECT * FROM {{#3}} AS source JOIN %s AS target ON source.ID = target.ID"
+                        "WITH source AS %s SELECT * FROM source"
+                        "SELECT * FROM {{#3}} [[JOIN %s AS target ON target.ID = {{id}}]]"]]
+    (testing sql-template
+      (let [query (lib/native-query metadata-provider-with-cards (format sql-template "{{#1-card-1}}"))
+            result (source-swap.native/swap-source-in-native-stages query [:card 1] [:table (meta/id :orders)])]
+        (is (= (format sql-template "(SELECT * FROM \"PUBLIC\".\"ORDERS\")")
+               (lib/raw-native-query result)))))))
+
 (deftest ^:parallel replace-card-with-table-in-native-test
-  (testing "card→table: card ref becomes direct table reference"
+  (testing "card→table: card ref becomes a subquery"
     (let [query  (-> (lib/native-query meta/metadata-provider "SELECT * FROM {{#1-card-1}}")
                      (lib/with-template-tags {"#1-card-1" {:type :card :card-id 1 :name "#1-card-1" :display-name "#1-card-1"}}))
           result (source-swap.native/swap-source-in-native-stages query
@@ -489,3 +501,16 @@
       ;; Should be unchanged since no matching field
       (is (=? [{:name "filter", :field-id field-id}]
               result)))))
+
+(deftest replace-table-renames-column-qualifiers-test
+  (testing "columns qualified with replaced table name follow rename"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (let [result (#'source-swap.native/replace-table-in-native-sql
+                      :postgres
+                      "SELECT DISTINCT users.* FROM users JOIN states ON users.state_id = states.id WHERE users.created_at >= '01-01-2023' [[ and users.cohort = {{cohort}} ]]"
+                      {:table "users" :schema "public"}
+                      {:table "users_with_extras" :schema "public"})]
+          (is (not (re-find #"(?<![_.\w])users\." result)) backend)
+          (is (str/includes? result "users_with_extras.state_id") backend)
+          (is (str/includes? result "users_with_extras.cohort") backend))))))

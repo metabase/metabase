@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
+   [metabase.documents.core :as documents]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
@@ -13,6 +14,7 @@
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.content :as tools.content]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.queries.models.card :as card]
@@ -792,7 +794,7 @@
                                       :content         (comment-content "resolved note")}
                    :model/Comment  _ {:target_id       doc-id
                                       :child_target_id "para-2"
-                                      :deleted_at      :%now
+                                      :deleted_at      [:now]
                                       :content         (comment-content "deleted note")}
                    :model/Comment  _ {:target_id       doc-id
                                       :child_target_id "gone-0000"
@@ -975,32 +977,46 @@
                       :content [{:type "text" :text "buried"}]}
                      (range n))]})
 
-(deftest get-content-deepest-storable-document-still-serializes-test
-  (testing "the app DB's JSON nesting ceiling sits below the serializer's, so any document that can
-            be read back is shallow enough to render as Markdown. This is why a deeply nested body
-            is a write-path concern only: the storage layer refuses a document around 600 levels
-            deep, while serializing does not run out of stack until roughly 2000. The margin is
-            load-bearing — if the JSON limit were ever raised, reads could start hitting a
-            StackOverflowError, which is an Error and so escapes the per-item `catch Exception`
-            that keeps one bad document from sinking a whole batch."
-    (mt/with-temp [:model/Document {doc-id :id} {:document     (deeply-nested-ast 400)
-                                                 :content_type "application/json+vnd.prose-mirror"}]
+(deftest get-content-renders-nested-document-test
+  (let [depth 16]
+    (mt/with-temp [:model/Document {doc-id :id}
+                   {:document     (deeply-nested-ast depth)
+                    :content_type "application/json+vnd.prose-mirror"}]
       (mt/with-test-user :crowberto
-        (let [row (content-one {:items [{:type "document" :id doc-id}]})]
+        (let [row (content-one {:items [{:type "document", :id doc-id}]})]
           (is (nil? (:error row)))
-          (testing "rendered as real Markdown, not the flattened-text fallback"
-            (is (str/includes? (str (:content_markdown row)) "> buried"))))))
-    (testing "past that ceiling the write does not succeed, so no such document exists to read"
-      ;; Throwable, not Exception: which mechanism stops the write depends on how much stack the
-      ;; running thread has. The JSON nesting limit raises an ordinary exception, but on a smaller
-      ;; stack — CI's parallel test threads, say — a recursive walk over the body can overflow
-      ;; first, and a StackOverflowError is an Error. Either outcome satisfies what this pins,
-      ;; which is that the write does not land; asserting one of them made the test
-      ;; environment-dependent.
-      (is (thrown? Throwable
-                   (mt/with-temp [:model/Document _ {:document     (deeply-nested-ast 600)
-                                                     :content_type "application/json+vnd.prose-mirror"}]
-                     nil))))))
+          (is (= (str (apply str (repeat depth "> ")) "buried")
+                 (str/trim (:content_markdown row)))))))))
+
+(deftest get-content-document-serializer-stack-overflow-test
+  (mt/with-temp [:model/Document {bad-id :id}
+                 {:document
+                  {:type    "doc"
+                   :content [{:type    "paragraph"
+                              :attrs   {:_id "overflow"}
+                              :content [{:type "text", :text "Unavailable"}]}]}
+                  :content_type "application/json+vnd.prose-mirror"}
+                 :model/Document {good-id :id}
+                 {:document
+                  {:type    "doc"
+                   :content [{:type    "paragraph"
+                              :content [{:type "text", :text "Still readable"}]}]}
+                  :content_type "application/json+vnd.prose-mirror"}]
+    (let [serialize (mt/original-fn #'documents/serialize)]
+      (mt/with-dynamic-fn-redefs [documents/serialize
+                                  (fn [ast]
+                                    (if (= "overflow" (get-in ast [:content 0 :attrs :_id]))
+                                      (throw (StackOverflowError. "Markdown rendering"))
+                                      (serialize ast)))]
+        (mt/with-test-user :crowberto
+          (let [[bad good] (content-results {:items [{:type "document", :id bad-id}
+                                                     {:type "document", :id good-id}]})]
+            (is (= bad-id (:id bad)))
+            (is (nil? (:error bad)))
+            (is (not (contains? bad :content_markdown)))
+            (is (string? (:content_markdown_unavailable bad)))
+            (is (= good-id (:id good)))
+            (is (= "Still readable" (str/trim (:content_markdown good))))))))))
 
 (defn- migrate-notification-to-dashboard!
   "Repoint a payload-less notification row to :notification/dashboard via raw SQL, bypassing the
@@ -1149,19 +1165,19 @@
 
 (deftest get-content-dimensions-include-does-not-write-test
   (testing "GHY-4140: the dimensions include computes on read but never persists, so the tool's
-            readOnlyHint holds — unlike GET /api/metric/:id, which syncs to the DB"
+            readOnlyHint holds"
     (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
                                                 :dataset_query (venues-count-query)}]
       (mt/with-test-user :crowberto
-        (let [dims-before (t2/select-one-fn :dimensions :model/Card :id metric-id)
-              row         (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
+        (let [stored-before (metrics.tu/stored-dimension-list metric-id)
+              row           (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
           (is (nil? (:error row)))
           (is (contains? row :dimensions)
               "the dimensions section is present")
           (is (seq (:dimensions row))
               "a count metric over venues yields at least one groupable dimension")
-          (is (= dims-before (t2/select-one-fn :dimensions :model/Card :id metric-id))
-              "the read persisted nothing to the metric's dimensions column"))))))
+          (is (= stored-before (metrics.tu/stored-dimension-list metric-id))
+              "the read persisted nothing to the metric's dimension columns"))))))
 
 (deftest get-content-document-read-does-not-log-a-view-test
   (testing "GHY-4140: `get_content` declares readOnlyHint, so a document read must not record a
@@ -1196,10 +1212,9 @@
       ;; encoded wire shape the endpoints return, which the model's `:dimensions` transform will not
       ;; take back. Reading the fixture out of the tool under test would also make this test agree
       ;; with whatever shape the tool happens to emit.
-      (metrics/sync-dimensions! :metadata/metric [metric-id])
-      (let [seeded (t2/select-one-fn :dimensions :model/Card :id metric-id)]
-        (is (seq seeded) "the metric must seed at least one dimension for this to prove anything")
-        (t2/update! :model/Card :id metric-id {:dimensions (vec (take 1 seeded))})
+      (let [seeded (:dimensions (metrics.tu/store-default-dimensions! metric-id))]
+        (is (seq seeded) "the metric must have at least one dimension for this to prove anything")
+        (metrics.tu/store-curated-dimensions! metric-id (vec (take 1 (metrics.tu/curated-dimensions metric-id))))
         (mt/with-test-user :crowberto
           (let [row   (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})
                 again (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
@@ -1221,14 +1236,6 @@
                  (content-one {:items [{:type type :id id}] :include ["dimensions"]}))
                [:dimensions :dimension_mappings]))
 
-(defn- without-generated-ids
-  "`dimensions` with the generated dimension ids stripped. An entity whose dimensions have never
-   been persisted mints a fresh random id per computed pair, so two independent reads of one
-   legitimately disagree on ids (and on the `lib/uuid`s in the mapping targets keyed to them) while
-   every other part of the shape must still match."
-  [pair]
-  (mapv #(dissoc % :id) (:dimensions pair)))
-
 (defn- without-clause-uuids
   "`pair` with the MBQL `:lib/uuid` clause identifiers stripped. A mapping target rebuilt by
    `reconcile-dimensions-and-mappings` — the path measures take on every load — carries the same
@@ -1241,9 +1248,9 @@
   (testing "GHY-4140: the `dimensions` include documents itself as returning the same
             `dimensions`/`dimension_mappings` pair `GET /api/metric/:id` and `GET /api/measure/:id`
             return, but nothing ever compared the two. Each block reads through MCP BEFORE REST:
-            a REST read seeds and persists dimensions as a side effect, so reading it first would
-            paper over any divergence on the not-yet-seeded path."
-    (testing "a metric nobody has opened yet"
+            a REST read of a measure persists its dimensions as a side effect, so reading it first
+            would paper over any divergence on the not-yet-persisted path."
+    (testing "a metric that stores no dimensions"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
                                                   :database_id   (mt/id)
@@ -1254,36 +1261,37 @@
           (testing "names its keys the way the endpoint does, not in the internal kebab shape"
             (is (= (into (sorted-set) (mapcat keys) (:dimensions rest))
                    (into (sorted-set) (mapcat keys) (:dimensions mcp)))))
-          (testing "reports the seeded set — own-table and explicitly-joined columns — rather than
+          (testing "reports the default set — own-table and explicitly-joined columns — rather than
                     every FK-reachable column"
             (is (= (sort (map :name (:dimensions rest)))
                    (sort (map :name (:dimensions mcp))))))
-          (testing "and every dimension matches but for the ids neither side has persisted yet"
-            (is (= (without-generated-ids rest)
-                   (without-generated-ids mcp)))))))
+          (testing "and every dimension matches, ids included: they are derived from the metric and its
+                    columns, not generated, so two reads agree though neither stores anything"
+            (is (= (:dimensions rest)
+                   (:dimensions mcp)))
+            (is (= (without-clause-uuids (:dimension_mappings rest))
+                   (without-clause-uuids (:dimension_mappings mcp)))))
+          (testing "and neither read stored the dimensions"
+            (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+                   (metrics.tu/stored-dimension-list metric-id)))))))
     (testing "a metric with a dimension whose column disappeared"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :venues)
                                                   :dataset_query (venues-count-query)}]
-        ;; Seed, then retarget one mapping at a column of an unrelated table so the next sync marks
-        ;; its dimension `:status/orphaned` — the setup `metabase.metrics.api-dimension-test` uses.
-        (metrics/sync-dimensions! :metadata/metric [metric-id])
-        (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id metric-id)
-              orphan-id (:id (first dimensions))]
-          (t2/update! :model/Card :id metric-id
-                      {:dimension_mappings (mapv #(cond-> %
-                                                    (= orphan-id (:dimension-id %))
-                                                    (assoc-in [:target 2] (mt/id :users :name)))
-                                                 dimension_mappings)})
-          (metrics/sync-dimensions! :metadata/metric [metric-id])
-          (let [mcp  (mcp-dimensions "metric" metric-id)
-                rest (rest-dimensions "metric" metric-id)]
-            (testing "drops it, because the endpoint drops it unless asked for it"
-              (is (not (contains? (into #{} (map :id) (:dimensions mcp)) orphan-id))))
-            (testing "and the pair matches outright"
-              (is (= rest mcp)))))))
+        ;; Store the dimensions, then point one at a column that Venues does not have, so that it is orphaned — the
+        ;; setup [[metabase.metrics.api-dimension-test]] uses.
+        (metrics.tu/store-default-dimensions! metric-id)
+        (let [orphan-id (metrics.tu/orphan-first-dimension! metric-id)
+              mcp       (mcp-dimensions "metric" metric-id)
+              rest      (rest-dimensions "metric" metric-id)]
+          (testing "drops it, because the endpoint drops it unless asked for it"
+            (is (not (contains? (into #{} (map :id) (:dimensions mcp)) orphan-id))))
+          (testing "and the pair matches, but for the clause uuids of the mapping targets, which are computed on
+                    each read"
+            (is (= (without-clause-uuids rest)
+                   (without-clause-uuids mcp)))))))
     (testing "a measure"
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "M1"
                                                       :creator_id (mt/user->id :crowberto)

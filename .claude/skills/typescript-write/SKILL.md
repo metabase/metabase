@@ -10,6 +10,7 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 @./../_shared/development-workflow.md
 @./../_shared/typescript-commands.md
 @./../_shared/react-redux-patterns.md
+@./../_shared/react-component-structure.md
 
 ## No `any` — hard rule
 
@@ -55,7 +56,6 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
     .exhaustive(); // Compile-time guarantee all cases handled
   ```
 - **Derive union types from constants** (`as const` + `typeof`/`keyof`) so the type and the values can't drift.
-- **`readonly` / immutability where mutation isn't intended** — component props, shared constants, exported config, and unmutated parameters. Prefer `readonly T[]` / `ReadonlyArray<T>` for inputs you don't mutate. Functions that mutate caller-owned data should make that behaviour explicit.
 - **Construct complete, well-typed objects where practical.** Prefer an object expression when it avoids partially initialised state or assertions. Incremental construction is fine when it is clearer and maintains the type's invariants.
 - **Treat `metabase-lib` opaque types as black boxes.** Use `metabase-lib` functions to work with types such as `Lib.Query`, rather than casting into their internal representation.
 - **Type async and error states explicitly** (a discriminated union or the data-layer's typed result) — never leave loading/error/empty implicit.

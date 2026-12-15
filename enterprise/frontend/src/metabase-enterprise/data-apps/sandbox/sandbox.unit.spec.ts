@@ -125,6 +125,39 @@ describe("createDataAppSandbox", () => {
       });
     });
 
+    it.each([
+      "StaticDashboard",
+      "InteractiveDashboard",
+      "EditableDashboard",
+      "CreateDashboardModal",
+      "useCreateDashboardApi",
+      "MetabotQuestion",
+      "useMetabot",
+    ])("replaces the SDK's %s with one that throws", async (name) => {
+      const sdkExport = () => "the SDK's";
+      const StaticQuestion = () => "the SDK's";
+      const { endowed } = await setup({
+        overrides: { sdkExports: { [name]: sdkExport, StaticQuestion } },
+      });
+      const sdk: unknown = endowed[DATA_APP_GLOBAL_NAMES.sdk];
+
+      expect(sdk).toHaveProperty("StaticQuestion", StaticQuestion);
+      expect(sdk).not.toHaveProperty(name, sdkExport);
+
+      const appExport: unknown =
+        typeof sdk === "object" && sdk !== null
+          ? Reflect.get(sdk, name)
+          : undefined;
+
+      if (typeof appExport !== "function") {
+        throw new Error(`The app got no ${name}`);
+      }
+
+      expect(() => {
+        Reflect.apply(appExport, undefined, []);
+      }).toThrow(`${name} isn't available in data apps.`);
+    });
+
     it("omits the dev jsx-runtime endowment unless one is provided", async () => {
       const withoutDev = await setup();
 

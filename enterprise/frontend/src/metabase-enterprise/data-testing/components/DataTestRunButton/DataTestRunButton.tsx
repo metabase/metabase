@@ -1,20 +1,27 @@
 import { useMemo } from "react";
-import { t } from "ttag";
 
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
 import type { DataTestType } from "metabase-types/api";
 
-import type { DataTestRunTriggeredFrom } from "../../analytics";
+import {
+  type DataTestRunTriggeredFrom,
+  trackDataTestTriggerManualRun,
+} from "../../analytics";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type { DataTest } from "../../types";
-import { getRunDataTestCacheKey, getRunStatusInfo } from "../../utils";
+import {
+  getRunDataTestCacheKey,
+  getRunErrorMessage,
+  getRunStatusInfo,
+  isMeteredDataTestType,
+} from "../../utils";
 
 type DataTestRunButtonProps = {
-  testType: DataTestType;
-  test: DataTest;
-  readOnly: boolean;
-  triggeredFrom: DataTestRunTriggeredFrom;
+  readonly testType: DataTestType;
+  readonly test: DataTest;
+  readonly readOnly: boolean;
+  readonly triggeredFrom: DataTestRunTriggeredFrom;
 };
 
 export function DataTestRunButton({
@@ -31,10 +38,14 @@ export function DataTestRunButton({
   const { sendErrorToast } = useMetadataToasts();
 
   const handleRun = async () => {
-    definition.trackManualRun({ testId: test.id, triggeredFrom });
+    trackDataTestTriggerManualRun({
+      testType,
+      testId: test.id,
+      triggeredFrom,
+    });
     const { error } = await runTest(test.id);
     if (error) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getRunErrorMessage(error));
     }
   };
 
@@ -44,6 +55,7 @@ export function DataTestRunButton({
       run={run}
       isLoading={isLoading}
       isDisabled={readOnly}
+      isMetered={isMeteredDataTestType(testType)}
       onRun={handleRun}
     />
   );

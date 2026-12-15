@@ -18,6 +18,7 @@
    [metabase.lib-be.metadata.jvm :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as queries.card]
@@ -225,7 +226,8 @@
               (is (every? #(contains? metric-dim-ids (:id %)) (:dimensions g))))))))))
 
 (deftest dimensions-first-read-statement-count-test
-  (testing "GET /api/exploration/dimensions heals metrics without dimensions with no more statements per metric than writing their dimensions, which differ from one metric to the next, takes"
+  (testing "GET /api/exploration/dimensions, for metrics with no curated list, runs no more extra statements per added
+            metric than writing their curated lists does; the lists differ from one metric to the next"
     (with-sample-metrics-archived
       (mt/with-model-cleanup [:model/Card]
         (let [query   (dissoc (let [mp (mt/metadata-provider)]
@@ -240,21 +242,23 @@
                                                            :display                "scalar"
                                                            :visualization_settings {}
                                                            :dataset_query          query})))))
-              clear!  (fn [ids] (t2/update! :model/Card :id [:in ids] {:dimensions nil :dimension_mappings nil}))
               extra   (fn [user n]
                         (let [ids     (create! n)
-                              healing (events.tu/real-statement-count!
+                              reading (events.tu/real-statement-count!
                                        #(mt/user-http-request user :get 200 "exploration/dimensions"))
-                              stored  (t2/select :model/Card :id [:in ids])
-                              _       (clear! ids)
+                              _       (run! metrics.tu/store-default-dimensions! ids)
+                              stored  (mapv (fn [id] {:id id, :curated_dimensions (metrics.tu/curated-dimensions id)})
+                                            ids)
+                              _       (t2/update! :model/Card :id [:in ids] {:curated_dimensions nil})
                               writing (events.tu/real-statement-count!
-                                       #(queries.card/update-cards! (mapv (fn [row] (select-keys row [:id :dimensions :dimension_mappings])) stored)))]
-                          [healing writing]))]
+                                       #(queries.card/update-cards! stored))]
+                          [reading writing]))]
           (doseq [user [:crowberto :rasta]]
             (extra user 2)
-            (let [[small-heal small-write] (extra user 4)
-                  [large-heal large-write] (extra user 12)]
-              (is (<= (- large-heal small-heal) (- large-write small-write)) (str user)))))))))
+            (let [[small-read small-write] (extra user 4)
+                  [large-read large-write] (extra user 12)]
+              (is (< 0 (- large-write small-write)) (str user " premise: writing more lists takes more statements"))
+              (is (<= (- large-read small-read) (- large-write small-write)) (str user)))))))))
 
 (deftest dimensions-search-by-name-test
   (testing "GET /api/exploration/dimensions filters case-insensitively by metric name"
@@ -325,22 +329,11 @@
                                                           (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                                                               (lib/aggregate (lib/count))))}]
         (let [good-id "11111111-1111-1111-1111-111111111111"
-              bad-id  "22222222-2222-2222-2222-222222222222"
-              good-mapping {:dimension-id good-id
-                            :type         :table
-                            :target       [:field {} (mt/id :venues :name)]
-                            :table-id     (mt/id :venues)}
-              bad-mapping  {:dimension-id bad-id
-                            :type         :table
-                            :target       [:field {} 999999999]
-                            :table-id     (mt/id :venues)}]
-          ;; Replace whatever sync wrote with a minimal pair: one resolvable, one not.
+              bad-id  "22222222-2222-2222-2222-222222222222"]
+          ;; A minimal curated list: one entry whose column exists, one whose column does not.
           (t2/update! :model/Card :id (:id metric)
-                      {:dimensions         [{:id good-id :name "NAME" :display-name "Good"
-                                             :effective-type :type/Text}
-                                            {:id bad-id  :name "ZZZ"  :display-name "Unresolvable"
-                                             :effective-type :type/Text}]
-                       :dimension_mappings [good-mapping bad-mapping]})
+                      {:curated_dimensions [{:id good-id :name "NAME" :column "NAME" :display-name "Good"}
+                                            {:id bad-id :name "ZZZ" :column "ZZZ" :display-name "Unresolvable"}]})
           (let [response   (mt/user-http-request :rasta :get 200 "exploration/dimensions")
                 the-metric (first (filter #(= (:id metric) (:id %)) (:metrics response)))]
             (is (some? the-metric) "metric should be present in response")
@@ -724,16 +717,12 @@
                          (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
                              (lib/aggregate (lib/count))
                              (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :products :created_at)) :month))))
-   :dimensions         [{:id                    (duid "prod-created")
+   :curated_dimensions [{:id                    (duid "prod-created")
+                         :name                  "CREATED_AT"
+                         :column                "CREATED_AT"
                          :display-name          "Created At"
-                         :effective-type        :type/DateTime
-                         :status                :status/active
                          :default               true
-                         :default-temporal-unit :month}]
-   :dimension_mappings [{:type         :table
-                         :table-id     (mt/id :products)
-                         :dimension-id (duid "prod-created")
-                         :target       [:field {} (mt/id :products :created_at)]}]})
+                         :default-temporal-unit :month}]})
 
 (defn- query-types
   [queries]
@@ -1750,6 +1739,45 @@
   "Required display + visualization_settings for summary/append requests."
   {:display                "bar"
    :visualization_settings {:graph.dimensions ["x"] :graph.metrics ["y"]}})
+
+(deftest exploration-append-goal-reference-test
+  (testing "Appending a chart whose goal reads a missing card is refused and adds no card"
+    (mt/with-model-cleanup [:model/User]
+      (let [[u] (user/create-users! [{:email "append-goal@example.com"}])]
+        (mt/with-temp [:model/Card metric (valid-metric-card (:id u))]
+          (let [resp (create-exploration! u
+                                          {:name       "append-goal"
+                                           :metrics    [{:card_id            (:id metric)
+                                                         :dimension_mappings [{:dimension_id (duid "d1")
+                                                                               :table_id     (mt/id :venues)
+                                                                               :target       ["field" (mt/id :venues :price) nil]}]}]
+                                           :dimensions [{:dimension_id   (duid "d1")
+                                                         :display_name   "Price"
+                                                         :effective_type "type/Number"}]})
+                eid  (:id resp)
+                qid  (-> resp :threads first :queries first :id)
+                doc  (t2/select-one :model/Document :exploration_id eid)]
+            (store-fake-result! qid {:status    :completed
+                                     :data      {:cols [{:name "x" :source :breakout}
+                                                        {:name "y" :source :aggregation}]
+                                                 :rows [["a" 3] ["b" 1]]}
+                                     :row_count 2})
+            (mark-done! qid)
+            (t2/update! :model/ExplorationQuery :id qid {:dataset_query (:dataset_query metric)})
+            (mt/user-http-request u :post 404
+                                  (format "exploration/%d/summary/append" eid)
+                                  {:exploration_query_ids  [qid]
+                                   :display                "gauge"
+                                   :visualization_settings {:gauge.segments [{:min   {:type   "card"
+                                                                                      :id     Integer/MAX_VALUE
+                                                                                      :column "count"}
+                                                                              :max   100
+                                                                              :color "red"}]}})
+            (is (not (t2/exists? :model/Card :document_id (:id doc))))
+            (testing "the same chart without the goal appends"
+              (mt/user-http-request u :post 200
+                                    (format "exploration/%d/summary/append" eid)
+                                    (assoc append-display+viz :exploration_query_ids [qid])))))))))
 
 (deftest exploration-append-records-stored-result-use-test
   (testing "Appending a static cardEmbed records a stored_result_use row tying the snapshot to the new Card"

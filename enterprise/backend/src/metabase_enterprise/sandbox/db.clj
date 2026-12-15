@@ -1,4 +1,4 @@
-(ns metabase-enterprise.sandbox.db
+(ns ^{:instrument/args true} metabase-enterprise.sandbox.db
   "Application database queries for the sandbox module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions."
   (:require
@@ -184,8 +184,8 @@
   []
   (t2/select :model/Card
              {:select [:c.id :c.dataset_query :c.database_id :c.card_schema
-                       ;; required alongside :card_schema for the Card schema upgrade
-                       :c.type :c.entity_id :c.result_metadata :c.dimensions :c.dimension_mappings]
+                       ;; required alongside :dataset_query and :card_schema for the Card schema upgrade
+                       :c.result_metadata]
               :from   [[(t2/table-name :model/Card) :c]]
               :where  [:exists ^:allow-subquery {:select [[[:inline 1]]]
                                                  :from   [[(t2/table-name :model/Sandbox) :s]]
@@ -199,3 +199,10 @@
     (let [id-text [:cast (u/qualified-key (t2/table-name :model/Sandbox) :id) (if (= :mysql (mdb/db-type)) :char :text)]]
       {:select [[(u/qualified-key (t2/table-name :model/Sandbox) :id) :entity_id] [id-text :name] [id-text :location]]
        :from   [(t2/table-name :model/Sandbox)]})))
+
+(mu/defn default-worktree-cards-exist? :- :boolean
+  "Whether every one of `card-ids` names a Card of the default worktree."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (let [card-ids (distinct card-ids)]
+    (= (count card-ids)
+       (t2/count :model/Card :id [:in card-ids] :worktree_id mdb/default-worktree-id))))

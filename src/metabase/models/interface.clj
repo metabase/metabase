@@ -226,16 +226,27 @@
    :out (comp (catch-normalization-exceptions #_{:clj-kondo/ignore [:deprecated-var]} mbql.normalize/normalize-field-ref)
               json-out-with-keywordization)})
 
+(defn- without-remap-dictionaries
+  "`cols` without `:lib/internal-remap` and `:lib/external-remap`. The internal remap is the Field's whole FieldValues
+  dictionary, including labels for rows a sandboxed reader of the Card can't see."
+  [cols]
+  (cond->> cols
+    (sequential? cols) (mapv #(cond-> % (map? %) (dissoc :lib/internal-remap :lib/external-remap)))))
+
+(defn- result-metadata-in
+  [metadata]
+  (json-in (without-remap-dictionaries metadata)))
+
 (defn- result-metadata-out
   "Transform the Card result metadata as it comes out of the DB. Convert columns to keywords where appropriate."
   [metadata]
   ;; TODO -- can we make this whole thing a lazy seq?
   (when-let [metadata (not-empty (json-out-with-keywordization metadata))]
-    (not-empty (mapv lib/normalize-result-metadata-column metadata))))
+    (not-empty (mapv lib/normalize-result-metadata-column (without-remap-dictionaries metadata)))))
 
 (def transform-result-metadata
   "Transform for card.result_metadata like columns."
-  {:in  json-in
+  {:in  result-metadata-in
    :out result-metadata-out})
 
 (def transform-keyword
@@ -551,7 +562,7 @@
     nil
 
     (true? (:enable_embedding changes))
-    [:coalesce :initially_published_at :%now]
+    [:coalesce :initially_published_at [:now]]
 
     (contains? changes :enable_embedding)
     nil
@@ -559,7 +570,7 @@
     :else
     [:case
      [:and [:= :enable_embedding true] [:= :initially_published_at nil]]
-     :%now
+     [:now]
      :else :initially_published_at]))
 
 (defn add-initially-published-at
@@ -615,6 +626,12 @@
     (methodical/prefer-method! #'t2.before-insert/before-insert hook trait))
   (doseq [hook [:hook/timestamped? :hook/updated-at-timestamped?]]
     (methodical/prefer-method! #'t2.before-update/before-update hook trait)))
+
+(methodical/defmethod t2.pipeline/results-transform :around [:toucan.result-type/instances :hook/worktree-id]
+  "Leaves `worktree_id` out of the rows of a model with `:hook/worktree-id` before its after-select hooks see them."
+  [query-type model]
+  (comp (map #(dissoc % :worktree_id))
+        (next-method query-type model)))
 
 (defn- check-hook-runs-no-statement
   "Calls `thunk`, the `phase` hook of `model`, and throws when it ran an app-DB statement through Toucan."
@@ -699,14 +716,14 @@
 
 (defn- check-not-sql-string
   "Throws when the Toucan query `query`, a SQL string or `[sql & params]` that is not run against a warehouse Database,
-  reads or writes rows, which an app-DB query must express in Honey SQL, unless Funny SQL compiled it."
+  reads or writes rows, which an app-DB query must express in Funny SQL, unless Funny SQL compiled it."
   [query]
   (let [sql (if (string? query) query (first query))]
     (when (and (string? sql)
                (not (:metabase.funnysql.core/compiled (meta query)))
                (not (instance-of? :model/Database t2.connection/*current-connectable*))
                (re-find row-statement-pattern sql))
-      (throw (ex-info (format (str "An app-DB query must be Honey SQL, not the SQL string %s; write it as a Honey SQL map "
+      (throw (ex-info (format (str "An app-DB query must be Funny SQL, not the SQL string %s; write it as a Funny SQL map "
                                    "with (t2/table-name :model/X) table names")
                               (pr-str sql))
                       {:sql sql})))))

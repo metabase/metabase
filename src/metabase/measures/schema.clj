@@ -1,32 +1,37 @@
 (ns metabase.measures.schema
   (:require
+   [clojure.string :as str]
    [malli.util :as mut]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.measure :as lib.schema.measure]
    [metabase.models.schema :as models.schema]
    [metabase.users.schema]
    [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.malli.humanize :as mu.humanize]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]))
 
 (set! *warn-on-reflection* true)
 
-(mr/def ::definition
-  "Schema for a measure's `:definition`; accepts a full MBQL query, converting legacy MBQL on decode."
+(mr/def ::measure.definition
+  "The `:definition` column of a Measure, decoded: a single-stage query with a source table and exactly one
+  aggregation, converting legacy MBQL on decode."
   [:schema
    {:description (deferred-tru "value must be a valid MBQL query with a source table.")}
    [:and
     ::lib-be.schema/maybe-legacy-query
     [:fn
      {:error/fn (fn [_ _] (str (deferred-tru "measure definition must have a source table")))}
-     #(some? (lib/primary-source-table-id %))]]])
-
-(mr/def ::measure.definition
-  "The `:definition` column of a Measure, decoded."
-  ::lib-be.schema/maybe-legacy-query)
+     #(some? (lib/primary-source-table-id %))]
+    [:fn
+     {:error/fn (fn [{:keys [value]} _]
+                  (let [error (mu.humanize/humanize (mr/explain ::lib.schema.measure/definition value))]
+                    (if (sequential? error) (str/join ", " error) (str error))))}
+     #(mr/validate ::lib.schema.measure/definition %)]]])
 
 (mr/def ::measure.dimension
   "One entry of the `:dimensions` column of a Measure, decoded."
@@ -50,7 +55,7 @@
    [:archived           {:optional true} [:maybe :boolean]]
    [:definition         {:optional true} [:maybe ::measure.definition]]
    [:created_at         {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at         {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at         {:optional true} [:maybe [:or ms/TemporalInstant [:= :updated_at]]]]
    [:entity_id          {:optional true} [:maybe :string]]
    [:dimensions         {:optional true} [:maybe [:sequential ::measure.dimension]]]
    [:dimension_mappings {:optional true} [:maybe [:sequential ::measure.dimension-mapping]]]])
@@ -79,8 +84,9 @@
     [:definition ::measure.definition]]])
 
 (mr/def ::external-measure
-  "A Measure as serialization writes it, with portable references in place of ids."
-  [:schema {:registry lib-be.schema/external-registry}
+  "A Measure as serialization writes it, with portable references in place of ids, whose definition an import checks
+  against [[::measure.definition]] once its references resolve."
+  [:schema {:registry (assoc lib-be.schema/external-registry ::measure.definition ::lib-be.schema/maybe-legacy-query)}
    [:merge
     [:select-keys ::measure [:name :archived :description :entity_id :creator_id :definition]]
     [:map {:closed true}

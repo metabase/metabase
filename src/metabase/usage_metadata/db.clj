@@ -1,4 +1,4 @@
-(ns metabase.usage-metadata.db
+(ns ^{:instrument/args true} metabase.usage-metadata.db
   "Application database queries for the usage metadata module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -15,7 +15,7 @@
   `started-before`, grouped by hash."
   [started-at     :- ms/TemporalInstant
    started-before :- ms/TemporalInstant]
-  (t2/select [:model/QueryExecution :hash [:%count.* :n]]
+  (t2/select [:model/QueryExecution :hash [[:count :*] :n]]
              {:where    [:and
                          [:>= :started_at started-at]
                          [:<  :started_at started-before]]
@@ -245,6 +245,5 @@
 (mu/defn unarchived-metric-cards
   "The id, Database id, query, and schema of the unarchived metric Cards."
   []
-  (t2/select [:model/Card :id :database_id :dataset_query :card_schema :type :entity_id :result_metadata :dimensions
-              :dimension_mappings]
+  (t2/select [:model/Card :id :database_id :dataset_query :card_schema :type :entity_id :result_metadata]
              :type "metric" :archived false))

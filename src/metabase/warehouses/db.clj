@@ -1,4 +1,4 @@
-(ns metabase.warehouses.db
+(ns ^{:instrument/args true} metabase.warehouses.db
   "Application database queries for the warehouses module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -19,6 +19,12 @@
   (mdb/select-batched-map #(t2/select-fn->fn :id :router_database_id :model/Database
                                              :id [:in %]
                                              :router_database_id [:not= nil])
+                          database-ids))
+
+(mu/defn router-ids-among :- [:maybe [:set ::lib.schema.id/database]]
+  "The ids among `database-ids` of the Databases that route to a destination, or nil."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched-set #(t2/select-fn-set :router_database_id :model/Database :router_database_id [:in %])
                           database-ids))
 
 (mu/defn lock-databases! :- :nil
@@ -57,6 +63,15 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Database :id [:in %]) database-ids))
 
+(mu/defn non-audit-non-destination-databases
+  "The id, name, engine, initial sync status, sync schedule and sample and stub flags of each Database that is neither
+  the audit Database nor a routing destination, ordered by name. It does not check the current user."
+  []
+  (t2/select [:model/Database :id :name :engine :initial_sync_status :metadata_sync_schedule :is_sample :is_stub]
+             :is_audit false
+             :router_database_id nil
+             {:order-by [[[:lower :name] :asc] [:id :asc]]}))
+
 (mu/defn database-by-name
   "The Database named `database-name`, or nil."
   [database-name :- :string]
@@ -82,7 +97,7 @@
 (mu/defn health-check-candidate-ids
   "The `:id` of the lowest-id non-audit, non-sample, non-stub, non-destination Database of each engine."
   []
-  (t2/query {:select   [[:%min.id :id]]
+  (t2/query {:select   [[[:min :id] :id]]
              :from     [(t2/table-name :model/Database)]
              :where    [:and
                         [:= :is_audit false]
@@ -100,7 +115,7 @@
 (mu/defn active-tables-for-database
   "The active Tables of the Database with `database-id`, in case-insensitive display name order."
   [database-id :- ::lib.schema.id/database]
-  (t2/select :model/Table :db_id database-id :active true {:order-by [[:%lower.display_name :asc]]}))
+  (t2/select :model/Table :db_id database-id :active true {:order-by [[[:lower :display_name] :asc]]}))
 
 (mu/defn active-tables-for-databases
   "The active Tables of the Databases with `database-ids`, in database then display name order."
@@ -108,7 +123,7 @@
   (mdb/select-batched #(t2/select :model/Table
                                   :db_id  [:in %]
                                   :active true
-                                  {:order-by [[:db_id :asc] [:%lower.display_name :asc]]})
+                                  {:order-by [[:db_id :asc] [[:lower :display_name] :asc]]})
                       (sort (distinct database-ids))))
 
 (mu/defn active-table-ids-for-database

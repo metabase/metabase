@@ -6,6 +6,7 @@ import _ from "underscore";
 import { TitleAndDescription } from "metabase/common/components/TitleAndDescription";
 import CS from "metabase/css/core/index.css";
 import TransitionS from "metabase/css/core/transitions.module.css";
+import { CollapsibleParametersRow } from "metabase/dashboard/components/CollapsibleParametersRow";
 import DashboardS from "metabase/dashboard/components/Dashboard/Dashboard.module.css";
 import { FixedWidthContainer } from "metabase/dashboard/components/Dashboard/DashboardComponents";
 import { ExportAsPdfButton } from "metabase/dashboard/components/DashboardHeader/buttons/ExportAsPdfButton";
@@ -158,6 +159,15 @@ export const EmbedFrame = ({
           : draftParameterValues,
       })
     : [];
+  const parametersListProps = {
+    cardId: question?.id(),
+    dashboardId: dashboard?.id,
+    parameters: valuePopulatedParameters,
+    setParameterValue,
+    hideParameters,
+    setParameterValueToDefault,
+    enableParameterRequiredBehavior,
+  };
 
   useSyncUrlParameters({
     parameters: valuePopulatedParameters,
@@ -287,17 +297,25 @@ export const EmbedFrame = ({
               data-testid="fixed-width-filters"
               isFixedWidth={dashboard?.width === "fixed"}
             >
-              <ParametersListComponent
-                cardId={question?.id()}
-                dashboardId={dashboard?.id}
-                parameters={valuePopulatedParameters}
-                setParameterValue={setParameterValue}
-                hideParameters={hideParameters}
-                setParameterValueToDefault={setParameterValueToDefault}
-                enableParameterRequiredBehavior={
-                  enableParameterRequiredBehavior
-                }
-              />
+              {isDashboard ? (
+                <CollapsibleParametersRow
+                  parameters={getVisibleParameters(
+                    valuePopulatedParameters,
+                    hideParameters,
+                  )}
+                >
+                  {({ listRef, listClassName, hiddenParameterIds }) => (
+                    <ParametersList
+                      {...parametersListProps}
+                      ref={listRef}
+                      className={listClassName}
+                      hiddenParameterIds={hiddenParameterIds}
+                    />
+                  )}
+                </CollapsibleParametersRow>
+              ) : (
+                <ParametersListComponent {...parametersListProps} />
+              )}
             </FixedWidthContainer>
           </FullWidthContainer>
         )}

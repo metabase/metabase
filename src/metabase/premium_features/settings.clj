@@ -382,12 +382,20 @@
   :data-complexity-score)
 
 (define-premium-feature enable-writable-connection?
-  "Should we allow admins to configure separate write connection credentials?"
-  :writable-connection)
+  "Should we allow admins to configure separate write connection credentials? Pro and Enterprise plans grant
+  `:writable-connection-basic`; the Advanced Transforms add-on grants `:writable-connection`, which also meters transforms."
+  :writable-connection
+  :getter #(and config/ee-available?
+                (or (has-feature? :writable-connection)
+                    (has-feature? :writable-connection-basic))))
 
 (define-premium-feature ^{:added "0.61.0"} enable-ai-controls?
   "Should we enable AI controls (metabot permissions, scope management)?"
   :ai-controls)
+
+(define-premium-feature ^{:added "0.67.0"} enable-metabot-doctor?
+  "Should we allow superusers to troubleshoot this instance with the Metabot doctor?"
+  :metabot-doctor)
 
 (define-premium-feature ^{:added "0.62.0"} enable-schema-viewer?
   "Should we allow users to view database schemas as ER diagrams?"
@@ -437,6 +445,7 @@
    :etl_connections_pg             (enable-etl-connections-pg?)
    :hosting                        (is-hosted?)
    :metabot-v3                     (enable-metabot-v3?)
+   :metabot-doctor                 (enable-metabot-doctor?)
    :metabase-ai-managed            (enable-metabase-ai-managed?)
    :multi-factor-auth              (enable-multi-factor-auth?)
    :offer-metabase-ai-managed      (enable-offer-metabase-ai-managed?)

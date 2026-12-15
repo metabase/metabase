@@ -1,4 +1,6 @@
 import type {
+  UndoUnsubscribeRequest,
+  UndoUnsubscribeResponse,
   UnsubscribeRequest,
   UnsubscribeResponse,
 } from "metabase-types/api";
@@ -18,8 +20,8 @@ export const pulseApi = Api.injectEndpoints({
       }),
     }),
     undoUnsubscribeFromPulse: builder.mutation<
-      UnsubscribeResponse,
-      UnsubscribeRequest
+      UndoUnsubscribeResponse,
+      UndoUnsubscribeRequest
     >({
       query: (body) => ({
         method: "POST",

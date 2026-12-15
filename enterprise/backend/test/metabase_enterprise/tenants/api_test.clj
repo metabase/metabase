@@ -6,6 +6,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.users.models.user :as user]
    [toucan2.core :as t2]))
@@ -898,3 +899,11 @@
                                           {:name            (mt/random-name)
                                            :parent_id       shared-id
                                            :authority_level "official"})))))))))
+
+(deftest create-tenant-in-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-model-cleanup [:model/Tenant]
+      (is (= "Tenants can only be created in the default worktree."
+             (mt/user-http-request :crowberto :post 400 "ee/tenant" (worktree.tu/worktree-request-options worktree-id)
+                                   {:name "Worktree tenant" :slug "worktree-tenant"})))
+      (is (not (t2/exists? :model/Tenant :slug "worktree-tenant"))))))

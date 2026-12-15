@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.models.card-test-test
-  "CardTest model behavior: JSON columns, the newest run, what deleting a test or its card does, and permissions."
+  "CardTest model behavior: JSON columns, what deleting a test or its card does, and permissions."
   (:require
    [clojure.test :refer [deftest is testing]]
    [metabase-enterprise.data-testing.db :as data-testing.db]
@@ -55,18 +55,6 @@
                                               :inputs       []
                                               :expectations [{:type "empty" :name "no sql"}]})))
     (is (zero? (t2/count (t2/table-name :model/CardTest) :card_id card-id)))))
-
-(deftest last-run-hydration-finds-only-card-runs-test
-  (mt/with-temp [:model/Card        {card-id :id} {}
-                 :model/CardTest    {test-id :id :as card-test} {:card_id card-id}
-                 :model/DataTestRun _                           {:test_type :card, :test_id test-id}
-                 :model/DataTestRun {card-run :id}              {:test_type :card, :test_id test-id}
-                 :model/DataTestRun _                           {:test_type :transform, :test_id test-id}]
-    (testing "the newest run of the test, not a run of a transform test with the same id"
-      (is (= card-run (-> (t2/hydrate card-test :last_run) :last_run :id))))
-    (testing "a test with no runs has none"
-      (mt/with-temp [:model/CardTest other {:card_id card-id}]
-        (is (nil? (:last_run (t2/hydrate other :last_run))))))))
 
 (deftest deleting-a-card-test-keeps-its-runs-test
   (mt/with-temp [:model/Card        {card-id :id} {}
@@ -197,14 +185,15 @@
                  :model/CardTest card-test     {:card_id card-id}]
     (testing "premise: the card has no query"
       (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id))))
-    (testing "an admin may save and run the test"
+    (testing "an admin may write the test but not run it or create one: its query names no database"
       (mt/with-current-user (mt/user->id :crowberto)
-        (is (= {:run true :write true}
-               {:run   (boolean (mi/can-query? (t2/hydrate card-test :can_query)))
-                :write (boolean (mi/can-write? (t2/hydrate card-test :can_write)))}))))
-    (testing "another user who reads and edits the card may too: running and editing need no native queries"
+        (is (= {:run false :create false :write true}
+               {:run    (boolean (mi/can-query? (t2/hydrate card-test :can_query)))
+                :create (boolean (mi/can-create? :model/CardTest {:card_id card-id}))
+                :write  (boolean (mi/can-write? (t2/hydrate card-test :can_write)))}))))
+    (testing "another user who reads and edits it may save but not run its test"
       (mt/with-current-user (mt/user->id :rasta)
-        (is (= {:run true :write true}
+        (is (= {:run false :write true}
                {:run   (boolean (mi/can-query? (t2/hydrate card-test :can_query)))
                 :write (boolean (mi/can-write? (t2/hydrate card-test :can_write)))}))))))
 
@@ -263,6 +252,14 @@
                 (is (= (mapv #(boolean (some-> (data-testing.db/card (:card_id %)) (t2/hydrate :can_write) mi/can-write?)) tests)
                        (:values (hydrate 6))))))))))))
 
+(defn- mbql-card
+  "Attributes of a card in the collection `collection-id` whose query is MBQL on the Table `table-id` of the Database
+  `db-id`."
+  [collection-id db-id table-id]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    {:collection_id collection-id
+     :dataset_query (lib/query mp (lib.metadata/table mp table-id))}))
+
 (deftest can-write-statements-do-not-grow-with-databases-test
   (mt/with-non-admin-groups-no-root-collection-perms
     (mt/with-temp [:model/Database   {d1 :id}       {:engine :h2 :details (:details (mt/db))}
@@ -278,12 +275,13 @@
           (perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :query-builder-and-native))
         (perms/set-database-permission! (perms-group/all-users) d6 :perms/create-queries :query-builder)
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) writable)
-        (mt/with-temp [:model/Card {c1 :id} (native-card writable d1)
-                       :model/Card {c2 :id} (native-card writable d2)
-                       :model/Card {c3 :id} (native-card writable d3)
-                       :model/Card {c4 :id} (native-card writable d4)
-                       :model/Card {c5 :id} (native-card writable d5)
-                       :model/Card {c6 :id} (native-card writable d6)]
+        (mt/with-temp [:model/Table {table-6 :id} {:db_id d6 :name "OTHER" :schema "PUBLIC" :active true}
+                       :model/Card  {c1 :id}      (native-card writable d1)
+                       :model/Card  {c2 :id}      (native-card writable d2)
+                       :model/Card  {c3 :id}      (native-card writable d3)
+                       :model/Card  {c4 :id}      (native-card writable d4)
+                       :model/Card  {c5 :id}      (native-card writable d5)
+                       :model/Card  {c6 :id}      (mbql-card writable d6 table-6)]
           (mt/with-current-user (mt/user->id :rasta)
             (let [tests   (mapv #(t2/instance :model/CardTest {:id %1 :card_id %2}) (range 6) [c1 c2 c3 c4 c5 c6])
                   hydrate (fn [k n]
@@ -351,7 +349,7 @@
               (is (= (all :create :update-inputs :update-name :move-runnable :run)
                      (answers :rasta true :query-builder-and-native))))
             (testing "permission to run the card without native queries"
-              (is (= (all :update-name :move-runnable :run)
+              (is (= (all :update-name)
                      (answers :rasta true :query-builder))))
             (testing "native queries without permission to run the card"
               (is (= (all) (answers :rasta false :query-builder-and-native))))

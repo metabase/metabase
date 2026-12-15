@@ -532,7 +532,7 @@
                                                       "ee/content-diagnostics/stale" :query prefix))]
                 (is (=? {:id         finding-id
                          :entity_id  card-id
-                         :can_write true}
+                         :can_write_entity true}
                         (some #(when (= finding-id (:id %)) %) rows))))
               (finally
                 (t2/query {:update (t2/table-name :model/Card)

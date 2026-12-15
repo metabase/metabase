@@ -5,6 +5,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { FlexContainer } from "../../FlexContainer/FlexContainer";
 import { ResizeNode } from "../../ResizeNode/ResizeNode";
 import { SupportingText } from "../../SupportingText/SupportingText";
+import { HandleEditorDrop } from "../HandleEditorDrop";
 import { type DroppedCardEmbedNodeData, findNodeParentAndPos } from "../utils";
 
 import { handleCardDropOnCard } from "./cardToCard";
@@ -68,6 +69,7 @@ function makeEditor(content: JSONContent[]) {
       FlexContainer,
       ResizeNode,
       SupportingText,
+      HandleEditorDrop,
     ],
     content: { type: "doc", content },
   });
@@ -246,6 +248,61 @@ describe("card drop handlers", () => {
 
     expect(editor.getText()).not.toContain("Lorem ipsum");
     expect(getFlexContainerCardIds(editor)).toEqual([[1, 2, 3]]);
+
+    editor.destroy();
+  });
+
+  it("undoes moving card out of flexContainer in one step", () => {
+    const editor = makeEditor([
+      resizeNode(flexContainer([card(1), card(2)])),
+      { type: "paragraph", content: [{ type: "text", text: "Lorem ipsum" }] },
+      resizeNode(card(3)),
+      { type: "paragraph" },
+    ]);
+    const docBefore = editor.state.doc;
+
+    handleCardDropOnCard(
+      dropCardOnCard(editor, 1, 3, "left"),
+      findCard(editor, 3).node,
+    );
+    expect(getFlexContainerCardIds(editor)).toEqual([[1, 3]]);
+
+    editor.commands.undo();
+
+    expect(editor.state.doc.eq(docBefore)).toBe(true);
+
+    editor.destroy();
+  });
+
+  it("undoes dropping card from flexContainer onto paragraph in one step", () => {
+    const editor = makeEditor([
+      resizeNode(flexContainer([card(1), card(2)])),
+      { type: "paragraph", content: [{ type: "text", text: "Lorem ipsum" }] },
+    ]);
+    const docBefore = editor.state.doc;
+    const { view } = editor;
+    const dragged = findCard(editor, 1);
+    const paragraphPos = docBefore.child(0).nodeSize + 1;
+    jest
+      .spyOn(view, "posAtCoords")
+      .mockReturnValue({ pos: paragraphPos, inside: -1 });
+    const event: DragEvent = Object.assign(
+      new MouseEvent("drop", { clientY: 1000 }),
+      { dataTransfer: null },
+    );
+    const slice = docBefore.slice(dragged.pos, dragged.pos + 1);
+
+    const handled = view.someProp("handleDrop", (handleDrop) =>
+      handleDrop(view, event, slice, true),
+    );
+
+    expect(handled).toBe(true);
+    expect(getFlexContainerCardIds(editor)).toEqual([]);
+    expect(getCardIds(editor)).toEqual([2, 1]);
+
+    editor.commands.undo();
+
+    expect(editor.state.doc.eq(docBefore)).toBe(true);
 
     editor.destroy();
   });
