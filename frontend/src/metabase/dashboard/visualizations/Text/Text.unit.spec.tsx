@@ -156,6 +156,7 @@ describe("Text", () => {
       });
 
       expect(screen.getByText("Link")).toHaveAttribute("href", "/dashboard/1");
+      expect(screen.getByText("Link")).not.toHaveAttribute("target");
       expect(screen.getByRole("img")).toHaveAttribute("src", "/app/img.png");
     });
 
@@ -182,6 +183,36 @@ describe("Text", () => {
         setup({ settings: getSettingsWithText("[Link](/dashboard/1)") });
 
         expect(screen.getByText("Link")).not.toHaveAttribute("target");
+      });
+    });
+
+    describe("under a basename with an origin", () => {
+      setupBasename("https://mb.example.com/metabase");
+
+      it.each([{ url: "/dashboard/1" }, { url: "/metabase/dashboard/1" }])(
+        "should open the root-relative link $url in a new tab",
+        ({ url }) => {
+          setup({ settings: getSettingsWithText(`[Link](${url})`) });
+
+          const link = screen.getByText("Link");
+          expect(link).toHaveAttribute(
+            "href",
+            "https://mb.example.com/metabase/dashboard/1",
+          );
+          expect(link).toHaveAttribute("target", "_blank");
+          expect(link).toHaveAttribute("rel", "noreferrer");
+        },
+      );
+
+      it("should keep an absolute link as written", () => {
+        setup({
+          settings: getSettingsWithText("[Link](https://example.com/a)"),
+        });
+
+        const link = screen.getByText("Link");
+        expect(link).toHaveAttribute("href", "https://example.com/a");
+        expect(link).toHaveAttribute("target", "_blank");
+        expect(link).toHaveAttribute("rel", "noreferrer");
       });
     });
   });

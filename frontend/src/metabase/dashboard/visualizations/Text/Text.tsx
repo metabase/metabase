@@ -53,14 +53,19 @@ const getSettingsStyle = (
 });
 
 const REMARK_PLUGINS = [remarkGfm];
+const EXTERNAL_LINK_PROPS = { rel: "noreferrer", target: "_blank" };
 const REHYPE_PLUGINS: Options["rehypePlugins"] = [
-  [rehypeExternalLinks, { rel: ["noreferrer"], target: "_blank" }],
+  [rehypeExternalLinks, EXTERNAL_LINK_PROPS],
 ];
 
 const COMPONENTS: Components = {
-  a: ({ node, href, ...props }) => (
-    <a {...props} href={href && getUrlUnderBasename(href)} />
-  ),
+  a: ({ node, href, ...props }) => {
+    const url = href && getUrlUnderBasename(href);
+    // rehypeExternalLinks saw the root-relative href, before the embedding SDK's basename gave it an origin
+    const gotOrigin = url !== href && !url?.startsWith("/");
+
+    return <a {...props} {...(gotOrigin && EXTERNAL_LINK_PROPS)} href={url} />;
+  },
   img: ({ node, src, ...props }) => (
     <img {...props} src={src && getUrlUnderBasename(src)} />
   ),
