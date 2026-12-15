@@ -273,6 +273,18 @@
                     :order-by [[(task-history-column :started_at) :desc] [(task-history-column :id) :desc]]
                     :limit    limit)))
 
+(mu/defn task-history-logs
+  "A map of id to the `logs` of each of the TaskHistory rows with `ids`. It reads only these two columns. It does not
+  check the current user: the caller makes sure that the user may read task history."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-map #(t2/select-pk->fn :logs [:model/TaskHistory :id :logs] :id [:in %]) ids))
+
+(mu/defn task-history-with-logs
+  "The TaskHistory row with `id`, with its `logs`, or nil when there is none. It does not check the current user: the
+  caller makes sure that the user may read task history."
+  [id :- ms/PositiveInt]
+  (t2/select-one [:model/TaskHistory :id :task :db_id :status :started_at :ended_at :logs] :id id))
+
 (mu/defn database-sync-summaries
   "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
   successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at

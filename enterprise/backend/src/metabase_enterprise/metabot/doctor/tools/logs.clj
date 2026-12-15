@@ -1,8 +1,10 @@
 (ns metabase-enterprise.metabot.doctor.tools.logs
-  "The doctor tool that reads the recent logs of this Metabase node: `read_logs`. It reads the in-memory log buffer of
-  [[metabase.logger.core]], filters it here on the server, and returns at most [[max-entries]] events.
+  "The doctor tools that read logs:
+  - `read_logs` reads the recent logs of this Metabase node from the in-memory log buffer of [[metabase.logger.core]].
+    It filters them here on the server, and returns at most [[max-entries]] events.
+  - `read_task_logs` reads the log lines that one task history row keeps, from any node, with the same limits.
 
-  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
+  Their output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
   hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
   quote a password.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
@@ -13,6 +15,7 @@
    [metabase.config.core :as config]
    [metabase.logger.core :as logger]
    [metabase.metabot.tools.core :as tools]
+   [metabase.task-history.core :as task-history]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
@@ -225,3 +228,82 @@
 (def read-logs-tool
   "The `read_logs` tool."
   (->ReadLogsTool))
+
+;;; ------------------------------------------------ read_task_logs -------------------------------------------------
+
+(def ^:private task-log-levels
+  "The levels that a task history row keeps its log lines at, from the least severe. The row keeps no DEBUG line."
+  ["info" "warn" "error"])
+
+(defn- task-log-event
+  "A kept log line of a task history row as an event of [[event-lines]], with its level in upper case, as the buffer
+  shows it."
+  [entry]
+  (update entry :level #(u/upper-case-en (name %))))
+
+(defn- dropped-lines-line
+  "The line that tells how many older log lines the row with the truncation entry `trunc` does not keep, at each level,
+  or nil when it keeps all its lines."
+  [{:keys [levels]}]
+  (when (seq levels)
+    (str (reduce + (vals levels)) " older log lines of this task are not kept ("
+         (str/join ", " (for [[level n] (sort-by (comp - val) levels)]
+                          (str n " " (u/upper-case-en (name level)))))
+         ").")))
+
+(defn- task-logs-text
+  "The log lines of the task history row `row` at `min-level` or more severe, with what the row covers, as text for the
+  model."
+  [{:keys [id task db_id status started_at ended_at logs]} min-level]
+  (let [kept      (remove :trunc logs)
+        node      (some :process_uuid kept)
+        min-level (Level/toLevel (u/upper-case-en min-level))
+        ;; a row keeps its lines oldest first
+        matches   (into []
+                        (comp (map task-log-event)
+                              (filter #(.isMoreSpecificThan (Level/toLevel ^String (:level %)) min-level)))
+                        (reverse kept))
+        shown     (shown-events matches)]
+    (str/join "\n" (concat
+                    [(str "Task " id ": " task (when db_id (str " of database " db_id)) ", " (name status)
+                          ", started " (doctor.common/format-time started_at)
+                          ", ended " (doctor.common/format-time ended_at) ".")
+                     (str "A task keeps the last " task-history/max-captured-log-lines " log lines at level INFO and "
+                          "above that it logged while it ran, on the node that ran it"
+                          (when node (str " (process " node ")")) ". A sync operation also keeps the lines of its "
+                          "steps.")]
+                    (keep #(dropped-lines-line (:trunc %)) logs)
+                    [(str "Filter: level " min-level " and above")
+                     (match-count-line (count matches) (count shown))]
+                    shown))))
+
+(defn- task-logs-output
+  "The output of `read_task_logs` for the task history row with `task-id` and the level `level`."
+  [task-id level]
+  (if-let [row (task-history/task-history-with-logs task-id)]
+    (task-logs-text row level)
+    (str "There is no task " task-id ". Call database_status for the task ids of the tasks of a database.")))
+
+(defrecord ReadTaskLogsTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "read_task_logs"
+     :description (str "Read the log lines that one task kept, by its task id from database_status. A task keeps "
+                       "the lines that it logged while it ran, on the node that ran it, so they also cover other "
+                       "nodes and older runs than read_logs. A sync operation keeps the lines of its steps too, "
+                       "also of a step that failed for one table while the sync says success. It returns the "
+                       "newest lines at the level or more severe, oldest first: at most " max-entries " lines and "
+                       "about " max-output-chars " characters, in the format of read_logs.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:task_id [:int {:min         1
+                                    :description "The task id, from database_status."}]]
+                   [:level {:optional true}
+                    [:maybe (into [:enum {:description "Only lines at this level or more severe. The default is warn."}]
+                                  task-log-levels)]]]})
+  (handle [_ {:keys [task_id level]} _ctx]
+    (doctor.common/tool-output (task-logs-output task_id (or level "warn")))))
+
+(def read-task-logs-tool
+  "The `read_task_logs` tool."
+  (->ReadTaskLogsTool))

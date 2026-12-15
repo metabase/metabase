@@ -153,6 +153,33 @@
             (is (= 5 (count (re-seq #"(?m)^- persist-refresh: failed, .*permission denied for schema cache" out))))
             (is (not (str/includes? out "\"success\"")))))))))
 
+(defn- task-log
+  "A log line of a task history row at `level`."
+  [level msg]
+  {:level level :timestamp "2026-01-01T00:00:00Z" :fqns "metabase.sync" :msg msg})
+
+(deftest database-status-log-counts-test
+  (mt/with-temp [:model/Database    {db-id :id}    {:engine :h2 :details {:db "mem:doctor-log-counts"}}
+                 :model/TaskHistory {sync-id :id}  {:db_id  db-id
+                                                    :task   "sync"
+                                                    :status :success
+                                                    :logs   [(assoc (task-log :info "[truncated] 7 messages")
+                                                                    :trunc {:levels {:warn 2 :info 5}})
+                                                             (task-log :warn "Error syncing Fields for orders")
+                                                             (task-log :error "could not read a table")
+                                                             (task-log :info "done")]}
+                 :model/TaskHistory {quiet-id :id} {:db_id  db-id
+                                                    :task   "analyze"
+                                                    :status :success
+                                                    :logs   [(task-log :info "done")]}]
+    (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+      (testing "a row shows its task id and the counts of its ERROR and WARN lines, also of the older lines"
+        (is (re-find (re-pattern (str "(?m)^- sync: success, .*, task " sync-id ", log lines: 1 ERROR, 3 WARN$")) out)))
+      (testing "a row with no ERROR or WARN line shows only its task id"
+        (is (re-find (re-pattern (str "(?m)^- analyze: success, .*, task " quiet-id "$")) out)))
+      (testing "it tells how to read the lines"
+        (is (str/includes? out "call read_task_logs with the task id"))))))
+
 (deftest auto-sync-off-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-auto-sync"}}]
     (testing "when scheduled syncs are off, both tools say so"
