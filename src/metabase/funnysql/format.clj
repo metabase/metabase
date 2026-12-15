@@ -1210,6 +1210,8 @@
   "Compile a delete target, using MySQL's multi-table syntax when an index hint is present."
   [identifier context]
   (let [[_ alias {index :force-index}] (when (vector? identifier) identifier)]
+    (when-not (or (nil? index) (and (simple-keyword? index) (re-matches identifier-pattern (name index))))
+      (throw (ex-info "Invalid index name" {:index index})))
     (append-sql! context "DELETE ")
     (when index
       (require-mysql! "FORCE INDEX" context)
@@ -1539,14 +1541,6 @@
   "Compile a query map, its clauses in SQL order. This is normally only allowed by [[format]] but not by [[expr!]] to
   avoid accidentally compiling subqueries where unintended."
   [m context]
-  (when-some [index (get-in m [:delete-from 2 :force-index])]
-    (when-not (and (simple-keyword? index) (re-matches identifier-pattern (name index)))
-      (throw (ex-info "Invalid index name" {:index index})))
-    (when-let [clause (cond
-                        (seq (->sequence (:order-by m))) :order-by
-                        (contains? m :limit)             :limit
-                        (contains? m :returning)         :returning)]
-      (throw (ex-info (str clause " is incompatible with FORCE INDEX on DELETE") {:clause clause}))))
   (interpose-fn (sort-by clause-rank (keys m))
                 (fn [k]
                   (let [f (or (clause-fns k)

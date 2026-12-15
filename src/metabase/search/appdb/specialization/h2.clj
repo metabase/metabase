@@ -32,7 +32,7 @@
   (locking upsert-lock
     (when (seq entries)
       (doseq [[model model-entries] (group-by :model entries)]
-        (specialization/delete-rows! table model (map (comp str :model_id) model-entries)))
+        (specialization/delete-rows! table model (map :model_id model-entries)))
       (search.db/insert-rows! table entries))))
 
 (defn- wildcard-tokens [search-term]

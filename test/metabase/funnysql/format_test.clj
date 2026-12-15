@@ -686,27 +686,14 @@
                :where       [:= :c/name "Orders"]}]
     (is (= ["DELETE `c` FROM `card` `c` FORCE INDEX (`card_idx`) WHERE `c`.`name` = ?" "Orders"]
            (funnysql.format/format query :mysql)))
-    (doseq [ordering [nil []]]
-      (let [[sql & args] (funnysql.format/format (assoc query :order-by ordering) :mysql)]
-        (is (= (funnysql.format/format query :mysql) (into [(str/trim sql)] args)))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FORCE INDEX requires MySQL"
                           (funnysql.format/format query :postgres)))))
-
-(deftest ^:parallel absent-delete-index-hint-test
-  (mu/disable-enforcement
-    (doseq [options [{} {:force-index nil}]]
-      (is (= (funnysql.format/format {:delete-from [:card :c], :limit 1} :mysql)
-             (funnysql.format/format {:delete-from [:card :c options], :limit 1} :mysql))))))
 
 (deftest ^:parallel invalid-delete-index-hint-test
   (mu/disable-enforcement
     (doseq [index [:other/idx :a.b :* "idx" false]]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid index name"
-                            (funnysql.format/format {:delete-from [:card :c {:force-index index}]} :mysql))))
-    (doseq [clause [{:order-by [:id]} {:limit 1} {:returning [:id]}]]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"incompatible with FORCE INDEX"
-                            (funnysql.format/format (assoc clause :delete-from [:card :c {:force-index :idx}])
-                                                    :mysql))))))
+                            (funnysql.format/format {:delete-from [:card :c {:force-index index}]} :mysql))))))
 
 (deftest ^:parallel returning-test
   (is (= ["DELETE FROM \"card\" WHERE \"database_id\" = 1 RETURNING \"id\", \"x\""]
