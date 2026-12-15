@@ -60,12 +60,14 @@
 (methodical/defmethod t2/primary-keys :model/QueryAction    [_model] [:action_id])
 (methodical/defmethod t2/primary-keys :model/ImplicitAction [_model] [:action_id])
 
+(defn- with-string-field-keys
+  "`viz-settings` with the keys of its `:fields`, which are parameter ids, as strings."
+  [viz-settings]
+  (m/update-existing viz-settings :fields update-keys u/qualified-name))
+
 (def ^:private transform-action-visualization-settings
   {:in  mi/json-in
-   :out (comp (fn [viz-settings]
-                ;; the keys of :fields should be strings, not keywords
-                (m/update-existing viz-settings :fields update-keys u/qualified-name))
-              mi/json-out-with-keywordization)})
+   :out (comp with-string-field-keys mi/json-out-with-keywordization)})
 
 (def ^:private transform-action-parameters
   "Like `parameters/transform-parameters`, but normalizes against `::actions.schema/action.parameters`: an implicit
@@ -592,12 +594,13 @@
 (mu/defn adhoc-actions :- [:sequential ::actions.schema/action.create]
   "The `actions`, built without saving them: an implicit one with its parameters derived from its Table, and a query one
   writing to the database of its query. Each has the `:collection_id` and `:model_id` its checks read, nil when not
-  given."
+  given, and the `:fields` of its form settings keyed by parameter id strings, as a saved Action's are."
   [actions :- [:sequential ::actions.schema/action.adhoc]]
   (mapv (partial t2/instance :model/Action)
         (enrich-actions-with-implicit-params
          (for [action actions
-               :let   [action (merge {:collection_id nil, :model_id nil} action)]]
+               :let   [action (-> (merge {:collection_id nil, :model_id nil} action)
+                                  (m/update-existing :visualization_settings with-string-field-keys))]]
            (if (implicit? action)
              (merge {:visualization_settings {}} action)
              (assoc action :database_id (get-in action [:dataset_query :database])))))))

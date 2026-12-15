@@ -49,6 +49,10 @@ describe("fetch-dev-resource", () => {
   it.each([
     { name: "an unknown kind", body: { kind: "row/upsert", table_id: 15 } },
     { name: "no table", body: { kind: "row/create" } },
+    {
+      name: "form settings that are not an object",
+      body: { kind: "row/create", table_id: 15, visualization_settings: "x" },
+    },
   ])("throws when the response has $name", async ({ body }) => {
     fetchMock.get(RESOURCE, body);
 

@@ -4,6 +4,7 @@ import {
   DATA_APP_DEV_RESOURCE_PATH,
 } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import type {
+  ActionFormSettings,
   DatasetQuery,
   ImplicitActionKind,
   TableId,
@@ -16,9 +17,10 @@ type DevQuestion = {
   query: DatasetQuery;
 };
 
-type DevAction = {
+export type DevAction = {
   kind: ImplicitActionKind;
   table_id: TableId;
+  visualization_settings?: ActionFormSettings;
 };
 
 const IMPLICIT_ACTION_KINDS: readonly ImplicitActionKind[] = [
@@ -35,7 +37,9 @@ const isDevQuestion = (resource: unknown): resource is DevQuestion =>
 const isDevAction = (resource: unknown): resource is DevAction =>
   isObject(resource) &&
   IMPLICIT_ACTION_KINDS.some((kind) => kind === resource.kind) &&
-  typeof resource.table_id === "number";
+  typeof resource.table_id === "number" &&
+  (resource.visualization_settings === undefined ||
+    isObject(resource.visualization_settings));
 
 async function fetchDevResource(
   model: DevResourceModel,

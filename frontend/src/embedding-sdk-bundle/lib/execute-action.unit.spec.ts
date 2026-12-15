@@ -116,6 +116,48 @@ describe("executeAction", () => {
       ).toHaveLength(0);
     });
 
+    it("sends the form settings of a definition's file in the dev preview, so it hides and defaults fields as the published app does", async () => {
+      EMBEDDING_SDK_CONFIG.isDataApp = true;
+      EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+      const visualizationSettings = {
+        fields: {
+          name: { id: "name", hidden: true },
+          status: { id: "status", defaultValue: "active" },
+        },
+      };
+      fetchMock.get(
+        `path:${DATA_APP_DEV_RESOURCE_PATH}`,
+        {
+          kind: "row/update",
+          table_id: 7,
+          visualization_settings: visualizationSettings,
+        },
+        { query: { model: "action", entity_id: ACTION_ENTITY_ID } },
+      );
+      fetchMock.post("path:/api/action/execute", {
+        status: 200,
+        body: { "rows-updated": [1] },
+      });
+
+      await executeAction(setup())({
+        actionId: definition,
+        parameters: { id: 1 },
+      });
+
+      const calls = fetchMock.callHistory.calls("path:/api/action/execute");
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(String(calls[0].options.body))).toEqual({
+        action: {
+          name: "row/update",
+          type: "implicit",
+          kind: "row/update",
+          table_id: 7,
+          visualization_settings: visualizationSettings,
+        },
+        parameters: { id: 1 },
+      });
+    });
+
     it("throws the dev server's error when the repository has no file for the entity ID", async () => {
       EMBEDDING_SDK_CONFIG.isDataApp = true;
       EMBEDDING_SDK_CONFIG.isDataAppDev = true;
