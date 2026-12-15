@@ -44,12 +44,14 @@
 (deftest delete-during-index-creation-test
   (search.index/with-temp-index-table
     (let [table (search.index/active-table)]
-      (index-documents! [{:model "card", :id 1, :name "Orders"}])
+      (index-documents! [{:model "card", :id 1, :name "Orders"}
+                         {:model "card", :id 2, :name "Revenue"}])
       ;; Another node can discover the table between CREATE TABLE and CREATE UNIQUE INDEX.
       (t2/query [(format "DROP INDEX %1$s_identity_idx ON %1$s" (name table))])
-      (t2/with-call-count [call-count]
-        (is (= 1 (search.db/delete-index-rows! table "card" [1])))
-        (is (= 2 (call-count)) "Try the identity index first and retry once without the hint")))))
+      (mt/with-partition-size 1
+        (t2/with-call-count [call-count]
+          (is (= 2 (search.db/delete-index-rows! table "card" [1 2])))
+          (is (= 4 (call-count)) "Each batch tries the identity index and retries once without the hint"))))))
 
 (deftest delete-concurrent-insert-test
   (search.index/with-temp-index-table

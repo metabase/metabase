@@ -686,6 +686,9 @@
                :where       [:= :c/name "Orders"]}]
     (is (= ["DELETE `c` FROM `card` `c` FORCE INDEX (`card_idx`) WHERE `c`.`name` = ?" "Orders"]
            (funnysql.format/format query :mysql)))
+    (doseq [ordering [nil []]]
+      (let [[sql & args] (funnysql.format/format (assoc query :order-by ordering) :mysql)]
+        (is (= (funnysql.format/format query :mysql) (into [(str/trim sql)] args)))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FORCE INDEX requires MySQL"
                           (funnysql.format/format query :postgres)))))
 

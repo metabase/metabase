@@ -1543,7 +1543,10 @@
   avoid accidentally compiling subqueries where unintended."
   [m context]
   (when (get-in m [:delete-from 2 :force-index])
-    (when-let [clause (some #{:order-by :limit :returning} (keys m))]
+    (when-let [clause (cond
+                        (seq (->sequence (:order-by m))) :order-by
+                        (contains? m :limit)             :limit
+                        (contains? m :returning)         :returning)]
       (throw (ex-info (str clause " is incompatible with FORCE INDEX on DELETE") {:clause clause}))))
   (interpose-fn (sort-by clause-rank (keys m))
                 (fn [k]
