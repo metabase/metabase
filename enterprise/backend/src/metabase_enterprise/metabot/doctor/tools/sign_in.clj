@@ -164,7 +164,7 @@
         user-ids      (set (map :id users))
         group-ids     (u/group-by :user_id :group_id (users/user-group-ids-for-users user-ids))
         groups        (group-names (mapcat val group-ids))
-        identities    (group-by :user_id (auth-identity/auth-identities-of-users user-ids))
+        identities    (group-by :user_id (auth-identity/auth-identity-times-of-users user-ids))
         texts         (str/join " or " (map doctor.common/quoted-name (search-texts query)))]
     (str/join
      "\n"

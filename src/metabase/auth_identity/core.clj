@@ -15,7 +15,7 @@
 ;; Import model query functions
 (p/import-vars
  [auth-identity.db
-  auth-identities-of-users]
+  auth-identity-times-of-users]
  [auth-identity
   current-password?
   force-password-resets!
