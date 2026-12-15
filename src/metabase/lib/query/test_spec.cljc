@@ -405,8 +405,9 @@
     limit              (lib.limit/limit stage-number limit)))
 
 (mr/def ::raw-spec
-  "A test query spec as callers write it, possibly with string or camelCase keys and without defaults, before parsing."
-  [:map {:closed false, :description "an unparsed test query spec"}])
+  "A test spec of a query, a stage or a native query as callers write it, possibly with string or camelCase keys and
+  without defaults, before parsing."
+  [:map {:closed false, :description "an unparsed test spec"}])
 
 (def ^:private spec-transformer
   "Transformer that turns a spec as callers write it into the one its schema describes."
@@ -422,7 +423,7 @@
   (mc/decoder [:ref ::lib.schema.test-spec/test-query-spec] spec-transformer))
 
 (def ^:private parse-stage-spec
-  "Parser for a stage of a query-spec that has no source."
+  "Parser for a stage of a query-spec; it drops a `:source`, which only the first stage has."
   (mc/decoder [:ref ::lib.schema.test-spec/test-stage-spec] spec-transformer))
 
 (mu/defn test-query :- ::lib.schema/query
@@ -435,7 +436,7 @@
     (reduce-kv append-stage-clauses query stages)))
 
 (mu/defn append-test-stage :- ::lib.schema/query
-  "Appends to `query` a stage with the clauses of `stage-spec`, a stage of a test query spec that has no source."
+  "Appends to `query` a stage with the clauses of `stage-spec`, a stage of a test query spec without a source."
   [query      :- ::lib.schema/query
    stage-spec :- ::raw-spec]
   (append-stage-clauses query (lib.query/stage-count query) (parse-stage-spec stage-spec)))
@@ -467,13 +468,7 @@
 
 (def ^:private parse-native-query-spec
   "Parser for native-query-spec."
-  (mc/coercer [:ref ::lib.schema.test-spec/test-native-query-spec]
-              (mtx/transformer
-               mtx/json-transformer
-               (mtx/key-transformer {:decode #(-> % u/->kebab-case-en keyword)})
-               {:name :normalize}
-               mtx/strip-extra-keys-transformer
-               mtx/default-value-transformer)))
+  (mc/coercer [:ref ::lib.schema.test-spec/test-native-query-spec] spec-transformer))
 
 (mu/defn test-native-query :- ::lib.schema/query
   "Creates a native query from a test native query spec."
