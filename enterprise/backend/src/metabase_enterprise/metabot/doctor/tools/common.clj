@@ -74,6 +74,11 @@
   "The longest name that an output shows, for example of a question, a channel, a person or a group."
   100)
 
+(mu/defn yes-no :- :string
+  "\"yes\" when `yes?`, else \"no\"."
+  [yes? :- :boolean]
+  (if yes? "yes" "no"))
+
 (mu/defn quoted-name :- :string
   "`entity-name`, cut at [[max-name-length]] characters, as [[quoting/quoted]] quotes it. Users other than admins write
   the names of questions, dashboards and people, so a name cannot close its quotes or add lines to the output."

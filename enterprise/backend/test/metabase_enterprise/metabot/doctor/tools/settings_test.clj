@@ -3,6 +3,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.metabot.doctor.tools.setting-disclosure :as disclosure]
    [metabase-enterprise.metabot.doctor.tools.settings :as doctor.settings]
    [metabase.metabot.tools.core :as tools.core]
@@ -23,8 +24,8 @@
 (defn- line
   "The line of the setting `setting-name` in `out`."
   [out setting-name]
-  (some #(when (re-find (re-pattern (str "^- " (java.util.regex.Pattern/quote setting-name) "[ :]")) %) %)
-        (str/split-lines out)))
+  (m/find-first #(re-find (re-pattern (str "^- " (java.util.regex.Pattern/quote setting-name) "[ :]")) %)
+                (str/split-lines out)))
 
 (defn- plain-line
   "The line of the setting `setting-name` without its description."
