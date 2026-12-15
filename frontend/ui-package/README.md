@@ -93,7 +93,7 @@ From the repository root: `bun run build-ui-package` builds `dist/`, and `bun ru
 ## Releasing
 
 1. Run [UI Package Version Bump PR](https://github.com/metabase/metabase/actions/workflows/ui-package-version-bump-pr.yml) from `master`. Select the bump. In `0.x`, a patch must be compatible. Breaking changes and Mantine upgrades need at least a minor bump.
-2. Open the release task list from the Actions run summary. Agents Platform drafts the notes and opens a PR. Check the task page for the outcome and PR link.
+2. Open the release task list from the Actions run summary. If the summary has no link, find the task in the `ui-release` namespace in Agents Platform. Agents Platform drafts the notes and opens a PR. Check the task page for the outcome and PR link.
 3. Check the version, changelog and source links in the PR. Edit the changelog if needed. Merge with the `ui-release-trigger` label. **Release UI Package** smoke-tests the tarball, publishes it to npm, and tags the merge commit. No second dispatch is needed.
 
 If the task fails or does not appear, check for an open release PR before retrying. Leave existing PRs and reviewer edits in place.
@@ -112,12 +112,14 @@ To retry a failed automatic release, use **Re-run failed jobs** on the original 
 
 ### Enable release requests
 
-Keep the production trigger disabled and `UI_RELEASE_TASK_LIST_URL` unset until the platform owner completes the rehearsal.
+Keep the production trigger disabled until the platform owner completes the rehearsal.
 
 1. Use a separate repository, namespace and webhook. Disable publishing and deny tag creation in the rehearsal repository. Use its repository name in the rehearsal workflow, [task](../../bin/ui-package/agents/task.yaml), [trigger](../../bin/ui-package/agents/trigger.yaml) and GitHub grants.
 2. Run one request at a time. Check that the trigger accepts a successful manual `master` run and passes its commit and bump. Check that the task can push its own branch, open a PR with only the two release files, apply both labels and mark it ready. From `0.1.1`, check that patch, minor and major produce `0.1.2`, `0.2.0` and `1.0.0` in separate runs.
 3. Replay the [0.2.0 release range](https://github.com/metabase/metabase/compare/ui-v0.1.1...7ff87b5eb854b2aef9e7620d902106d60b40d562) without giving the task the published notes or expected changes. Check the draft against the source diffs before enabling production.
-4. After rehearsal passes, configure the task and trigger in the production `ui-release` namespace. Use the existing Agents Platform credentials. Set `UI_RELEASE_TASK_LIST_URL` to the HTTPS task list that maintainers can open.
+4. After rehearsal passes, configure the task and trigger in the production `ui-release` namespace. Use the existing Agents Platform credentials.
+
+The task list link is optional. To show it in the run summary, set `UI_RELEASE_TASK_LIST_URL` to the HTTPS URL for the task list.
 
 ### Manual first publish
 

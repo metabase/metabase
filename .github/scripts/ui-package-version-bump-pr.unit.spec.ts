@@ -98,12 +98,13 @@ it.each([
 });
 
 it.each(["", "https://example.com/a) [fake]"])(
-  "reports disabled setup for task list URL %j",
+  "reports a submission without a link for task list URL %j",
   (url) => {
     const result = simulateSubmission({ TASK_LIST_URL: url });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("UI_RELEASE_TASK_LIST_URL");
-    expect(result.summary).toContain("Release requests are disabled");
-    expect(result.summary).not.toContain("Request submitted");
+    expect(result.status).toBe(0);
+    expect(result.summary).toContain("## Request submitted");
+    expect(result.summary).toContain("Check Agents Platform for the outcome.");
+    expect(result.summary).not.toContain("[release task list]");
+    expect(result.summary).not.toContain("[fake]");
   },
 );

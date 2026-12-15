@@ -33,14 +33,14 @@ jobs:
             *) echo 'Select a patch, minor or major bump.' >&2; exit 1 ;;
           esac
           url_pattern='^https://[a-zA-Z0-9.-]+(/[a-zA-Z0-9._~/%?=&+-]*)?$'
-          if [[ ! "$TASK_LIST_URL" =~ $url_pattern ]]; then
-            echo 'Release requests are disabled. Ask the platform owner to configure UI_RELEASE_TASK_LIST_URL after rehearsal.' >&2
-            echo 'Release requests are disabled. Ask the platform owner to configure UI_RELEASE_TASK_LIST_URL after rehearsal.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
           {
             printf '## Request submitted\n\n'
             printf -- "- Bump: \`%s\`\n- Source commit: \`%s\`\n\n" "$BUMP" "$GITHUB_SHA"
-            printf 'Check the [release task list](%s) for the outcome. Submission does not mean a pull request exists.\n\n' "$TASK_LIST_URL"
+            if [[ "${TASK_LIST_URL:-}" =~ $url_pattern ]]; then
+              printf 'Check the [release task list](%s) for the outcome. ' "$TASK_LIST_URL"
+            else
+              printf 'Check Agents Platform for the outcome. '
+            fi
+            printf 'Submission does not mean a pull request exists.\n\n'
             printf 'Check for an open pull request before retrying.\n'
           } >> "$GITHUB_STEP_SUMMARY"
