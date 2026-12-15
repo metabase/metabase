@@ -133,19 +133,26 @@
     :simple (embed.settings/enable-embedding-simple)
     :static (embed.settings/enable-embedding-static)))
 
-(deftest enabling-embedding-generates-secret-key-test
-  (testing "Enabling embedding auto-generates embedding-secret-key when blank, and preserves an existing key"
-    (mt/with-test-user :crowberto
-      (mt/with-premium-features #{:embedding}
-        (snowplow-test/with-fake-snowplow-collector
-          (mt/with-temporary-setting-values [enable-embedding-simple false enable-embedding-static false embedding-secret-key nil]
-            (embed.settings/enable-embedding-simple! true)
-            (is (true? (legacy-setting :simple)))
-            (is (not (str/blank? (embed.settings/embedding-secret-key))))
-            (let [generated-key (embed.settings/embedding-secret-key)]
-              (embed.settings/enable-embedding-static! true)
-              (is (= generated-key (embed.settings/embedding-secret-key))
-                  "an existing secret key is preserved, not regenerated"))))))))
+(deftest toggling-embedding-preserves-secret-key-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:embedding :embedding-sdk}
+      (snowplow-test/with-fake-snowplow-collector
+        (doseq [secret-key [nil "" (apply str (repeat 64 "a"))]]
+          (mt/with-temporary-setting-values [enable-embedding             false
+                                             enable-embedding-simple      false
+                                             enable-embedding-static      false
+                                             enable-embedding-modular     false
+                                             enable-embedding-sdk         false
+                                             enable-embedding-interactive false
+                                             embedding-secret-key         secret-key]
+            (let [expected-key (embed.settings/embedding-secret-key)]
+              (doseq [setting-key [:enable-embedding :enable-embedding-simple :enable-embedding-static
+                                   :enable-embedding-modular :enable-embedding-sdk :enable-embedding-interactive]
+                      enabled? [true false]]
+                (testing (str setting-key " = " enabled? " with secret " (pr-str secret-key))
+                  (setting/set! setting-key enabled?)
+                  (is (= enabled? (setting/get setting-key)))
+                  (is (= expected-key (embed.settings/embedding-secret-key))))))))))))
 
 (def ^:private other-ip "1.2.3.4:5555")
 
