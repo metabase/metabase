@@ -99,6 +99,31 @@
                    :user-id (str (mt/user->id :crowberto))}]
                  (filter embedding-event? (snowplow-test/pop-event-data-and-user-id!)))))))))
 
+(deftest embedding-secret-key-is-masked-test
+  (let [secret (apply str (repeat 64 "a"))]
+    (mt/with-temporary-setting-values [embedding-secret-key secret]
+      (testing "GET /api/setting returns the masked value"
+        (is (= "**********aa"
+               (->> (mt/user-http-request :crowberto :get 200 "setting")
+                    (some #(when (= "embedding-secret-key" (:key %)) %))
+                    :value))))
+      (testing "GET /api/session/properties does not include it"
+        (is (not (contains? (mt/user-http-request :crowberto :get 200 "session/properties")
+                            :embedding-secret-key)))))))
+
+(deftest masked-embedding-secret-key-is-ignored-test
+  (let [secret (apply str (repeat 64 "a"))
+        mask   "**********aa"]
+    (mt/with-temporary-setting-values [embedding-secret-key secret
+                                       site-name            "Before"]
+      (testing "PUT /api/setting/embedding-secret-key with the masked value keeps the secret"
+        (mt/user-http-request :crowberto :put 204 "setting/embedding-secret-key" {:value mask})
+        (is (= secret (embed.settings/embedding-secret-key))))
+      (testing "PUT /api/setting with the masked value saves the other settings"
+        (mt/user-http-request :crowberto :put 204 "setting" {:site-name "After" :embedding-secret-key mask})
+        (is (= "After" (t2/select-one-fn :value :model/Setting :key "site-name")))
+        (is (= secret (embed.settings/embedding-secret-key)))))))
+
 (defn- legacy-setting
   "Reads a deprecated embedding setting that `enable-embedding-modular` replaces."
   [embedding-method]

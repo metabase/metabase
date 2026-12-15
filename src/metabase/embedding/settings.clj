@@ -16,11 +16,14 @@
 
 (defsetting embedding-secret-key
   (deferred-tru "Secret key used to sign JSON Web Tokens for requests to `/api/embed` endpoints.")
+  :sensitive? true
   :encryption :when-encryption-key-set
   :visibility :admin
   :audit :no-value
   :setter (fn [new-value]
-            (when (seq new-value)
+            ;; By default, sensitive settings ignore a masked value. This setting has a custom
+            ;; setter, so we have to do it here ourselves.
+            (when (and (seq new-value) (not (setting/obfuscated-value? new-value)))
               (assert (u/hexadecimal-string? new-value)
                       (i18n/tru "Invalid embedding-secret-key! Secret key must be a hexadecimal-encoded 256-bit key (i.e., a 64-character string).")))
             (setting/set-value-of-type! :string :embedding-secret-key new-value)))
