@@ -7,7 +7,7 @@
    [metabase.search.scoring :as search.scoring]))
 
 (defn all-scores
-  "Defer the score breakdown until the page is serialized. Ranking only needs the SQL total."
+  "Return a lazy sequence of score contributions for an AppDB result."
   [weights scorers index-row]
   ;; Avoid retaining the serialized document alongside the decoded result.
   (let [scores (dissoc index-row :legacy_input)]

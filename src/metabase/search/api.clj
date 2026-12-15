@@ -277,11 +277,12 @@
     :else value))
 
 (defn- policy-flags
-  [{:keys [models calculate_available_models expected_result_type]}]
+  "Return the current user's policy flags, treating unchecked policies as restrictive."
+  [{:keys [models], counts? :calculate_available_models, expected-model :expected_result_type}]
   ;; Model counts drop the models filter, and diagnostics probe outside the requested models.
   (if (or (empty? models)
-          calculate_available_models
-          expected_result_type
+          counts?
+          expected-model
           (some #(= :app-user (:visibility (search.spec/search-model-spec %))) models))
     {:is-impersonated-user? (perms/impersonated-user?)
      :is-sandboxed-user?    (perms/sandboxed-user?)

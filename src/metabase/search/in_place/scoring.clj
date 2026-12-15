@@ -398,9 +398,9 @@
       by-score)))
 
 (defn top-results
-  "Given a reducible collection (i.e., from `jdbc/reducible-query`) and a transforming function for it, applies the
-  transformation and returns a seq of the results sorted by score. The transforming function is expected to output
-  maps with `:score` and `:result` keys."
+  "Return up to `max-results` results in descending score order, breaking ties by model, ID and model index ID.
+  The caller must bound the input.
+  The transducer `xf` emits maps with `:score` and `:result` keys."
   [reducible-results max-results xf]
   ;; ranked-results already caps the input at *db-max-results*. Sorting that bounded batch
   ;; takes advantage of the score order from AppDB, especially when many rows tie.

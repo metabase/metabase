@@ -363,22 +363,28 @@
 
 (deftest search-policy-lookups-test
   (let [calls (atom [])
-        check (fn [policy] #(do (swap! calls conj policy) false))]
+        check (fn [policy] #(do (swap! calls conj policy) false))
+        flags (fn [value]
+                {:is-impersonated-user? value
+                 :is-sandboxed-user?    value
+                 :is-routed-user?       value})]
     (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (check :impersonation)
                                 perms-util/sandboxed-user?    (check :sandbox)
                                 perms-util/routed-user?       (check :routing)]
       (testing "An explicit list of unrestricted models needs no policy queries"
-        (is (every? true? (vals (#'search.api/policy-flags {:models ["card" "dashboard"]}))))
+        (is (= (flags true) (#'search.api/policy-flags {:models ["card" "dashboard"]})))
         (is (empty? @calls)))
       (testing "Requests that can consider restricted models still check every policy"
-        (doseq [params [{}
+        (doseq [params [;; No model restriction or an explicit request for indexed entities.
+                        {}
                         {:models []}
                         {:models ["card" "indexed-entity"]}
-                        {:models ["card"] :calculate_available_models true}
-                        {:models ["card"] :expected_result_type "dashboard"}]]
+                        ;; These requests can look beyond the card filter.
+                        {:models ["card"], :calculate_available_models true}
+                        {:models ["card"], :expected_result_type       "dashboard"}]]
           (reset! calls [])
-          (is (every? false? (vals (#'search.api/policy-flags params))) (str params))
-          (is (= {:impersonation 1 :sandbox 1 :routing 1} (frequencies @calls)) (str params)))))))
+          (is (= (flags false) (#'search.api/policy-flags params)) (str params))
+          (is (= {:impersonation 1, :sandbox 1, :routing 1} (frequencies @calls)) (str params)))))))
 
 (deftest context-param-test
   (testing "context is an enum parameter that defaults to :api"
@@ -1092,9 +1098,8 @@
                        (into #{} (comp relevant-2 (map (juxt :name normalize)))
                              (search! "rom" :rasta))))))
             (testing "Available models ignore the card filter but respect indexed entity visibility"
-              (let [available #(set (:available_models (make-search-request :crowberto
-                                                                            [:q "fort" :models "card"
-                                                                             :calculate_available_models true])))]
+              (let [params    [:q "fort" :models "card" :calculate_available_models true]
+                    available #(set (:available_models (make-search-request :crowberto params)))]
                 (is (contains? (available) "indexed-entity"))
                 (mt/with-dynamic-fn-redefs [perms-util/sandboxed-user? (constantly true)]
                   (is (not (contains? (available) "indexed-entity"))))))
