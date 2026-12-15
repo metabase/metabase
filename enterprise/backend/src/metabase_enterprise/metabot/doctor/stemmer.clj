@@ -1,15 +1,15 @@
 (ns metabase-enterprise.metabot.doctor.stemmer
   "The Porter stemmer for English words (M.F. Porter, \"An algorithm for suffix stripping\", 1980). It removes the
-  suffixes of a word, so that `connect`, `connected`, `connecting` and `connection` all give `connect`. The doctor's
-  docs search stems the words of the docs and of each query with it. It follows Porter's own reference code, which
-  changes two rules of the paper: `-bli` gives `-ble` (not only `-abli`), and `-logi` gives `-log`.
-
-  This namespace copies the published algorithm, so it adds no dependency for one small function. An OSS stemmer can
-  replace it when there is a reason, for example the need for Snowball's newer English stemmer (Porter2) or for
-  stemmers of other languages. Snowball's Java code is in `com.github.rholder/snowball-stemmer` and in Lucene's
-  `lucene-analysis-common`."
+  suffixes of a word, so that `connect`, `connected`, `connecting` and `connection` all give `connect`. It follows
+  Porter's own reference code, which changes two rules of the paper: `-bli` gives `-ble` (not only `-abli`), and
+  `-logi` gives `-log`."
+  ;; This namespace copies the published algorithm, so it adds no dependency for one small function. An OSS stemmer can
+  ;; replace it when there is a reason, for example the need for Snowball's newer English stemmer (Porter2) or for
+  ;; stemmers of other languages. Snowball's Java code is in `com.github.rholder/snowball-stemmer` and in Lucene's
+  ;; `lucene-analysis-common`.
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -61,7 +61,7 @@
 (defn- ends-with-any
   "The first of `suffixes` that `w` ends with, or nil."
   [w suffixes]
-  (some #(when (str/ends-with? w %) %) suffixes))
+  (m/find-first #(str/ends-with? w %) suffixes))
 
 (defn- longest-first
   "`rules`, a map of `{suffix replacement}`, as pairs with the longest suffix first."
@@ -69,12 +69,12 @@
   (sort-by (comp - count key) rules))
 
 (defn- replace-suffix
-  "`w` with the longest suffix of `rules` that it ends with replaced, when `(ok? stem)` is true for `w` without that
-  suffix. When the longest suffix fails `ok?`, `w` stays as it is: a shorter suffix is not tried."
+  "`w` with the longest suffix of `rules` that it ends with replaced, when `(ok? base)` is true for `base`, `w` without
+  that suffix. When the longest suffix fails `ok?`, `w` stays as it is: a shorter suffix is not tried."
   [w rules ok?]
-  (if-let [[suffix replacement] (some (fn [[suffix :as rule]] (when (str/ends-with? w suffix) rule)) rules)]
-    (let [stem (strip w suffix)]
-      (if (ok? stem) (str stem replacement) w))
+  (if-let [[suffix replacement] (m/find-first (fn [[suffix]] (str/ends-with? w suffix)) rules)]
+    (let [base (strip w suffix)]
+      (if (ok? base) (str base replacement) w))
     w))
 
 (defn- step-1a
@@ -89,19 +89,19 @@
 (defn- step-1b-fix
   "The stem that is left when step 1b removes `-ed` or `-ing`: `conflat` gives `conflate`, `hopp` gives `hop` and
   `fil` gives `file`."
-  [stem]
+  [base]
   (cond
-    (ends-with-any stem ["at" "bl" "iz"])
-    (str stem "e")
+    (ends-with-any base ["at" "bl" "iz"])
+    (str base "e")
 
-    (and (double-consonant? stem) (not (#{\l \s \z} (last stem))))
-    (subs stem 0 (dec (count stem)))
+    (and (double-consonant? base) (not (#{\l \s \z} (last base))))
+    (subs base 0 (dec (count base)))
 
-    (and (= 1 (measure stem)) (cvc? stem))
-    (str stem "e")
+    (and (= 1 (measure base)) (cvc? base))
+    (str base "e")
 
     :else
-    stem))
+    base))
 
 (defn- step-1b
   "Past tenses and `-ing`: `agreed` gives `agree`, `plastered` gives `plaster` and `motoring` gives `motor`."
@@ -109,8 +109,8 @@
   (if (str/ends-with? w "eed")
     (if (pos? (measure (strip w "eed"))) (strip w "d") w)
     (if-let [suffix (ends-with-any w ["ed" "ing"])]
-      (let [stem (strip w suffix)]
-        (if (vowel-in? stem) (step-1b-fix stem) w))
+      (let [base (strip w suffix)]
+        (if (vowel-in? base) (step-1b-fix base) w))
       w)))
 
 (defn- step-1c
@@ -147,19 +147,19 @@
 (defn- step-4
   "The last suffix of a long stem: `revival` gives `reviv`, `adoption` gives `adopt`. `-ion` goes only after s or t."
   [w]
-  (replace-suffix w step-4-rules (fn [stem]
-                                   (and (< 1 (measure stem))
+  (replace-suffix w step-4-rules (fn [base]
+                                   (and (< 1 (measure base))
                                         (or (not (str/ends-with? w "ion"))
-                                            (#{\s \t} (last stem)))))))
+                                            (#{\s \t} (last base)))))))
 
 (defn- step-5a
   "A final `e`: `probate` gives `probat`, `rate` stays and `cease` gives `ceas`."
   [w]
   (if (str/ends-with? w "e")
-    (let [stem (strip w "e")
-          m    (measure stem)]
-      (if (or (< 1 m) (and (= 1 m) (not (cvc? stem))))
-        stem
+    (let [base (strip w "e")
+          n    (measure base)]
+      (if (or (< 1 n) (and (= 1 n) (not (cvc? base))))
+        base
         w))
     w))
 

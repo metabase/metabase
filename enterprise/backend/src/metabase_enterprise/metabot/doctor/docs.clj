@@ -1,10 +1,9 @@
 (ns metabase-enterprise.metabot.doctor.docs
   "The Metabase docs that the doctor searches and reads, for the version of this instance.
 
-  The EE uberjar holds the docs of the commit that it is built from, in the resource folder `bundled-docs`
-  (`bin/build/src/build/bundled_docs.clj`). The build bundles each Markdown file of `docs/`, and this namespace
-  selects the pages ([[excluded-prefixes]], [[snippet-path?]]). When Metabase runs from source, the doctor reads the
-  repo's `docs/` folder.
+  The EE uberjar holds the docs of the commit that it is built from, in the resource folder `bundled-docs`. The build
+  bundles each Markdown file of `docs/`, and this namespace selects the pages ([[excluded-prefixes]],
+  [[snippet-path?]]). When Metabase runs from source, the doctor reads the repo's `docs/` folder.
 
   The search ranks sections, not whole pages: each heading of level 2 to 6 starts a section. A hit names its section as
   `path#anchor`, so the model can read that section directly. The index is built once, on first use, and stays in
@@ -12,6 +11,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase-enterprise.metabot.doctor.stemmer :as stemmer]
    [metabase.config.core :as config]
    [metabase.global-system.system :as system]
@@ -123,12 +123,12 @@
   file of `files`. The other files that the tag includes are code samples of the SDK."
   [files path attributes]
   (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
-    (let [dir     (second (re-find #"^(.*/)" path))
-          snippet (second (re-find #"snippet=\"([^\"]+)\"" attributes))
-          text    (some-> (get files (str dir included)) split-frontmatter second)]
-      (if (and text snippet)
-        (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet) ">\\] -->\n?"
-                                          "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet) ">\\] -->"))
+    (let [dir          (second (re-find #"^(.*/)" path))
+          snippet-name (second (re-find #"snippet=\"([^\"]+)\"" attributes))
+          text         (some-> (get files (str dir included)) split-frontmatter second)]
+      (if (and text snippet-name)
+        (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet-name) ">\\] -->\n?"
+                                          "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet-name) ">\\] -->"))
                          text))
         text))))
 
@@ -136,8 +136,9 @@
   "`text` of the page at `path` with the Liquid tags of the docs site rendered or removed. The plans blockquote says
   that a feature needs a paid plan, so it becomes text. An `include_file` tag of a Markdown file of `files` becomes
   the text of that file, such as the attribute tables of the embedding docs. Other tags (`raw`, YouTube videos, SDK
-  code samples) hold nothing that the model can use, so this function removes them."
+  code samples) are removed."
   [files path text]
+  ;; The other tags hold nothing that the model can use.
   (-> text
       (str/replace #"\{%-?\s*include_file\s([^%]*?)-?%\}"
                    (fn [[_ attributes]] (or (included-markdown files path attributes) "")))
@@ -214,11 +215,19 @@
       (str/replace #"[^\p{L}\p{M}\p{N}\p{Pc} -]" "")
       (str/replace " " "-")))
 
-(defn- headings
+(mr/def ::heading
+  "A heading of a page, from [[headings]]."
+  [:map {:closed true}
+   [:line    :int]
+   [:level   [:int {:min 1, :max 6}]]
+   [:heading :string]
+   [:anchor  :string]])
+
+(mu/defn- headings :- [:sequential ::heading]
   "The headings of `lines` outside code blocks, in order, each as `{:line index, :level n, :heading text, :anchor a}`.
   A repeated anchor gets `-1`, `-2` and so on, as on the docs site, where the level-1 heading has an id too: after
   `# Setup`, a `## Setup` gets `setup-1`."
-  [lines]
+  [lines :- [:sequential :string]]
   (loop [[line & more] lines, index 0, in-code? false, seen {}, acc []]
     (if (nil? line)
       acc
@@ -299,7 +308,7 @@
   "The sections of a page with `lines`, `heads` from [[headings]] and `page-keys`, a map of the keys that each section
   of the page shares. The first section is the text before the first heading of level 2 or more, with no anchor."
   [lines heads page-keys]
-  (let [starts (vec (cons {:line 0, :level 1} (filter #(< 1 (:level %)) heads)))
+  (let [starts (into [{:line 0, :level 1}] (filter #(< 1 (:level %))) heads)
         ends   (concat (map :line (rest starts)) [(count lines)])]
     (mapv (fn [i {:keys [line level heading anchor]} end]
             (assoc page-keys
@@ -307,7 +316,7 @@
                    :anchor         anchor
                    :start          line
                    :end            end
-                   :outer-end      (or (some #(when (<= (:level %) level) (:line %)) (subvec starts (inc i)))
+                   :outer-end      (or (:line (m/find-first #(<= (:level %) level) (subvec starts (inc i))))
                                        (count lines))
                    :freqs          (frequencies (mapcat tokens (subvec lines line end)))
                    :heading-tokens (set (tokens heading))))
@@ -340,13 +349,14 @@
   (let [[frontmatter body] (split-frontmatter text)
         lines (str/split-lines (root-links path (compact-table-rows (render-liquid files path body))))
         heads (headings lines)
+        h1    (m/find-first #(= 1 (:level %)) heads)
         title (or (frontmatter-title path frontmatter)
-                  (some #(when (= 1 (:level %)) (:heading %)) heads)
+                  (:heading h1)
                   path)]
     {:title     title
      :lines     lines
      :refs      (reference-definitions lines)
-     :h1-anchor (some #(when (= 1 (:level %)) (:anchor %)) heads)
+     :h1-anchor (:anchor h1)
      :sections  (page-sections lines heads {:path         path
                                             :title        title
                                             :title-tokens (set (tokens title))
@@ -366,13 +376,14 @@
   reads by its page path. Such a page has `:link-only? true`: the search skips it, because the pages that include it
   hold its text."
   [files]
-  (into {} (for [[path text] files
-                 :let  [[type-path type-name] (sdk-type-page path)]
-                 :when (or type-path (not (snippet-path? path)))]
-             (if type-path
-               [type-path (assoc (parse-page files type-path (str "---\ntitle: " type-name "\n---\n" text))
-                                 :link-only? true)]
-               [path (parse-page files path text)]))))
+  (into {}
+        (keep (fn [[path text]]
+                (if-let [[type-path type-name] (sdk-type-page path)]
+                  [type-path (assoc (parse-page files type-path (str "---\ntitle: " type-name "\n---\n" text))
+                                    :link-only? true)]
+                  (when-not (snippet-path? path)
+                    [path (parse-page files path text)]))))
+        files))
 
 (defn- load-index []
   (let [index (index-pages (read-files))]
@@ -449,6 +460,8 @@
           (subvec lines start end))))
 
 (mr/def ::search-hit
+  "A hit of [[search]]: a section as `path#anchor`, with its page title, its heading, the URL to cite and a matching
+  line. `:anchor` and `:heading` are nil for the text before the first heading of the page."
   [:map {:closed true}
    [:path    :string]
    [:anchor  [:maybe :string]]
@@ -501,12 +514,12 @@
     (catch IllegalArgumentException _
       anchor)))
 
-(defn- normalize-path
+(mu/defn- normalize-path :- [:tuple [:maybe :string] [:maybe :string]]
   "`[path anchor]` of a page reference such as `docs/questions/start.md#filters`, `/questions/start.html`,
   `questions/start`, a docs site path such as `/docs/latest/questions/start.html`, or a metabase.com docs URL of any
   version, also with a query string such as `?utm_source=product`. The anchor is nil when there is none. The path is
   nil for a reference with only an anchor, such as `#filters`, because it does not name its page."
-  [reference]
+  [reference :- :string]
   ;; Each step removes one optional part, so a reference with any mix of the parts gives the same path.
   (let [[path anchor] (str/split (str/trim (str reference)) #"#" 2)
         anchor        (some-> anchor not-empty decode-anchor)
@@ -561,9 +574,11 @@
   [{:keys [lines sections]} anchor]
   (let [anchor-re (re-pattern (str "<a\\s+(?:id|name)=\"" (Pattern/quote anchor) "\""))]
     (when-let [index (first (keep-indexed (fn [i line] (when (re-find anchor-re line) i)) lines))]
-      (some #(when (and (:anchor %) (<= (:start %) index) (< index (:end %))) %) sections))))
+      (m/find-first #(and (:anchor %) (<= (:start %) index) (< index (:end %))) sections))))
 
 (mr/def ::doc
+  "The result of [[read-doc]]: the page or section text (nil when the page has no such anchor), the URL to cite and the
+  `[anchor heading]` of each section of the page."
   [:map {:closed true}
    [:path     :string]
    [:title    :string]
@@ -584,7 +599,7 @@
   (let [[path anchor] (normalize-path reference)]
     (when-let [{:keys [title lines sections h1-anchor] :as page} (some->> path (get (docs-index)))]
       (let [section (when anchor
-                      (or (some #(when (= anchor (:anchor %)) %) sections)
+                      (or (m/find-first #(= anchor (:anchor %)) sections)
                           (html-anchor-section page anchor)))
             whole?  (or (nil? anchor) (= anchor h1-anchor))]
         {:path     path
