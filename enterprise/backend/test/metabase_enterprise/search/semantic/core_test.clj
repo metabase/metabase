@@ -259,22 +259,20 @@
       (let [distance    {:name :semantic-distance, :score 0.95}
             text-scores (lazy-seq [{:name :text, :score 1}])
             semantic    (assoc (make-card-result 1 "semantic" :score 0.9) :all-scores [distance])
-            fallback    [(assoc (make-card-result 2 "keyword" :score 0.5) :all-scores text-scores)
-                         (assoc (make-card-result 3 "scored" :score 0.4) :all-scores [distance])]
+            fallback    (assoc (make-card-result 2 "keyword" :score 0.5) :all-scores text-scores)
             ctx         (assoc search-context :weights {:semantic-distance 10})]
-        (with-search-engine-mocks! [semantic] fallback
+        (with-search-engine-mocks! [semantic] [fallback]
           (fn []
             (let [results (vec (semantic.core/results ctx))]
               (testing "Supplementing the results leaves the fallback scores unrealized"
                 (is (not (realized? text-scores))))
-              (testing "Only the fallback without a distance gets a zero score, after its text score"
+              (testing "The fallback gets a zero distance score after its text score"
                 (is (= [[distance]
                         [{:name :text, :score 1}
                          {:name         :semantic-distance
                           :score        0
                           :weight       10
-                          :contribution 0}]
-                        [distance]]
+                          :contribution 0}]]
                        (mapv :all-scores results)))))))))))
 
 (deftest test-semantic-search-fallback-failure-resilient

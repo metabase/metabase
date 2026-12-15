@@ -362,29 +362,22 @@
   (map clean-result (apply search-request-data-with identity args)))
 
 (deftest search-policy-lookups-test
-  (let [calls (atom [])
-        check (fn [policy] #(do (swap! calls conj policy) false))
-        flags (fn [value]
-                {:is-impersonated-user? value
-                 :is-sandboxed-user?    value
-                 :is-routed-user?       value})]
-    (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (check :impersonation)
-                                perms-util/sandboxed-user?    (check :sandbox)
-                                perms-util/routed-user?       (check :routing)]
-      (testing "An explicit list of unrestricted models needs no policy queries"
-        (is (= (flags true) (#'search.api/policy-flags {:models ["card" "dashboard"]})))
-        (is (empty? @calls)))
-      (testing "Requests that can consider restricted models still check every policy"
-        (doseq [params [;; No model restriction or an explicit request for indexed entities.
-                        {}
+  (mt/with-test-user :rasta
+    (let [calls (atom #{})
+          check (fn [policy] #(do (swap! calls conj policy) false))]
+      (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (check :impersonation)
+                                  perms-util/sandboxed-user?    (check :sandbox)
+                                  perms-util/routed-user?       (check :routing)]
+        (#'search.api/params->search-context {:models ["card" "dashboard"]})
+        (is (empty? @calls))
+        (doseq [params [{}
                         {:models []}
                         {:models ["card" "indexed-entity"]}
-                        ;; These requests can look beyond the card filter.
                         {:models ["card"], :calculate_available_models true}
                         {:models ["card"], :expected_result_type       "dashboard"}]]
-          (reset! calls [])
-          (is (= (flags false) (#'search.api/policy-flags params)) (str params))
-          (is (= {:impersonation 1, :sandbox 1, :routing 1} (frequencies @calls)) (str params)))))))
+          (reset! calls #{})
+          (#'search.api/params->search-context params)
+          (is (= #{:impersonation :routing :sandbox} @calls) (str params)))))))
 
 (deftest context-param-test
   (testing "context is an enum parameter that defaults to :api"

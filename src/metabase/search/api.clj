@@ -276,37 +276,28 @@
                     (get-in search.config/filters [(second path) :type]))) (set value)
     :else value))
 
-(defn- policy-flags
-  "Return the current user's policy flags, treating unchecked policies as restrictive."
-  [{:keys [models], counts? :calculate_available_models, expected-model :expected_result_type}]
-  ;; Model counts drop the models filter, and diagnostics probe outside the requested models.
-  (if (or (empty? models)
-          counts?
-          expected-model
-          (some #(= :app-user (:visibility (search.spec/search-model-spec %))) models))
-    {:is-impersonated-user? (perms/impersonated-user?)
-     :is-sandboxed-user?    (perms/sandboxed-user?)
-     :is-routed-user?       (perms/routed-user?)}
-    ;; Fail closed if an engine widens the search later.
-    {:is-impersonated-user? true
-     :is-sandboxed-user?    true
-     :is-routed-user?       true}))
-
 (defn- params->search-context
   "Build a search context from decoded search or debug query parameters."
-  [params]
-  (search/search-context
-   (reduce-kv (fn [options param value]
-                (if (http-only-params param)
-                  options
-                  (let [path (http-param->context-path param)]
-                    (assoc-in options path (http-param-value path value)))))
-              (merge {:current-user-id api/*current-user-id*
-                      :is-superuser?   api/*is-superuser?*
-                      :limit-int       (request/limit)
-                      :offset-int      (request/offset)}
-                     (policy-flags params))
-              params)))
+  [{:keys [models], :as params}]
+  ;; Model counts ignore the model filter, and diagnostics can probe outside it.
+  (let [skip-policy-checks? (and (seq models)
+                                 (not (:calculate_available_models params))
+                                 (not (:expected_result_type params))
+                                 (not-any? #(= :app-user (:visibility (search.spec/search-model-spec %))) models))]
+    (search/search-context
+     (reduce-kv (fn [options param value]
+                  (if (http-only-params param)
+                    options
+                    (let [path (http-param->context-path param)]
+                      (assoc-in options path (http-param-value path value)))))
+                {:current-user-id       api/*current-user-id*
+                 :is-superuser?         api/*is-superuser?*
+                 :is-impersonated-user? (or skip-policy-checks? (perms/impersonated-user?))
+                 :is-sandboxed-user?    (or skip-policy-checks? (perms/sandboxed-user?))
+                 :is-routed-user?       (or skip-policy-checks? (perms/routed-user?))
+                 :limit-int             (request/limit)
+                 :offset-int            (request/offset)}
+                params))))
 
 (defn- check-removed-parameters! [query-params]
   ;; Endpoint decoding drops undeclared keys. Check the original request to avoid returning unfiltered results.

@@ -77,22 +77,16 @@
   nil)
 
 (defn- with-zero-semantic-distance-score
-  "Append a zero semantic distance score to each fallback breakdown that lacks one."
+  "Append a zero semantic distance score to fallback score breakdowns."
   [search-ctx results]
-  ;; Zero is the lowest score. A distance of zero would mean a perfect match.
-  (let [entry        {:name         :semantic-distance
-                      :score        0
-                      :weight       (search.config/weight search-ctx :semantic-distance)
-                      :contribution 0}
-        add-distance (fn [scores]
-                       ;; Checking for an existing score would realize every AppDB breakdown before pagination.
-                       (lazy-seq
-                        (if (some (comp #{:semantic-distance} :name) scores)
-                          scores
-                          (concat scores [entry]))))]
+  ;; Neither keyword engine computes semantic distance. Keep AppDB scores lazy until pagination.
+  (let [entry {:name         :semantic-distance
+               :score        0
+               :weight       (search.config/weight search-ctx :semantic-distance)
+               :contribution 0}]
     (map (fn [result]
            (cond-> result
-             (contains? result :all-scores) (update :all-scores add-distance)))
+             (contains? result :all-scores) (update :all-scores concat [entry])))
          results)))
 
 (defenterprise results
