@@ -7,7 +7,9 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.db :as metrics.db]
    [metabase.test :as mt]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -175,3 +177,27 @@
   [card-id]
   (store-curated-dimensions! card-id (migrated-list card-id (every-reachable-dimension-list-of-card card-id) 23))
   (curated-dimensions card-id))
+
+(defn do-with-dimension-list-cleanup-limited-to
+  "Impl of [[with-dimension-list-cleanup-limited-to]]."
+  [card-ids thunk]
+  (let [worklist (dynamic-redefs/original-fn #'metrics.db/curated-metric-card-ids)
+        given?   (set card-ids)]
+    (mt/with-dynamic-fn-redefs [metrics.db/curated-metric-card-ids
+                                (fn [after-id limit]
+                                  ;; The next page of the worklist that holds a given Card, without its other Cards.
+                                  (loop [after-id after-id]
+                                    (when-let [page (not-empty (worklist after-id limit))]
+                                      (or (not-empty (filterv given? page))
+                                          (recur (peek page))))))]
+      (thunk))))
+
+(defmacro with-dimension-list-cleanup-limited-to
+  "Evaluate `body` with the worklist of the cleanup of unedited dimension lists,
+  [[metabase.metrics.dimension-list-cleanup/clean-up!]], limited to the metric Cards with `card-ids`: a run of the
+  cleanup, or of the job that runs it, examines and writes no other Card. The app DB of the tests holds the metrics
+  of other tests too, and a run that is not limited cleans up their lists as well.
+
+  The limit holds on the thread of `body` and on the threads that inherit its dynamic bindings."
+  [card-ids & body]
+  `(do-with-dimension-list-cleanup-limited-to ~card-ids (fn [] ~@body)))

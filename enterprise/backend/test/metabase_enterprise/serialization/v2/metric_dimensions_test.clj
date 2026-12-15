@@ -274,7 +274,9 @@
           (metrics.tu/store-unedited-default-list! card-id)
           (testing "control: before the cleanup, the export holds the list"
             (is (seq (:curated_dimensions (metric-entity (extract-all))))))
-          (dimension-list-cleanup/clean-up! {:dry-run? false})
+          (testing "the cleanup clears the one list of the source app DB, which is this test's own"
+            (is (=? {:lists 1, :cleared 1}
+                    (dimension-list-cleanup/clean-up!))))
           (let [metric (metric-entity (extract-all))]
             (is (=? {:name               "Total Amount"
                      :curated_dimensions (symbol "nil #_\"key is not present.\"")}

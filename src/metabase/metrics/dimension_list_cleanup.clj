@@ -93,9 +93,8 @@
    [:message       {:optional true} [:maybe :string]]])
 
 (mr/def ::report
-  "What [[clean-up!]] did, or in a dry run would do, with the metrics that store a curated list."
+  "What [[clean-up!]] did with the metrics that store a curated list."
   [:map
-   [:dry-run                 :boolean]
    [:lists                   {:description "The stored lists."} :int]
    [:default-list            {:description "Those that match the default list."} :int]
    [:old-default-list        {:description "Those that match the old default list and not the default list."}
@@ -117,7 +116,6 @@
 (mr/def ::options
   "The options of [[clean-up!]]."
   [:map
-   [:dry-run?       {:optional true} :boolean]
    [:batch-size     {:optional true} pos-int?]
    [:max-kept-lists {:optional true} nat-int?]])
 
@@ -471,17 +469,13 @@
         batch))))
 
 (mu/defn- clean-up-batch! :- [:sequential ::outcome]
-  "Examine the stored lists of the metric Cards with `card-ids`, one batch of a run, and unless `dry-run?` store
-  what the cleanup makes of them. Returns the outcome for each list."
-  [card-ids :- [:sequential ::lib.schema.id/card]
-   dry-run? :- :boolean]
+  "Examine the stored lists of the metric Cards with `card-ids`, one batch of a run, and store what the cleanup makes
+  of them. Returns the outcome for each list."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
   ;; One metadata cache for the batch: its metrics share what is read of their tables, both when their lists are
   ;; computed and when the write reads each Card with its query.
   (lib-be/with-metadata-provider-cache
-    (let [verdicts (examine-batch card-ids)]
-      (if dry-run?
-        (outcomes verdicts)
-        (save-changes! verdicts)))))
+    (save-changes! (examine-batch card-ids))))
 
 (mu/defn- report-with-batch :- ::report
   "`report` with `batch`, the outcomes of one batch, counted in, listing at most `max-kept-lists` kept lists."
@@ -505,7 +499,7 @@
           batch))
 
 (def ^:private empty-report
-  "The counts and the kept lists of the report of a run that has examined no list yet."
+  "The report of a run that has examined no list yet."
   {:lists                   0
    :default-list            0
    :old-default-list        0
@@ -519,7 +513,7 @@
 
 (mu/defn clean-up! :- ::report
   "Examine the curated dimension list of every metric that stores one, in the remote sync worktree that the call
-  runs in, and return a report of what was done with the lists, or in a dry run would be done:
+  runs in, clear or keep each list by the rules below, and return a report of what was done with the lists:
 
   - a list that matches the default list is cleared: the metric shows the same dimensions under the same ids;
   - a list that matches the old default list is cleared when it holds a dimension reached through a foreign key and
@@ -530,38 +524,37 @@
 
   A kept list keeps its entries, their order and their ids, and loses the display names that equal the column's own.
   Three kinds of list are kept as they are, whatever they hold: a list whose default lists cannot be computed, the
-  list of a metric that remote sync keeps read-only in the worktree of the call, and, in a real run, a list that
-  differs from the examined one when the run comes to write it.
+  list of a metric that remote sync keeps read-only in the worktree of the call, and a list that differs from the
+  examined one when the run comes to write it.
 
   A stored list matches a default list when both hold the same entries in the same order, and each pair of entries
   agrees on the id, the name, the column, the display name that a reader sees, the description, the default
   temporal unit and the default flag.
 
-  A write is not an edit of the Card: it keeps its `updated_at`. A real run writes over a list only when the metric
+  A write is not an edit of the Card: it keeps its `updated_at`. The run writes over a list only when the metric
   still stores the list that the run examined. It holds a lock on the Card from that check until its write is
   committed, so a list that somebody stores in between is stored after the run's write, and replaces it. It reads
   the references of explorations once it holds the locks of a batch, and can miss a reference that is stored later.
 
-  Running a real run again changes nothing, unless a metric stores a list that the first run did not examine, or
+  Running the cleanup again changes nothing, unless a metric stores a list that the first run did not examine, or
   something that a run decides from changed after the first run read it: a stored list, a default list of a metric
   or whether it can be computed, the dimensions that explorations refer to, or the metrics that remote sync keeps
   read-only.
 
   `options`:
 
-  - `:dry-run?`, true by default: write nothing;
   - `:batch-size`, the number of metrics examined and written together;
   - `:max-kept-lists`, the most kept lists that the report lists one by one. The counts of the report include the
     kept lists beyond that number."
   ([]
    (clean-up! nil))
-  ([{:keys [dry-run? batch-size max-kept-lists]
-     :or   {dry-run? true, batch-size 50, max-kept-lists 1000}} :- [:maybe ::options]]
+  ([{:keys [batch-size max-kept-lists]
+     :or   {batch-size 50, max-kept-lists 1000}} :- [:maybe ::options]]
    ;; Each batch is written before the next one is examined, so that a list is written soon after its examination
    ;; and a write locks few Cards.
    (loop [after-id 0
-          report   (assoc empty-report :dry-run dry-run?)]
+          report   empty-report]
      (if-let [card-ids (not-empty (metrics.db/curated-metric-card-ids after-id batch-size))]
        (recur (peek card-ids)
-              (report-with-batch report (clean-up-batch! card-ids dry-run?) max-kept-lists))
+              (report-with-batch report (clean-up-batch! card-ids) max-kept-lists))
        report))))

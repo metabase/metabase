@@ -20,56 +20,58 @@
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
+;;; The app DB of the tests holds the metrics of other tests too, so a test that runs the job limits the cleanup to
+;;; its own Cards, with [[metrics.tu/with-dimension-list-cleanup-limited-to]].
+
 (defn- run-pending-cleanup! []
   (#'task.dimension-list-cleanup/run-pending-cleanup!))
 
-(deftest dry-run-comes-first-and-does-not-count-as-the-real-run-test
-  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode     nil
-                                     metric-dimension-list-cleanup-finished nil
+(defn- edited-default-list!
+  "Store for the metric Card with `card-id` the default list with the display name of its first entry edited."
+  [card-id]
+  (metrics.tu/store-curated-dimensions! card-id (assoc-in (metrics.tu/store-unedited-default-list! card-id)
+                                                          [0 :display-name] "Edited")))
+
+(deftest job-cleans-up-once-and-records-its-report-test
+  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished nil
                                      metric-dimension-list-cleanup-report   nil]
-    (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (metrics.tu/count-metric-query :orders)}]
-      (let [stored (metrics.tu/store-unedited-default-list! card-id)]
-        (testing "on an instance that was not switched, the pending run is a dry run"
-          (is (=? {:dry-run true, :cleared pos-int?}
-                  (run-pending-cleanup!)))
-          (is (= stored (metrics.tu/curated-dimensions card-id)))
-          (is (= :dry-run (metrics.settings/metric-dimension-list-cleanup-finished))))
-        (testing "the report of the run is kept, with the time the run finished at"
-          (is (=? {:dry-run true, :cleared pos-int?, :kept-lists vector?, :finished-at string?}
-                  (metrics.settings/metric-dimension-list-cleanup-report))))
-        (testing "a finished dry run is not run again"
-          (is (nil? (run-pending-cleanup!))))
-        (testing "a run that throws records nothing, so the real run stays pending"
-          (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode :clear]
-            (mt/with-dynamic-fn-redefs [dimension-list-cleanup/clean-up!
-                                        (fn [_options] (throw (ex-info "The run failed" {})))]
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The run failed" (run-pending-cleanup!))))
-            (is (= :dry-run (metrics.settings/metric-dimension-list-cleanup-finished)))
-            (is (=? {:dry-run true} (metrics.settings/metric-dimension-list-cleanup-report)))))
-        (testing "once the instance is switched to :clear, the real run is pending although the dry run finished"
-          (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode :clear]
-            (task.tu/execute-job! (MetricDimensionListCleanup.))
-            (is (nil? (metrics.tu/curated-dimensions card-id)))
-            (is (= :clear (metrics.settings/metric-dimension-list-cleanup-finished)))
-            (is (=? {:dry-run false} (metrics.settings/metric-dimension-list-cleanup-report)))
-            (testing "and is not run again"
-              (is (nil? (run-pending-cleanup!))))))
-        (testing "after the real run nothing is pending, whatever the mode"
-          (is (= :dry-run (metrics.settings/metric-dimension-list-cleanup-mode)))
-          (is (nil? (run-pending-cleanup!))))))))
+    (let [metric {:type :metric, :dataset_query (metrics.tu/count-metric-query :orders)}]
+      (mt/with-temp [:model/Card {unedited-id :id} metric
+                     :model/Card {edited-id :id}   metric]
+        (metrics.tu/with-dimension-list-cleanup-limited-to [unedited-id edited-id]
+          (let [unedited (metrics.tu/store-unedited-default-list! unedited-id)]
+            (edited-default-list! edited-id)
+            (testing "a run that throws records nothing, so the cleanup is still to do"
+              (mt/with-dynamic-fn-redefs [dimension-list-cleanup/clean-up!
+                                          (fn [& _] (throw (ex-info "The run failed" {})))]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The run failed" (run-pending-cleanup!))))
+              (is (false? (metrics.settings/metric-dimension-list-cleanup-finished)))
+              (is (nil? (metrics.settings/metric-dimension-list-cleanup-report))))
+            (testing "on an instance that has not finished the cleanup, the job clears the unedited list"
+              (task.tu/execute-job! (MetricDimensionListCleanup.))
+              (is (nil? (metrics.tu/curated-dimensions unedited-id))))
+            (testing "the job records that the cleanup finished"
+              (is (true? (metrics.settings/metric-dimension-list-cleanup-finished))))
+            (testing "the job stores the report of the run, with the time the run finished at"
+              (is (=? {:lists        2
+                       :cleared      1
+                       :kept         1
+                       :kept-reasons {:display-name 1}
+                       :kept-lists   [{:card-id edited-id, :reason "display-name"}]
+                       :finished-at  string?}
+                      (metrics.settings/metric-dimension-list-cleanup-report))))
+            (testing "once the cleanup has finished, the job leaves a list that the cleanup clears as it is"
+              (metrics.tu/store-curated-dimensions! unedited-id unedited)
+              (is (nil? (run-pending-cleanup!)))
+              (task.tu/execute-job! (MetricDimensionListCleanup.))
+              (is (= unedited (metrics.tu/curated-dimensions unedited-id))))))))))
 
-(deftest mode-other-than-clear-is-a-dry-run-test
-  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode :clear]
-    (is (= :clear (metrics.settings/metric-dimension-list-cleanup-mode))))
-  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode :cleared]
-    (is (= :dry-run (metrics.settings/metric-dimension-list-cleanup-mode)))))
-
-(deftest job-is-scheduled-only-while-a-run-is-pending-test
+(deftest job-is-scheduled-until-the-cleanup-has-finished-test
   (let [job-key "metabase.task.metric-dimension-list-cleanup.job"
         init!   #(task/init! ::task.dimension-list-cleanup/MetricDimensionListCleanup)]
-    (testing "an instance with a run to finish schedules the job to fire once, five minutes after the start"
-      (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode     nil
-                                         metric-dimension-list-cleanup-finished nil]
+    (testing (str "an instance that has not finished the cleanup schedules the job to fire once, five minutes after "
+                  "the start")
+      (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished nil]
         (mt/with-temp-scheduler!
           (let [five-minutes           (* 5 60 1000)
                 before                 (u/now-epoch-ms)
@@ -82,21 +84,14 @@
                     (.getTime ^Date (:next-fire-time trigger))
                     (+ after five-minutes)))
             (is (= (:next-fire-time trigger) (:final-fire-time trigger)))))))
-    (testing "once the real run has finished, a start schedules nothing"
-      (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished :clear]
+    (testing "once the cleanup has finished, a start schedules nothing"
+      (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished true]
         (mt/with-temp-scheduler!
           (init!)
           (is (not (task/job-exists? job-key))))))))
 
-(defn- edited-default-list!
-  "Store for the metric Card with `card-id` the default list with the display name of its first entry edited."
-  [card-id]
-  (metrics.tu/store-curated-dimensions! card-id (assoc-in (metrics.tu/store-unedited-default-list! card-id)
-                                                          [0 :display-name] "Edited")))
-
 (deftest job-cleans-up-and-reports-every-worktree-test
-  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-mode     :clear
-                                     metric-dimension-list-cleanup-finished nil
+  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished nil
                                      metric-dimension-list-cleanup-report   nil]
     (let [metric {:type :metric, :dataset_query (metrics.tu/count-metric-query :orders)}]
       (mt/with-temp [:model/Card {default-unedited-id :id} metric
@@ -113,27 +108,25 @@
                 (is (some? (metrics.tu/curated-dimensions worktree-unedited-id)))
                 (is (nil? (mdb/with-default-worktree-scope
                             (metrics.tu/curated-dimensions worktree-unedited-id)))))
-              (let [;; What a real run would do in each worktree alone, to add up by hand.
-                    worktree-reports (let [reports (atom [])]
-                                       (mdb/with-default-worktree-scope
-                                         (task/run-in-each-worktree
-                                          #(swap! reports conj (dimension-list-cleanup/clean-up!))))
-                                       @reports)
-                    run-report       (mdb/with-default-worktree-scope (run-pending-cleanup!))
-                    kept-ids         (set (map :card-id (:kept-lists run-report)))]
+              (let [run-report (metrics.tu/with-dimension-list-cleanup-limited-to [default-unedited-id
+                                                                                   default-edited-id
+                                                                                   worktree-unedited-id
+                                                                                   worktree-edited-id]
+                                 (mdb/with-default-worktree-scope (run-pending-cleanup!)))]
                 (testing "the unedited list of each worktree is cleared"
                   (is (nil? (metrics.tu/curated-dimensions worktree-unedited-id)))
                   (is (nil? (mdb/with-default-worktree-scope
                               (metrics.tu/curated-dimensions default-unedited-id)))))
-                (testing "the report lists the kept list of each worktree"
-                  (is (contains? kept-ids default-edited-id))
-                  (is (contains? kept-ids worktree-edited-id)))
-                (testing "premise: at least two worktrees have a list to clear and a list to keep"
-                  (is (<= 2 (count (filter #(and (pos? (:cleared %)) (pos? (:kept %))) worktree-reports)))))
+                (testing "the report lists the kept list of each worktree, the default worktree first"
+                  (is (= [default-edited-id worktree-edited-id]
+                         (map :card-id (:kept-lists run-report)))))
+                ;; Each of the two worktrees has one list that is cleared, and one that is kept for its display name
+                ;; and loses the others.
                 (testing "the report adds up the counts of the worktrees"
-                  (doseq [k [:lists :cleared :kept :display-names-removed]]
-                    (testing k
-                      (is (= (apply + (map k worktree-reports))
-                             (get run-report k)))))
-                  (is (= (apply merge-with + (map :kept-reasons worktree-reports))
-                         (:kept-reasons run-report))))))))))))
+                  (is (= {:lists 4, :default-list 2, :cleared 2, :kept 2, :display-names-removed 2}
+                         (into {} (filter (comp pos-int? val)) (dissoc run-report :kept-reasons :kept-lists))))
+                  (is (= {:display-name 2}
+                         (:kept-reasons run-report))))
+                (testing "the stored report is that of every worktree"
+                  (is (=? {:lists 4, :cleared 2, :kept 2}
+                          (metrics.settings/metric-dimension-list-cleanup-report))))))))))))

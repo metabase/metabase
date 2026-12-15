@@ -63,36 +63,28 @@
                  :where  [:= :id card-id]})
   (t2/select-one-fn :updated_at :model/Card :id card-id))
 
-(defn- dry-run! []
-  (dimension-list-cleanup/clean-up!))
+(defn- clean-up-cards!
+  "Run the cleanup over the metric Cards with `card-ids` alone, and return its report. The app DB of the tests holds
+  the metrics of other tests too, and a test must write no list but those of its own Cards."
+  ([card-ids]
+   (clean-up-cards! card-ids nil))
+  ([card-ids options]
+   (metrics.tu/with-dimension-list-cleanup-limited-to card-ids
+     (dimension-list-cleanup/clean-up! options))))
 
-(defn- real-run! []
-  (dimension-list-cleanup/clean-up! {:dry-run? false}))
-
-(defn- baseline-report!
-  "The report of a dry run that follows a real run, to pass to [[counted]] as its baseline. The app DB of the tests
-  holds the metrics of other tests too, and the real run does with their lists what the first real run of a test
-  would otherwise do, and count, once.
-
-  Call it inside the `mt/with-temp` of the test, before the test stores a list: the real run is then rolled back
-  with the rows of the test."
-  []
-  (real-run!)
-  (dry-run!))
-
-(def ^:private counts
-  [:lists :default-list :old-default-list :old-default-list-in-use :cleared :kept :display-names-removed])
+(defn- clean-up-batch!
+  "Clean up the lists of the metric Cards with `card-ids` as one batch of a run, and return the outcome for each
+  list."
+  [card-ids]
+  (#'dimension-list-cleanup/clean-up-batch! card-ids))
 
 (defn- counted
-  "What `run-report` counts beyond `baseline`, the [[baseline-report!]] from before the lists of the test were
-  stored."
-  [run-report baseline]
+  "The counts of `run-report` that are not zero."
+  [run-report]
   (into {}
-        (keep (fn [k]
-                (let [n (- (get run-report k) (get baseline k))]
-                  (when-not (zero? n)
-                    [k n]))))
-        counts))
+        (filter (comp pos? val))
+        (select-keys run-report [:lists :default-list :old-default-list :old-default-list-in-use :cleared :kept
+                                 :display-names-removed])))
 
 (defn- kept-list [run-report card-id]
   (m/find-first #(= card-id (:card-id %)) (:kept-lists run-report)))
@@ -107,34 +99,28 @@
 
 (deftest list-that-matches-default-list-is-cleared-test
   (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-joined-to-products-query)}]
-    (let [baseline   (baseline-report!)
-          stored     (metrics.tu/store-unedited-default-list! card-id)
+    (let [stored     (metrics.tu/store-unedited-default-list! card-id)
           shown      (dimensions-shown card-id)
           updated-at (updated-long-ago! card-id)]
       (testing "premise: the converted list holds a column of the join, and a display name for every entry"
         (is (some :join-alias stored))
         (is (not-any? :fk stored))
         (is (every? :display-name stored)))
-      (testing "a dry run reports the list as cleared and changes nothing"
+      (testing "the run reports the list as cleared"
         (is (= {:lists 1, :default-list 1, :cleared 1}
-               (counted (dry-run!) baseline)))
-        (is (= stored (metrics.tu/curated-dimensions card-id))))
-      (testing "the real run reports what the dry run reported"
-        (is (= (dissoc (dry-run!) :dry-run)
-               (dissoc (real-run!) :dry-run))))
+               (counted (clean-up-cards! [card-id])))))
       (testing "the metric stores no list"
         (is (nil? (metrics.tu/curated-dimensions card-id))))
       (testing "the metric shows the same dimensions, in the same order and with the same ids"
         (is (= shown (dimensions-shown card-id))))
       (testing "the write is not an edit of the Card"
         (is (= updated-at (t2/select-one-fn :updated_at :model/Card :id card-id))))
-      (testing "a second run finds nothing to do for the metric"
-        (is (= {} (counted (real-run!) baseline)))))))
+      (testing "a second run finds no list of the metric"
+        (is (= {} (counted (clean-up-cards! [card-id]))))))))
 
 (deftest list-that-matches-old-default-list-is-cleared-test
   (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-by-month-query)}]
-    (let [baseline    (baseline-report!)
-          stored      (metrics.tu/store-unedited-old-default-list! card-id)
+    (let [stored      (metrics.tu/store-unedited-old-default-list! card-id)
           shown       (dimensions-shown card-id)
           own-columns (into #{} (comp (remove :fk) (map :id)) stored)]
       (testing (str "premise: the converted list holds the foreign key columns under the display name of their "
@@ -143,11 +129,9 @@
         (is (every? #(re-find #"^(Product|User) - " (:display-name %)) (filter :fk stored)))
         (is (=? [{:column "CREATED_AT", :default true, :default-temporal-unit :month}]
                 (filter :default stored))))
-      (testing "a dry run reports the list as cleared and changes nothing"
+      (testing "the run reports the list as cleared"
         (is (= {:lists 1, :old-default-list 1, :cleared 1}
-               (counted (dry-run!) baseline)))
-        (is (= stored (metrics.tu/curated-dimensions card-id))))
-      (real-run!)
+               (counted (clean-up-cards! [card-id])))))
       (testing "the metric stores no list"
         (is (nil? (metrics.tu/curated-dimensions card-id))))
       (testing "the metric shows the columns of its own table, with the ids they had, and no default dimension"
@@ -155,26 +139,25 @@
                (dimensions-shown card-id)))
         (is (seq (dimensions-shown card-id)))
         (is (not-any? :default (:dimensions (metrics.tu/metric-with-dimensions card-id)))))
-      (testing "a second run finds nothing to do for the metric"
-        (is (= {} (counted (real-run!) baseline)))))))
+      (testing "a second run finds no list of the metric"
+        (is (= {} (counted (clean-up-cards! [card-id]))))))))
 
 (deftest edited-list-stays-test
   (mt/with-temp [:model/Card {default-id :id} {:type :metric, :dataset_query (orders-joined-to-products-query)}
                  :model/Card {old-id :id}     {:type :metric, :dataset_query (orders-by-month-query)}]
-    (let [baseline (baseline-report!)
-          edit     (fn [curated-dimensions column]
-                     (mapv #(cond-> % (= column (:column %)) (assoc :display-name "Edited")) curated-dimensions))
-          default  (edit (metrics.tu/store-unedited-default-list! default-id) "TOTAL")
-          old      (edit (metrics.tu/store-unedited-old-default-list! old-id) "EMAIL")]
+    (let [edit    (fn [curated-dimensions column]
+                    (mapv #(cond-> % (= column (:column %)) (assoc :display-name "Edited")) curated-dimensions))
+          default (edit (metrics.tu/store-unedited-default-list! default-id) "TOTAL")
+          old     (edit (metrics.tu/store-unedited-old-default-list! old-id) "EMAIL")]
       (metrics.tu/store-curated-dimensions! default-id default)
       (metrics.tu/store-curated-dimensions! old-id old)
       (let [shown      {default-id (dimensions-shown default-id), old-id (dimensions-shown old-id)}
             updated-at (updated-long-ago! default-id)
-            run-report     (real-run!)]
+            run-report (clean-up-cards! [default-id old-id])]
         (testing "each list is kept for the display name that differs, compared with the list it is closer to"
           (is (= {:lists 2, :kept 2, :display-names-removed 2}
-                 (counted run-report baseline)))
-          (is (= (merge-with + (:kept-reasons baseline) {:display-name 2})
+                 (counted run-report)))
+          (is (= {:display-name 2}
                  (:kept-reasons run-report)))
           (is (=? {:reason :display-name, :compared-with :default-list, :stored "Edited", :computed "Total"}
                   (kept-list run-report default-id)))
@@ -201,9 +184,9 @@
         (testing "removing display names is not an edit of the Card"
           (is (= updated-at (t2/select-one-fn :updated_at :model/Card :id default-id))))
         (testing "a second run keeps the lists for the same reason, and has no display name left to remove"
-          (let [second-run-report (real-run!)]
+          (let [second-run-report (clean-up-cards! [default-id old-id])]
             (is (= {:lists 2, :kept 2}
-                   (counted second-run-report baseline)))
+                   (counted second-run-report)))
             (is (= (kept-list run-report default-id) (kept-list second-run-report default-id)))
             (is (= (kept-list run-report old-id) (kept-list second-run-report old-id)))))))))
 
@@ -216,8 +199,7 @@
                                                                 :creator_id (mt/user->id :crowberto)}
                  :model/ExplorationThread {thread-id :id}      {:exploration_id exploration-id, :position 0}
                  :model/ExplorationBlock  {block-id :id}       {:exploration_thread_id thread-id}]
-    (let [baseline   (baseline-report!)
-          in-use     (metrics.tu/store-unedited-old-default-list! in-use-id)
+    (let [in-use     (metrics.tu/store-unedited-old-default-list! in-use-id)
           not-in-use (metrics.tu/store-unedited-old-default-list! not-in-use-id)
           dimension  (fn [curated-dimensions column-key]
                        (:id (m/find-first #(= column-key (lib-metric/curated-dimension-key %)) curated-dimensions)))]
@@ -235,11 +217,11 @@
                                                :card_id              not-in-use-id
                                                :dimension_id         (dimension not-in-use {:column "TOTAL"})
                                                :query_type           "default"}]
-        (let [run-report (real-run!)]
+        (let [run-report (clean-up-cards! [in-use-id not-in-use-id])]
           (testing "both lists match the old default list, and the one with a foreign key dimension in use is kept"
             (is (= {:lists 2, :old-default-list 2, :old-default-list-in-use 1, :cleared 1, :kept 1,
                     :display-names-removed 1}
-                   (counted run-report baseline)))
+                   (counted run-report)))
             (is (= {:card-id in-use-id, :reason :fk-dimension-in-use, :compared-with :old-default-list}
                    (kept-list run-report in-use-id))))
           (testing "the kept list has the ids it had, so the dimension that the exploration refers to still resolves"
@@ -288,7 +270,7 @@
                                           (when (compare-and-set! page-stored false true)
                                             (use-dimension! card-id (fk-id stored)))
                                           (read-again card-ids))]
-              (let [batch (#'dimension-list-cleanup/clean-up-batch! [card-id control-id] false)]
+              (let [batch (clean-up-batch! [card-id control-id])]
                 (testing "premise: the page was stored during the run"
                   (is (true? @page-stored)))
                 (testing "control: the list of the metric that no exploration uses is cleared"
@@ -314,7 +296,7 @@
                                             (when (= 1 (swap! writes inc))
                                               (throw (deadlock)))
                                             result))]
-              (let [batch (#'dimension-list-cleanup/clean-up-batch! [retried-id] false)]
+              (let [batch (clean-up-batch! [retried-id])]
                 (testing "premise: the write was tried twice"
                   (is (= 2 @locks)))
                 (testing "the second try finds the list that the rollback restored, and reads again what is in use"
@@ -324,8 +306,7 @@
 (deftest metric-whose-default-lists-cannot-be-computed-keeps-its-list-test
   (mt/with-temp [:model/Card {failing-id :id} {:type :metric, :dataset_query (orders-by-month-query)}
                  :model/Card {working-id :id} {:type :metric, :dataset_query (orders-by-month-query)}]
-    (let [baseline       (baseline-report!)
-          failing        (metrics.tu/store-unedited-default-list! failing-id)
+    (let [failing        (metrics.tu/store-unedited-default-list! failing-id)
           failing-entity (t2/select-one-fn :entity_id :model/Card :id failing-id)
           compute        (dynamic-redefs/original-fn #'lib-metric/compute-dimension-pairs)]
       (metrics.tu/store-unedited-default-list! working-id)
@@ -334,7 +315,7 @@
                                     (if (= failing-entity owner-key)
                                       (throw (ex-info "No columns" {}))
                                       (apply compute mp owner-key more)))]
-        (let [run-report (real-run!)]
+        (let [run-report (clean-up-cards! [failing-id working-id])]
           (testing "the metric keeps its list, and the report says why"
             (is (= failing (metrics.tu/curated-dimensions failing-id)))
             (is (= {:card-id failing-id, :reason :not-computable, :message "No columns"}
@@ -342,7 +323,7 @@
           (testing "control: the other metric of the batch is cleared"
             (is (nil? (metrics.tu/curated-dimensions working-id))))
           (is (= {:lists 2, :default-list 1, :cleared 1, :kept 1}
-                 (counted run-report baseline))))))))
+                 (counted run-report))))))))
 
 (deftest list-that-changed-since-it-was-examined-is-left-alone-test
   (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-by-month-query)}]
@@ -357,10 +338,7 @@
                                                             (metrics.tu/store-curated-dimensions! card-id
                                                                                                   curated-dimensions)
                                                             (read-again card-ids))]
-                                (#'dimension-list-cleanup/clean-up-batch! [card-id] false)))]
-      (testing "premise: the cleanup is about to clear the list"
-        (is (=? [{:card-id card-id, :cleared? true}]
-                (#'dimension-list-cleanup/clean-up-batch! [card-id] true))))
+                                (clean-up-batch! [card-id])))]
       (testing "a list that differs from the examined one is left alone, and reported as kept"
         (is (=? [{:card-id   card-id
                   :cleared?  false
@@ -395,7 +373,7 @@
                                           (is (= ::waiting (deref edit 500 ::waiting))))
                                         (apply update-cards! args))]
             (is (=? [{:card-id card-id, :cleared? true}]
-                    (#'dimension-list-cleanup/clean-up-batch! [card-id] false))))
+                    (clean-up-batch! [card-id]))))
           (finally
             (deliver writing true)))
         (testing "the edit is stored after the write of the cleanup, and stays"
@@ -416,7 +394,7 @@
                                                          (throw exception))
                                                        (read-again card-ids))]
                            (try
-                             (#'dimension-list-cleanup/clean-up-batch! [card-id] false)
+                             (clean-up-batch! [card-id])
                              (catch Throwable _)))
                          @tried))]
       (testing "control: a write that fails for another reason is not tried again, and the list stays"
@@ -433,17 +411,19 @@
           meanwhile  (assoc-in stored [1 :display-name] "Edited meanwhile")
           read-again (dynamic-redefs/original-fn #'metrics.db/locked-curated-dimensions-by-card-id)]
       (metrics.tu/store-curated-dimensions! card-id edited)
-      (testing "premise: the cleanup keeps the list and removes display names from it"
-        (is (=? [{:card-id card-id, :cleared? false, :cleaned some?}]
-                (#'dimension-list-cleanup/clean-up-batch! [card-id] true))))
       (testing "a kept list that a user changed before the lock is left as the user stored it"
         (mt/with-dynamic-fn-redefs [metrics.db/locked-curated-dimensions-by-card-id
                                     (fn [card-ids]
                                       (metrics.tu/store-curated-dimensions! card-id meanwhile)
                                       (read-again card-ids))]
           (is (=? [{:card-id card-id, :cleared? false, :kept-list {:reason :changed-meanwhile}}]
-                  (#'dimension-list-cleanup/clean-up-batch! [card-id] false))))
-        (is (= meanwhile (metrics.tu/curated-dimensions card-id)))))))
+                  (clean-up-batch! [card-id]))))
+        (is (= meanwhile (metrics.tu/curated-dimensions card-id))))
+      (testing "control: with no change meanwhile, the same list is kept and loses its other display names"
+        (metrics.tu/store-curated-dimensions! card-id edited)
+        (is (=? [{:card-id card-id, :cleared? false, :kept-list {:reason :display-name}}]
+                (clean-up-batch! [card-id])))
+        (is (= ["Edited"] (keep :display-name (metrics.tu/curated-dimensions card-id))))))))
 
 (deftest list-of-metric-that-remote-sync-keeps-read-only-stays-test
   (let [metric    {:type :metric, :dataset_query (orders-by-month-query)}
@@ -454,8 +434,7 @@
                    :model/Card       {unedited-id :id}   (assoc metric :collection_id collection-id)
                    :model/Card       {edited-id :id}     (assoc metric :collection_id collection-id)
                    :model/Card       {unsynced-id :id}   metric]
-      (let [baseline (baseline-report!)
-            unedited (metrics.tu/store-unedited-default-list! unedited-id)
+      (let [unedited (metrics.tu/store-unedited-default-list! unedited-id)
             edited   (assoc-in (metrics.tu/store-unedited-default-list! edited-id) [0 :display-name] "Edited")]
         (metrics.tu/store-curated-dimensions! edited-id edited)
         (metrics.tu/store-unedited-default-list! unsynced-id)
@@ -463,24 +442,21 @@
           (testing "premise: remote sync keeps the metrics of the synced Collection read-only, for an admin too"
             (is (false? (writable? unedited-id)))
             (is (true? (writable? unsynced-id))))
-          (let [dry-run-report (dry-run!)
-                run-report     (real-run!)]
-            (testing "a real run leaves a list that it would clear as it is"
+          (let [run-report (clean-up-cards! [unedited-id edited-id unsynced-id])]
+            (testing "the run leaves a list that it would otherwise clear as it is"
               (is (= unedited (metrics.tu/curated-dimensions unedited-id))))
-            (testing "and a list that it would keep without some display names"
+            (testing "and a list that it would otherwise keep without some display names"
               (is (= edited (metrics.tu/curated-dimensions edited-id))))
             (testing "the report counts both as kept, with a reason of their own"
               (is (= {:card-id unedited-id, :reason :remote-sync-read-only} (kept-list run-report unedited-id)))
               (is (= {:card-id edited-id, :reason :remote-sync-read-only} (kept-list run-report edited-id)))
               (is (= {:lists 3, :default-list 2, :cleared 1, :kept 2}
-                     (counted run-report baseline))))
-            (testing "the dry run reports what the real run reports"
-              (is (= (dissoc dry-run-report :dry-run) (dissoc run-report :dry-run))))
+                     (counted run-report))))
             (testing "control: the list of the metric outside the synced Collection is cleared"
               (is (nil? (metrics.tu/curated-dimensions unsynced-id))))))
-        (testing "control: once remote sync leaves synced content writable, a real run writes the same lists"
+        (testing "control: once remote sync leaves synced content writable, a run writes the same lists"
           (is (true? (writable? unedited-id)))
-          (real-run!)
+          (clean-up-cards! [unedited-id edited-id])
           (is (nil? (metrics.tu/curated-dimensions unedited-id)))
           (is (= ["Edited"] (keep :display-name (metrics.tu/curated-dimensions edited-id)))))))))
 
@@ -493,14 +469,14 @@
                     (comp (filter (fn [[topic _event]] (= :event/card-update topic)))
                           (mapcat (fn [[_topic event]] (:changes event)))
                           (filter #(= card-id (-> % :object :id))))
-                    (events.tu/published-events! real-run!)))))))
+                    (events.tu/published-events! #(clean-up-cards! [card-id]))))))))
 
 (deftest statement-count-does-not-grow-with-the-metrics-of-a-batch-test
   (let [store-lists! (fn [card-ids]
                        (run! metrics.tu/store-unedited-default-list! card-ids))
         counted-run  (fn [card-ids]
                        (store-lists! card-ids)
-                       (events.tu/statement-count! #(#'dimension-list-cleanup/clean-up-batch! card-ids false)))]
+                       (events.tu/statement-count! #(clean-up-batch! card-ids)))]
     (mt/with-temp [:model/Card {a :id} {:type :metric, :dataset_query (orders-by-month-query)}
                    :model/Card {b :id} {:type :metric, :dataset_query (orders-by-month-query)}
                    :model/Card {c :id} {:type :metric, :dataset_query (orders-by-month-query)}
@@ -523,7 +499,7 @@
                           stored))
         cleanup       (fn [card-ids]
                         (run! store-edited! card-ids)
-                        (events.tu/statement-count! #(#'dimension-list-cleanup/clean-up-batch! card-ids false)))
+                        (events.tu/statement-count! #(clean-up-batch! card-ids)))
         ;; The statements of the updates alone: each Card gets another list, with the metadata cache of a batch.
         updates       (fn [card-ids]
                         (let [rows (mapv (fn [card-id]
@@ -566,12 +542,12 @@
     (doseq [[description query] queries]
       (testing description
         (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query query}]
-          (let [baseline (baseline-report!)
-                stored   (metrics.tu/store-unedited-old-default-list! card-id)]
+          (let [stored (metrics.tu/store-unedited-old-default-list! card-id)]
             (testing "premise: the list holds columns reached through a foreign key"
               (is (some :fk stored)))
             (is (= {:lists 1, :old-default-list 1, :cleared 1}
-                   (counted (dry-run!) baseline)))))))))
+                   (counted (clean-up-cards! [card-id]))))
+            (is (nil? (metrics.tu/curated-dimensions card-id)))))))))
 
 (deftest list-that-matches-old-default-list-without-fk-dimension-stays-test
   (let [mp          (mt/metadata-provider)
@@ -587,8 +563,7 @@
                    :model/Card {month-id :id}    {:type :metric, :dataset_query by-month}
                    :model/Card {year-id :id}     {:type :metric, :dataset_query by-month}
                    :model/Card {unedited-id :id} {:type :metric, :dataset_query by-month}]
-      (let [baseline     (baseline-report!)
-            set-default! (fn [card-id column unit]
+      (let [set-default! (fn [card-id column unit]
                            (let [dimension-id (:id (m/find-first #(= column (:name %)) (dimensions-shown card-id)))]
                              (metrics/set-default-dimension! card-id dimension-id)
                              (when unit
@@ -605,7 +580,7 @@
           (is (=? [{:column "CREATED_AT", :default true, :default-temporal-unit :year}] (filter :default year)))
           (is (=? [{:column "CREATED_AT", :default true, :default-temporal-unit :month}] (filter :default unedited)))
           (is (not-any? :fk (concat category month year unedited))))
-        (let [run-report (real-run!)]
+        (let [run-report (clean-up-cards! [category-id month-id year-id unedited-id])]
           (testing "a list that a user edited to equal the old default list stays"
             (is (= category (metrics.tu/curated-dimensions category-id)))
             (is (= (assoc kept :card-id category-id) (kept-list run-report category-id)))
@@ -619,20 +594,24 @@
             (is (= year (metrics.tu/curated-dimensions year-id)))
             (is (=? {:reason :default-temporal-unit, :stored :year} (kept-list run-report year-id))))
           (is (= {:lists 4, :old-default-list 3, :kept 4, :display-names-removed 1}
-                 (counted run-report baseline))))))))
+                 (counted run-report))))))))
 
 (deftest kept-list-with-other-columns-is-compared-with-the-closer-list-test
   (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-by-month-query)}]
-    (let [stored     (metrics.tu/store-unedited-old-default-list! card-id)
-          kept-list! #(:kept-list (first (#'dimension-list-cleanup/clean-up-batch! [card-id] true)))]
+    (let [stored (metrics.tu/store-unedited-old-default-list! card-id)]
       (testing "control: the stored list matches the old default list"
-        (is (nil? (kept-list!))))
+        (is (=? [{:card-id card-id, :matches :old-default-list, :kept-list (symbol "nil #_\"key is not present.\"")}]
+                (clean-up-batch! [card-id]))))
       (testing "the old default list with an entry for a column that no longer exists"
         (metrics.tu/store-curated-dimensions! card-id (conj stored {:id     (str (random-uuid))
                                                                     :name   "NO_SUCH_COLUMN"
                                                                     :column "NO_SUCH_COLUMN"}))
-        (is (= {:card-id card-id, :reason :extra-entries, :compared-with :old-default-list, :missing 0, :extra 1}
-               (kept-list!)))))))
+        (is (=? [{:kept-list {:card-id       card-id
+                              :reason        :extra-entries
+                              :compared-with :old-default-list
+                              :missing       0
+                              :extra         1}}]
+                (clean-up-batch! [card-id])))))))
 
 (deftest breakout-unit-a-user-cannot-pick-is-not-the-default-unit-test
   (let [by-second (-> (metrics.tu/count-metric-query :orders)
@@ -645,7 +624,7 @@
           (is (=? [{:column "CREATED_AT", :default true}] (filter :default stored)))
           (is (= [nil] (map :default-temporal-unit (filter :default stored)))))
         (is (=? [{:card-id card-id, :matches :old-default-list, :cleared? true}]
-                (#'dimension-list-cleanup/clean-up-batch! [card-id] true)))))))
+                (clean-up-batch! [card-id])))))))
 
 (deftest breakout-on-a-custom-expression-is-not-the-default-dimension-test
   (let [mp              (mt/metadata-provider)
@@ -666,7 +645,7 @@
             (testing "premise: the default dimension of the stored list"
               (is (= default-columns (mapv :column (filter :default stored)))))
             (is (=? [{:card-id card-id, :matches :old-default-list, :cleared? true}]
-                    (#'dimension-list-cleanup/clean-up-batch! [card-id] true)))))))))
+                    (clean-up-batch! [card-id])))))))))
 
 (deftest binned-breakout-is-the-default-dimension-test
   (let [binned (-> (metrics.tu/count-metric-query :orders)
@@ -678,43 +657,66 @@
           (is (= ["TOTAL"] (mapv :column (filter :default stored)))))
         (is (= [{:card-id card-id, :matches :old-default-list, :cleared? true}]
                (mapv #(select-keys % [:card-id :matches :cleared?])
-                     (#'dimension-list-cleanup/clean-up-batch! [card-id] true))))))))
+                     (clean-up-batch! [card-id]))))))))
 
 (deftest every-batch-is-cleaned-up-test
   (mt/with-temp [:model/Card {a :id} {:type :metric, :dataset_query (orders-by-month-query)}
                  :model/Card {b :id} {:type :metric, :dataset_query (orders-by-month-query)}]
     (metrics.tu/store-unedited-default-list! a)
     (metrics.tu/store-unedited-default-list! b)
-    (dimension-list-cleanup/clean-up! {:dry-run? false, :batch-size 1})
+    (clean-up-cards! [a b] {:batch-size 1})
     (is (nil? (metrics.tu/curated-dimensions a)))
     (is (nil? (metrics.tu/curated-dimensions b)))))
 
+(deftest run-limited-to-given-cards-leaves-other-metrics-alone-test
+  ;; The tests of this namespace run the cleanup with [[clean-up-cards!]], so that a run writes no list of another
+  ;; test.
+  (let [metric {:type :metric, :dataset_query (orders-by-month-query)}]
+    (mt/with-temp [:model/Card {before-id :id} metric
+                   :model/Card {given-id :id}  metric
+                   :model/Card {after-id :id}  metric]
+      (let [before (metrics.tu/store-unedited-default-list! before-id)
+            after  (metrics.tu/store-unedited-default-list! after-id)]
+        (metrics.tu/store-unedited-default-list! given-id)
+        (testing "premise: the worklist of a run that is not limited holds the three Cards"
+          (is (= [before-id given-id after-id]
+                 (filterv #{before-id given-id after-id} (metrics.db/curated-metric-card-ids 0 Integer/MAX_VALUE)))))
+        (testing "the run examines and clears the list of the given Card"
+          (is (= {:lists 1, :default-list 1, :cleared 1}
+                 (counted (clean-up-cards! [given-id] {:batch-size 1}))))
+          (is (nil? (metrics.tu/curated-dimensions given-id))))
+        (testing "the lists of the Cards before and after it in the worklist stay"
+          (is (= before (metrics.tu/curated-dimensions before-id)))
+          (is (= after (metrics.tu/curated-dimensions after-id))))))))
+
 (deftest only-metric-lists-are-cleaned-up-test
   (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-by-month-query)}]
-    (let [baseline (baseline-report!)
-          stored   (metrics.tu/store-unedited-default-list! card-id)]
+    (let [stored (metrics.tu/store-unedited-default-list! card-id)]
       (mt/with-temp-vals-in-db :model/Card card-id {:type "question"}
         (testing "premise: the question stores the list"
           (is (= stored (metrics.tu/curated-dimensions card-id))))
-        (let [run-report (real-run!)]
+        (let [run-report (clean-up-cards! [card-id])]
           (testing "a Card that is not a metric is neither examined nor counted"
-            (is (= {} (counted run-report baseline)))
+            (is (= {} (counted run-report)))
             (is (nil? (kept-list run-report card-id))))
           (testing "and keeps its list"
-            (is (= stored (metrics.tu/curated-dimensions card-id)))))))))
+            (is (= stored (metrics.tu/curated-dimensions card-id))))))
+      (testing "control: the same Card as a metric is examined, and its list is cleared"
+        (is (= {:lists 1, :default-list 1, :cleared 1}
+               (counted (clean-up-cards! [card-id]))))
+        (is (nil? (metrics.tu/curated-dimensions card-id)))))))
 
 (deftest report-lists-at-most-max-kept-lists-test
   (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-by-month-query)}]
     (metrics.tu/store-curated-dimensions! card-id (assoc-in (metrics.tu/store-unedited-default-list! card-id)
                                                             [0 :display-name] "Edited"))
     (testing "control: with the default, the kept list is listed"
-      (let [run-report (dry-run!)]
-        (is (some? (kept-list run-report card-id)))
+      (let [run-report (clean-up-cards! [card-id])]
+        (is (= [card-id] (map :card-id (:kept-lists run-report))))
         (is (= 0 (:kept-lists-omitted run-report)))))
-    (let [run-report (dimension-list-cleanup/clean-up! {:max-kept-lists 0})]
-      (is (pos? (:kept run-report)))
-      (is (= [] (:kept-lists run-report)))
-      (is (= (:kept run-report) (:kept-lists-omitted run-report))))))
+    (testing "with `:max-kept-lists` 0, the report counts the kept list and does not list it"
+      (is (=? {:kept 1, :kept-reasons {:display-name 1}, :kept-lists [], :kept-lists-omitted 1}
+              (clean-up-cards! [card-id] {:max-kept-lists 0}))))))
 
 (defn- computed-id
   "The id of the dimension of the column named `column`, as computing a default list gives it."

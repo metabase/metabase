@@ -932,7 +932,7 @@
                     (table-dependencies card-id)))
              (is (not (pending? :card card-id))))
            ;; Only this Card: the writes of this test commit, and a whole run would write the metrics of other tests.
-           (#'dimension-list-cleanup/clean-up-batch! [card-id] false)
+           (#'dimension-list-cleanup/clean-up-batch! [card-id])
            (is (nil? (metrics.tu/curated-dimensions card-id)))
            (assert-pending :card card-id)
            (deps.test/synchronously-run-dependency-job!)
