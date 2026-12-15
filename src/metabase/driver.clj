@@ -1187,8 +1187,10 @@
     ;; native query references with `{{#123}}`, always compile with nested subselects.
     :stage-ctes
     ;;
-    ;; Does this driver support SQL set operations compiled from `:set-operation` MBQL queries? Covers both
-    ;; `UNION ALL` (:union-all) and `UNION` (:union).
+    ;; Does this driver support `UNION ALL` compiled from a `:set-operation` MBQL query with `:op :union-all`?
+    :set-operations/union-all
+    ;;
+    ;; Does this driver support distinct `UNION` compiled from a `:set-operation` MBQL query with `:op :union`?
     :set-operations/union
     ;;
     ;; Should an aggregation with no breakouts over a previous stage go in its own stage CTE? This is for databases

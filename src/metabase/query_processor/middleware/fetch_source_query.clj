@@ -78,7 +78,8 @@
                                           (remove :remapped-from)
                                           (lib.card/card-returned-columns metadata-providerable card))
                       last-stage    (cond-> (last stages)
-                                      (seq card-metadata) (assoc :lib/stage-metadata {:lib/type :metadata/results, :columns card-metadata})
+                                      (seq card-metadata)
+                                      (assoc :lib/stage-metadata {:lib/type :metadata/results, :columns card-metadata})
                                       ;; This will be applied, if still appropriate, by
                                       ;; the [[metabase.query-processor.middleware.persistence]] middleware
                                       ;;
@@ -89,13 +90,17 @@
                                                          persisted-info)))]
                   (conj (vec (butlast stages)) last-stage))))
             (update-query [query]
-              (-> (lib/query metadata-providerable query)
-                  ;; Now that cards' queries can come out of the AppDB already in MBQL 5, complete with `:lib/uuid`s,
-                  ;; a card getting joined twice creates duplicate UUID errors!
-                  ;; This safely re-rolls all the `:lib/uuid`s on the card's query so they won't collide.
-                  lib.util/fresh-uuids-preserving-aggregation-refs
-                  clear-qp-owned-keys
-                  (update :stages update-stages)))]
+              (cond-> (-> (lib/query metadata-providerable query)
+                          ;; Now that cards' queries can come out of the AppDB already in MBQL 5, complete with
+                          ;; `:lib/uuid`s, a card getting joined twice creates duplicate UUID errors! This safely
+                          ;; re-rolls all the `:lib/uuid`s on the card's query so they won't collide.
+                          lib.util/fresh-uuids-preserving-aggregation-refs
+                          clear-qp-owned-keys)
+                ;; Stage-tagging is pipeline-only; set-operation outer queries have no `:stages`, and updating
+                ;; unconditionally would set `:stages nil` while `:set-operation` is also present, breaking the
+                ;; schema.
+                (seq (:stages query))
+                (update :stages update-stages)))]
       (update card :dataset-query update-query))))
 
 (mu/defn- card :- ::lib.schema.metadata/card

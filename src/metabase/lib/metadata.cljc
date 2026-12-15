@@ -1,5 +1,5 @@
 (ns metabase.lib.metadata
-  (:refer-clojure :exclude [every? empty? not-empty some #?(:clj doseq) get-in #?(:clj for)])
+  (:refer-clojure :exclude [empty? not-empty some #?(:clj doseq) get-in])
   (:require
    [medley.core :as m]
    [metabase.lib.metadata.cache :as lib.metadata.cache]
@@ -11,11 +11,12 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
+   [metabase.lib.walk :as lib.walk]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.namespaces :as shared.ns]
-   [metabase.util.performance :refer [every? empty? not-empty some #?(:clj doseq) get-in #?(:clj for)]]))
+   [metabase.util.performance :refer [empty? not-empty some #?(:clj doseq) get-in]]))
 
 ;;; TODO -- deprecate all the schemas below, and just use the versions in [[lib.schema.metadata]] instead.
 
@@ -208,33 +209,33 @@
     (card metadata-providerable card-id)
     (table metadata-providerable table-id)))
 
+(defn- pipeline-stage-0-reachable?
+  "A pipeline query-like (has `:stages`) is editable iff stage 0's source is reachable in `query`'s metadata — a
+  `:source-table`, a `:source-card`, a `:source-cte` declared on this query-like, or a native stage on a database
+  with write permissions."
+  [query query-like]
+  (let [{:keys [source-table source-card source-cte] :as stage0} (first (:stages query-like))]
+    (or (and source-table (table query source-table))
+        (and source-card  (card  query source-card))
+        (and source-cte   (some #(= (:lib/uuid %) source-cte) (:ctes query-like)))
+        (and
+         (= (:lib/type stage0) :mbql.stage/native)
+         ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular dependency
+         ;; TODO Find a way to unify has-write-permissions and this function?
+         (= :write (:native-permissions (database query)))))))
+
 (defn- editable-shape?
-  "`shape` is a query-like value — the top-level query, a CTE body, a set-op branch, or a join. A set-op is
-  editable iff every branch is; a pipeline is editable iff stage 0's source is reachable and every stage-join
-  and (recursive) set-op branch is editable. Sibling `:ctes` are walked regardless of shape."
+  "A query-like is editable iff `query`'s database is present AND every pipeline query-like reachable from `shape`
+  (the outer, each CTE body, each set-operation branch, each join body) has a reachable stage-0 source."
   [query shape]
-  (let [{stages :stages, ctes :ctes, set-op :set-operation} shape]
-    (boolean (and (when-let [{:keys [id]} (database query)]
-                    (= (:database query) id))
-                  (if set-op
-                    (every? #(editable-shape? query %) (:branches set-op))
-                    (let [{:keys [source-table source-card source-cte] :as stage0} (first stages)]
-                      (and (or (and source-table (table query source-table))
-                               (and source-card  (card  query source-card))
-                               ;; Can't use `lib.cte/find-cte` here — it would create a require cycle via
-                               ;; `lib.cte` → `lib.metadata.calculation`'s dispatch registration → `lib.metadata`.
-                               ;; The check is just a presence test anyway, and the walk below visits every CTE body
-                               ;; so an inherited CTE gets validated when we recurse into it.
-                               (and source-cte   (some #(= (:lib/uuid %) source-cte) ctes))
-                               (and
-                                (= (:lib/type stage0) :mbql.stage/native)
-                                ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular
-                                ;; dependency
-                                ;; TODO Find a way to unify has-write-permissions and this function?
-                                (= :write (:native-permissions (database query)))))
-                           (every? #(editable-shape? query %)
-                                   (for [a-stage stages, a-join (:joins a-stage)] a-join)))))
-                  (every? #(editable-shape? query (:query %)) ctes)))))
+  (boolean (and (when-let [{:keys [id]} (database query)]
+                  (= (:database query) id))
+                (not (false? (lib.walk/walk-query-likes
+                              shape
+                              (fn [query-like _path]
+                                (when (and (seq (:stages query-like))
+                                           (not (pipeline-stage-0-reachable? query query-like)))
+                                  (reduced false)))))))))
 
 (mu/defn editable? :- :boolean
   "Given a query, returns whether it is considered editable.

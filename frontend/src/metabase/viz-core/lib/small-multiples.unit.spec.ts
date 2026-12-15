@@ -15,7 +15,9 @@ import {
   MAX_SMALL_MULTIPLES,
   getSmallMultiples,
   getSmallMultiplesColumn,
+  getSmallMultiplesNote,
   isSmallMultiplesCard,
+  withoutSplitPanels,
 } from "./small-multiples";
 
 const PLAN = createMockColumn({ name: "plan", base_type: "type/Text" });
@@ -425,5 +427,38 @@ describe("getSmallMultiples", () => {
         multiples?.charts[0].series[0].data.untranslatedRows,
       ).toBeUndefined();
     });
+  });
+});
+
+describe("withoutSplitPanels", () => {
+  const createSingleSeries = (settings: VisualizationSettings) => ({
+    card: createMockCard({ display: "bar", visualization_settings: settings }),
+    data: createMockDatasetData({ cols: [PLAN], rows: [["Pro"]] }),
+  });
+
+  it("turns Stack series off and keeps the other settings", () => {
+    const series = createSingleSeries({
+      ...SETTINGS,
+      "graph.split_panels": true,
+    });
+
+    expect(withoutSplitPanels(series).card.visualization_settings).toEqual({
+      ...SETTINGS,
+      "graph.split_panels": false,
+    });
+  });
+
+  it("returns a card without Stack series as it is", () => {
+    const series = createSingleSeries(SETTINGS);
+
+    expect(withoutSplitPanels(series)).toBe(series);
+  });
+});
+
+describe("getSmallMultiplesNote", () => {
+  it("says how many of the charts are drawn", () => {
+    expect(getSmallMultiplesNote(12, 30)).toBe(
+      "Showing the first 12 of 30 charts",
+    );
   });
 });

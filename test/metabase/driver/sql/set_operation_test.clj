@@ -2,6 +2,7 @@
   "End-to-end compile + run tests for set-operation queries (`UNION`, `UNION ALL`)."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
@@ -12,11 +13,20 @@
    [metabase.query-processor.store :as qp.store]
    [metabase.test :as mt]))
 
-(defn- compile-body [q]
-  ;; Compile a set-op body directly via the internal helper — exercises the HoneySQL shape without needing a
-  ;; driver that supports :stage-ctes (which the top-level `mbql->honeysql` path auto-wraps through).
-  (qp.store/with-metadata-provider meta/metadata-provider
-    ((requiring-resolve 'metabase.driver.sql.query-processor/compile-query-like) :h2 q)))
+(defn- compile-body
+  "Compile a set-operation body directly via the internal helper.
+
+  Exercises the HoneySQL shape without needing a driver that supports :stage-ctes."
+  ([q] (compile-body :h2 q))
+  ([driver q]
+   (qp.store/with-metadata-provider meta/metadata-provider
+     ((requiring-resolve 'metabase.driver.sql.query-processor/compile-query-like) driver q))))
+
+(driver/register! ::sql-no-distinct-union :parent :sql :abstract? true)
+
+(defmethod driver/database-supports? [::sql-no-distinct-union :set-operations/union]
+  [_driver _feature _db]
+  false)
 
 (defn- venues [] (lib.tu/venues-query))
 
@@ -33,14 +43,24 @@
       (is (= 2 (count (:union hsql)))))))
 
 (deftest ^:parallel compile-single-branch-test
-  (testing "a single-branch set-op short-circuits to the branch — no :union verb wrapper"
+  (testing "a single-branch set-operation short-circuits to the branch — no :union verb wrapper"
     (let [hsql (compile-body (lib/union-all [(venues)]))]
       (is (not (contains? hsql :union-all)))
       (is (not (contains? hsql :union)))
       (is (contains? hsql :select)))))
 
-(deftest ^:parallel compile-nested-set-op-test
-  (testing "nested set-ops compile — a branch that's itself a set-op works"
+(deftest ^:parallel compile-respects-per-op-feature-flag-test
+  (testing "the set-operation compile path rejects an op the driver does not support"
+    (testing "union compile throws"
+      (is (thrown-with-msg?
+           Exception #"(?i)database.*does not support set operation :union"
+           (compile-body ::sql-no-distinct-union (lib/union [(venues) (venues)])))))
+    (testing "union-all compile still works"
+      (let [hsql (compile-body ::sql-no-distinct-union (lib/union-all [(venues) (venues)]))]
+        (is (contains? hsql :union-all))))))
+
+(deftest ^:parallel compile-nested-set-operation-test
+  (testing "nested set-operations compile — a branch that's itself a set-operation works"
     (let [inner (lib/union-all [(venues) (venues)])
           outer (lib/union-all [(venues) inner])
           hsql  (compile-body outer)]
@@ -49,11 +69,11 @@
       (testing "the inner branch is itself a :union-all form"
         (is (some #(contains? % :union-all) (:union-all hsql)))))))
 
-(deftest ^:parallel compile-set-op-cte-body-test
-  (testing "a CTE whose body is a set-op compiles — outer pipeline reads the CTE"
+(deftest ^:parallel compile-set-operation-cte-body-test
+  (testing "a CTE whose body is a set-operation compiles — outer pipeline reads the CTE"
     ;; Requires a driver that supports :stage-ctes for the user-CTE compile path.
     ;; Use `mt/test-drivers` so that `use-stage-ctes?` returns true.
-    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union], :+parent :sql})
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all], :+parent :sql})
       (let [mp     (mt/metadata-provider)
             venues (lib.metadata/table mp (mt/id :venues))
             base   (lib/query mp venues)
@@ -62,9 +82,12 @@
         (is (re-find #"(?i)WITH\s+[\"`]?combined[\"`]?\s+AS" native))
         (is (re-find #"(?i)UNION\s+ALL" native))))))
 
-(deftest ^:parallel compile-set-op-to-sql-test
-  (testing "the SQL for a set-op-bodied CTE contains the right verb"
-    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union], :+parent :sql})
+(deftest ^:parallel compile-set-operation-to-sql-test
+  (testing "the SQL for a set-operation-bodied CTE contains the right verb"
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes
+                                                           :set-operations/union-all
+                                                           :set-operations/union]
+                                               :+parent :sql})
       (let [mp      (mt/metadata-provider)
             venues  (lib.metadata/table mp (mt/id :venues))
             base    (lib/query mp venues)
@@ -76,8 +99,8 @@
 
 (deftest ^:parallel union-all-run-test
   (testing "running a UNION ALL returns rows from both branches"
-    ;; Day-one shape: wrap the set-op as a CTE so the QP pipeline (nest-for-pivot etc.) sees a pipeline query.
-    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union], :+parent :sql})
+    ;; Day-one shape: wrap the set-operation as a CTE so the QP pipeline (nest-for-pivot etc.) sees a pipeline query.
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all], :+parent :sql})
       (let [mp     (mt/metadata-provider)
             venues (lib.metadata/table mp (mt/id :venues))
             base   (lib/query mp venues)
@@ -100,7 +123,7 @@
 (deftest ^:parallel product-analytics-events-union-shape-test
   (testing "product-analytics use-case: two heterogeneous event sources unioned as a CTE,
             outer pipeline breakouts + aggregates over the unified events"
-    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union], :+parent :sql})
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all], :+parent :sql})
       (let [mp               (mt/metadata-provider)
             orders           (lib.metadata/table mp (mt/id :orders))
             checkins         (lib.metadata/table mp (mt/id :checkins))

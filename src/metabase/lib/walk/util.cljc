@@ -73,50 +73,32 @@
                 (assoc template-tag :lib.walk/template-tag-name template-tag-name)))
          (all-template-tags-map query))))
 
+(defn- ids-of-tag
+  "Collect `[tag _opts (id :guard pos-int?)]` ids anywhere in `query`."
+  [tag query]
+  (not-empty
+   (lib.walk/reduce-walk-clauses
+    (fn [acc clause]
+      (match/match-one clause
+        [tag' _opts (id :guard pos-int?)] (if (= tag' tag) (conj acc id) acc)
+        _ acc))
+    #{}
+    query)))
+
 (mu/defn all-metric-ids :- [:maybe [:set {:min 1} ::lib.schema.id/metric]]
   "Return a set of all metric IDs referenced by `:metric` clauses anywhere in the query."
   [query :- ::lib.schema/query]
-  (let [metric-ids (volatile! (transient #{}))]
-    (lib.walk/walk-clauses
-     query
-     (fn [_query _path-type _stage-or-join-path clause]
-       (match/match-one clause
-         [:metric _opts (id :guard pos-int?)]
-         (vswap! metric-ids conj! id)
-
-         _ nil)
-       nil))
-    (not-empty (persistent! @metric-ids))))
+  (ids-of-tag :metric query))
 
 (mu/defn all-segment-ids :- [:maybe [:set {:min 1} ::lib.schema.id/segment]]
   "Return a set of all segment IDs anywhere in the query."
   [query :- ::lib.schema/query]
-  (let [segment-ids (volatile! (transient #{}))]
-    (lib.walk/walk-clauses
-     query
-     (fn [_query _path-type _stage-or-join-path clause]
-       (match/match-one clause
-         [:segment _opts (id :guard pos-int?)]
-         (vswap! segment-ids conj! id)
-
-         _ nil)
-       nil))
-    (not-empty (persistent! @segment-ids))))
+  (ids-of-tag :segment query))
 
 (mu/defn all-measure-ids :- [:maybe [:set {:min 1} ::lib.schema.id/measure]]
   "Return a set of all measure IDs anywhere in the query."
   [query :- ::lib.schema/query]
-  (let [measure-ids (volatile! (transient #{}))]
-    (lib.walk/walk-clauses
-     query
-     (fn [_query _path-type _stage-or-join-path clause]
-       (match/match-one clause
-         [:measure _opts (id :guard pos-int?)]
-         (vswap! measure-ids conj! id)
-
-         _ nil)
-       nil))
-    (not-empty (persistent! @measure-ids))))
+  (ids-of-tag :measure query))
 
 (defn- all-template-tag-card-ids [query]
   (not-empty
@@ -156,15 +138,14 @@
 (mu/defn any-native-stage?
   "Returns true if any stage of this query is native."
   [query :- ::lib.schema/query]
-  (let [has-native-stage? (volatile! false)]
-    (lib.walk/walk-stages
-     query
-     (fn [_query _path stage]
-       (when (and (not @has-native-stage?)
-                  (= (:lib/type stage) :mbql.stage/native))
-         (vreset! has-native-stage? true))
-       nil))
-    @has-native-stage?))
+  (lib.walk/reduce-walk
+   (fn [_ _q path-type _path node]
+     (if (and (= path-type :lib.walk/stage)
+              (= (:lib/type node) :mbql.stage/native))
+       (reduced true)
+       false))
+   false
+   query))
 
 (mu/defn any-native-stage-not-introduced-by-sandbox?
   "Sandboxing can introduce native stages to a query, because, for example, a table can be replaced with a Question that
@@ -175,16 +156,15 @@
   Card C where Card C is a native question), rather than a native stage that was introduced by a sandbox (e.g. Card A
   -> Table B, which is swapped by a sandbox for Card C where Card C is a native question)."
   [query :- ::lib.schema/query]
-  (let [has-native-stage? (volatile! false)]
-    (lib.walk/walk-stages
-     query
-     (fn [_query _path stage]
-       (when (and (not @has-native-stage?)
-                  (not (:query-permissions/sandboxed-table stage))
-                  (= (:lib/type stage) :mbql.stage/native))
-         (vreset! has-native-stage? true))
-       nil))
-    @has-native-stage?))
+  (lib.walk/reduce-walk
+   (fn [_ _q path-type _path node]
+     (if (and (= path-type :lib.walk/stage)
+              (not (:query-permissions/sandboxed-table node))
+              (= (:lib/type node) :mbql.stage/native))
+       (reduced true)
+       false))
+   false
+   query))
 
 (mu/defn all-field-ids :- [:set ::lib.schema.id/field]
   "Set of all Field IDs referenced in `:field` refs in a query or MBQL clause."

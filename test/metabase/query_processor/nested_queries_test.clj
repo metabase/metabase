@@ -752,8 +752,7 @@
                                            (lib.tu/merged-mock-metadata-provider {:cards [{:id 1, :collection-id 1000}]}))
         (is (= {:source-card-ids #{1}}
                (query-perms/required-perms-for-query (query-with-source-card 1
-                                                                             lib.schema.id/saved-questions-virtual-database-id
-                                                                             :aggregation [:count]))))))))
+                                                                             lib.schema.id/saved-questions-virtual-database-id))))))))
 
 (deftest ^:parallel card-perms-test-2
   (testing "perms for a Card with a SQL source query\n"
@@ -763,8 +762,7 @@
                                           [(mt/native-query {:query "SELECT * FROM VENUES"})])
           (is (= {:source-card-ids #{1}}
                  (query-perms/required-perms-for-query (query-with-source-card 1
-                                                                               lib.schema.id/saved-questions-virtual-database-id
-                                                                               :aggregation [:count])))))))))
+                                                                               lib.schema.id/saved-questions-virtual-database-id)))))))))
 
 (deftest card-perms-test-3
   (testing "perms for Card -> Card -> MBQL Source query\n"

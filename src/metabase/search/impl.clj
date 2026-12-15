@@ -579,7 +579,7 @@
                        search-results)
         card-metadata (search.db/card-result-metadata card-ids)]
     (map (fn [{:keys [model id] :as item}]
-           (if (contains? #{"card" "metric" "dataset"} model)
+           (if (contains? (set search.config/card-models) model)
              (assoc item :result_metadata (card-metadata id))
              item))
          search-results)))

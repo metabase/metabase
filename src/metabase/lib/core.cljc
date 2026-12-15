@@ -1541,6 +1541,7 @@
   cte-by-name
   cte-metadata
   ctes
+  source-cte-uuids
   with-source-cte
   wrap-as-cte]
  [lib.set-operation
