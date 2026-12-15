@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.metrics.dimension-list-cleanup :as dimension-list-cleanup]
    [metabase.metrics.settings :as metrics.settings]
    [metabase.metrics.task.dimension-list-cleanup :as task.dimension-list-cleanup]
@@ -128,44 +129,45 @@
           (is (not (task/job-exists? job-key))))))))
 
 (deftest job-cleans-up-and-reports-every-worktree-test
-  (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished nil]
-    (let [metric {:type :metric, :dataset_query (metrics.tu/count-metric-query :orders)}]
-      (mt/with-temp [:model/Card {default-unedited-id :id} metric
-                     :model/Card {default-edited-id :id}   metric]
-        (metrics.tu/store-unedited-default-list! default-unedited-id)
-        (edited-default-list! default-edited-id)
-        (worktree.tu/with-worktree [worktree-id]
-          (mdb/with-worktree-scope worktree-id
-            (mt/with-temp [:model/Card {worktree-unedited-id :id} metric
-                           :model/Card {worktree-edited-id :id}   metric]
-              (metrics.tu/store-unedited-default-list! worktree-unedited-id)
-              (edited-default-list! worktree-edited-id)
-              (testing "premise: the metrics of the worktree store lists, and are not in the default worktree"
-                (is (some? (metrics.tu/curated-dimensions worktree-unedited-id)))
-                (is (nil? (mdb/with-default-worktree-scope
-                            (metrics.tu/curated-dimensions worktree-unedited-id)))))
-              (mt/with-log-messages-for-level [messages [metabase.metrics.task.dimension-list-cleanup :info]]
-                (let [run-report (metrics.tu/with-dimension-list-cleanup-limited-to [default-unedited-id
-                                                                                     default-edited-id
-                                                                                     worktree-unedited-id
-                                                                                     worktree-edited-id]
-                                   (mdb/with-default-worktree-scope (run-pending-cleanup!)))]
-                  (testing "the unedited list of each worktree is cleared"
-                    (is (nil? (metrics.tu/curated-dimensions worktree-unedited-id)))
-                    (is (nil? (mdb/with-default-worktree-scope
-                                (metrics.tu/curated-dimensions default-unedited-id)))))
-                  (testing "the report lists the kept list of each worktree, the default worktree first"
-                    (is (= [default-edited-id worktree-edited-id]
-                           (map :card-id (:kept-lists run-report)))))
-                  ;; Each of the two worktrees has one list that is cleared, and one that is kept for its display
-                  ;; name and loses the others.
-                  (testing "the report adds up the counts of the worktrees"
-                    (is (= {:lists 4, :default-list 2, :cleared 2, :kept 2, :display-names-removed 2}
-                           (into {} (filter (comp pos-int? val)) (dissoc run-report :kept-reasons :kept-lists))))
-                    (is (= {:display-name 2}
-                           (:kept-reasons run-report))))
-                  (testing "the job logs one report, that of every worktree"
-                    (is (=? [{:lists 4, :cleared 2, :kept 2}]
-                            (logged (messages) counts-message)))
-                    (is (= [[default-edited-id worktree-edited-id]]
-                           (map #(map :card-id %) (logged (messages) kept-lists-message))))))))))))))
+  (when config/ee-available?
+    (mt/with-temporary-setting-values [metric-dimension-list-cleanup-finished nil]
+      (let [metric {:type :metric, :dataset_query (metrics.tu/count-metric-query :orders)}]
+        (mt/with-temp [:model/Card {default-unedited-id :id} metric
+                       :model/Card {default-edited-id :id}   metric]
+          (metrics.tu/store-unedited-default-list! default-unedited-id)
+          (edited-default-list! default-edited-id)
+          (worktree.tu/with-worktree [worktree-id]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card {worktree-unedited-id :id} metric
+                             :model/Card {worktree-edited-id :id}   metric]
+                (metrics.tu/store-unedited-default-list! worktree-unedited-id)
+                (edited-default-list! worktree-edited-id)
+                (testing "premise: the metrics of the worktree store lists, and are not in the default worktree"
+                  (is (some? (metrics.tu/curated-dimensions worktree-unedited-id)))
+                  (is (nil? (mdb/with-default-worktree-scope
+                              (metrics.tu/curated-dimensions worktree-unedited-id)))))
+                (mt/with-log-messages-for-level [messages [metabase.metrics.task.dimension-list-cleanup :info]]
+                  (let [run-report (metrics.tu/with-dimension-list-cleanup-limited-to [default-unedited-id
+                                                                                       default-edited-id
+                                                                                       worktree-unedited-id
+                                                                                       worktree-edited-id]
+                                     (mdb/with-default-worktree-scope (run-pending-cleanup!)))]
+                    (testing "the unedited list of each worktree is cleared"
+                      (is (nil? (metrics.tu/curated-dimensions worktree-unedited-id)))
+                      (is (nil? (mdb/with-default-worktree-scope
+                                  (metrics.tu/curated-dimensions default-unedited-id)))))
+                    (testing "the report lists the kept list of each worktree, the default worktree first"
+                      (is (= [default-edited-id worktree-edited-id]
+                             (map :card-id (:kept-lists run-report)))))
+                    ;; Each of the two worktrees has one list that is cleared, and one that is kept for its display
+                    ;; name and loses the others.
+                    (testing "the report adds up the counts of the worktrees"
+                      (is (= {:lists 4, :default-list 2, :cleared 2, :kept 2, :display-names-removed 2}
+                             (into {} (filter (comp pos-int? val)) (dissoc run-report :kept-reasons :kept-lists))))
+                      (is (= {:display-name 2}
+                             (:kept-reasons run-report))))
+                    (testing "the job logs one report, that of every worktree"
+                      (is (=? [{:lists 4, :cleared 2, :kept 2}]
+                              (logged (messages) counts-message)))
+                      (is (= [[default-edited-id worktree-edited-id]]
+                             (map #(map :card-id %) (logged (messages) kept-lists-message)))))))))))))))
