@@ -22,6 +22,7 @@
    [metabase.driver.sql.pivot :as sql.pivot]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
@@ -70,9 +71,19 @@
                               :now                              true
                               :regex/lookaheads-and-lookbehinds false
                               :set-timezone                     true
-                              :stage-ctes                       true
                               :standard-deviation-aggregations  true}]
   (defmethod driver/database-supports? [:presto-jdbc feature] [_driver _feature _db] supported?))
+
+(defn- presto-version
+  "`[major minor]` parsed from `db`'s `:version` string, or nil. Presto's `:semantic-version` is always `[0 0]`."
+  [db]
+  (when-let [[_ major minor] (some->> db :dbms-version :version (re-find #"^(\d+)\.(\d+)"))]
+    [(parse-long major) (parse-long minor)]))
+
+;; Before 0.272, `?`s in a `WITH` bind out of order, so stage CTEs give wrong rows. Unknown version means off.
+(defmethod driver/database-supports? [:presto-jdbc :stage-ctes]
+  [_driver _feature db]
+  (boolean (some-> (presto-version db) (driver.u/semantic-version-gte [0 272]))))
 
 ;;; Presto API helpers
 

@@ -1,2 +1,1 @@
-export { CollectionTree } from "./CollectionTree";
-export type { CollectionTreeSelection } from "./types";
+export * from "./CollectionTree";

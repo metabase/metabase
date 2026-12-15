@@ -346,6 +346,29 @@
                :source-table ["Sample" "PUBLIC" "ORDERS"]
                :fields       [["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]}]})
 
+(deftest stage-key-whitespace-test
+  (let [query (assoc-in orders-id-query [:stages 0 (keyword "limit ")] 3)]
+    (testing "Whitespace around a known key is repaired"
+      (with-mp-and-stubs!
+        (fn []
+          (is (= 3 (-> (construct/execute-representations-query query)
+                       :structured-output :query lib/current-limit))))))
+    (testing "Metabot receives a teaching error when two keys resolve to the same name"
+      (let [entries (tools/entries [construct/construct-notebook-query-tool])
+            outcome (tools.runtime/invoke entries
+                                          {:profile-id :nlq
+                                           :metabot    nil
+                                           :user-scope #{"agent:notebook:create"}
+                                           :tool-names (set (keys entries))}
+                                          "construct_notebook_query"
+                                          {:query       (assoc-in query [:stages 0 :limit] 10)
+                                           :title       "Order IDs"
+                                           :description "IDs of orders."})]
+        (is (= {:class :recoverable, :code :metabase.metabot.tools.recoverable.pipeline/conflicting-stage-keys}
+               (:error outcome)))
+        (is (str/includes? (:output outcome) "\"limit \""))
+        (is (str/includes? (:output outcome) "Keep only \"limit\""))))))
+
 (deftest export-validation-failures-are-internal-errors-test
   (with-mp-and-stubs!
     (fn []

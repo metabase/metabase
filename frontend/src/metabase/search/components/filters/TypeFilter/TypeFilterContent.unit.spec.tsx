@@ -9,7 +9,8 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import type { EnabledSearchModel, SearchModel } from "metabase-types/api";
+import { Link } from "metabase/router";
+import type { EnabledSearchModel } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockSearchResult,
@@ -83,8 +84,7 @@ const setup = async ({
   setupSearchEndpoints(
     availableModels.map((type, index) =>
       createMockSearchResult({
-        // Unjustified type cast. FIXME
-        model: type as SearchModel,
+        model: type,
         id: index + 1,
         database_id: TEST_DATABASE.id,
       }),
@@ -231,7 +231,7 @@ describe("TypeFilterContent", () => {
       models: [],
       available_models: ["dashboard", "card"],
       model_counts: { card: 1000 },
-      model_counts_capped: true,
+      total_capped: true,
       limit: 50,
       offset: 0,
       table_db_id: null,
@@ -249,6 +249,49 @@ describe("TypeFilterContent", () => {
       "card",
     ]);
     expect(screen.getByTestId("type-count")).toHaveTextContent("1000+");
+  });
+
+  it("hides stale options and discards draft selections when the search changes", async () => {
+    setupSearchEndpoints(
+      [
+        createMockSearchResult({ model: "card", id: 1, name: "Orders" }),
+        createMockSearchResult({ model: "dashboard", id: 2, name: "Revenue" }),
+      ],
+      250,
+    );
+    const onChange = jest.fn();
+    renderWithProviders(
+      <>
+        <Link to="/search?q=revenue">Next search</Link>
+        <TypeFilterContent value={[]} onChange={onChange} />
+      </>,
+      { withRouter: true, initialRoute: "/search?q=orders" },
+    );
+    await userEvent.click(await screen.findByLabelText("Question"));
+    await userEvent.click(screen.getByText("Next search"));
+    expect(screen.queryByText("Apply")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Question")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Dashboard")).not.toBeChecked();
+    await userEvent.click(screen.getByText("Apply"));
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it("omits the shared lower bound for a selected type", async () => {
+    fetchMock.get("path:/api/search", {
+      data: [],
+      total: 6,
+      model_counts: { card: 2, dashboard: 4 },
+      total_capped: true,
+    });
+    renderWithProviders(
+      <TestTypeFilterComponent
+        initialValue={["card"]}
+        onChangeFilters={jest.fn()}
+      />,
+      { withRouter: true, initialRoute: "/search?q=orders&type=card" },
+    );
+    expect(await screen.findByLabelText("Question")).toBeChecked();
+    expect(screen.getByTestId("type-count")).toHaveTextContent("4+");
   });
 
   it("should show the applied types when they change while the popover is open", async () => {

@@ -1,4 +1,4 @@
-import { msgid, ngettext, t } from "ttag";
+import { msgid, ngettext } from "ttag";
 
 import { SearchResult } from "metabase/common/components/SearchResult";
 import { Paper, Stack, Text } from "metabase/ui";
@@ -16,7 +16,7 @@ export const SearchResultSection = ({
 }: {
   results: ApiSearchResult[];
   totalResults: number;
-  /** The search stopped at its result cap, so there are more results than `totalResults`. */
+  /** The search reached its cap, so the total is a lower bound. */
   isTotalCapped?: boolean;
   searchEngine?: string;
   searchRequestId?: string;
@@ -25,7 +25,11 @@ export const SearchResultSection = ({
   pageSize?: number;
 }) => {
   const resultsLabel = isTotalCapped
-    ? t`${totalResults}+ results`
+    ? ngettext(
+        msgid`${totalResults}+ result`,
+        `${totalResults}+ results`,
+        totalResults,
+      )
     : ngettext(
         msgid`${totalResults} result`,
         `${totalResults} results`,

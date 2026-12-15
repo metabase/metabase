@@ -91,7 +91,7 @@ Data Studio doesn't have an option to delete apps. To delete an app, ask your ag
 - `collections/data_apps/data_app__<slug>.yaml`
 - `collections/data_apps/data_app__<slug>/`
 
-Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git) into each Metabase that has the app.
+Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git) into each Metabase that has the app.
 
 Deleting an app also deletes its collection (with its questions and actions), its bundle, and its group access. To take an app offline without deleting it, [make it a draft](#make-an-app-live-or-a-draft).
 
@@ -104,6 +104,8 @@ People don't go to the second address themselves. They still open apps at your S
 ![A flow diagram of app code on a separate domain. People open the app on a Metabase page at metabase.example.com, where they're logged in. The app's code runs in a frame in that page. The frame is at example-isolated.com, where no one is logged in. First, the app's code asks the page for data. Then the page reads and writes data in your Metabase. Direct requests from the app's code to your Metabase are blocked.](https://cdn.metabase.com/docs/fb03d9f788f389b85218d0ef54345b3cfa275a401c6c196180ba06c8597b642a/data-app-separate-domain.png)
 
 [What an app can read and write](./build.md#what-a-data-app-can-read-and-write) in Metabase stays the same. But requests to the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) go directly from the frame, so they come from the second address instead of your Site URL. If a site's [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) rules permit only your Site URL, add the second address to those rules. Otherwise, the browser blocks the app from reading the site's responses.
+
+Pin and grid maps in an app load their background tiles from the frame too. If your [map tile server URL](../configuring-metabase/custom-maps.md#map-tile-server) is a relative path, like `/tiles/{z}/{x}/{y}.png`, the browser requests the tiles from the second address. The second address doesn't serve them, so the maps show no background imagery. Use the full URL instead, like `https://metabase.example.com/tiles/{z}/{x}/{y}.png`.
 
 Once you set up a second address, apps open only at your Site URL. If people can also reach your Metabase at other addresses, like an internal host name, the app page there shows an **Open data app** button that takes them to your Site URL.
 

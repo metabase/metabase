@@ -109,7 +109,7 @@ export const trackFulfilledSearch = (
   duration: number,
   requestId: string,
 ) => {
-  // A query-less request is a filter lookup, and the type filter's request lists types without running a search.
+  // Opening a filter does not represent a new search by the user.
   if (!args.q?.trim() || args.context === "type-filter") {
     return;
   }

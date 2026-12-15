@@ -17,10 +17,13 @@ import { queryToSearch, useLocation, useNavigate } from "metabase/router";
 import { SearchSidebar } from "metabase/search/components/SearchSidebar";
 import { SearchResultSection } from "metabase/search/containers/SearchResultSection";
 import { PAGE_SIZE } from "metabase/search/containers/constants";
+import {
+  getPageFromLocation,
+  getSearchAppQuery,
+} from "metabase/search/search-app-query";
 import { Box, Flex, Group, Paper, Stack, Text } from "metabase/ui";
 
 import S from "./SearchApp.module.css";
-import { getPageFromLocation, getSearchAppQuery } from "./search-app-query";
 
 export function SearchApp() {
   const location = useLocation();
@@ -98,7 +101,7 @@ export function SearchApp() {
             <Box>
               <SearchResultSection
                 totalResults={data?.total ?? 0}
-                isTotalCapped={data?.model_counts_capped ?? false}
+                isTotalCapped={data?.total_capped ?? false}
                 results={list}
                 searchEngine={data?.engine}
                 searchRequestId={requestId}
@@ -108,7 +111,7 @@ export function SearchApp() {
               />
               <Group justify="flex-end" align="center" my="1rem">
                 <PaginationControls
-                  showTotal={!data?.model_counts_capped}
+                  showTotal={!data?.total_capped}
                   pageSize={PAGE_SIZE}
                   page={page}
                   itemsLength={list.length}

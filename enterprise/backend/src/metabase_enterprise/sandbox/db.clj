@@ -1,4 +1,4 @@
-(ns metabase-enterprise.sandbox.db
+(ns ^{:instrument/args true} metabase-enterprise.sandbox.db
   "Application database queries for the sandbox module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions."
   (:require
@@ -184,8 +184,8 @@
   []
   (t2/select :model/Card
              {:select [:c.id :c.dataset_query :c.database_id :c.card_schema
-                       ;; required alongside :card_schema for the Card schema upgrade
-                       :c.type :c.entity_id :c.result_metadata :c.dimensions :c.dimension_mappings]
+                       ;; required alongside :dataset_query and :card_schema for the Card schema upgrade
+                       :c.result_metadata]
               :from   [[(t2/table-name :model/Card) :c]]
               :where  [:exists ^:allow-subquery {:select [[[:inline 1]]]
                                                  :from   [[(t2/table-name :model/Sandbox) :s]]

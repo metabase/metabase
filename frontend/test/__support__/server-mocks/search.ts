@@ -82,7 +82,10 @@ export function setupSearchEndpoints(
         data: isTypeFilter ? [] : matchedItems.slice(offset, offset + limit),
         total: matchedItems.length,
         models,
-        available_models: availableModels,
+        ...((isTypeFilter ||
+          url.searchParams.get("calculate_available_models") === "true") && {
+          available_models: availableModels,
+        }),
         ...(includeModelCounts && { model_counts: modelCounts }),
         limit,
         offset,
@@ -110,9 +113,11 @@ function isInCollection(
       : "";
   return (
     String(collection.id) === collectionId ||
-    (collection.effective_ancestors ?? []).some(
-      (ancestor) => String(ancestor.id) === collectionId,
-    ) ||
+    ("effective_ancestors" in collection &&
+      Array.isArray(collection.effective_ancestors) &&
+      collection.effective_ancestors.some(
+        (ancestor) => String(ancestor.id) === collectionId,
+      )) ||
     location.split("/").includes(collectionId)
   );
 }

@@ -1,77 +1,50 @@
 import { useId, useMemo, useState } from "react";
-import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
-import {
-  getFiltersFromLocation,
-  getSearchTextFromLocation,
-} from "metabase/common/search";
-import {
-  SearchFilterKeys,
-  enabledSearchTypes,
-} from "metabase/common/search/constants";
+import { filterEnabledSearchTypes } from "metabase/common/search";
+import { enabledSearchTypes } from "metabase/common/search/constants";
 import type { SearchFilterDropdown } from "metabase/common/search/types";
 import { getTranslatedEntityName } from "metabase/common/utils/model-names";
-import type { Location } from "metabase/router";
 import { useLocation } from "metabase/router";
 import { SearchFilterPopoverWrapper } from "metabase/search/components/SearchFilterPopoverWrapper";
-import { getSearchAppQuery } from "metabase/search/containers/search-app-query";
+import { getTypesQuery } from "metabase/search/search-app-query";
 import { Checkbox, Group, Stack, Text } from "metabase/ui";
-import type { EnabledSearchModel, SearchRequest } from "metabase-types/api";
-
-/**
- * The request that lists the types, with their counts, for the search on the page. With no type selected, the page's
- * own search has them, so this is that request and the response comes from the cache. With a type selected, the
- * page's search only has that type, so this asks for the types of the same search without it.
- */
-function getTypesQuery(location: Location): SearchRequest {
-  const filters = getFiltersFromLocation(location);
-  if (filters[SearchFilterKeys.Type] == null) {
-    return getSearchAppQuery(location);
-  }
-  // URL filter values are untyped strings, as in the page's search; the API parses them.
-  return {
-    q: getSearchTextFromLocation(location),
-    ..._.omit(filters, SearchFilterKeys.Type),
-    include_dashboard_questions: true,
-    context: "type-filter",
-  } as SearchRequest;
-}
+import type { EnabledSearchModel } from "metabase-types/api";
 
 export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"] =
   ({ value, onChange, width }) => {
     const location = useLocation();
     const query = useMemo(() => getTypesQuery(location), [location]);
-    const { data: response, isLoading } = useSearchQuery(query);
+    const { currentData: response, isFetching } = useSearchQuery(query);
 
     const [selectedTypes, setSelectedTypes] = useState<EnabledSearchModel[]>(
       value ?? [],
     );
     // When the applied types change while the popover is open, as on browser Back, drop the unapplied selection.
     // Compared as a set, since the parent can pass a new array on every render, in URL order.
-    const valueKey = [...(value ?? [])].sort().join(",");
+    const valueKey = JSON.stringify([
+      location.search,
+      [...(value ?? [])].sort(),
+    ]);
     const [appliedKey, setAppliedKey] = useState(valueKey);
     if (valueKey !== appliedKey) {
       setAppliedKey(valueKey);
       setSelectedTypes(value ?? []);
     }
 
-    // Types past the result cap, and every type on the deprecated in-place engine, come without a count.
     const modelCounts = response?.model_counts;
-    const availableModels: string[] = [
-      ...Object.keys(modelCounts ?? {}),
-      ...(response?.available_models ?? []),
-    ];
-    const countSuffix = response?.model_counts_capped ? "+" : "";
-    // A selected type stays listed without results, so it can be cleared.
+    const capped = response?.total_capped;
     const typeFilters = enabledSearchTypes.filter(
-      (type) => availableModels.includes(type) || value?.includes(type),
+      (type) =>
+        modelCounts?.[type] != null ||
+        response?.available_models?.includes(type) ||
+        value?.includes(type),
     );
     const countIdPrefix = useId();
 
     return (
       <SearchFilterPopoverWrapper
-        isLoading={isLoading}
+        isLoading={isFetching && !response}
         onApply={() => onChange(selectedTypes)}
         w={width}
       >
@@ -79,12 +52,17 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
           data-testid="type-filter-checkbox-group"
           w="100%"
           value={selectedTypes}
-          // Unjustified type cast. FIXME
-          onChange={(value) => setSelectedTypes(value as EnabledSearchModel[])}
+          onChange={(value) =>
+            setSelectedTypes(filterEnabledSearchTypes(value))
+          }
         >
           <Stack gap="lg" p="lg" justify="center" align="flex-start">
             {typeFilters.map((model) => {
-              const count = modelCounts?.[model];
+              // A selected type competes with other types for the shared cap, unlike on the page.
+              const count =
+                capped && value?.includes(model)
+                  ? undefined
+                  : modelCounts?.[model];
               const countId = `${countIdPrefix}-${model}-count`;
               return (
                 <Checkbox
@@ -104,7 +82,7 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
                           c="text-secondary"
                           data-testid="type-count"
                         >
-                          {`${count}${countSuffix}`}
+                          {`${count}${capped ? "+" : ""}`}
                         </Text>
                       )}
                     </Group>
