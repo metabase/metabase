@@ -11,6 +11,8 @@
   (:import
    (java.sql SQLException SQLNonTransientConnectionException SQLTimeoutException SQLTransientConnectionException)))
 
+(set! *warn-on-reflection* true)
+
 (defn- cron-string
   "Build a cron string from key-value pair parts."
   [{:keys [seconds minutes hours day-of-month month day-of-week year]}]
@@ -428,7 +430,7 @@
      :card-ids            (existing-ids :report_card (map :card_id pulse-cards))
      :dashcard-ids        (existing-ids :report_dashboardcard (keep :dashboard_card_id pulse-cards))
      :migrated-pulse-ids  (into #{} (mapcat #(t2/select-fn-set :legacy_pulse_id :notification_dashboard
-                                                                :legacy_pulse_id [:in %]))
+                                                               :legacy_pulse_id [:in %]))
                                 (partition-all in-partition-size pulse-ids))}))
 
 (defn- migrate-subscriptions!

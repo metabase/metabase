@@ -1,4 +1,5 @@
-(ns metabase.app-db.custom-migrations.pulse-to-notification-test
+(ns ^{:clj-kondo/config '{:linters {:unresolved-symbol {:exclude [(metabase.app-db.custom-migrations.pulse-to-notification-test/with-subscriptions-setup! [dash-id card-id])]}}}}
+ metabase.app-db.custom-migrations.pulse-to-notification-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -193,7 +194,6 @@
                        :creator_id   (mt/user->id :crowberto)}
                       notification)))))))))
 
-
 ;;; ------------------------------------------- Dashboard subscriptions -------------------------------------------
 
 (defmacro ^:private with-subscriptions-setup!
@@ -253,6 +253,8 @@
                       dash-id
                       {:skip_if_empty true
                        :disable_links true
+                       :created_at    #t "2024-03-01T10:00:00Z"
+                       :updated_at    #t "2024-03-02T11:00:00Z"
                        :parameters    (json/encode [{:id "p1" :type "category" :value ["a"]}])}
                       [{:card_id card-id :position 0 :include_csv true :include_xls false :format_rows false}]
                       [{:channel_type "email"
@@ -384,7 +386,13 @@
         (let [counts (subscription-row-counts)]
           (is (= 1 (:notification_dashboard counts)))
           (is (= 0 (count (pulse-channel-test/send-pulse-triggers pulse-id))) "the SendPulse trigger is gone")
-          (is (= {:already-migrated 1} (select-keys (migrate!) [:already-migrated :migrated])))
+          (testing "and a trigger that came back is deleted again"
+            (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
+             pulse-id (t2/select-one :model/PulseChannel :pulse_id pulse-id)
+             :add-pc-ids #{(t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)})
+            (is (= 1 (count (pulse-channel-test/send-pulse-triggers pulse-id))))
+            (is (= {:already-migrated 1} (select-keys (migrate!) [:already-migrated :migrated])))
+            (is (= 0 (count (pulse-channel-test/send-pulse-triggers pulse-id)))))
           (is (= counts (subscription-row-counts))))
         (is (= before (pulse-rows pulse-id)))))))
 
@@ -564,12 +572,11 @@
       (let [card    [{:card_id card-id :position 0}]
             bad     (create-subscription! dash-id {} card [(email-channel)])
             good    (create-subscription! dash-id {} card [(email-channel)])
-            orig    @#'pulse-to-notification/insert-group!
-            counts  (with-redefs [pulse-to-notification/insert-group!
-                                  (fn [pulse & args]
-                                    (apply orig pulse args)
-                                    (when (= bad (:id pulse))
-                                      (throw (ex-info "boom" {}))))]
+            counts  (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                (fn [pulse & args]
+                                                  (apply (mt/original-fn #'pulse-to-notification/insert-group!) pulse args)
+                                                  (when (= bad (:id pulse))
+                                                    (throw (ex-info "boom" {}))))]
                       (migrate!))]
         (is (= {:migrated 1 :failed 1} counts))
         (is (empty? (notifications-of bad)))
@@ -582,12 +589,12 @@
     (with-subscriptions-setup! [dash-id card-id]
       (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "subscription-migration-test"})]
         (try
-          (let [pulse-id (mdb/with-worktree-scope worktree-id
-                           (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)]))]
-            (mdb/with-all-worktrees-scope (migrate!))
-            (doseq [table [:notification :notification_dashboard :notification_dashboard_card
-                           :notification_subscription :notification_handler :notification_recipient]]
-              (testing table
-                (is (= #{worktree-id} (mdb/with-all-worktrees-scope (t2/select-fn-set :worktree_id table)))))))
+          (mdb/with-worktree-scope worktree-id
+            (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)]))
+          (mdb/with-all-worktrees-scope (migrate!))
+          (doseq [table [:notification :notification_dashboard :notification_dashboard_card
+                         :notification_subscription :notification_handler :notification_recipient]]
+            (testing table
+              (is (= #{worktree-id} (mdb/with-all-worktrees-scope (t2/select-fn-set :worktree_id table))))))
           (finally
             (t2/delete! :remote_sync_worktree :id worktree-id)))))))
