@@ -92,13 +92,13 @@ Skip this step if your Metabase already syncs with a Git repository.
 
 Your Metabase connects to a repository with a feature called [Git integration](../data-modeling/semantic-layer/git-integration.md), which has two modes:
 
-- **Publish from Git**: Metabase only reads from the repository. You and your agent can't change the semantic layer in Metabase. Changes come only from the repository. Use this mode for a production Metabase that people rely on.
-- **Use git-backed version control**: Metabase can also write to the repository, and you and your agent can change the semantic layer in Metabase. Use this mode if you're only trying out data apps.
+- **Read-only**: Metabase only reads from the repository. You and your agent can't change the semantic layer in Metabase. Changes come only from the repository. Use this mode for a production Metabase that people rely on.
+- **Read-write**: Metabase can also write to the repository, and you and your agent can change the semantic layer in Metabase. Use this mode if you're only trying out data apps.
 
 Choose a mode now, because each mode needs a different access token.
 
 1. Create a new repository on GitHub, GitLab, or Bitbucket, and initialize it with a README file. See [Set up a repository](../data-modeling/semantic-layer/git-integration.md#1-set-up-a-repository-to-store-your-content).
-2. Create an access token for the repository. For Publish from Git, see [Create a token for your production Metabase](../data-modeling/semantic-layer/git-integration.md#5-create-a-token-for-your-production-metabase). For Use git-backed version control, see [Create a token for your development Metabase](../data-modeling/semantic-layer/git-integration.md#2-create-a-token-for-your-development-metabase).
+2. Create an access token for the repository. For **Read-only**, see [Create a token for your production Metabase](../data-modeling/semantic-layer/git-integration.md#5-create-a-token-for-your-production-metabase). For **Read-write**, see [Create a token for your development Metabase](../data-modeling/semantic-layer/git-integration.md#2-create-a-token-for-your-development-metabase).
 3. On your Metabase, go to **Admin** > **Settings** > **Git integration**.
 4. Under **How do you want to sync with git?**, select the mode that you chose.
 5. In **Repository URL**, enter the repository's URL, for example `https://github.com/your-org/your-repo`.
