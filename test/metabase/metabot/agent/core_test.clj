@@ -541,6 +541,40 @@
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
 
+(deftest repeated-skill-failure-test
+  (mt/as-admin
+    (let [run (fn [ids]
+                (run-turn! :sql "Write a query"
+                           (mapv (fn [n id]
+                                   [(merge {:type :tool-input :id (str "t" n)}
+                                           (if id
+                                             {:function "load_skill" :arguments {:ids [id]}}
+                                             {:function "ask_for_sql_clarification" :arguments {:question "Which table?"}}))])
+                                 (range) ids)
+                           :context {:capabilities ["permission:write_sql_queries"]
+                                     :user_is_viewing sql-editor-viewing}))]
+      (testing "three rejected loads end the turn without another model call (BOT-3019)"
+        (let [turn (run (repeat 4 "create-sql-query"))]
+          (is (=? {:llm-calls 3 :finish-reason :terminal-error :text #"(?s).*same step failed repeatedly.*"}
+                  (turn-outcome turn)))
+          (is (= 3 (count (filter #(and (= :tool-output (:type %))
+                                        (str/includes? (get-in % [:result :output]) "already in the system prompt"))
+                                  (:parts turn)))))))
+      (testing "changing arguments resets the count and the model can recover"
+        (is (=? {:llm-calls 5 :finish-reason :terminal-tool}
+                (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
+
+(deftest ^:parallel failure-streak-test
+  (let [failed (fn [id tool]
+                 [{:type :tool-input :id id :function tool :arguments {}}
+                  {:type :tool-output :id id :result {:error {:class :recoverable}}}])
+        calls  (into (failed "a" "search") (failed "b" "read_resource"))
+        streak (#'agent/failure-streak nil calls)]
+    (testing "call IDs and parallel execution order can change between retries"
+      (is (= 2 (:count (#'agent/failure-streak streak (into (failed "c" "read_resource") (failed "d" "search")))))))
+    (testing "a successful call breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (assoc-in calls [3 :result] {:output "ok"})))))))
+
 (deftest missing-sql-editor-ends-a-forced-tool-call-turn-test
   (testing "the SQL profile ends the turn when no SQL editor is open, and tells the user why"
     (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]

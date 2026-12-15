@@ -285,6 +285,20 @@
       (or (not-empty (:user-message terminal))
           (tru "Something went wrong.")))))
 
+(def ^:private repeated-failure-limit 3)
+
+(defn- failure-streak
+  "Count consecutive steps where the same calls all failed. Parallel calls may arrive in any order."
+  [previous parts]
+  (let [inputs  (filter #(= :tool-input (:type %)) parts)
+        outputs (filter #(= :tool-output (:type %)) parts)]
+    (when (and (seq inputs)
+               (every? #(get-in % [:result :error]) outputs)
+               (= (set (map :id inputs)) (set (map :id outputs))))
+      (let [calls (frequencies (map (juxt :function :arguments) inputs))]
+        {:calls calls
+         :count (if (= calls (:calls previous)) (inc (:count previous)) 1)}))))
+
 (def ^:private step-limit-instruction
   "What the last call of a turn that reached its step limit asks of the model."
   (str "You have reached the step limit for this request and can't call tools any more. Reply to the user now: say "
@@ -906,12 +920,9 @@
         (do
           (log/debug "Got parts" {:count (count parts) :types (mapv :type parts)})
           (swap! memory-atom update-memory parts)
-          ;; Every profile, not just the `:required-tool-call?` ones. The failure decides, and for an
-          ;; ordinary exception that no tool declared, so do the profile and the turn's count of them.
-          ;; A tool that wants the agent to carry on past a failure every time declares it
-          ;; recoverable, which is a choice made at the error, where the reason for it is visible.
           (let [undeclared-failures (+ undeclared-failures (count (filter undeclared-failure? parts)))
-                terminal-error      (terminal-error-message profile parts undeclared-failures)]
+                terminal-error      (terminal-error-message profile parts undeclared-failures)
+                streak              (failure-streak (:failure-streak loop-state) parts)]
             (cond
               @consumer-stopped?
               ;; consumer signalled early termination (e.g. client disconnect / cancellation)
@@ -920,12 +931,17 @@
               terminal-error
               (ended-loop-state loop-state result' :terminal-error terminal-error)
 
+              (and (= repeated-failure-limit (:count streak)) (not (errored? parts)) (not (truncated? parts)))
+              (ended-loop-state loop-state result' :terminal-error
+                                (tru "I stopped because the same step failed repeatedly. Try rephrasing your request."))
+
               (should-continue? iteration max-iter terminal-tools parts)
               (assoc loop-state
                      :result              result'
                      :iteration           (inc iteration)
                      :sent-parts          input-parts
                      :sent-steps          input-steps
+                     :failure-streak      streak
                      :undeclared-failures undeclared-failures)
 
               :else
@@ -1096,7 +1112,7 @@
                       scope/*current-user-scope*               scopes
                       scope/*current-user-metabot-permissions* perms
                       scope/*current-user-capabilities*        (get-in opts [:context :capabilities] #{})
-                      scope/*current-loadable-skill-ids*       (atom #{})
+                      scope/*current-skill-modes*              (atom {})
                       metabot.perms/*cache*                    (atom {})
                       ;; The tool runtime binds these for each tool call too. Bound for the whole turn, so the
                       ;; viewing context built outside a tool call follows `use_verified_content` as the tools do.

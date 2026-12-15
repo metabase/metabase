@@ -257,15 +257,14 @@
   with `load_skill` from loading hidden skills for inactive tools/profiles by guessing ids."
   [skill]
   (and (skill-visible? skill (capabilities/capability-set scope/*current-user-capabilities*))
-       (or (nil? scope/*current-loadable-skill-ids*)
-           (contains? @scope/*current-loadable-skill-ids* (:id skill)))))
+       (or (nil? scope/*current-skill-modes*)
+           (= :on-demand (get @scope/*current-skill-modes* (:id skill))))))
 
-(defn- record-loadable-skill-ids!
-  "Remember the exact visible skill ids from the current request's manifest, when request
-  scope tracking is enabled."
-  [visible]
-  (when-let [allowed-ids scope/*current-loadable-skill-ids*]
-    (reset! allowed-ids (set (map :id visible)))))
+(defn skill-inlined?
+  "Whether the request's prompt already includes this skill's instructions."
+  [skill]
+  (and scope/*current-skill-modes*
+       (= :always-on (get @scope/*current-skill-modes* (:id skill)))))
 
 (defn skills-for-profile
   "Return the distinct, non-dialect skills relevant to `profile` given its `active-tool-names` (strings).
@@ -301,7 +300,8 @@
   [profile active-tool-names capabilities]
   (if (false? (:skills? profile))
     (do
-      (record-loadable-skill-ids! [])
+      (when scope/*current-skill-modes*
+        (reset! scope/*current-skill-modes* {}))
       {:always-on [] :catalog []})
     (let [cap-set       (capabilities/capability-set capabilities)
           always-on-ids (set (:always-on-skills profile))
@@ -311,10 +311,10 @@
                              (sort-by (juxt (comp - :priority) (comp str :id))))
           ;; Always-on skill bodies are already inlined in the system prompt, so they are neither
           ;; advertised in the catalog nor loadable on demand — only the on-demand skills are.
-          ;; Recording only the loadable ids also stops `load_skill` from re-fetching an always-on
-          ;; skill (a wasted iteration the model would otherwise spend).
           loadable      (remove always-on? visible)]
-      (record-loadable-skill-ids! loadable)
+      (when scope/*current-skill-modes*
+        (reset! scope/*current-skill-modes*
+                (into {} (map (fn [s] [(:id s) (if (always-on? s) :always-on :on-demand)])) visible)))
       {:always-on (filter always-on? visible)
        :catalog   (mapv (fn [s]
                           {:id          (name (:id s))

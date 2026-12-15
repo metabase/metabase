@@ -29,7 +29,7 @@
   (testing "when a request manifest has been tracked, load_skill is limited to ids from that manifest"
     (let [allowed-skill (skills/get-skill :construct-notebook-query-core)
           hidden-skill  (skills/get-skill :read-resource)]
-      (binding [scope/*current-loadable-skill-ids* (atom #{:construct-notebook-query-core})]
+      (binding [scope/*current-skill-modes* (atom {:construct-notebook-query-core :on-demand})]
         (is (skills/skill-loadable? allowed-skill))
         (is (not (skills/skill-loadable? hidden-skill)))))))
 
@@ -166,14 +166,14 @@
 
 (deftest ^:parallel build-skill-manifest-skills?-false-test
   (testing "`:skills? false` empties the manifest even when tools would match skills"
-    (binding [scope/*current-loadable-skill-ids* (atom #{:read-resource})]
+    (binding [scope/*current-skill-modes* (atom {:read-resource :on-demand})]
       (let [manifest (skills/build-skill-manifest
                       {:name :explorations :skills? false}
                       ["read_resource" "search"]
                       [])]
         (is (empty? (:catalog manifest)))
         (is (empty? (:always-on manifest)))
-        (is (empty? @scope/*current-loadable-skill-ids*)
+        (is (empty? @scope/*current-skill-modes*)
             "loadable set is cleared so guessed load_skill ids cannot resolve"))))
   (testing "absent or true `:skills?` leaves normal matching intact"
     (doseq [profile [{:name :internal}
@@ -216,17 +216,16 @@
 
 (deftest ^:parallel build-skill-manifest-records-loadable-skill-ids-test
   (testing "building the manifest records the request's loadable skill ids"
-    (binding [scope/*current-loadable-skill-ids* (atom #{})]
+    (binding [scope/*current-skill-modes* (atom {})]
       (skills/build-skill-manifest {:name :internal} ["construct_notebook_query"] [])
-      (is (contains? @scope/*current-loadable-skill-ids* :construct-notebook-query-core))
-      (is (not (contains? @scope/*current-loadable-skill-ids* :read-resource)))))
+      (is (contains? @scope/*current-skill-modes* :construct-notebook-query-core))
+      (is (not (contains? @scope/*current-skill-modes* :read-resource)))))
   (testing "a profile's always-on skills are NOT loadable — their bodies are already inlined, so
            load_skill must not re-fetch them (a wasted iteration)"
-    (binding [scope/*current-loadable-skill-ids* (atom #{})]
+    (binding [scope/*current-skill-modes* (atom {})]
       (skills/build-skill-manifest
        {:name :sql :always-on-skills [:read-resource]} ["read_resource"] [])
-      (is (not (contains? @scope/*current-loadable-skill-ids* :read-resource))
-          "an always-on skill must be excluded from the loadable set")
+      (is (skills/skill-inlined? (skills/get-skill :read-resource)))
       (is (not (skills/skill-loadable? (skills/get-skill :read-resource)))
           "skill-loadable? rejects an always-on skill once a manifest is tracked"))))
 

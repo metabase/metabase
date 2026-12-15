@@ -46,6 +46,14 @@
                     "No skills can be loaded here."))
    :recovery []})
 
+(tools/defrecoverable already-inlined!
+  "The model asked to load instructions it already has."
+  {:payload [:map {:closed true} [:id :string]]}
+  [{:keys [id]}]
+  {:message  (str "The instructions for " (pr-str id) " are already in the system prompt. "
+                  "Follow them now without loading this skill again.")
+   :recovery []})
+
 (def ^:private skill-id-schema
   [:string {:description "A skill id, e.g. construct-notebook-query-core"}])
 
@@ -59,6 +67,8 @@
 
   (handle [_ {:keys [id]} _ctx]
     (let [skill (skills/get-skill-by-id-string id)]
+      (when (some-> skill skills/skill-inlined?)
+        (already-inlined! {:id id}))
       (when-not (some-> skill skills/skill-loadable?)
         (if skill
           (log/info "Skill not available to current request" {:id id})
@@ -83,10 +93,11 @@
     (mapv (fn [id] {:id id}) ids))
 
   (compose [_ entries _ctx]
-    ;; Only the first failure lists the loadable skills, so they appear once and survive the runtime's length limit
-    (let [first-failed (u/index-of :failed? entries)]
-      {:output (str/join "\n\n" (map-indexed (fn [i {:keys [failed? output error]}]
-                                               (if (and failed? (not= i first-failed))
+    ;; List the loadable IDs only once, even when a batch also requests inlined skills.
+    (let [unknown?      #(= ::unknown-skill (get-in % [:error :code]))
+          first-unknown (u/index-of unknown? entries)]
+      {:output (str/join "\n\n" (map-indexed (fn [i {:keys [output error] :as entry}]
+                                               (if (and (unknown? entry) (not= i first-unknown))
                                                  (not-loadable-text (get-in error [:data :id]))
                                                  output))
                                              entries))})))
