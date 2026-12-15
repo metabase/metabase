@@ -4706,6 +4706,7 @@
            premium-features
            pulse
            queries
+           request
            settings
            sso
            sso.auth-identity
