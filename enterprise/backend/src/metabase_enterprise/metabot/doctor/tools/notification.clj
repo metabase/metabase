@@ -112,8 +112,13 @@
        ", sends to " (url-origin (:url details))
        ", auth method " (auth-method-name details)))
 
+(defn- webhook-channels
+  "The webhook channels, also the inactive ones."
+  []
+  (filter #(= :channel/http (:type %)) (channel/channels)))
+
 (defn- webhook-lines []
-  (let [webhooks (sort-by :id (filter #(= :channel/http (:type %)) (channel/channels)))]
+  (let [webhooks (sort-by :id (webhook-channels))]
     (concat
      [(str "Webhook channels (" (count webhooks) "):")]
      (or (seq (map webhook-line webhooks)) ["- none"])
@@ -335,8 +340,7 @@
   "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
   [query]
   (let [query           (u/trimmed-string query)
-        webhooks        (into {} (comp (filter #(= :channel/http (:type %))) (map (juxt :id identity)))
-                              (channel/channels))
+        webhooks        (into {} (map (juxt :id identity)) (webhook-channels))
         subscriptions   (cond->> (concat (pulse/retrieve-pulses {:archived? false :dashboard-name? true})
                                          (pulse/retrieve-pulses {:archived? true :dashboard-name? true}))
                           query (filter #(matches? query [(:id %) (:dashboard_id %)]

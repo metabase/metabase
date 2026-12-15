@@ -100,9 +100,9 @@
   blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
 
   When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is replaced
-  first, from [[min-cut-length]] characters on, so a user name does not break up the cut URL that holds it. The
-  pattern then replaces in one pass from the start of the text, and at each place it tries the longest value first.
-  So a user name does not break up a URL that holds it, and no value matches inside an earlier `[redacted]`."
+  first, from [[min-cut-length]] characters on. The pattern then replaces in one pass from the start of the text, and
+  at each place it tries the longest value first. So a user name does not break up a URL that holds it, also when the
+  URL is cut, and no value matches inside an earlier `[redacted]`."
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values (->> values (keep u/trimmed-string) distinct (sort-by count >))]
     (if (empty? values)
