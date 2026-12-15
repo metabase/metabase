@@ -90,6 +90,8 @@ export function createMockTransformTest(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
+    can_run: true,
     ...opts,
   };
 }
@@ -113,6 +115,7 @@ export function createMockCardTest(opts?: Partial<CardTest>): CardTest {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
     can_run: true,
     ...opts,
   };
@@ -139,6 +142,7 @@ export function createMockSegmentTest(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
     can_run: true,
     ...opts,
   };
@@ -163,6 +167,8 @@ export function createMockActionTest(opts?: Partial<ActionTest>): ActionTest {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
+    can_run: true,
     ...opts,
   };
 }
@@ -188,6 +194,7 @@ export function createMockMeasureTest(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
     can_run: true,
     ...opts,
   };
