@@ -5,15 +5,13 @@
 
   An output holds the columns of each row, the TaskRun of the row with the name of its question, dashboard or
   database, and the `task_details` as the task stored them, also error messages and their `ex-data`. Each of the
-  configured values of [[doctor.notification/secret-values]] in the `task_details` shows as `[redacted]`, and the stack
+  configured values of [[doctor.common/secret-values]] in the `task_details` shows as `[redacted]`, and the stack
   trace is left out. [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
    [clojure.walk :as walk]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
-   [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
-   [metabase.channel.models.channel :as models.channel]
    [metabase.metabot.tools.core :as tools]
    [metabase.task-history.core :as task-history]
    [metabase.util.json :as json]))
@@ -26,7 +24,7 @@
 
 (def ^:private notification-tasks
   "The task names that the send of an alert or a dashboard subscription writes."
-  #{"notification-send" "channel-send"})
+  ["notification-send" "channel-send"])
 
 (def ^:private row-keys
   "The keys of a row that the output shows, in this order."
@@ -53,7 +51,7 @@
                     {::bad-arg true})))
   (let [since (parse-time "since" since)
         hours (when hours (t/minus (t/offset-date-time) (t/hours hours)))]
-    {:tasks           (some-> (not-empty task) set)
+    {:tasks           (some-> task set)
      :status          (some-> status keyword)
      :since           (if (and since hours) (t/max since hours) (or since hours))
      :until           (parse-time "until" until)
@@ -77,7 +75,7 @@
   [args]
   (let [limit                (min max-limit (or (:limit args) default-limit))
         {:keys [total rows]} (task-history/matching-rows (filters args) limit)
-        redactor             (doctor.common/redactor (doctor.notification/secret-values (models.channel/channels)))]
+        redactor             (doctor.common/redactor (doctor.common/secret-values))]
     (str/join
      "\n"
      (concat
@@ -167,7 +165,7 @@
      :scope       doctor.common/agent-doctor-read
      :args        (into [:map {:closed true}] filter-args)})
   (handle [_ args _ctx]
-    (output (assoc args :task (vec notification-tasks)))))
+    (output (assoc args :task notification-tasks))))
 
 (def notification-task-history-tool
   "The `notification_task_history` tool."
