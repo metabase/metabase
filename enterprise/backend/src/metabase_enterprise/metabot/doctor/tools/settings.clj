@@ -65,10 +65,13 @@
                     "variable changes it, which on Metabase Cloud only Metabase support can set")})
 
 (defn- without-url-credentials
-  "`text` with the user name, password and query string of each URL in it removed, as they can hold a token."
+  "`text` with the user name, password and query string of each URL in it removed, as they can hold a token. When a
+  URL has an `@`, the part before its last `@` is removed, also when that `@` is in the path or the query string."
   [text]
   (-> text
-      (str/replace #"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@\"]*@" "$1")
+      ;; A password can hold an `@`, a `/` or a `?` that is not escaped, so the match goes to the last `@` before a
+      ;; space or a quote.
+      (str/replace #"(?i)\b([a-z][a-z0-9+.-]*://)[^\s\"]*@" "$1")
       (str/replace #"(?i)(\b[a-z][a-z0-9+.-]*://[^\s\"?]*)\?[^\s\"]*" "$1?[query not shown]")))
 
 (defn- plain-value?
