@@ -56,6 +56,7 @@
   enable-any-sso?
   enable-audit-app?
   enable-cache-granular-controls?
+  enable-change-log?
   enable-collection-cleanup?
   enable-config-text-file?
   enable-content-translation?
@@ -70,6 +71,7 @@
   enable-library-retrieval?
   enable-metabase-ai-managed?
   enable-metabot-v3?
+  enable-metabot-doctor?
   enable-dependencies?
   enable-schema-viewer?
   enable-email-allow-list?

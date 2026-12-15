@@ -10,11 +10,12 @@
   only one that can carry reasoning back to us: [[metabase.metabot.self.claude]] already captures
   thinking blocks with their signatures and replays them, while the shared Chat Completions
   translation drops `reasoning_content` on the floor. Request bodies and stream translation are
-  therefore delegated to `claude.clj`; this namespace owns auth, the catalog, errors, and the
-  thinking directive.
+  therefore delegated to `claude.clj`; this namespace owns auth, the catalog, errors, the thinking
+  directive, and the SQL dialect preload, which it sends as user text (see [[preloads->user-text]]).
 
   https://api-docs.deepseek.com/guides/anthropic_api"
   (:require
+   [clojure.string :as str]
    [metabase.metabot.self.adapter :as adapter]
    [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.core :as core]
@@ -135,8 +136,8 @@
 (defn- unsigned-tool-call-in-open-turn?
   "Whether the open turn holds a tool call we cannot vouch for. Parts are grouped the way they merge
   onto the wire: a run of assistant-role parts becomes one message, and a run holding a `:tool-input`
-  with no signed `:reasoning` is a message DeepSeek rejects. Metabot's synthetic dialect preload
-  (`skill_preload_*`, injected for SQL-editor sessions) is exactly that shape."
+  with no signed `:reasoning` is a message DeepSeek rejects. The SQL dialect preload never counts: it reaches
+  this check as user text (see [[preloads->user-text]])."
   [input]
   (->> (open-turn-parts input)
        (partition-by (comp boolean assistant-part-type? :type))
@@ -157,12 +158,50 @@
                                                  false)
     :else                                    true))
 
+;;; ------------------------------------------------ The dialect preload -------------------------------------------
+
+(def ^:private preload-call-id-prefix
+  "The start of the call id of a SQL dialect preload call. It is a copy of
+  [[metabase.metabot.skills/preload-call-id-prefix]]: requiring that namespace here closes a load cycle."
+  "skill_preload_")
+
+(defn- preload-part?
+  "Whether `part` is the call or the result of a SQL dialect preload."
+  [part]
+  (and (contains? #{:tool-input :tool-output} (:type part))
+       (str/starts-with? (str (:id part)) preload-call-id-prefix)))
+
+(defn- preload-text
+  "The user text for the preload result `part`, in the shape of a `load_skill` result.
+
+    {:id \"skill_preload_sql-dialect-postgresql\" :result {:output \"SQL rules…\"}}
+    => \"<skill id=\\\"sql-dialect-postgresql\\\">\\nSQL rules…\\n</skill>\""
+  [{:keys [id result]}]
+  ;; the call id is the prefix plus the skill id ([[metabase.metabot.skills/dialect-preload-parts]])
+  (format "<skill id=\"%s\">\n%s\n</skill>"
+          (subs id (count preload-call-id-prefix))
+          (core/tool-result-text result)))
+
+(defn- preloads->user-text
+  "`input` with each SQL dialect preload as user text in place of its call and result."
+  [input]
+  ;; The preload call has no signed reasoning, so as a tool call it turns thinking off in the open turn. As user text
+  ;; it keeps thinking on, so the thinking mode stays the same between turns. A later turn replays the same text.
+  ;; DeepSeek caches the thinking mode as part of the prompt prefix, so a change of mode misses the cache.
+  (into []
+        (keep (fn [part]
+                (cond
+                  (not (preload-part? part))    part
+                  (= :tool-output (:type part)) {:role :user :content (preload-text part)}
+                  :else                         nil)))
+        input))
+
 (mu/defn deepseek-request-body
   "Build the Anthropic Messages request body for an LLM request.
 
-  DeepSeek's Anthropic surface accepts what [[claude/claude-request-body]] emits as-is, so the only
-  DeepSeek-specific work is the thinking directive, which must always be present: an omitted
-  directive leaves thinking on.
+  DeepSeek's Anthropic surface accepts what [[claude/claude-request-body]] emits as-is, so the
+  DeepSeek-specific work is small. The thinking directive must always be present: an omitted
+  directive leaves thinking on. The SQL dialect preload goes as user text (see [[preloads->user-text]]).
 
   The three `cache_control` markers are inert here: DeepSeek lists the field among those it ignores
   and caches input prefixes on its own, with no request parameter to set. Hits are still reported,
@@ -173,7 +212,8 @@
   reasoning."
   [{:keys [model] :as opts
     :or   {model default-model}} :- core/LLMRequestOpts]
-  (let [thinking? (thinking-enabled? opts)]
+  (let [opts      (update opts :input preloads->user-text)
+        thinking? (thinking-enabled? opts)]
     (cond-> (claude/claude-request-body
              (assoc opts
                     :model            model

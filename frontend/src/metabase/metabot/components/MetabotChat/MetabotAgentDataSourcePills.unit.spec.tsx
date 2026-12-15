@@ -2,6 +2,15 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
+import {
+  parseRequestBody,
+  setupExtractSourcesEndpoint,
+  setupFieldTableIdsEndpoint,
+  setupGetCardEndpoint,
+  setupGetDatabaseEndpoint,
+  setupGetTableEndpoint,
+  setupMetabotSourceFeedbackEndpoint,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import type { GeneratedCard } from "metabase/api/ai-streaming/schemas";
 import { checkNotNull } from "metabase/utils/types";
@@ -94,18 +103,14 @@ const CARD_PROVIDER = createMetadataProvider({
 });
 
 const createMbqlCard = (spec: TestQuerySpec) =>
-  createGeneratedCard(
-    Lib.toLegacyQuery(Lib.createTestQuery(CARD_PROVIDER, spec)),
-  );
+  createGeneratedCard(Lib.createTestJsQuery(CARD_PROVIDER, spec));
 
 const createNativeCard = (
   sql = "SELECT * FROM ORDERS",
   templateTags?: TestTemplateTags,
 ) =>
   createGeneratedCard(
-    Lib.toLegacyQuery(
-      Lib.createTestNativeQuery(CARD_PROVIDER, { query: sql, templateTags }),
-    ),
+    Lib.createTestJsNativeQuery(CARD_PROVIDER, { query: sql, templateTags }),
   );
 
 const createNativeQueryWithJoin = () => {
@@ -124,16 +129,13 @@ const createNativeQueryWithJoin = () => {
   return Lib.join(query, -1, Lib.joinClause(products, [condition], strategy));
 };
 
-const setupTableEndpoints = (...tables: (typeof ORDERS_TABLE)[]) => {
-  tables.forEach((table) => {
-    fetchMock.get(`path:/api/table/${table.id}`, table);
-  });
-  fetchMock.get("path:/api/database/1", DATABASE);
+const setupTableSourceEndpoints = (...tables: (typeof ORDERS_TABLE)[]) => {
+  tables.forEach((table) => setupGetTableEndpoint(table));
+  setupGetDatabaseEndpoint(DATABASE);
 };
 
 const setupNativeEndpoints = ({ delay = 0 }: { delay?: number } = {}) => {
-  fetchMock.post(
-    EXTRACT_SOURCES_ENDPOINT,
+  setupExtractSourcesEndpoint(
     {
       tables: [
         {
@@ -149,8 +151,8 @@ const setupNativeEndpoints = ({ delay = 0 }: { delay?: number } = {}) => {
     },
     { delay },
   );
-  fetchMock.get(`path:/api/table/${ORDERS_TABLE.id}`, ORDERS_TABLE);
-  fetchMock.get("path:/api/database/1", DATABASE);
+  setupGetTableEndpoint(ORDERS_TABLE);
+  setupGetDatabaseEndpoint(DATABASE);
 };
 
 const renderCodeEditPills = (messageId = "message-1") => {
@@ -181,7 +183,7 @@ const renderMbqlPills = ({
 
 describe("MetabotAgentDataSourcePills", () => {
   it("sends a feedback request when clicking source feedback buttons", async () => {
-    fetchMock.post(SOURCE_FEEDBACK_ENDPOINT, 204);
+    setupMetabotSourceFeedbackEndpoint();
     renderCodeEditPills("message-1");
 
     await userEvent.click(
@@ -203,7 +205,7 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("sends a feedback request when changing an already selected source", async () => {
-    fetchMock.post(SOURCE_FEEDBACK_ENDPOINT, 204);
+    setupMetabotSourceFeedbackEndpoint();
     renderCodeEditPills("message-2");
 
     await userEvent.click(
@@ -215,9 +217,12 @@ describe("MetabotAgentDataSourcePills", () => {
       ).toHaveLength(1),
     );
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Source is wrong" }),
-    );
+    // The buttons are disabled while the first request is in flight.
+    const wrongButton = await screen.findByRole("button", {
+      name: "Source is wrong",
+    });
+    await waitFor(() => expect(wrongButton).toBeEnabled());
+    await userEvent.click(wrongButton);
 
     await waitFor(() =>
       expect(
@@ -237,7 +242,7 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("does not send feedback again when clicking the selected dislike button", async () => {
-    fetchMock.post(SOURCE_FEEDBACK_ENDPOINT, 204);
+    setupMetabotSourceFeedbackEndpoint();
     renderCodeEditPills("message-3");
 
     const dislikeButton = await screen.findByRole("button", {
@@ -265,8 +270,8 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("parses MBQL source tables and resolves field table ids with dedupe", async () => {
-    setupTableEndpoints(ORDERS_TABLE, PRODUCTS_TABLE);
-    fetchMock.post(FIELD_TABLE_IDS_ENDPOINT, {
+    setupTableSourceEndpoints(ORDERS_TABLE, PRODUCTS_TABLE);
+    setupFieldTableIdsEndpoint({
       table_ids: [ORDERS_TABLE.id, PRODUCTS_TABLE.id, PRODUCTS_TABLE.id],
     });
 
@@ -351,7 +356,7 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("parses MBQL 5 source tables", async () => {
-    setupTableEndpoints(ORDERS_TABLE);
+    setupTableSourceEndpoints(ORDERS_TABLE);
 
     renderWithProviders(
       <GeneratedCardTablePills
@@ -369,29 +374,21 @@ describe("MetabotAgentDataSourcePills", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([
-    { format: "legacy", toDatasetQuery: Lib.toLegacyQuery },
-    { format: "MBQL 5", toDatasetQuery: Lib.toJsQuery },
-  ])(
-    "lists a table joined after a native stage as a source ($format)",
-    async ({ toDatasetQuery }) => {
-      setupTableEndpoints(PRODUCTS_TABLE);
-      fetchMock.post(FIELD_TABLE_IDS_ENDPOINT, { table_ids: [] });
+  it("lists a table joined after a native stage as a source", async () => {
+    setupTableSourceEndpoints(PRODUCTS_TABLE);
+    setupFieldTableIdsEndpoint({ table_ids: [] });
 
-      renderWithProviders(
-        <GeneratedCardTablePills
-          messageId="message-6"
-          value={createGeneratedCard(
-            toDatasetQuery(createNativeQueryWithJoin()),
-          )}
-        />,
-      );
+    renderWithProviders(
+      <GeneratedCardTablePills
+        messageId="message-6"
+        value={createGeneratedCard(Lib.toJsQuery(createNativeQueryWithJoin()))}
+      />,
+    );
 
-      expect(
-        await screen.findByRole("link", { name: "Products" }),
-      ).toBeInTheDocument();
-    },
-  );
+    expect(
+      await screen.findByRole("link", { name: "Products" }),
+    ).toBeInTheDocument();
+  });
 
   it("renders extracted native query model sources", async () => {
     const sql = "SELECT * FROM {{#4}}";
@@ -402,16 +399,16 @@ describe("MetabotAgentDataSourcePills", () => {
         "card-id": 4,
       },
     };
-    fetchMock.post(EXTRACT_SOURCES_ENDPOINT, {
+    setupExtractSourcesEndpoint({
       tables: [],
       card_ids: [4],
     });
-    fetchMock.get(
-      "path:/api/card/4",
+    setupGetCardEndpoint(
+      4,
       createMockCard({ id: 4, name: "Revenue Model", type: "model" }),
     );
-    fetchMock.get("path:/api/database/1", DATABASE);
-    fetchMock.post(SOURCE_FEEDBACK_ENDPOINT, 204);
+    setupGetDatabaseEndpoint(DATABASE);
+    setupMetabotSourceFeedbackEndpoint();
 
     renderWithProviders(
       <GeneratedCardTablePills
@@ -428,7 +425,7 @@ describe("MetabotAgentDataSourcePills", () => {
       body: { database_id: 1, sql },
     });
     expect(extractCalls).toHaveLength(1);
-    expect(JSON.parse(String(extractCalls[0].options.body))).toMatchObject({
+    expect(parseRequestBody(extractCalls[0])).toMatchObject({
       template_tags: { "#4": { type: "card", "card-id": 4 } },
     });
 
@@ -458,7 +455,7 @@ describe("MetabotAgentDataSourcePills", () => {
         "card-id": 4,
       },
     };
-    fetchMock.post(EXTRACT_SOURCES_ENDPOINT, {
+    setupExtractSourcesEndpoint({
       tables: [
         {
           id: ORDERS_TABLE.id,
@@ -471,8 +468,8 @@ describe("MetabotAgentDataSourcePills", () => {
       ],
       card_ids: [4],
     });
-    fetchMock.get(
-      "path:/api/card/4",
+    setupGetCardEndpoint(
+      4,
       createMockCard({
         id: 4,
         name: "Revenue Model",
@@ -483,8 +480,8 @@ describe("MetabotAgentDataSourcePills", () => {
         }),
       }),
     );
-    setupTableEndpoints(ORDERS_TABLE);
-    fetchMock.post(SOURCE_FEEDBACK_ENDPOINT, 204);
+    setupTableSourceEndpoints(ORDERS_TABLE);
+    setupMetabotSourceFeedbackEndpoint();
 
     renderWithProviders(
       <GeneratedCardTablePills
@@ -551,12 +548,8 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("shows a loading skeleton while resolving field table ids", async () => {
-    setupTableEndpoints(ORDERS_TABLE);
-    fetchMock.post(
-      FIELD_TABLE_IDS_ENDPOINT,
-      { table_ids: [ORDERS_TABLE.id] },
-      { delay: 50 },
-    );
+    setupTableSourceEndpoints(ORDERS_TABLE);
+    setupFieldTableIdsEndpoint({ table_ids: [ORDERS_TABLE.id] }, { delay: 50 });
 
     renderMbqlPills({
       messageId: "message-6",
@@ -579,8 +572,8 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("shows a loading skeleton while loading table source details", async () => {
-    fetchMock.get("path:/api/table/2", ORDERS_TABLE, { delay: 50 });
-    fetchMock.get("path:/api/database/1", DATABASE);
+    setupGetTableEndpoint(ORDERS_TABLE, { delay: 50 });
+    setupGetDatabaseEndpoint(DATABASE);
 
     renderMbqlPills({
       messageId: "message-7",
@@ -596,9 +589,9 @@ describe("MetabotAgentDataSourcePills", () => {
   });
 
   it("shows a loading skeleton while loading card source details", async () => {
-    setupTableEndpoints(ORDERS_TABLE);
-    fetchMock.get(
-      "path:/api/card/4",
+    setupTableSourceEndpoints(ORDERS_TABLE);
+    setupGetCardEndpoint(
+      4,
       createMockCard({ id: 4, name: "Revenue", type: "metric" }),
       { delay: 50 },
     );

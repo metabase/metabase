@@ -6,6 +6,7 @@
    [clojure.string :as str]
    [clojure.test :refer [are deftest is testing]]
    [honey.sql :as sql]
+   [java-time.api :as t]
    [metabase.driver :as driver]
    ;; Register the driver before testing its methods.
    [metabase.driver.motherduck]
@@ -14,6 +15,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.lib.convert :as lib.convert]
@@ -27,6 +29,7 @@
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.nest-for-pivot :as nest-for-pivot]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
@@ -36,9 +39,11 @@
    [toucan2.core :as t2])
   (:import
    (com.mchange.v2.c3p0 ConnectionTester)
-   (java.sql Connection ResultSet ResultSetMetaData SQLException Statement Types)
-   (java.time LocalDateTime OffsetTime)
-   (metabase.driver.motherduck ResetDatabaseConnectionTester)))
+   (java.sql Connection PreparedStatement ResultSet ResultSetMetaData SQLException Statement Types)
+   (java.time LocalDateTime OffsetDateTime OffsetTime ZoneId ZonedDateTime)
+   (metabase.driver.motherduck ResetDatabaseConnectionTester)
+   (org.postgresql.core BaseConnection)
+   (org.postgresql.util PSQLException PSQLState)))
 
 (set! *warn-on-reflection* true)
 
@@ -95,30 +100,31 @@
 
 ;; DuckDB's regexp_extract returns the whole match and '' on no match. regexExtract must return the first
 ;; capturing group, like Postgres substring(x FROM pattern), and NULL on no match.
-(deftest regex-match-first-semantics-test
+(deftest ^:parallel regex-match-first-semantics-test
   (mt/test-driver :motherduck
     (let [mp         (mt/metadata-provider)
           venue-name (lib.metadata/field mp (mt/id :venues :name))
-          extract    (fn [pattern]
-                       (let [query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                                       (lib/expression "extracted" (lib/regex-match-first venue-name pattern))
-                                       (lib/filter (lib/= venue-name "Red Medicine")))]
-                         (->> (lib/with-fields query [(lib/expression-ref query "extracted")])
-                              qp/process-query
-                              mt/rows)))]
-      (are [pattern expected] (= [[expected]] (extract pattern))
-        "^Red (\\w+)$"     "Medicine"     ; capturing group, not the whole match
-        "^Red \\w+$"       "Red Medicine" ; no group: the whole match
-        "^(?:Red) (\\w+)$" "Medicine"     ; non-capturing groups don't count
-        "(?P<w>Med\\w+)"   "Medicine"     ; RE2 named group
-        "^(?P<first_word>\\w+) Medicine$" "Red" ; a name Java rejects
-        "^Blue"            nil))))        ; no match: NULL, not ''
+          cases      [["capture"       "^Red (\\w+)$"                    "Medicine"]
+                      ["whole_match"   "^Red \\w+$"                      "Red Medicine"]
+                      ["non_capturing" "^(?:Red) (\\w+)$"                "Medicine"]
+                      ["named"         "(?P<w>Med\\w+)"                  "Medicine"]
+                      ["re2_name"      "^(?P<first_word>\\w+) Medicine$" "Red"]
+                      ["no_match"      "^Blue"                           nil]]
+          query      (reduce (fn [q [alias pattern]]
+                               (lib/expression q alias (lib/regex-match-first venue-name pattern)))
+                             (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                             cases)
+          result     (-> query
+                         (lib/filter (lib/= venue-name "Red Medicine"))
+                         (lib/with-fields (mapv #(lib/expression-ref query (first %)) cases))
+                         qp/process-query)]
+      (is (= [(mapv last cases)] (mt/rows result))))))
 
 ;; The inherited Postgres methods derive these units by dividing, and DuckDB's `/` returns a DOUBLE. The shared
 ;; datetime-diff tests read results through `int`, which hides fractions, so check for whole numbers here. Each
 ;; expected value would round the other way, so a cast that rounds instead of truncating fails too. QUE-1072 tracks
 ;; tightening the shared tests, which would make this one redundant.
-(deftest datetime-diff-whole-units-test
+(deftest ^:parallel datetime-diff-whole-units-test
   (mt/test-driver :motherduck
     (let [mp    (mt/metadata-provider)
           units [:quarter :week :hour :minute]
@@ -146,6 +152,208 @@
                 :hour    -8386
                 :minute  -503191}
                (diffs "2020-12-15T10:31:45" "2020-01-01T00:00:00")))))))
+
+(defn- stale-catalog-exception
+  "The error the endpoint raises when the catalog changed under a statement. Like every error it raises, it carries no
+  error code and the SQLState `XXUUU`."
+  []
+  (PSQLException. "ERROR: Catalog Error: Remote catalog has changed. Please rerun query." PSQLState/UNKNOWN_STATE))
+
+(defn- stand-in-connection
+  "A stand-in `Connection` with autoCommit set to `auto-commit?`. Counts every rollback in the `rollbacks` atom."
+  [auto-commit? rollbacks]
+  (reify Connection
+    (getAutoCommit [_] auto-commit?)
+    (rollback [_] (swap! rollbacks inc))))
+
+(defn- internal-error-exception
+  "The vaguer error the endpoint raises, among other times, when a function reads a database another session is
+  creating."
+  []
+  (PSQLException. (str "ERROR: IO Error: You've encountered an internal MotherDuck error. You can help us diagnose and"
+                       " fix the issue by contacting support via slack, in-app chat, or support@motherduck.com and"
+                       " referencing error ID: 5da7b031.")
+                  PSQLState/UNKNOWN_STATE))
+
+(defn- failing-statement
+  "A stand-in `PreparedStatement` on `conn` whose `executeQuery` throws each of `exceptions` in turn, then returns `rs`.
+  Counts every call in the `attempts` atom."
+  ([exceptions rs attempts]
+   (failing-statement exceptions rs attempts (stand-in-connection true (atom 0))))
+  ([exceptions rs attempts conn]
+   (let [remaining (atom exceptions)]
+     (reify PreparedStatement
+       (getConnection [_] conn)
+       (^ResultSet executeQuery [_]
+         (swap! attempts inc)
+         (let [[e & more] @remaining]
+           (reset! remaining more)
+           (if e
+             (throw e)
+             rs)))))))
+
+;; Not ^:parallel: kondo counts `execute-statement!` as destructive, though these statements are stand-ins.
+(deftest execute-reruns-on-retryable-error-test
+  (let [rs (reify ResultSet)]
+    (testing "a statement rejected because the catalog changed runs again, and the rerun's result is returned"
+      (let [attempts (atom 0)]
+        (is (identical? rs (sql-jdbc.execute/execute-prepared-statement!
+                            :motherduck (failing-statement [(stale-catalog-exception)] rs attempts))))
+        (is (= 2 @attempts))))
+    (testing "an internal MotherDuck error runs again too"
+      (let [attempts (atom 0)]
+        (is (identical? rs (sql-jdbc.execute/execute-prepared-statement!
+                            :motherduck (failing-statement [(internal-error-exception)] rs attempts))))
+        (is (= 2 @attempts))))
+    (testing "it keeps retrying while the catalog keeps changing, up to the limit"
+      (let [attempts (atom 0)]
+        (is (identical? rs (sql-jdbc.execute/execute-prepared-statement!
+                            :motherduck (failing-statement (repeatedly 2 stale-catalog-exception) rs attempts))))
+        (is (= 3 @attempts))))
+    (testing "past the limit, the last error is thrown"
+      (let [attempts (atom 0)]
+        (is (thrown-with-msg? PSQLException #"Remote catalog has changed"
+                              (sql-jdbc.execute/execute-prepared-statement!
+                               :motherduck (failing-statement (repeatedly 3 stale-catalog-exception) rs attempts))))
+        (is (= 3 @attempts))))
+    (testing "with autoCommit off, the transaction the error aborted is rolled back before each rerun"
+      (let [attempts  (atom 0)
+            rollbacks (atom 0)
+            conn      (stand-in-connection false rollbacks)]
+        (is (identical? rs (sql-jdbc.execute/execute-prepared-statement!
+                            :motherduck (failing-statement (repeatedly 2 stale-catalog-exception) rs attempts conn))))
+        (is (= 3 @attempts))
+        (is (= 2 @rollbacks))))
+    (testing "with autoCommit on, there is no transaction to roll back"
+      (let [attempts  (atom 0)
+            rollbacks (atom 0)
+            conn      (stand-in-connection true rollbacks)]
+        (is (identical? rs (sql-jdbc.execute/execute-prepared-statement!
+                            :motherduck (failing-statement [(stale-catalog-exception)] rs attempts conn))))
+        (is (= 2 @attempts))
+        (is (zero? @rollbacks))))
+    (testing "any other error is thrown at once, without a rerun"
+      (let [attempts (atom 0)
+            e        (PSQLException. "ERROR: Parser Error: syntax error at or near \"DISABLE\"" PSQLState/UNKNOWN_STATE)]
+        (is (thrown-with-msg? PSQLException #"Parser Error"
+                              (sql-jdbc.execute/execute-prepared-statement!
+                               :motherduck (failing-statement [e] rs attempts))))
+        (is (= 1 @attempts))))
+    (testing "a plain Statement, used for queries without parameters, reruns the same way"
+      (let [attempts  (atom 0)
+            remaining (atom [(stale-catalog-exception)])
+            conn      (stand-in-connection true (atom 0))
+            stmt      (reify Statement
+                        (getConnection [_] conn)
+                        (^boolean execute [_ ^String _sql]
+                          (swap! attempts inc)
+                          (let [[e & more] @remaining]
+                            (reset! remaining more)
+                            (if e (throw e) true)))
+                        (^ResultSet getResultSet [_] rs))]
+        (is (identical? rs (sql-jdbc.execute/execute-statement! :motherduck stmt "SELECT 1")))
+        (is (= 2 @attempts))))))
+
+(deftest ^:parallel compile-transform-test
+  (is (= ["CREATE OR REPLACE TABLE \"main\".\"out\" AS SELECT x FROM src WHERE y = ?" [5]]
+         (driver/compile-transform :motherduck {:query        {:query "SELECT x FROM src WHERE y = ?", :params [5]}
+                                                :output-table :main/out}))))
+
+(deftest ^:parallel supported-index-methods-test
+  (testing "transforms offer no index methods, since the endpoint cannot create or read back the inherited Postgres ones"
+    (is (= {} (driver/supported-index-methods :motherduck {:engine :motherduck})))))
+
+(deftest ^:parallel type->database-type-test
+  (testing "the Postgres names that mean something else on the endpoint, or don't exist there"
+    (are [base-type database-type] (= database-type (driver/type->database-type :motherduck base-type))
+      :type/Float          [:double-precision]
+      :type/JSON           [:json]
+      :type/SerializedJSON [:json]
+      :type/IPAddress      [:text]))
+  (testing "the rest is inherited from Postgres"
+    (are [base-type database-type] (= database-type (driver/type->database-type :motherduck base-type))
+      :type/Decimal        [:decimal]
+      :type/Integer        [:int]
+      :type/BigInteger     [:bigint]
+      :type/Number         [:bigint]
+      :type/Text           [:text]
+      :type/Boolean        [:boolean]
+      :type/Date           [:date]
+      :type/DateTime       [:timestamp]
+      :type/DateTimeWithTZ [:timestamp-with-time-zone]
+      :type/Instant        [:timestamp-with-time-zone]
+      :type/UUID           [:uuid])))
+
+(deftest ^:parallel compile-create-temp-table-test
+  (testing "transform tests use an ordinary table, since the endpoint refuses temp tables"
+    (is (= ["CREATE TABLE \"mb_test_abc\" AS SELECT 1 AS x" []]
+           (driver/compile-create-temp-table :motherduck {:table "mb_test_abc", :query {:query "SELECT 1 AS x", :params []}})))
+    (is (= ["DROP TABLE IF EXISTS \"mb_test_abc\"" []]
+           (driver/compile-drop-temp-table :motherduck "mb_test_abc")))))
+
+(deftest ^:parallel upload-type->database-type-test
+  (testing "floats are doubles: through the endpoint, Postgres's `float` is DuckDB's 4-byte FLOAT"
+    (is (= [:double-precision]
+           (driver/upload-type->database-type :motherduck :metabase.upload/float))))
+  (testing "varchar-255 is text: DuckDB doesn't enforce a VARCHAR length"
+    (is (= [:text]
+           (driver/upload-type->database-type :motherduck :metabase.upload/varchar-255))))
+  (testing "the rest is inherited from Postgres; `create-table!` handles the auto-incrementing key"
+    (are [upload-type database-type] (= database-type (driver/upload-type->database-type :motherduck upload-type))
+      :metabase.upload/text            [:text]
+      :metabase.upload/int             [:bigint]
+      :metabase.upload/boolean         [:boolean]
+      :metabase.upload/date            [:date]
+      :metabase.upload/datetime        [:timestamp]
+      :metabase.upload/offset-datetime [:timestamp-with-time-zone])))
+
+(deftest ^:parallel with-pk-sequences-test
+  (let [auto-pk (driver/upload-type->database-type :motherduck :metabase.upload/auto-incrementing-int-pk)]
+    (testing "the auto-incrementing key becomes a BIGINT fed by a sequence named for the table and column"
+      (is (= [["\"main\".\"t__mb_row_id_seq\""]
+              [[:_mb_row_id "BIGINT DEFAULT nextval('\"main\".\"t__mb_row_id_seq\"')"]
+               [:n [:bigint]]]]
+             (#'metabase.driver.motherduck/with-pk-sequences :motherduck "main.t"
+                                                             {:_mb_row_id auto-pk
+                                                              :n          [:bigint]}))))
+    (testing "an unqualified table gets an unqualified sequence"
+      (is (= [["\"t_id_seq\""]
+              [[:id "BIGINT DEFAULT nextval('\"t_id_seq\"')"]]]
+             (#'metabase.driver.motherduck/with-pk-sequences :motherduck "t" {:id auto-pk}))))
+    (testing "other columns, including other primary keys, are left alone"
+      (is (= [[]
+              [[:id [:bigint]]
+               [:n  [:text]]]]
+             (#'metabase.driver.motherduck/with-pk-sequences :motherduck "main.t"
+                                                             {:id [:bigint]
+                                                              :n  [:text]}))))))
+
+(defn- ddl-statements!
+  "The SQL statements `f` would run, in order, instead of running them."
+  [f]
+  (let [statements (atom [])]
+    (mt/with-dynamic-fn-redefs [metabase.driver.motherduck/execute-ddl! (fn [_db-id sqls]
+                                                                          (swap! statements into sqls))]
+      (f))
+    @statements))
+
+;; Not ^:parallel: `with-redefs`.
+(deftest add-columns!-test
+  (testing "one ALTER statement per column, since the endpoint takes one ALTER command per statement"
+    (is (= ["ALTER TABLE \"main\".\"t\" ADD COLUMN \"a\" BIGINT"
+            "ALTER TABLE \"main\".\"t\" ADD COLUMN \"b\" TEXT"]
+           (ddl-statements! #(driver/add-columns! :motherduck 1 "main.t" {:a [:bigint]
+                                                                          :b "TEXT"}))))))
+
+(deftest alter-table-columns!-test
+  (testing "one ALTER statement per column, keeping Postgres's USING expressions"
+    (is (= ["ALTER TABLE \"main\".\"t\" ALTER COLUMN \"n\" TYPE DOUBLE PRECISION"
+            "ALTER TABLE \"main\".\"t\" ALTER COLUMN \"b\" TYPE BIGINT USING CASE WHEN \"b\" THEN 1 ELSE 0 END"]
+           (ddl-statements! #(driver/alter-table-columns! :motherduck 1 "main.t"
+                                                          {:n [:double-precision]
+                                                           :b [:bigint]}
+                                                          :old-types {:n [:bigint]
+                                                                      :b [:boolean]}))))))
 
 (defn- read-unparseable
   "Read `s` with the driver's reader for a column of `jdbc-type` and `type-name`, through stand-in JDBC objects.
@@ -204,6 +412,20 @@
                             (read-unparseable jdbc-type type-name s))
           s))))
 
+(deftest ^:parallel inline-timestamptz-test
+  (testing "the offset follows the time with no space, because DuckDB reads text after a space as a zone name"
+    (are [t] (= "timestamp with time zone '2020-06-07 12:00:00.000+05:30'"
+                (sql.qp/inline-value :motherduck t))
+      (OffsetDateTime/parse "2020-06-07T12:00:00+05:30")
+      (ZonedDateTime/of 2020 6 7 12 0 0 0 (ZoneId/of "Asia/Kolkata"))))
+  (testing "a pinned clock writes the pinned moment as such a literal"
+    (driver/with-driver :motherduck
+      (mt/with-results-timezone-id "Asia/Kolkata"
+        (qp.timezone/with-pinned-now (t/instant "2020-06-17T12:00:00Z")
+          (is (str/includes? (first (sql.qp/format-honeysql :motherduck
+                                                            (sql.qp/current-datetime-honeysql-form :motherduck)))
+                             "timestamp with time zone '2020-06-17 17:30:00.000+05:30'")))))))
+
 (deftest ^:parallel duckdb-only-base-types-test
   (are [database-type base-type] (= base-type (sql-jdbc.sync/database-type->base-type :motherduck database-type))
     :duckdb_enum         :type/Text
@@ -239,6 +461,27 @@
                :sslfactory "org.postgresql.ssl.DefaultJavaSSLFactory"}
               (sql-jdbc.conn/connection-details->spec :motherduck (assoc details :tunnel-enabled true)))))))
 
+(deftest command-tags-test
+  (mt/test-driver :motherduck
+    (testing "every write statement returns a Postgres command tag, which `executeUpdate` needs, not a result set"
+      (let [table (str "command_tags_" (mt/random-name))
+            sql   (fn [fmt] (format fmt (str \" table \")))]
+        (sql-jdbc.execute/do-with-connection-with-options
+         :motherduck (mt/id) {:write? true}
+         (fn [^Connection conn]
+           (with-open [stmt (.createStatement conn)]
+             (try
+               (is (= [0 3 2 1 0 0]
+                      (mapv #(.executeUpdate stmt ^String (sql %))
+                            ["CREATE TABLE %s (id INTEGER, x INTEGER)"
+                             "INSERT INTO %s VALUES (1, 1), (2, 2), (3, 3)"
+                             "UPDATE %s SET x = 0 WHERE id < 3"
+                             "DELETE FROM %s WHERE id = 3"
+                             "ALTER TABLE %s ADD COLUMN y INTEGER"
+                             "COMMENT ON TABLE %s IS 'command tags'"])))
+               (finally
+                 (is (= 0 (.executeUpdate stmt ^String (sql "DROP TABLE IF EXISTS %s")))))))))))))
+
 (deftest ^:parallel connection-form-test
   (let [field-names (into #{}
                           (comp (mapcat #(:fields % [%])) ; host and port are in a group
@@ -269,7 +512,7 @@
     "FATAL: something else"
     "Something else."))
 
-(deftest live-connection-errors-test
+(deftest ^:parallel live-connection-errors-test
   (mt/test-driver :motherduck
     (let [details (tx/dbdef->connection-details :motherduck :server nil)
           error   (fn [details]
@@ -286,7 +529,7 @@
         (is (= :database-name-incorrect
                (error (assoc details :dbname "no_such_database_que_1021"))))))))
 
-(deftest live-connection-test
+(deftest ^:parallel live-connection-test
   (mt/test-driver :motherduck
     (testing "can open an SSL connection to the live MotherDuck pg endpoint and query it"
       ;; The same details the test data loader uses; this throws if MB_MOTHERDUCK_TEST_TOKEN is not set.
@@ -302,6 +545,14 @@
         (testing "current_database() matches the requested dbname"
           (is (= [{:db (:dbname details)}]
                  (jdbc/query spec ["SELECT current_database() AS db"]))))))))
+
+(deftest ^:parallel connection-attaches-only-its-own-database-test
+  (mt/test-driver :motherduck
+    (testing "a new connection attaches only its own database, not every database in the account"
+      (let [details (:details (mt/db))]
+        (is (= [{:database_name (:dbname details)}]
+               (jdbc/query (sql-jdbc.conn/connection-details->spec :motherduck details)
+                           ["SELECT database_name FROM duckdb_databases() WHERE type = 'motherduck'"])))))))
 
 (defn- with-pooled-connection [f]
   (sql-jdbc.execute/do-with-connection-with-options :motherduck (mt/id) nil f))
@@ -329,6 +580,9 @@
             (with-pooled-connection
               (fn [^Connection conn]
                 (with-open [stmt (.createStatement conn)]
+                  ;; A connection attaches only its own database, so attach the other one first, as a native query
+                  ;; would. The attachment lasts for this pooled session.
+                  (.execute stmt (format "ATTACH IF NOT EXISTS 'md:%s'" other-db))
                   (.execute stmt ^String sql))))
             (testing "later checkouts are back on the connection's own database"
               (is (= (repeat 5 test-db)
@@ -342,8 +596,8 @@
         (finally
           (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))
 
-;; The checkout tester must accept a `USE` whether or not the endpoint returns a result set for it, which it does today
-;; but may stop doing (QUE-1012). A mock connection stands in for both behaviors.
+;; The checkout tester must accept a `USE` whether or not the endpoint returns a result set for it. It returns none with
+;; `return_pg_command_tags`, and an empty one without. A mock connection stands in for both behaviors.
 (defn- mock-connection
   "A Connection opened on `catalog` whose statements record their SQL in `executed`, then return `result-set?` or
   throw `error`."
@@ -383,7 +637,7 @@
           (is (= ConnectionTester/CONNECTION_IS_OKAY (run (mock-connection "db" executed {}))))
           (is (= ["USE \"db\""] @executed)))))))
 
-(deftest pool-uses-reset-database-connection-tester-test
+(deftest ^:parallel pool-uses-reset-database-connection-tester-test
   (mt/test-driver :motherduck
     (testing "the pool tests every checkout with the tester, in tests as in production"
       (is (=? {"connectionTesterClassName" (.getName ResetDatabaseConnectionTester)
@@ -405,11 +659,17 @@
       (finally
         (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))))))
 
-(mt/defdataset pk-leak-a
-  [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]])
+(def ^:private pk-leak-a
+  (mt/dataset-definition
+   "pk-leak-a"
+   [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]]
+   {:static false}))
 
-(mt/defdataset pk-leak-b
-  [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]])
+(def ^:private pk-leak-b
+  (mt/dataset-definition
+   "pk-leak-b"
+   [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]]
+   {:static false}))
 
 (defn- exec!
   "Execute `statements` against the database whose spec is passed as the first param."
@@ -418,7 +678,6 @@
    :motherduck spec {:write? true}
    (fn [^Connection conn]
      (with-open [stmt (.createStatement conn)]
-       ;; The endpoint returns result sets for DDL, which executeUpdate rejects.
        (doseq [^String statement statements]
          (.execute stmt statement))))))
 
@@ -471,12 +730,40 @@
                          (lib/breakout (lib/with-temporal-bucket ts :month))
                          run))))))))))
 
+;; pgjdbc looks up a result column's type in pg_type when it doesn't know the OID, and from 42.7.15 the endpoint
+;; can't run that lookup. The driver registers the endpoint's types instead, so every one must be known without it.
+;; When the endpoint gains a type, this fails on the lookup; add the type to `endpoint-types`.
+(deftest pgjdbc-knows-every-endpoint-type-test
+  (mt/test-driver :motherduck
+    (sql-jdbc.execute/do-with-connection-with-options
+     :motherduck (mt/id) nil
+     (fn [^Connection conn]
+       (let [type-info      (.getTypeInfo ^BaseConnection (.unwrap conn BaseConnection))
+             endpoint-names (with-open [stmt (.createStatement conn)
+                                        rs   (.executeQuery stmt "SELECT oid, typname FROM pg_catalog.pg_type")]
+                              (into {}
+                                    (map (juxt :oid :typname))
+                                    (jdbc/result-set-seq rs)))]
+         (is (< 60 (count endpoint-names)))
+         (is (= endpoint-names
+                (into {}
+                      (for [oid (keys endpoint-names)]
+                        [oid (.getPGType type-info (int oid))])))))))))
+
+(deftest read-endpoint-only-types-test
+  (mt/test-driver :motherduck
+    (testing "results with types that pgjdbc doesn't know read without its type lookup"
+      (is (= [["1 days" "{'a': 1}" "[[1, 2], [3]]"]]
+             (mt/rows
+              (qp/process-query
+               (mt/native-query
+                {:query "SELECT INTERVAL 1 DAY AS i, {'a': 1} AS s, [[1, 2], [3]] AS n"}))))))))
+
 (defn- execute-statements! [& statements]
   (with-pooled-connection
     (fn [^Connection conn]
       (doseq [^String sql statements]
         (with-open [stmt (.createStatement conn)]
-          ;; The endpoint returns result sets for DDL, which executeUpdate rejects.
           (.execute stmt sql))))))
 
 ;; The endpoint's information_schema.table_constraints and key_column_usage list every database in the account. A
@@ -506,8 +793,29 @@
                                              (lib.metadata/database (mt/metadata-provider))
                                              :table-names ["both_pk" "diff_pk" "only_b_pk"]))))))))
 
-(mt/defdataset estimated-row-counts
-  [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]])
+(deftest describe-table-reads-only-the-current-database-test
+  (mt/test-driver :motherduck
+    (mt/dataset pk-leak-b
+      (execute-statements! "CREATE OR REPLACE TABLE diff_pk (id INTEGER, v INTEGER PRIMARY KEY, extra VARCHAR)"))
+    (mt/dataset pk-leak-a
+      (execute-statements! "CREATE OR REPLACE TABLE diff_pk (id INTEGER PRIMARY KEY, v INTEGER)"
+                           "COMMENT ON COLUMN diff_pk.v IS 'from this database'")
+      (let [table (driver/describe-table :motherduck
+                                         (lib.metadata/database (mt/metadata-provider))
+                                         {:name "diff_pk" :schema "main"})]
+        (is (= {:name "diff_pk" :schema "main"}
+               (select-keys table [:name :schema])))
+        (is (= [["id" 0 :type/Integer true  nil]
+                ["v"  1 :type/Integer nil   "from this database"]]
+               (->> (:fields table)
+                    (sort-by :database-position)
+                    (map (juxt :name :database-position :base-type :pk? :field-comment)))))))))
+
+(def ^:private estimated-row-counts
+  (mt/dataset-definition
+   "estimated-row-counts"
+   [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]]
+   {:static false}))
 
 (deftest describe-database-estimated-row-count-test
   (mt/test-driver :motherduck
@@ -527,8 +835,11 @@
                           (driver/describe-database :motherduck)
                           :tables))))))))
 
-(mt/defdataset schema-filters
-  [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]])
+(def ^:private schema-filters
+  (mt/dataset-definition
+   "schema-filters"
+   [["placeholder" [{:field-name "x", :base-type :type/Integer}] [[1]]]]
+   {:static false}))
 
 (deftest schema-filters-test
   (mt/test-driver :motherduck
@@ -558,7 +869,7 @@
 ;;; |                                MotherDuck copies of Postgres-only tests                                        |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(deftest native-query-static-analysis-test
+(deftest ^:parallel native-query-static-analysis-test
   (mt/test-driver :motherduck
     ;; `:dependencies/native`. SQLGlot parses with the DuckDB dialect, so DuckDB-only syntax, here FROM-first and
     ;; `* EXCLUDE`, must still resolve; unqualified names resolve against the `main` schema.
@@ -589,12 +900,127 @@
 ;; MotherDuck inherits this behaviour from `:postgres`, but these tests need different SQL, setup or expectations
 ;; here, so they're copies of tests in `metabase.driver.postgres-test` rather than shared with it.
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :motherduck
     ;; Unlike Postgres, `currentSchema` can't be set in the additional options: the endpoint refuses the startup
     ;; option with "FATAL: option is not allowed: search_path".
     (is (= "main"
            (driver.sql/default-schema :motherduck (lib.metadata/database (mt/metadata-provider)))))))
+
+(deftest ^:parallel schema-exists?-test
+  (mt/test-driver :motherduck
+    (testing "a schema of the connected database"
+      (is (true? (driver/schema-exists? :motherduck (mt/id) "main"))))
+    ;; JDBC's getSchemas() lists these, and would answer yes for a schema of any attached database.
+    (testing "a schema the endpoint only emulates for Postgres clients"
+      (is (false? (driver/schema-exists? :motherduck (mt/id) "pg_catalog"))))
+    (testing "a schema that doesn't exist"
+      (is (false? (driver/schema-exists? :motherduck (mt/id) (str "no_such_schema_" (mt/random-name))))))))
+
+(deftest create-table!-drops-its-sequences-on-failure-test
+  (testing "when the table can't be made, create-table! drops the sequences it made for it"
+    (mt/test-driver :motherduck
+      (let [db-id     (mt/id)
+            table     (str "upload_ddl_" (mt/random-name))
+            sequence  (str table "__mb_row_id_seq")
+            sequences (fn []
+                        (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))
+                                    [(str "SELECT sequence_name FROM duckdb_sequences()"
+                                          " WHERE database_name = current_database() AND schema_name = 'main'"
+                                          " AND sequence_name = ?")
+                                     sequence]))]
+        (is (thrown? Exception
+                     (driver/create-table! :motherduck db-id (str "main." table)
+                                           {:_mb_row_id (driver/upload-type->database-type
+                                                         :motherduck
+                                                         :metabase.upload/auto-incrementing-int-pk)
+                                            :n          "NOT_A_TYPE"}
+                                           :primary-key [:_mb_row_id])))
+        (is (= []
+               (sequences)))))))
+
+(deftest upload-ddl-test
+  (testing "the table lifecycle an upload goes through, on the endpoint"
+    (mt/test-driver :motherduck
+      (let [db-id       (mt/id)
+            table       (str "upload_ddl_" (mt/random-name))
+            table-name  (str "main." table)
+            sequence    (str table "__mb_row_id_seq")
+            upload-type (partial driver/upload-type->database-type :motherduck)
+            query       (fn [sql & params]
+                          (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))
+                                      (into [sql] params)))
+            columns     (fn []
+                          (map (juxt :column_name :data_type)
+                               (query (str "SELECT column_name, data_type FROM duckdb_columns()"
+                                           " WHERE database_name = current_database() AND schema_name = 'main'"
+                                           " AND table_name = ? ORDER BY column_index")
+                                      table)))
+            sequences   (fn []
+                          (map :sequence_name
+                               (query (str "SELECT sequence_name FROM duckdb_sequences()"
+                                           " WHERE database_name = current_database() AND schema_name = 'main'"
+                                           " AND sequence_name = ?")
+                                      sequence)))
+            rows        (fn []
+                          (map (juxt :_mb_row_id :n :b :c)
+                               (query (format "SELECT * FROM \"main\".\"%s\" ORDER BY 1" table))))]
+        (try
+          (testing "create-table! gives the auto-incrementing key a sequence of its own, and inserts fill it"
+            (driver/create-table! :motherduck db-id table-name
+                                  {:_mb_row_id (upload-type :metabase.upload/auto-incrementing-int-pk)
+                                   :n          (upload-type :metabase.upload/int)
+                                   :b          (upload-type :metabase.upload/boolean)
+                                   :c          (upload-type :metabase.upload/boolean)}
+                                  :primary-key [:_mb_row_id])
+            (is (= [["_mb_row_id" "BIGINT"]
+                    ["n"          "BIGINT"]
+                    ["b"          "BOOLEAN"]
+                    ["c"          "BOOLEAN"]]
+                   (columns)))
+            (is (= [sequence]
+                   (sequences)))
+            (driver/insert-into! :motherduck db-id table-name
+                                 [:n :b :c]
+                                 [[1 true false]
+                                  [2 false true]])
+            (is (= [[1 1 true false]
+                    [2 2 false true]]
+                   (rows))))
+          (testing "truncate! empties the table, and the key keeps counting as a Postgres serial does"
+            (driver/truncate! :motherduck db-id table-name)
+            (is (= [] (rows)))
+            (driver/insert-into! :motherduck db-id table-name
+                                 [:n :b :c]
+                                 [[3 true false]])
+            (is (= [[3 3 true false]]
+                   (rows))))
+          (testing "add-columns! and alter-table-columns! take several columns at once"
+            (driver/add-columns! :motherduck db-id table-name
+                                 {:x (upload-type :metabase.upload/text)
+                                  :y (upload-type :metabase.upload/float)})
+            (driver/alter-table-columns! :motherduck db-id table-name
+                                         {:n (upload-type :metabase.upload/float)
+                                          :b (upload-type :metabase.upload/int)
+                                          :c (upload-type :metabase.upload/float)}
+                                         :old-types {:n (upload-type :metabase.upload/int)
+                                                     :b (upload-type :metabase.upload/boolean)
+                                                     :c (upload-type :metabase.upload/boolean)})
+            (is (= [["_mb_row_id" "BIGINT"]
+                    ["n" "DOUBLE"]
+                    ["b" "BIGINT"]
+                    ["c" "DOUBLE"]
+                    ["x" "VARCHAR"]
+                    ["y" "DOUBLE"]]
+                   (columns)))
+            (is (= [[3 3.0 1 0.0]]
+                   (rows))))
+          (testing "drop-table! takes the sequence with the table"
+            (driver/drop-table! :motherduck db-id table-name)
+            (is (= [] (columns)))
+            (is (= [] (sequences))))
+          (finally
+            (driver/drop-table! :motherduck db-id table-name)))))))
 
 (deftest recreated-views-test
   (mt/test-driver :motherduck
@@ -660,7 +1086,7 @@
       (is (= trivial-json-nested-fields
              (describe-trivial-json-table! "describe-json-funky-names-test" "AAAH_#" "dESCribe_json_table_%"))))))
 
-(deftest query-canceled?-test
+(deftest ^:parallel query-canceled?-test
   (mt/test-driver :motherduck
     (testing "Recognizes timeout exceptions"
       ;; DuckDB has no pg_sleep; counting 10^11 rows takes far longer than the timeout
@@ -914,3 +1340,7 @@
                   (driver/prettify-native-form
                    :motherduck
                    (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q))))))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (testing "MotherDuck declares :percentile-aggregations/discrete and compiles the same SQL as Postgres"
+    (sql.qp-test-util/test-percentile-sql {:engine :motherduck} sql.qp-test-util/standard-percentile-sql)))

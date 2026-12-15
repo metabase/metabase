@@ -27,7 +27,7 @@ To restrict data in guest embeds for specific people or groups, use [locked para
 
 ## Creating a guest embed
 
-![Share button to embed dashboard](./images/sharing-embed.png)
+![Share button to embed dashboard](https://cdn.metabase.com/docs/85a27cf3d18132bbab9845f661a287d1047badf575dd4040c247e633a92f9ee4/sharing-embed.png)
 
 To create a guest embed:
 
@@ -40,7 +40,7 @@ To create a guest embed:
 7. Click **Publish**.
 8. Get the code snippet that the wizard generates and add it to your app.
 
-![Guest embed settings](./images/guest-embed-settings.png)
+![Guest embed settings](https://cdn.metabase.com/docs/0d43813e3a4ed8c42fac8e350dde2f2bd9173bca640c80b23677dcdfd0a11464/guest-embed-settings.png)
 
 ## Notes on the code the wizard generates
 
@@ -130,6 +130,8 @@ Parameters on a guest embed start out **Disabled**: the widget is hidden, and no
 ### Locked parameters
 
 Locked parameters are how you restrict data in a guest embed. Your server puts the value in the `params` object of the token it signs, and Metabase applies the filter before anything reaches the browser.
+
+Your app decides who sees what, not Metabase. Metabase doesn't know who's viewing a guest embed, so your server code has to look up the viewer (for example, the customer's ID in your app's session) and put that value in the token. What Metabase does is check the token: it only loads a guest embed whose JWT is [signed with your embedding secret key](#regenerating-the-embedding-secret-key), it rejects a token that leaves out a locked parameter, and it rejects a value for a locked parameter that comes from the page (like `initial-parameters`, a widget, or the URL) instead of the token. So as long as your secret key stays on your server, a viewer can't change or remove a locked value.
 
 - For the walkthrough, check out [Restrict data on guest embeds](./parameters.md#restrict-data-on-guest-embeds).
 - For the rules Metabase applies to `params`, check out [Params in a signed token](./parameters-reference.md#params-in-a-signed-token).
@@ -303,7 +305,7 @@ Admins can find a list of embedded items in **Embedding hub > Security** under *
 
 ## Removing the "Powered by Metabase" banner
 
-![Powered by Metabase](./images/powered-by-metabase.png)
+![Powered by Metabase](https://cdn.metabase.com/docs/05bb89073be9163495ff321b0ecd4e4fed6c8017c90c5e35da9268489f311b73/powered-by-metabase.png)
 
 Metabase adds the banner to guest embeds (both charts and dashboards) on the OSS and Starter plans. To remove the banner, upgrade to a [Pro](https://www.metabase.com/product/pro) or [Enterprise](https://www.metabase.com/product/enterprise) plan.
 

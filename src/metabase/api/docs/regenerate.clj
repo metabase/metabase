@@ -1,15 +1,15 @@
 (ns metabase.api.docs.regenerate
-  "Writing `openapi.json` to disk, and the debounced scheduler that requests a rewrite.
+  "Builds the OpenAPI spec that `openapi.json` serves, writes it to disk, and schedules debounced rewrites.
 
   Split out of [[metabase.api.docs]] so that [[metabase.api.macros]] can name
   [[request-spec-regeneration!]] directly: `metabase.api.docs` reaches `metabase.api.macros` through
   [[metabase.api.util.handlers]], and nothing here does."
   (:require
    [clojure.java.io :as io]
-   [clojure.walk :as walk]
    [metabase.api.open-api :as open-api]
    [metabase.util.json :as json]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.match :as match]))
 
 (set! *warn-on-reflection* true)
 
@@ -20,23 +20,23 @@
 (defn- sort-keys
   "Sort maps and sets alphabetically to reduce diff noise on openapi.json"
   [data]
-  (walk/postwalk
-   (fn [x]
-     (cond
-       (map? x) (into (sorted-map) x)
-       (set? x) (into (sorted-set) x)
-       :else    x))
-   data))
+  (match/replace-all data
+    #'map? (into (sorted-map) &match)
+    #'set? (into (sorted-set) &match)))
+
+(defn openapi-spec
+  "The complete OpenAPI specification for `root-handler`, with the server entry that `openapi.json` carries."
+  [root-handler]
+  (merge
+   (open-api/root-open-api-object root-handler)
+   {:servers [{:url "", :description "Metabase API"}]}))
 
 (defn write-openapi-spec-to-file!
   "Generate and write the OpenAPI specification to a local file.
   Takes the root handler and generates the complete OpenAPI spec, writing it to [[openapi-file-path]]."
   [root-handler]
   (try
-    (let [spec (merge
-                (open-api/root-open-api-object root-handler)
-                {:servers [{:url         ""
-                            :description "Metabase API"}]})
+    (let [spec (openapi-spec root-handler)
           file (io/file openapi-file-path)]
       ;; Create parent directory if it doesn't exist
       (when-let [parent-dir (.getParentFile file)]

@@ -115,20 +115,6 @@
 ;;; |                                              Connection Impersonation                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defmulti set-role-statement
-  "SQL for setting the active role for a connection, such as USE ROLE or equivalent, for the given driver.
-
-  DEPRECATED: prefer [[metabase.driver.sql-jdbc/set-role-statement]] going forward."
-  {:added "0.47.0", :deprecated "0.61.0", :arglists '([driver role])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-;; default impl of the deprecated multimethod itself, kept until the method is removed
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod set-role-statement :default
-  [_driver _role]
-  nil)
-
 (defmulti default-database-role
   "The name of the default role for a given database, used for queries that do not have custom user
   impersonation rules configured for them. This must be implemented for each driver that supports user impersonation."
@@ -349,8 +335,8 @@
              :unparseable   (tru "Unable to parse native query. There might be something wrong with your query.")
              :unvalidatable (tru "Unable to validate this native query on an impersonated database. Reduce the size of any large VALUES, IN, or ARRAY lists.")
              :invalid       (if write?
-                              (tru "Invalid impersonated native query. Must be a single insert, update, or delete statement.")
-                              (tru "Invalid impersonated native query. Must be a single select statement.")))
+                              (tru "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`.")
+                              (tru "Invalid impersonated native query. Must be a single select statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`.")))
            (cond-> {:type                 qp.error-type/invalid-query
                     :impersonation/result result
                     :sql                  sql}
@@ -399,7 +385,8 @@
 
    Queries that cannot be parsed are always rejected. Admins are allowed to run parseable queries that
    aren't a single select/write statement (e.g. `SHOW TIMEZONE`); non-admins are restricted to a single
-   statement of the required type.
+   statement of the required type whose reconstruction from the parse, which is what runs, passes the same checks
+   and, on Postgres, reads as one statement with `standard_conforming_strings` on, its default.
 
    Throws a [[metabase.query-processor.error-type/invalid-query]] `ex-info` when the query is rejected —
    including when the validator refused without checking the SQL at all (a large VALUES/IN/ARRAY list it

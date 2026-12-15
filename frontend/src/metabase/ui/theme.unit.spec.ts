@@ -194,7 +194,7 @@ describe("theme scales", () => {
       const components = getThemeOverrides().components ?? {};
       const expectedShadowDefaults = {
         Card: "xs",
-        Combobox: "xs",
+        Combobox: "sm_outline",
         Dialog: "sm_outline",
         DrawerRoot: "xs_outline",
         Menu: "sm_outline",
@@ -269,7 +269,7 @@ describe("theme scales", () => {
           shadow: "sm",
         },
         {
-          file: "frontend/src/metabase/common/components/Toaster/Toaster.module.css",
+          file: "frontend/src/metabase/ui/components/feedback/Toast/Toast.module.css",
           selector: ".toast",
           shadow: "sm",
         },

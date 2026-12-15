@@ -1,9 +1,16 @@
 import type { WritebackAction } from "./actions";
 import type { Card } from "./card";
 import type { Collection, RegularCollectionId } from "./collection";
+import type { CustomVizPlugin } from "./custom-viz-plugin";
 import type { Dashboard } from "./dashboard";
 import type { DataApp } from "./data-app";
-import type { CardTest, TransformTest } from "./data-test";
+import type {
+  ActionTest,
+  CardTest,
+  MeasureTest,
+  SegmentTest,
+  TransformTest,
+} from "./data-test";
 import type { Document } from "./document";
 import type { FieldDimension, FieldUserSettings } from "./field";
 import type { GlossaryItem } from "./glossary";
@@ -25,6 +32,13 @@ export type RemoteSyncActionData = Pick<
   "id" | "name" | "type" | "model_id" | "collection_id" | "model" | "collection"
 >;
 
+export type RemoteSyncActionTestData = Pick<
+  ActionTest,
+  "id" | "name" | "action_id"
+> & {
+  action?: RemoteSyncActionData | null;
+};
+
 export type RemoteSyncCardData = Pick<
   Card,
   "id" | "name" | "collection_id" | "collection"
@@ -38,6 +52,11 @@ export type RemoteSyncCardTestData = Pick<
 export type RemoteSyncCollectionData = Pick<
   Collection,
   "id" | "name" | "type" | "location" | "effective_ancestors"
+>;
+
+export type RemoteSyncCustomVizPluginData = Pick<
+  CustomVizPlugin,
+  "id" | "identifier" | "display_name"
 >;
 
 export type RemoteSyncDashboardData = Pick<
@@ -59,7 +78,7 @@ export type RemoteSyncDocumentData = Pick<
 
 export type RemoteSyncFieldUserSettingsData = Pick<
   FieldUserSettings,
-  "field_id" | "display_name" | "field"
+  "id" | "field_id" | "display_name" | "field"
 >;
 
 export type RemoteSyncGlossaryData = Pick<GlossaryItem, "id" | "term">;
@@ -67,6 +86,11 @@ export type RemoteSyncGlossaryData = Pick<GlossaryItem, "id" | "term">;
 export type RemoteSyncMeasureData = Pick<
   Measure,
   "id" | "name" | "table_id" | "table"
+>;
+
+export type RemoteSyncMeasureTestData = Pick<
+  MeasureTest,
+  "id" | "name" | "measure_id" | "measure"
 >;
 
 export type RemoteSyncNativeQuerySnippetData = Pick<
@@ -83,9 +107,14 @@ export type RemoteSyncSegmentData = Pick<
   "id" | "name" | "table_id" | "table"
 >;
 
+export type RemoteSyncSegmentTestData = Pick<
+  SegmentTest,
+  "id" | "name" | "segment_id" | "segment"
+>;
+
 export type RemoteSyncTableUserSettingsData = Pick<
   TableUserSettings,
-  "table_id" | "display_name" | "collection_id" | "table" | "collection"
+  "id" | "table_id" | "display_name" | "collection_id" | "table" | "collection"
 >;
 
 export type RemoteSyncTimelineData = Pick<
@@ -107,9 +136,11 @@ export type RemoteSyncTransformTestData = Pick<
 
 type RemoteSyncItemDataByModel = {
   action: RemoteSyncActionData;
+  actiontest: RemoteSyncActionTestData;
   card: RemoteSyncCardData;
   cardtest: RemoteSyncCardTestData;
   collection: RemoteSyncCollectionData;
+  customvizplugin: RemoteSyncCustomVizPluginData;
   dashboard: RemoteSyncDashboardData;
   dataapp: RemoteSyncDataAppData;
   dimension: RemoteSyncDimensionData;
@@ -117,9 +148,11 @@ type RemoteSyncItemDataByModel = {
   fieldusersettings: RemoteSyncFieldUserSettingsData;
   glossary: RemoteSyncGlossaryData;
   measure: RemoteSyncMeasureData;
+  measuretest: RemoteSyncMeasureTestData;
   nativequerysnippet: RemoteSyncNativeQuerySnippetData;
   pythonlibrary: RemoteSyncPythonLibraryData;
   segment: RemoteSyncSegmentData;
+  segmenttest: RemoteSyncSegmentTestData;
   tableusersettings: RemoteSyncTableUserSettingsData;
   timeline: RemoteSyncTimelineData;
   transform: RemoteSyncTransformData;
@@ -176,6 +209,10 @@ export type RemoteSyncChangesResponse = {
   dirty: RemoteSyncDirtyItem[];
 };
 
+export type RemoteSyncHasSyncedContentResponse = {
+  has_synced_content: boolean;
+};
+
 export type RemoteSyncIsDirtyResponse = {
   is_dirty: boolean;
 };
@@ -188,7 +225,6 @@ export type HasRemoteChangesResponse = {
 };
 
 export type ExportChangesRequest = {
-  branch: string;
   message?: string;
   force?: boolean;
   merge?: boolean;
@@ -197,10 +233,6 @@ export type ExportChangesRequest = {
 export type ExportChangesResponse = {
   message: string;
   task_id: RemoteSyncTaskId;
-};
-
-export type ExportPreflightRequest = {
-  branch: string;
 };
 
 export type RemoteSyncMergeSummary = {
@@ -224,10 +256,8 @@ export type ExportPreflightResponse = {
 };
 
 export type ImportChangesRequest = {
-  branch?: string;
   force?: boolean;
   merge?: boolean;
-  expected_branch?: string;
 };
 
 export type ImportChangesResponse = {
@@ -248,11 +278,13 @@ export type StashChangesResponse = {
 };
 
 export type UpdateRemoteSyncSettingsRequest = {
-  "remote-sync-url"?: string | null;
-  "remote-sync-token"?: string | null;
-  "remote-sync-type"?: RemoteSyncType | null;
-  "remote-sync-branch"?: string | null;
-  "remote-sync-auto-import"?: boolean | null;
+  "git-sync-url"?: string | null;
+  "git-sync-token"?: string | null;
+  "git-sync-type"?: RemoteSyncType | null;
+  "git-sync-branch"?: string | null;
+  "git-sync-auto-import"?: boolean | null;
+  "git-sync-branch-read-only"?: boolean | null;
+  "git-sync-mark-official"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 
@@ -329,10 +361,48 @@ export type GetBranchesResponse = {
 };
 
 export type TestRemoteSyncConnectionRequest = {
-  "remote-sync-url"?: string | null;
-  "remote-sync-token"?: string | null;
+  "git-sync-url"?: string | null;
+  "git-sync-token"?: string | null;
 };
 
 export type TestRemoteSyncConnectionResponse = {
   status: "success";
+};
+
+export type RemoteSyncWorktreeUser = {
+  id: UserId;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  common_name: string | null;
+};
+
+export type RemoteSyncWorktreeId = number;
+
+export type RemoteSyncWorktree = {
+  id: RemoteSyncWorktreeId;
+  branch: string;
+  is_default: boolean;
+  creator_id: UserId | null;
+  creator?: RemoteSyncWorktreeUser | null;
+  users?: RemoteSyncWorktreeUser[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type CreateWorktreeRequest = {
+  branch: string;
+};
+
+export type CheckoutWorktreeRequest = {
+  worktree_id: RemoteSyncWorktreeId | null;
+};
+
+export type CreateBranchRequest = {
+  name: string;
+};
+
+export type CreateBranchResponse = {
+  status: "success";
+  message: string;
 };

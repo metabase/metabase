@@ -2,17 +2,31 @@ name: Build scripts
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: build-scripts.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: build_scripts embedder_plugin
 
   test-embedder-plugin:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedder_plugin') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-scripts - test-embedder-plugin'] }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -26,7 +40,7 @@ jobs:
         ports:
           - 5432:5432
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Prepare back-end environment
       uses: ./.github/actions/prepare-backend
     - name: Build embedder plugin
@@ -61,16 +75,18 @@ jobs:
         '[metabase-enterprise.search.semantic.appdb-pgvector-mode-test/appdb-pgvector-in-process-embedder-round-trip-test]'
 
   test-build-scripts:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-scripts - test-build-scripts'] }}
     timeout-minutes: 40
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
     - name: Prepare back-end environment
       timeout-minutes: 5
       uses: ./.github/actions/prepare-backend
 
+    - name: Test app DB snapshot scripts
+      run: bin/app-db-snapshots/test-snapshots
     - name: Test translation snapshot scripts
       run: ./bin/i18n/test-translations
     - name: Run build and release script tests

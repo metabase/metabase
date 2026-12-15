@@ -25,6 +25,13 @@
   ;; received. This would happen if access to the Slack workspace is manually revoked via the Slack UI.
   #{"invalid_auth", "account_inactive", "token_revoked", "token_expired"})
 
+(def ^:private slack-rejected-error-codes
+  "Error codes for a request that Slack will reject again on retry."
+  ;; Each depends only on the request or the workspace setup, so a retry can't succeed (see the method docs on
+  ;; docs.slack.dev).
+  #{"not_in_channel" "missing_scope" "invalid_arguments" "invalid_channel" "posting_to_channel_denied"
+    "file_type_not_allowed"})
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *send-token-error-emails?*
   "Whether to send an email to all admins when an invalid or revoked token error is received in response to a Slack
@@ -34,12 +41,14 @@
 (defn- handle-error [body]
   (let [invalid-token?   (slack-token-error-codes (:error body))
         missing-channel? (= (:error body) "channel_not_found")
+        rejected?        (slack-rejected-error-codes (:error body))
         message          (format "Slack API error: %s" (:error body))
         error-stub       {:error-code (:error body)
                           :error-type :slack/unknown}
         error            (cond
                            invalid-token?   (assoc error-stub :error-type :slack/invalid-token)
                            missing-channel? (assoc error-stub :error-type :slack/channel-not-found)
+                           rejected?        (assoc error-stub :error-type :slack/rejected :response body)
                            :else            (assoc error-stub :response body))]
     (when (and invalid-token? *send-token-error-emails?*)
       ;; Check `slack-token-valid?` before sending emails to avoid sending repeat emails for the same invalid token.
@@ -78,7 +87,10 @@
         (try
           (handle-response (request-fn url request))
           (catch Throwable e
-            (throw (ex-info (.getMessage e) (merge (ex-data e) {:url url}) e))))))))
+            (throw (ex-info (.getMessage e)
+                            (cond-> (merge (ex-data e) {:url url})
+                              (= 429 (:status (ex-data e))) (assoc :error-type :slack/rate-limited))
+                            e))))))))
 
 (defn GET
   "Make a GET request to the Slack API."
@@ -112,9 +124,8 @@
   `results-key` in the response. If additional pages of results exist, fetches those lazily, up to a total of
   `max-list-results`."
   [endpoint response->data params]
-  ;; use default limit (page size) of 1000 instead of 100 so we don't end up making a hundred API requests for orgs
-  ;; with a huge number of channels or users.
-  (let [default-params {:limit 1000}
+  ;; Slack's `conversations.list` and `users.list` docs require a limit under 1000.
+  (let [default-params {:limit 999}
         response       (m/mapply GET endpoint (merge default-params params))
         data           (response->data response)]
     (when (seq response)
@@ -159,6 +170,13 @@
                              (:channels (channel.settings/slack-cached-channels-and-usernames)))]
      (and channel-name (contains? channel-names channel-name)))))
 
+(defn auth-test
+  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. Throws when Slack rejects
+  the token, without marking it invalid or emailing the admins."
+  []
+  (binding [*send-token-error-emails?* false]
+    (GET "auth.test")))
+
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
   [token :- ms/NonBlankString]
@@ -182,14 +200,10 @@
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (->> (paged-list-request "users.list"
-                           ;; response -> user names
-                           #(->> % :members (map user-transform))
-                           query-parameters)
-       ;; remove deleted users and bots. At the time of this writing there's no way to do this in the Slack API
-       ;; itself so we need to do it after the fact.
+  (->> (paged-list-request "users.list" :members query-parameters)
        (remove :deleted)
-       (remove :is_bot)))
+       (remove :is_bot)
+       (map user-transform)))
 
 (defonce ^:private refresh-lock (Object.))
 
@@ -210,9 +224,12 @@
   []
   (when (channel.settings/slack-configured?)
     (log/info "Refreshing slack channels and usernames.")
-    (let [users (future (vec (users-list)))
-          private-channels? #(contains? (oauth-scopes) "groups:read")
-          conversations (future (vec (conversations-list :private-channels (private-channels?))))]
+    (let [scopes        (oauth-scopes)
+          users         (future (if (contains? scopes "users:read")
+                                  (vec (users-list))
+                                  (do (log/info "Skipping Slack users: the token lacks the users:read scope.")
+                                      [])))
+          conversations (future (vec (conversations-list :private-channels (contains? scopes "groups:read"))))]
       (channel.settings/slack-cached-channels-and-usernames! {:channels (concat @conversations @users)})
       (channel.settings/slack-channels-and-usernames-last-updated! (t/zoned-date-time)))))
 
@@ -244,22 +261,6 @@
   [:and
    (ms/InstanceOfClass (Class/forName "[B"))
    [:fn not-empty]])
-
-(defn- poll
-  "Returns `(thunk)` if the result satisfies the `done?` predicate within the timeout and nil otherwise."
-  [{:keys [thunk done? timeout-ms ^long interval-ms]}]
-  (let [start-time (System/currentTimeMillis)]
-    (loop []
-      (let [response (thunk)]
-        (if (done? response)
-          response
-          (let [current-time (System/currentTimeMillis)
-                elapsed-time (- current-time start-time)]
-            (if (>= elapsed-time timeout-ms)
-              nil ; timeout reached
-              (do
-                (Thread/sleep interval-ms)
-                (recur)))))))))
 
 (defn complete!
   "Completes the file upload by calling the `files.completeUploadExternal` endpoint, and polls the same endpoint until
@@ -368,7 +369,7 @@
 
 (mr/def ::slack-block
   "A Slack Block Kit block or legacy `attachments` entry, whose keys are Slack's (see https://api.slack.com/block-kit)."
-  [:map {:closed false, ::mr/deliberately-open true, :description "Slack Block Kit block"}])
+  [:map {:closed false, :description "Slack Block Kit block"}])
 
 (mu/defn post-chat-message!
   "Calls Slack API `chat.postMessage` endpoint and posts a message to a channel.

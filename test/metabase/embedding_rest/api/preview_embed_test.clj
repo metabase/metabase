@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.embedding-rest.api.preview-embed-test
+(ns metabase.embedding-rest.api.preview-embed-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase.embedding-rest.api.preview-embed-test]}
                                                             metabase.test.data/query          {:namespaces [metabase.embedding-rest.api.preview-embed-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.embedding-rest.api.preview-embed-test]}}}}}}
@@ -261,6 +261,42 @@
        "/dashcard/" (u/the-id dashcard)
        "/card/" (:card_id dashcard)))
 
+(defn- goal-segments
+  "Scalar viz settings whose range starts at the count of the card `goal-id`."
+  [goal-id]
+  {:scalar.segments [{:min {:id goal-id :type "card" :column "count"} :max nil :color "red"}]})
+
+(deftest card-goal-values-test
+  (testing "GET /api/preview_embed/card/:token/goal-values resolves the dynamic goal in the card's viz settings"
+    (embed-test/with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+        (embed-test/with-temp-card [card {:display :scalar :visualization_settings (goal-segments goal-id)}]
+          (testing "the chart response carries no goal values"
+            (is (not (contains? (:data (mt/user-http-request :crowberto :get 202 (card-query-url card)))
+                                :referenced_entities))))
+          (is (= [[1000]]
+                 (-> (mt/user-http-request :crowberto :get 202 (str (card-url card) "/goal-values"))
+                     (get-in [:card goal-id :data :rows]))))
+          (testing "requires a superuser"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 (str (card-url card) "/goal-values"))))))))))
+
+(deftest dashcard-goal-values-test
+  (testing "GET /api/preview_embed/dashboard/:token/dashcard/:id/card/:id/goal-values resolves the dynamic goal in the card's viz settings"
+    (embed-test/with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+        (embed-test/with-temp-dashcard [dashcard {:card {:display                :scalar
+                                                         :visualization_settings (goal-segments goal-id)}}]
+          (testing "the chart response carries no goal values"
+            (is (not (contains? (:data (mt/user-http-request :crowberto :get 202 (dashcard-url dashcard)))
+                                :referenced_entities))))
+          (is (= [[1000]]
+                 (-> (mt/user-http-request :crowberto :get 202 (str (dashcard-url dashcard) "/goal-values"))
+                     (get-in [:card goal-id :data :rows]))))
+          (testing "requires a superuser"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 (str (dashcard-url dashcard) "/goal-values"))))))))))
+
 (deftest dashcard-test
   (testing "/api/preview_embed/dashboard/:token/dashcard/:dashcard-id/card/:card-id"
     (embed-test/with-embedding-enabled-and-new-secret-key!
@@ -391,7 +427,7 @@
                                                 (str (dashcard-url dashcard {:_embedding_params {:num "enabled"}})
                                                      "?num=50"))))))))))
 
-(deftest postgres-convert-parameters-to-numbers-test
+(deftest ^:mb/driver-tests postgres-convert-parameters-to-numbers-test
   (mt/test-driver :postgres
     (testing "Make sure that ID params correctly get converted to numbers as needed (Postgres-specific)..."
       (embed-test/with-embedding-enabled-and-new-secret-key!
@@ -418,7 +454,7 @@
        (embed-test/card-token card (merge {:_embedding_params {}} additional-token-params))
        "/query"))
 
-(deftest pivot-query-test
+(deftest ^:mb/driver-tests pivot-query-test
   (mt/test-drivers (api.pivots/applicable-drivers)
     (mt/dataset test-data
       (testing "GET /api/preview_embed/pivot/card/:token/query"
@@ -455,7 +491,7 @@
        "/dashcard/" (u/the-id dashcard)
        "/card/" (:card_id dashcard)))
 
-(deftest pivot-card-id-test
+(deftest ^:mb/driver-tests pivot-card-id-test
   (mt/test-drivers (api.pivots/applicable-drivers)
     (mt/dataset test-data
       (testing "GET /api/preview_embed/pivot/dashboard/:token/dashcard/:dashcard-id/card/:card-id"

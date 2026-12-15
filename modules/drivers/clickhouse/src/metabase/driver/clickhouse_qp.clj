@@ -13,23 +13,27 @@
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.options :as lib.options]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.match :as match]
    [metabase.util.performance :refer [some]])
   (:import
-   [java.net Inet4Address Inet6Address]
-   [java.sql ResultSet ResultSetMetaData Types]
-   [java.time
+   (java.net Inet4Address Inet6Address)
+   (java.sql ResultSet ResultSetMetaData Types)
+   (java.time
     LocalDate
     LocalDateTime
     LocalTime
     OffsetDateTime
     OffsetTime
-    ZonedDateTime]
-   [java.util Arrays UUID]))
+    ZonedDateTime)
+   (java.util Arrays UUID)))
 ;; (set! *warn-on-reflection* true) ;; isn't enabled because of Arrays/toString call
+
+(comment metabase.driver.clickhouse-nippy/keep-me)
 
 (sql/register-dialect!
  ::clickhouse
@@ -78,18 +82,72 @@
   "Temporal truncation units whose ClickHouse result is a `Date` (not a `DateTime`)."
   #{:week :month :quarter :year})
 
+(defn- cast-json-path
+  "Cast `subcolumn`, a JSON path, to the ClickHouse type for `base-type`. JSON paths that are not typed are `Dynamic`,
+  which ClickHouse does not allow in GROUP BY, ORDER BY or aggregations. A row can have a value of a different type than
+  `base-type`. `accurateCastOrNull` gives NULL for it, but `CAST` can throw (an array, or a string that is not a
+  boolean) or give a wrong number (a `UInt64` that does not fit in `Int64`)."
+  [base-type subcolumn]
+  (if-let [cast-type (condp #(isa? %2 %1) base-type
+                       :type/Boolean "Bool"
+                       :type/Integer "Int64"
+                       :type/Number  "Float64"
+                       nil)]
+    (-> [:'accurateCastOrNull subcolumn (h2x/literal cast-type)]
+        (h2x/with-database-type-info (format "Nullable(%s)" cast-type)))
+    (h2x/cast "Nullable(String)" subcolumn)))
+
+(defmethod sql.qp/json-query :clickhouse
+  [_driver unwrapped-identifier nfc-field]
+  {:pre [(h2x/identifier? unwrapped-identifier)]}
+  (let [parent    (sql.qp.u/nfc-field->parent-identifier unwrapped-identifier nfc-field)
+        ;; `t.j.a.b` reads only the subcolumn of the path; `getSubcolumn(t.j, 'a.b')` reads the whole JSON column
+        subcolumn (apply h2x/identifier :field (concat (h2x/identifier->components parent) (rest (:nfc-path nfc-field))))
+        base-type (:base-type nfc-field)]
+    (cond
+      (isa? base-type :type/DateTime)
+      (-> [:'parseDateTime64BestEffortOrNull (h2x/cast "Nullable(String)" subcolumn) [:inline 3]]
+          (h2x/with-database-type-info "Nullable(DateTime64(3))"))
+
+      (or (isa? base-type :type/Array) (isa? base-type :type/Structured))
+      (-> [:'toJSONString subcolumn]
+          (h2x/with-database-type-info "String"))
+
+      :else
+      (cast-json-path base-type subcolumn))))
+
+(defn- json-field->honeysql
+  [driver [_ opts _id-or-name] stored-field honeysql-expr]
+  (cond
+    (or (::sql.qp/forced-alias opts)
+        (= (driver-api/qp.add.source-table opts) driver-api/qp.add.source))
+    (h2x/identifier :field-alias (driver-api/qp.add.source-alias opts))
+
+    ;; through a join the join subquery already projects the extracted path (#73198)
+    (string? (driver-api/qp.add.source-table opts))
+    honeysql-expr
+
+    :else
+    (match/replace-all honeysql-expr
+      #'h2x/identifier? (sql.qp/json-query driver &match stored-field))))
+
 (defmethod sql.qp/->honeysql [:clickhouse :field]
-  [driver clause]
+  [driver [_ _opts id-or-name :as clause]]
   ;; MBQL preserves a column's `:effective-type` through temporal truncation, but ClickHouse's
   ;; `toStartOfWeek`/`Month`/`Quarter`/`Year` return `Date`, not `DateTime`. When such a ref reaches an
   ;; outer stage, downgrade a DateTime-derived effective type to `:type/Date` so `in-report-timezone`
   ;; doesn't wrap a `Date` in `toTimeZone` (ClickHouse rejects that with Code 43). See #79648.
   (let [{:keys [inherited-temporal-unit effective-type base-type]} (lib.options/options clause)
-        clause (cond-> clause
-                 (and (contains? date-granular-truncation-units inherited-temporal-unit)
-                      (isa? (or effective-type base-type) :type/DateTime))
-                 (lib.options/update-options assoc :effective-type :type/Date :base-type :type/Date))]
-    ((get-method sql.qp/->honeysql [:sql :field]) driver clause)))
+        clause        (cond-> clause
+                        (and (contains? date-granular-truncation-units inherited-temporal-unit)
+                             (isa? (or effective-type base-type) :type/DateTime))
+                        (lib.options/update-options assoc :effective-type :type/Date :base-type :type/Date))
+        stored-field  (when (integer? id-or-name)
+                        (driver-api/field (driver-api/metadata-provider) id-or-name))
+        honeysql-expr ((get-method sql.qp/->honeysql [:sql :field]) driver clause)]
+    (if (driver-api/json-field? stored-field)
+      (json-field->honeysql driver clause stored-field honeysql-expr)
+      honeysql-expr)))
 
 (defn- in-report-timezone
   [expr]
@@ -197,6 +255,24 @@
 (defmethod sql.qp/date [:clickhouse :year]
   [_ _ expr]
   (date-trunc :'toStartOfYear expr))
+
+(def ^:private date-valued-truncation-units
+  "Units whose truncation returns a `Date`, which ClickHouse compares with a `DateTime` at midnight in that `DateTime`'s
+  timezone."
+  #{:week :month :quarter :year})
+
+(defn- relative-datetime-in-report-timezone
+  "Truncated relative datetime `expr` as a `DateTime64` starting at midnight in the report timezone, when `unit`
+  truncates to a `Date`."
+  [unit expr]
+  (let [report-timezone (get-report-timezone-id-safely)]
+    (if (and report-timezone (date-valued-truncation-units unit))
+      [:'toDateTime64 expr [:inline 0] (h2x/literal report-timezone)]
+      expr)))
+
+(defmethod sql.qp/->honeysql [:clickhouse :relative-datetime]
+  [driver [_ _opts _amount unit :as clause]]
+  (relative-datetime-in-report-timezone unit ((get-method sql.qp/->honeysql [:sql :relative-datetime]) driver clause)))
 
 ;;; ------------------------------------------------------------------------------------
 ;;; Unix timestamps functions
@@ -314,19 +390,41 @@
   [driver [_ _opts field]]
   [:'log10 (sql.qp/->honeysql driver field)])
 
-(defn- format-quantile
-  [_fn [p field]]
+(defn- format-parametric-quantile
+  "Format a call to one of ClickHouse's parametric quantile aggregates. `template` is a format string that takes the
+  level and then the field, e.g. `quantile(%s)(%s)`."
+  [template [p field]]
   (let [[p-sql & p-args]         (sql/format-expr p {:nested true})
         [field-sql & field-args] (sql/format-expr field {:nested true})]
-    (into [(format "quantile(%s)(%s)" p-sql field-sql)]
+    (into [(format template p-sql field-sql)]
           cat
           [p-args field-args])))
 
+(defn- format-quantile
+  [_fn args]
+  (format-parametric-quantile "quantile(%s)(%s)" args))
+
 (sql/register-fn! ::quantile #'format-quantile)
 
+(defn- format-quantile-exact-weighted-or-null
+  "Every row gets a weight of 1. With no rows the result is `NULL`, not the default value of the column's type."
+  [_fn args]
+  (format-parametric-quantile "quantileExactWeightedOrNull(%s)(%s, 1)" args))
+
+(sql/register-fn! ::quantile-exact-weighted-or-null #'format-quantile-exact-weighted-or-null)
+
+;; `quantile` interpolates. `quantileExactWeighted` with a weight of 1 for every row returns the first value whose
+;; cumulative weight reaches `ceil(p * n)`, which is the value `PERCENTILE_DISC` returns. `quantileExact` and
+;; `quantileExactLow` are not equivalent: they return the value at index `p * n`, which is one row too far whenever
+;; `p * n` is a whole number. `quantileExactLow` corrects that only for the median. The `OrNull` combinator makes it
+;; return `NULL` for no rows, as `PERCENTILE_DISC` does; without it, a non-nullable column gives 0.
 (defmethod sql.qp/->honeysql [:clickhouse :percentile]
-  [driver [_ _opts field p]]
-  [::quantile (sql.qp/->honeysql driver p) (sql.qp/->honeysql driver field)])
+  [driver [_ _opts field p :as clause]]
+  [(case (lib/percentile-type clause)
+     :discrete   ::quantile-exact-weighted-or-null
+     :continuous ::quantile)
+   (sql.qp/->honeysql driver p)
+   (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:clickhouse :regex-match-first]
   [driver [_ _opts arg pattern]]
@@ -356,8 +454,10 @@
   [:'stddevPop (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:clickhouse :median]
-  [driver [_ _opts field]]
-  [:'median (sql.qp/->honeysql driver field)])
+  [driver [_ opts field :as clause]]
+  (case (lib/percentile-type clause)
+    :discrete   (sql.qp/->honeysql driver [:percentile opts field 0.5])
+    :continuous [:'median (sql.qp/->honeysql driver field)]))
 
 ;; Substring does not work for Enums, so we need to cast to String
 (defmethod sql.qp/->honeysql [:clickhouse :substring]

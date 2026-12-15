@@ -1,11 +1,7 @@
 {
-  "plugins": ["@emotion"],
   "presets": [
     "@babel/preset-env",
-    [
-      "@babel/preset-react",
-      { "runtime": "automatic" }
-    ],
+    ["@babel/preset-react", { "runtime": "automatic" }],
     "@babel/preset-typescript"
   ],
   "env": {
@@ -15,7 +11,7 @@
     "extract": {
       "plugins": [
         [
-          "ttag",
+          "./bin/i18n/babel-plugin-extract.js",
           {
             "extract": {
               "output": "locales/metabase-frontend.pot"

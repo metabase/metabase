@@ -4,6 +4,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
@@ -81,6 +82,10 @@
              (into {} (for [p [:internal :internal-sql :unknown-profile]] [p (boolean (profiles/profile-available? p))]))))
       (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
         (is (true? (boolean (profiles/profile-available? :internal-sql))))))
+    (testing "usage-logged-profile-ids leaves out the profiles with :usage-log? false"
+      (let [ids (profiles/usage-logged-profile-ids)]
+        (is (contains? ids :nlq))
+        (is (not-any? ids [:internal-sql :nlq-fallback]))))
     (testing "all profiles have required keys"
       (doseq [profile-id [:embedding_next :internal :internal-sql :sql :nlq :slackbot]]
         (let [profile (profiles/get-profile profile-id)]
@@ -177,12 +182,12 @@
 
 (deftest internal-sql-profile-test
   (let [tool-names (fn [profile] (set (map #(:name (tools.legacy/declaration-of %)) (:tools profile))))]
-    (testing "internal-sql is internal without the notebook builder"
+    (testing "internal-sql is internal without the notebook builder or the dashboard card runner"
       (let [internal     (profiles/get-profile :internal)
             internal-sql (profiles/get-profile :internal-sql)]
         (is (= :internal-sql (:name internal-sql)))
         (is (= (:prompt-template internal) (:prompt-template internal-sql)))
-        (is (= (disj (tool-names internal) "construct_notebook_query")
+        (is (= (disj (tool-names internal) "construct_notebook_query" "run_dashboard_card")
                (tool-names internal-sql)))))
     (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
       (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -265,7 +270,37 @@
     (testing "rejects :skills? false combined with :always-on-skills"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disables skills but lists"
                             (#'profiles/register-profile!
-                             (assoc base :skills? false :always-on-skills [:read-resource])))))))
+                             (assoc base :skills? false :always-on-skills [:read-resource])))))
+    (testing "rejects :skills? false combined with a :skill-dir"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disables skills but has a :skill-dir"
+                            (#'profiles/register-profile!
+                             (assoc base :skills? false :skill-dir "metabot/profile_skills/own")))))
+    (testing "a profile that fails a check does not change the skill registry"
+      (let [registry @@#'skills/*skills]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"terminal tools it does not expose"
+                              (#'profiles/register-profile!
+                               (assoc base
+                                      :skill-dir      "metabot/profile_skills/own"
+                                      :terminal-tools #{"nonexistent_tool"}))))
+        (is (= registry @@#'skills/*skills))
+        (is (nil? (skills/get-skill :scratch-profile-skill)))))
+    (testing "a profile can inline one of its own skills"
+      (let [skill-registry   @@#'skills/*skills
+            profile-registry @@#'profiles/*profiles]
+        (try
+          (#'profiles/register-profile! (assoc base
+                                               :skill-dir        "metabot/profile_skills/own"
+                                               :always-on-skills [:scratch-profile-skill]))
+          (is (= [:scratch] (:profiles (skills/get-skill :scratch-profile-skill))))
+          (finally
+            (reset! @#'skills/*skills skill-registry)
+            (reset! @#'profiles/*profiles profile-registry)))))
+    (testing "needs exactly one of :prompt-template and :prompt-resource"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one of :prompt-template and :prompt-resource"
+                            (#'profiles/register-profile!
+                             (assoc base :prompt-resource "metabot/prompts/system/internal.selmer"))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one of :prompt-template and :prompt-resource"
+                            (#'profiles/register-profile! (dissoc base :prompt-template)))))))
 
 (deftest explorations-profile-disables-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -286,3 +321,63 @@
                    (comp (filter #(mr/validate @#'profiles/tool-var-schema %))
                          (remove offered))
                    (vals (ns-publics 'metabase.metabot.tools))))))))
+
+;;; ──────────────────────────────────────────────────────────────────
+;;; Profile permission checks
+;;; ──────────────────────────────────────────────────────────────────
+
+(deftest check-profile-access-test
+  (let [check! #(profiles/check-profile-access! %1 %2 nil)]
+    (testing "base metabot permission"
+      (testing "metabot :no blocks any profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :internal {:permission/metabot :no})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :sql {:permission/metabot :no})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :slackbot {:permission/metabot :no})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :embedding_next {:permission/metabot :no}))))
+      (testing "the 403 has an error code, so the API sends it as JSON with its message"
+        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                                      (check! :slackbot {:permission/metabot :no})))]
+          (is (= {:status-code 403 :type :metabot/permission-denied :error-code "permission_denied"} (ex-data e)))))
+      (testing "metabot :yes allows non-gated profiles"
+        (is (nil? (check! :internal {:permission/metabot :yes})))
+        (is (nil? (check! :slackbot {:permission/metabot :yes})))
+        (is (nil? (check! :embedding_next {:permission/metabot :yes})))))
+    (testing "profile-specific permissions (with metabot :yes)"
+      (testing "sql profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))
+        (is (nil? (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :yes}))))
+      (testing "nlq profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :no})))
+        (is (nil? (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :yes}))))
+      (testing "document-generate-content profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :no})))
+        (is (nil? (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :yes}))))
+      (testing "nlq-fallback profile (the same gate as nlq, for a request that names it)"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :nlq-fallback {:permission/metabot :yes :permission/metabot-nlq :no})))
+        (is (nil? (check! :nlq-fallback {:permission/metabot :yes :permission/metabot-nlq :yes}))))
+      (testing "explorations profile (gated on NLQ permission)"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :no})))
+        (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
+
+(deftest eval-only-profile-needs-an-eval-instance-test
+  (let [check!  #(profiles/check-profile-access! %1 %2 nil)
+        sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
+    (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
+      (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]
+        (is (= {:status-code 400 :profile-id :internal-sql} (ex-data e)))))
+    (testing "on an eval instance it needs the SQL generation permission, as before"
+      (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
+        (is (nil? (check! :internal-sql sql-yes)))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :internal-sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))))
+    (testing "the setting changes nothing for a profile the product offers"
+      (is (nil? (check! :internal {:permission/metabot :yes}))))))

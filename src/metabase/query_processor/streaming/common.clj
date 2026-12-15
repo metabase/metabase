@@ -1,18 +1,20 @@
 (ns metabase.query-processor.streaming.common
   "Shared util fns for various export (download) streaming formats."
-  (:refer-clojure :exclude [mapv select-keys not-empty get-in])
+  (:refer-clojure :exclude [mapv not-empty get-in])
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.appearance.core :as appearance]
    [metabase.driver :as driver]
-   [metabase.models.visualization-settings :as mb.viz]
+   [metabase.lib.core :as lib]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    ;; per-query-execution cache via qp.store/cached; general-cached-value migration pending
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.util.currency :as currency]
    [metabase.util.date-2 :as u.date]
-   [metabase.util.performance :as perf :refer [mapv select-keys not-empty get-in]])
+   [metabase.util.memoize :as u.memo]
+   [metabase.util.performance :as perf :refer [mapv not-empty get-in]])
   (:import
    (clojure.lang ISeq)
    (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime)
@@ -20,14 +22,24 @@
 
 (set! *warn-on-reflection* true)
 
-(defn export-filename-timestamp
-  "Generates the current timestamp as a string to use in export filenames."
+(defn- export-filename-now
+  "The current time in the report timezone."
   []
   (let [timezone (or (driver/report-timezone)
                      (qp.timezone/system-timezone-id)
-                     "UTC")
-        zone-id (t/zone-id timezone)]
-    (u.date/format (t/zoned-date-time (t/instant) zone-id))))
+                     "UTC")]
+    (t/zoned-date-time (t/instant) (t/zone-id timezone))))
+
+(defn export-filename-timestamp
+  "Generates the current timestamp as a string to use in export filenames."
+  []
+  (u.date/format (export-filename-now)))
+
+(defn portable-export-filename-timestamp
+  "Generates the current local time in the report timezone as a string, to the second and without colons, to use in
+  filenames that must be valid on every operating system."
+  []
+  (t/format "yyyy-MM-dd'T'HH-mm-ss" (export-filename-now)))
 
 (defn in-result-time-zone
   "Set the time zone of a temporal value `t` to result timezone without changing the actual moment in time. e.g.
@@ -128,19 +140,14 @@
   "Merge format settings defined in the localization preferences into the format settings
   for a single column."
   [format-settings global-settings-key]
-  (let [global-settings (get (appearance/custom-formatting) global-settings-key)
-        normalized      (mb.viz/db->norm-column-settings-entries global-settings)]
-    (merge normalized format-settings)))
+  (merge (get (appearance/custom-formatting) global-settings-key) format-settings))
 
 (defn currency-identifier
   "Given the format settings for a currency column, returns the symbol, code or name for the
   appropriate currency."
   [format-settings]
-  (let [currency-code (or (::mb.viz/currency format-settings)
-                          (:currency format-settings "USD"))]
-    (condp = (or (::mb.viz/currency-style format-settings)
-                 (:currency_style format-settings)
-                 "symbol")
+  (let [currency-code (or (:currency format-settings) "USD")]
+    (condp = (or (:currency_style format-settings) "symbol")
       "symbol"
       (if (currency/supports-symbol? currency-code)
         (get-in currency/currency [(keyword currency-code) :symbol])
@@ -167,12 +174,14 @@
   [ordered-cols viz-settings format-rows?]
   (for [col ordered-cols]
     (let [merged-settings (viz-settings-for-col col viz-settings)
-          is-currency?    (or (isa? (:semantic_type col) :type/Currency)
-                              (= (::mb.viz/number-style merged-settings) "currency"))
-          column-title    (or (when format-rows? (not-empty (::mb.viz/column-title merged-settings)))
+          number-style    (:number_style merged-settings)
+          is-currency?    (and (not= number-style "duration")
+                               (or (isa? (:semantic_type col) :type/Currency)
+                                   (= number-style "currency")))
+          column-title    (or (when format-rows? (not-empty (:column_title merged-settings)))
                               (:display_name col)
                               (:name col))]
-      (if (and is-currency? (::mb.viz/currency-in-header merged-settings true))
+      (if (and is-currency? (:currency_in_header merged-settings true))
         (str column-title " (" (currency-identifier merged-settings) ")")
         column-title))))
 
@@ -181,43 +190,45 @@
   [m]
   (perf/update-keys m (fn [k] (some-> k name (str/replace #"_" "-") keyword))))
 
-(def col-type
-  "The dispatch function logic for format format-timestring.
-  Find the highest type of the object."
-  (some-fn :semantic_type :effective_type :base_type))
+(defn data-type
+  "The data type of a column: its effective type, else its base type."
+  [col]
+  ((some-fn :effective_type :base_type) col))
 
-(defmulti global-type-settings
-  "Look up the global viz settings based on the type of the column. A multimethod is used because they match well
-  against type hierarchies."
+(defmulti ^:private data-type-settings
+  "Look up the global viz settings based on the data type of the column."
   {:arglists '([col viz-settings])}
-  (fn [col _viz-settings] (col-type col)))
+  (fn [col _viz-settings] (data-type col)))
 
-(defmethod global-type-settings :type/Temporal [_ {::mb.viz/keys [global-column-settings] :as _viz-settings}]
+(defmethod data-type-settings :type/Temporal [_ {global-column-settings :qp/global-column-settings}]
   (:type/Temporal global-column-settings {}))
 
-(defmethod global-type-settings :type/Date [_ {::mb.viz/keys [global-column-settings] :as _viz-settings}]
+(defmethod data-type-settings :type/Date [_ {global-column-settings :qp/global-column-settings}]
   (merge
    (:type/Temporal global-column-settings {})
-   {::mb.viz/time-enabled nil}))
+   {:time_enabled nil}))
 
-(defmethod global-type-settings :type/Time [_ {::mb.viz/keys [global-column-settings] :as _viz-settings}]
+(defmethod data-type-settings :type/Time [_ {global-column-settings :qp/global-column-settings}]
   (merge
-   (:type/Temporal global-column-settings {::mb.viz/time-style "h:mm A"})
-   {::mb.viz/date-style ""}))
+   (:type/Temporal global-column-settings {:time_style "h:mm A"})
+   {:date_style ""}))
 
-(defmethod global-type-settings :type/DateTime [_ {::mb.viz/keys [global-column-settings] :as _viz-settings}]
+(defmethod data-type-settings :type/DateTime [_ {global-column-settings :qp/global-column-settings}]
   (:type/Temporal global-column-settings {}))
 
-(defmethod global-type-settings :type/Number [_ {::mb.viz/keys [global-column-settings] :as _viz-settings}]
+(defmethod data-type-settings :type/Number [_ {global-column-settings :qp/global-column-settings}]
   (:type/Number global-column-settings {}))
 
-(defmethod global-type-settings :type/Currency [_ {::mb.viz/keys [global-column-settings] :as _viz-settings}]
-  (merge
-   {::mb.viz/number-style "currency"}
-   (:type/Currency global-column-settings)))
-
-(defmethod global-type-settings :default [_ _viz-settings]
+(defmethod data-type-settings :default [_ _viz-settings]
   {})
+
+(defn global-type-settings
+  "Look up the global viz settings of a column: the currency ones for a currency column, else those of its data type."
+  [{:keys [semantic_type] :as col} {global-column-settings :qp/global-column-settings :as viz-settings}]
+  (if (isa? semantic_type :type/Currency)
+    (merge {:number_style "currency"}
+           (:type/Currency global-column-settings))
+    (data-type-settings col viz-settings)))
 
 (defn currency-settings?
   "Whether a column's viz `settings` indicate it should be formatted as currency.
@@ -228,13 +239,13 @@
   signal. Both the CSV (`metabase.formatter.impl`) and XLSX export paths share this predicate so they agree on what
   counts as currency; when they diverged, CSV showed the symbol while XLSX dropped it (GDGT-2398)."
   [settings]
-  (let [number-style (::mb.viz/number-style settings)]
+  (let [number-style (:number_style settings)]
     (boolean
      (or (= number-style "currency")
          ;; No explicit number-style, but the user picked a currency or a currency label style -- treat as currency.
          (and (nil? number-style)
-              (or (::mb.viz/currency-style settings)
-                  (::mb.viz/currency settings)))))))
+              (or (:currency_style settings)
+                  (:currency settings)))))))
 
 (defn- column-setting-defaults
   "Look up the setting defaults based on any information in the column-settings. This is the case when a column has no
@@ -244,47 +255,45 @@
   (if (currency-settings? column-settings)
     ;; Inject number-style "currency" so consumers that key off it (e.g. the XLSX writer) treat the column as currency
     ;; even when the user never persisted an explicit number-style.
-    (merge {::mb.viz/number-style "currency"}
+    (merge {:number_style "currency"}
            (:type/Currency global-column-settings))
     {}))
 
 (defn- ensure-global-viz-settings
-  "The ::mb.viz/global-column-settings comes from (appearance/custom-formatting) and is provided by the query
+  "The `:qp/global-column-settings` come from (appearance/custom-formatting) and is provided by the query
   processor in the `metabase.query-processor.middleware.visualization-settings` middleware _if_ `process-viz-settings?`
   is truthy. This function checks to see if those settings have been provided and adds them if they are not present."
-  [{::mb.viz/keys [global-column-settings] :as viz-settings}]
+  [viz-settings]
   (cond-> viz-settings
-    (nil? global-column-settings)
-    (assoc ::mb.viz/global-column-settings
-           (update-vals (appearance/custom-formatting)
-                        mb.viz/db->norm-column-settings-entries))))
+    (nil? (:qp/global-column-settings viz-settings))
+    (assoc :qp/global-column-settings (appearance/custom-formatting))))
+
+(def ^:private normalize-column-settings
+  "The stored `:settings` of a column, normalized, without the values that are malformed; memoized, since exports
+  look them up for every value they write."
+  (u.memo/fast-bounded #(lib/normalize ::lib.schema.visualization/column-settings.entry %)
+                       :bounded/threshold 1024))
 
 (defn viz-settings-for-col
   "Get the unified viz settings for a column based on the column's metadata (if any) and user settings (⚙)."
   [{column-name :name metadata-column-settings :settings :keys [field_ref] :as col} viz-settings]
-  (let [{::mb.viz/keys [global-column-settings] :as viz-settings} (ensure-global-viz-settings viz-settings)
+  (let [{global-column-settings :qp/global-column-settings, :as viz-settings} (ensure-global-viz-settings viz-settings)
         [ref-type field-id-or-name] field_ref
         field-id-or-name (or (and (:remapped_from col) (:fk_field_id col))
                              field-id-or-name
                              (:id col)
                              (:name col))
-        all-cols-settings           (-> viz-settings
-                                        ::mb.viz/column-settings
-                                        ;; update the keys so that they will have only the :field-id or :column-name
-                                        ;; and not have any metadata. Since we don't know the metadata, we can never
-                                        ;; match a key with metadata, even if we do have the correct name or id
-                                        (perf/update-keys #(select-keys % [::mb.viz/field-id ::mb.viz/column-name])))
         ;; field_ref can be a few different things, i.e.:
         ;;   [:field <col_id> _]
         ;;   [:field <col_name> _]
         ;;   [:aggregation <col_name> _]
         ;; Only merge the column settings keyed by field-id when field_ref is of type :field
         column-settings (merge (when (= ref-type :field)
-                                 (get all-cols-settings {::mb.viz/field-id field-id-or-name}))
+                                 (lib/column-settings-for-field-id viz-settings field-id-or-name))
                                ;; For custom columns whose name colides with another column, field-id-or-name comes in non-disambiguated (e.g. CREATED_AT)
                                ;; but column-name does (e.g. CREATED_AT_2) - so prefer column name keyed settings
-                               (or (get all-cols-settings {::mb.viz/column-name column-name})
-                                   (get all-cols-settings {::mb.viz/column-name field-id-or-name})))]
+                               (or (lib/column-settings-for-name viz-settings column-name)
+                                   (lib/column-settings-for-name viz-settings field-id-or-name)))]
     (merge
      ;; The default global settings based on the type of the column
      (try
@@ -297,7 +306,8 @@
      ;; User defined metadata -- Note that this transformation should probably go in
      ;; `metabase.query-processor.middleware.results-metadata/merge-final-column-metadata
      ;; to prevent repetition
-     (mb.viz/db->norm-column-settings-entries metadata-column-settings)
+     (when (map? metadata-column-settings)
+       (normalize-column-settings metadata-column-settings))
      ;; Column settings coming from the user settings in the ui
      ;; (E.g. Click the ⚙️ on the column)
      column-settings)))

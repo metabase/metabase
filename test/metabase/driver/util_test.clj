@@ -843,6 +843,37 @@
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-all"]
       (is (nil? (driver.u/validate-connection-hosts! ::broken-hosts-driver {:host "8.8.8.8"}))))))
 
+(driver/register! ::no-hosts-driver, :abstract? true)
+
+(defmethod driver/connection-hosts ::no-hosts-driver
+  [_driver _details]
+  [])
+
+(driver/register! ::h2-child, :parent :h2)
+
+(deftest validate-connection-hosts!-no-hosts-test
+  (doseq [policy ["external-only" "allow-private"]]
+    (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks policy]
+      (testing (str policy ": details with no host to connect to are refused, unless the driver is H2 or SQLite")
+        (doseq [[driver details] [[::no-hosts-driver {:host "8.8.8.8"}]
+                                  ;; the tunnel host is the one Metabase connects to
+                                  [:postgres {:tunnel-enabled true :host "8.8.8.8"}]]]
+          (testing (pr-str driver details)
+            (is (=? {:status-code 400
+                     :errors      {:host "check your host settings"}}
+                    (ssrf-error #(driver.u/validate-connection-hosts! driver details))))
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"name no host that Metabase can check against the network policy"
+                                  (driver.u/validate-connection-hosts! driver details))))))
+      (testing (str policy ": a database that is a local file names no host and is not refused")
+        (is (nil? (driver.u/validate-connection-hosts! :h2 {:db "file:/tmp/sample.db"})))
+        (is (nil? (driver.u/validate-connection-hosts! :sqlite {:db "/tmp/whatever.db"})))
+        (testing "nor is one for a driver derived from H2 or SQLite"
+          (is (nil? (driver.u/validate-connection-hosts! ::h2-child {:db "file:/tmp/sample.db"})))))))
+  (testing "allow-all extracts no hosts, so it refuses nothing"
+    (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-all"]
+      (is (nil? (driver.u/validate-connection-hosts! ::no-hosts-driver {}))))))
+
 (deftest validate-connection-hosts!-allowed-test
   (testing "allow-private permits private networks but still rejects loopback and link-local addresses"
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-private"]
@@ -1023,6 +1054,44 @@
     nil
     (catch clojure.lang.ExceptionInfo e
       (assoc (ex-data e) :message (ex-message e)))))
+
+(deftest ^:parallel parse-operator-allowed-connection-parameters-test
+  (let [parse #'driver.u/parse-operator-allowed-connection-parameters]
+    (is (= {:athena ["ProfileName" "CredentialsProvider" "LogPath"], :mysql ["autoDeserialize"]}
+           (parse "athena=ProfileName, CredentialsProvider; mysql=autoDeserialize;athena=LogPath;")))
+    (is (= {} (parse nil) (parse "") (parse " ; ")))
+    (doseq [bad ["athena" "athena=" "=ProfileName" "athena= , "]]
+      (testing (pr-str bad)
+        (is (thrown? clojure.lang.ExceptionInfo (parse bad)))))))
+
+(deftest ^:synchronized operator-allowed-connection-parameters-are-not-refused-test
+  (mt/with-temp-env-var-value! [mb-allow-connection-parameters "metabase.driver.util-test/denylist-driver=TEST_SETTING"]
+    (is (nil? (driver.u/disallowed-connection-parameter ::denylist-driver "testSetting=1")))
+    (is (= "otherSetting" (driver.u/disallowed-connection-parameter ::denylist-driver "otherSetting=1")))
+    (is (nil? (validation-error ::denylist-driver {:additional-options "testSetting=x", :testSetting "x"}))))
+  (testing "only for the driver it was allowed for"
+    (mt/with-temp-env-var-value! [mb-allow-connection-parameters "h2=testSetting"]
+      (is (= "testSetting" (driver.u/disallowed-connection-parameter ::denylist-driver "testSetting=1"))))))
+
+(deftest ^:parallel check-operator-allowed-connection-parameters-test
+  (let [check! #'driver.u/check-operator-allowed-connection-parameters]
+    (is (nil? (check! {:h2 ["socket_factory" "notOnTheList"]})))
+    (testing "an unknown driver fails"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown driver not-a-driver"
+                            (check! {:not-a-driver ["socketFactory"]}))))))
+
+(deftest ^:synchronized allow-connection-parameters-startup-validation-test
+  (testing "a value naming registered drivers passes"
+    (mt/with-temp-env-var-value! [mb-allow-connection-parameters "h2=socketFactory"]
+      (is (nil? (startup/def-startup-validation! :metabase.driver.util/allow-connection-parameters)))))
+  (testing "an unknown driver stops startup"
+    (mt/with-temp-env-var-value! [mb-allow-connection-parameters "not-a-driver=socketFactory"]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unknown driver not-a-driver"
+                            (startup/def-startup-validation! :metabase.driver.util/allow-connection-parameters)))))
+  (testing "a malformed value stops startup"
+    (mt/with-temp-env-var-value! [mb-allow-connection-parameters "h2"]
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (startup/def-startup-validation! :metabase.driver.util/allow-connection-parameters))))))
 
 (deftest ^:parallel validate-connection-parameters!-normalizes-names-test
   (doseq [opts ["testSetting=x" "TEST_SETTING=x" "test.setting=x" "%74est%53etting=x" "teſtSetting=x"]]
@@ -1240,3 +1309,24 @@
   (testing "non-batch throwables pass through"
     (let [e (ex-info "boom" {})]
       (is (identical? e (driver.u/batch-exception e))))))
+
+(deftest ^:parallel random-workspace-password-character-classes-test
+  (let [char-sets @#'driver.u/workspace-password-char-sets
+        allowed   (set (apply str char-sets))]
+    (doseq [password (repeatedly 500 driver.u/random-workspace-password)]
+      (testing password
+        (is (<= 32 (count password) 63)
+            "length is 32 to 63")
+        (is (every? allowed password)
+            "every character comes from one of the sets")
+        (doseq [char-set char-sets]
+          (is (some (set char-set) password)
+              (str "contains a character from " char-set)))))))
+
+(deftest random-workspace-password-uses-secure-random-test
+  (testing "no draw goes through clojure.core's java.util.Random-backed fns"
+    (let [boom (fn [& _] (throw (ex-info "java.util.Random path used" {})))]
+      (mt/with-dynamic-fn-redefs [rand-int boom
+                                  rand-nth boom
+                                  shuffle  boom]
+        (is (string? (driver.u/random-workspace-password)))))))

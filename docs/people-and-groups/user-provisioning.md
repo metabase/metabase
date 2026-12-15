@@ -16,7 +16,7 @@ Metabase supports user provisioning via the System for Cross-domain Identity Man
 
 ## Set up user provisioning via SCIM
 
-![Setting up user provisioning with SCIM in Metabase](./images/user-provisioning.png)
+![Setting up user provisioning with SCIM in Metabase](https://cdn.metabase.com/docs/2a756c966cdf0f05ee32ef734d94c86a16c1e4fdbb1557de9b64e1fbb57b402b/user-provisioning.png)
 
 To set up user provisioning:
 
@@ -26,6 +26,8 @@ To set up user provisioning:
 3. Toggle on user provisioning.
 
 Metabase will tell you the SCIM endpoint URL and SCIM token to share with your identity provider.
+
+On self-hosted Metabases, you can also turn SCIM user provisioning on or off with the [`MB_SCIM_ENABLED`](../configuring-metabase/environment-variables.md#mb_scim_enabled) environment variable.
 
 > SAML user provisioning is always disabled when SCIM is enabled.
 

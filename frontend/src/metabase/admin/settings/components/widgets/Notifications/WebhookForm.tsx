@@ -81,7 +81,6 @@ const styles = {
   },
   labelProps: {
     fz: "0.875rem",
-    mb: "0.75rem",
   },
 };
 
@@ -179,12 +178,14 @@ export const WebhookForm = ({
   onSubmit,
   onCancel,
   onDelete,
+  isDeleting = false,
   initialValues,
   submitLabel = t`Create destination`,
 }: {
   onSubmit: (props: WebhookFormProps) => void;
   onCancel: () => void;
   onDelete?: () => void;
+  isDeleting?: boolean;
   initialValues: WebhookFormProps;
   submitLabel?: string;
 }) => {
@@ -255,10 +256,7 @@ export const WebhookForm = ({
                   {...styles}
                   maw="21rem"
                 />
-                <Button
-                  size="lg"
-                  onClick={() => handleTest(values, setFieldError)}
-                >
+                <Button onClick={() => handleTest(values, setFieldError)}>
                   {testButtonLabel}
                 </Button>
               </Flex>
@@ -339,6 +337,7 @@ export const WebhookForm = ({
                 size="compact-md"
                 leftSection={<Icon name="trash" />}
                 onClick={onDelete}
+                loading={isDeleting}
                 mr="auto"
               >{t`Delete this destination`}</Button>
             )}

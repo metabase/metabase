@@ -5,6 +5,7 @@
    [environ.core :as env]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.search.appdb.index :as search.index]
@@ -18,12 +19,12 @@
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
-   [metabase.search.spec :as search.spec]
+   [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
-   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [methodical.core :as methodical])
@@ -41,17 +42,10 @@
 
 (def supported-db?
   "All the databases which we have implemented fulltext search for."
-  #{:postgres :h2})
+  #{:h2 :mysql :postgres})
 
 (defmethod search.engine/supported-engine? :search.engine/appdb [_]
   (supported-db? (mdb/db-type)))
-
-(defmethod search.engine/disjunction :search.engine/appdb [_ terms]
-  (when (seq terms)
-    (if (or (= (mdb/db-type) :h2)
-            (= 1 (count terms)))
-      terms
-      [(str/join " OR " (map #(str "(" % ")") terms))])))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
@@ -63,6 +57,7 @@
        ;; this relies on the corresponding scorer, which is not great coupling.
        ;; ideally we would make per-user computed attributes part of the spec itself.
        :bookmark   (pos? (:bookmarked index-row 0))
+       :curated    (collections.curation/as-bool (:is_curated index-row))
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
       ;; internal permission signal (published tables) — never surfaced in API responses
@@ -84,47 +79,24 @@
                  :ttl/threshold (u/hours->ms 1))
     view-count-percentiles*))
 
-(defn- results
-  [{:keys [search-engine search-string] :as search-ctx}]
-  ;; Check whether there is a query-able index.
-  (when-not (search.index/active-table)
-    (let [index-state  @@#'search.index/*indexes*
-          ;; Sync, in case we're just out of sync with the database.
-          found-active (:active (#'search.index/sync-tracking-atoms!))
-          ;; If there's really no index, and we're running in prod - gulp, try to initialize now.
-          init-now?    (and (not found-active) config/is-prod?)]
-      (when init-now?
-        (log/warnf "Triggering a late initialization of the %s search index." search-engine)
-        (try
-          (future
-            (search.engine/init! search-engine {:force-reset? false}))
-          (catch Exception e
-            (log/error (ex-message e)))))
-      ;; Even if the index exists now, return an error so that we don't obscure that there was an issue.
-      (throw (ex-info "Search Index not found."
-                      {:search-engine      search-engine
-                       :db-type            (mdb/db-type)
-                       :version            (search.spec/index-version-hash)
-                       :lang_code          (i18n/site-locale-string)
-                       :forced-init?       init-now?
-                       :index-state-before index-state
-                       :index-state-after  @@#'search.index/*indexes*
-                       :index-metadata     (search.db/index-metadata-for-engine :appdb)}))))
+(defn- query-index
+  [table {:keys [search-string] :as search-ctx}]
+  (let [weights     (search.config/weights search-ctx)
+        percentiles (when-not (scoring/no-scoring-required? search-ctx)
+                      (view-count-percentiles search.config/view-count-scaling-percentile))
+        scorers     (search.scoring/scorers search-ctx percentiles)]
+    (->> (search.instrumentation/with-stage search-ctx :query
+           #(search.db/scored-search-rows table search-ctx search-string scorers
+                                          (collections.curation/official-signals)))
+         (map (partial rehydrate weights (keys scorers))))))
 
+(defn- results
+  [{:keys [search-string] :as search-ctx}]
   (tracing/with-span :search "search.appdb.query" {:search/query-length (count search-string)}
-    (try
-      (when (setting/string->boolean (:mb-experimental-search-block-on-queue env/env))
-        (when-not (search.ingestion/await-pending-updates! 2000)
-          (log/warn "Returning search results before pending index updates finished.")))
-      (let [weights     (search.config/weights search-ctx)
-            percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
-            scorer-keys (keys (search.scoring/scorers search-ctx percentiles))]
-        (->> (search.db/scored-search-rows (search.index/active-table) search-ctx search-string percentiles)
-             (map (partial rehydrate weights scorer-keys))))
-      (catch Exception e
-        ;; Rule out the error coming from stale index metadata.
-        (#'search.index/sync-tracking-atoms!)
-        (throw e)))))
+    (when (setting/string->boolean (:mb-experimental-search-block-on-queue env/env))
+      (when-not (search.ingestion/await-pending-updates! 2000)
+        (log/warn "Returning search results before pending index updates finished.")))
+    (search.index/do-with-active-table #(query-index % search-ctx))))
 
 (defmethod search.engine/results :search.engine/appdb
   [search-ctx]
@@ -167,8 +139,8 @@
 
           ;; Perms-first invariant from `search.engine/diagnose`: an access denial is reported ahead of any query
           ;; filter. The post-query permission check runs first since it can deny rows the SQL layers admit
-          ;; (archived-write, table query perms, …). For read-checked models, that means a collection/table denial
-          ;; may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
+          ;; (model-specific write restrictions, table query perms, …). For read-checked models, a collection/table
+          ;; denial may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
           ;; Inside `first-excluding-layer` the SQL permission layers (collection/table) likewise precede the
           ;; structural filter clauses (including `:models`).
           :else
@@ -225,10 +197,13 @@
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
-  (when (and (= :site-locale (-> event :details :key)) (= :postgres (mdb/db-type)))
+  ;; The index metadata is keyed by locale, so MySQL needs the new locale's index too, though its words don't change.
+  (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
-                     (search.engine/reindex! :search.engine/appdb {}))]
+                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
+                     (mdb/with-default-worktree-scope
+                       (search.engine/reindex! :search.engine/appdb {})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))

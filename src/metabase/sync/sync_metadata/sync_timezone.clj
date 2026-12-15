@@ -5,11 +5,11 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.expression.temporal
     :as lib.schema.expression.temporal]
-   [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.warehouses.models.database :as database]))
 
 (set! *warn-on-reflection* true)
 
@@ -36,7 +36,7 @@
 (mu/defn sync-timezone! :- [:map [:timezone-id [:maybe ::lib.schema.expression.temporal/timezone-id]]]
   "Query `database` for its current time to determine its timezone. The results of this function are used by the sync
   process to update the timezone if it's different."
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (let [driver  (driver.u/database->driver database)
         zone-id (driver/db-default-timezone driver database)]
     (validate-zone-id driver zone-id)
@@ -44,5 +44,5 @@
           zone-id (if (= zone-id "Z") "UTC" zone-id)]
       (log/infof "%s database %s default timezone is %s" driver (pr-str (:id database)) (pr-str zone-id))
       (when-not (= zone-id (:timezone database))
-        (sync.db/update-database! (:id database) {:timezone zone-id}))
+        (database/update-databases! [{:id (:id database) :timezone zone-id}]))
       {:timezone-id zone-id})))

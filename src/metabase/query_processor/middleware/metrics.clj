@@ -7,13 +7,14 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
-   [metabase.util.performance :as perf :refer [select-keys some empty? not-empty]]))
+   [metabase.util.performance :refer [select-keys some empty? not-empty]]))
 
 (defn- filters->condition
   [filters]
@@ -28,9 +29,9 @@
     :sum-where
     :distinct-where})
 
-(def ^:private nullary-aggregations
-  {:count lib/sum
-   :cum-count lib/cum-sum})
+(def ^:private count-aggregations
+  #{:count
+    :cum-count})
 
 (def ^:private aggregations-expr-1st-arg
   #{:avg
@@ -71,19 +72,14 @@
           adjusted-predicate (and-join-conditions original-predicate condition)]
       (assoc aggregation predicate-arg-index adjusted-predicate))))
 
-(defn- transform-0-arity-aggregation
-  [condition aggregation]
-  (if (or (not (vector? aggregation))
-          (not (contains? nullary-aggregations (first aggregation)))
-          (empty? condition))
-    aggregation
-    (let [operator (first aggregation)
-          opts (lib.options/options aggregation)
-          aggregating-fn (nullary-aggregations operator)]
-      (-> (aggregating-fn (lib/case [[condition 1]] 0))
-          ;; explicit overwrite of new options with options of original clause
-          (lib.options/with-options opts)
-          (with-meta (meta aggregation))))))
+(mu/defn- transform-count-aggregation :- [:or :mbql.clause/count :mbql.clause/cum-count]
+  "Restrict a `:count` or `:cum-count` `aggregation`, with or without an argument, to the rows that pass `condition`."
+  [condition                       :- ::lib.schema.expression/boolean
+   [tag opts expr :as aggregation] :- [:or :mbql.clause/count :mbql.clause/cum-count]]
+  ;; a count of a `case` still skips the NULLs of `expr` (#88988), and is 0, not NULL, for a group in which no row
+  ;; passes, also after another condition wraps the `case` again (#88989)
+  (-> [tag opts (lib/case [[condition (if (some? expr) expr 1)]])]
+      (with-meta (meta aggregation))))
 
 (defn- transform-share-aggregation
   [condition aggregation]
@@ -96,30 +92,13 @@
 
 (defn- case-wrap-metric-aggregation
   [aggregation condition]
-  (cond->> aggregation
-    (seq condition)
-    (perf/postwalk
-     (fn [form]
-       (if-not (and (vector? form)
-                    (not (map-entry? form)))
-         form
-         (let [operator (first form)]
-           (cond
-
-             (= :share operator)
-             (transform-share-aggregation condition form)
-
-             (contains? aggregations-pred-arg operator)
-             (transform-aggregation-with-predicate condition form)
-
-             (contains? nullary-aggregations operator)
-             (transform-0-arity-aggregation condition form)
-
-             (contains? aggregations-expr-1st-arg operator)
-             (assoc form 2 (lib/case [[condition (nth form 2)]]))
-
-             :else
-             form)))))))
+  (if (seq condition)
+    (match/replace-all aggregation
+      [:share & _] (transform-share-aggregation condition &match)
+      [#'aggregations-pred-arg & _] (transform-aggregation-with-predicate condition &match)
+      [#'count-aggregations & _] (transform-count-aggregation condition &match)
+      [#'aggregations-expr-1st-arg _ arg & _] (assoc &match 2 (lib/case [[condition arg]])))
+    aggregation))
 
 (defn- metric-query-filters->aggregation
   "Entrypoint into transformation of metric aggregation into one that has case wrapped column arg."

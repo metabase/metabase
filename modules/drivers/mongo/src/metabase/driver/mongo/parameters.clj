@@ -15,10 +15,12 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :as perf :refer [get-in]])
+   [metabase.util.match :as match]
+   [metabase.util.performance :refer [get-in]])
   (:import
-   (java.time ZoneOffset)
-   (java.time.temporal Temporal)))
+   (java.time LocalDate ZoneOffset)
+   (java.time.temporal Temporal)
+   (org.bson.types ObjectId)))
 
 (set! *warn-on-reflection* true)
 
@@ -30,7 +32,7 @@
      t)))
 
 (defn- param-value->str
-  [{coercion :coercion-strategy, :as field} x]
+  [{coercion :coercion-strategy, base-type :base-type, :as field} x]
   (cond
     ;; #30136: Provide a way of using dashboard filter as a variable.
     (and (sequential? x) (= (count x) 1))
@@ -56,6 +58,10 @@
     ;; convert temporal types to ISODate("2019-12-09T...") (etc.)
     (instance? Temporal x)
     (format "ISODate(\"%s\")" (u.date/format x))
+
+    (and (isa? base-type :type/MongoBSONID)
+         (ObjectId/isValid (str x)))
+    (format "ObjectId(\"%s\")" (ObjectId. (str x)))
 
     ;; for everything else, splice it in as its string representation
     :else
@@ -97,13 +103,21 @@
     (params.dates/not-single-date-type? param-type)
     (substitute-one-field-filter-date-range metadata-providerable field-filter)
 
-    ;; a `date/single` like `2020-01-10`
+    ;; a `date/single` like `2020-01-10` matches that day; one with a time of day, like `2020-01-10T07:20:00`,
+    ;; matches that minute, as it does for the SQL drivers.
     (and (params.dates/date-type? param-type)
          (string? value))
-    (let [t (u.date/parse value)]
+    (let [t     (u.date/parse value)
+          unit  (if (instance? LocalDate t)
+                  :day
+                  :minute)
+          ;; `ISODate` rejects a datetime that has no offset, so a value without one is read as UTC, as it is for
+          ;; date ranges.
+          start (->utc-instant t)
+          end   (u.date/add start unit 1)]
       (format "{$and: [%s, %s]}"
-              (format "{%s: {$gte: %s}}" (field->name metadata-providerable field alias) (param-value->str field t))
-              (format "{%s: {$lt: %s}}"  (field->name metadata-providerable field alias) (param-value->str field (u.date/add t :day 1)))))
+              (format "{%s: {$gte: %s}}" (field->name metadata-providerable field alias) (param-value->str field start))
+              (format "{%s: {$lt: %s}}"  (field->name metadata-providerable field alias) (param-value->str field end))))
 
     :else
     (format "{%s: %s}" (field->name metadata-providerable field alias) (param-value->str field value))))
@@ -245,15 +259,12 @@
   (substitute query stage-number param->value (lib/parse-parameters x false)))
 
 (mu/defn substitute-native-parameters :- ::lib.schema/query
-  "Implementation of [[metabase.driver/substitute-native-parameters]] for MongoDB."
+  "Implementation of [[metabase.driver/substitute-native-parameters-in-stage-method]] for MongoDB."
   [_driver      :- :keyword
    query        :- ::lib.schema/query
    stage-number :- :int]
   (let [param->value (params.values/stage->params-map query (lib/query-stage query stage-number))
         update-stage (fn [native-stage]
-                       (perf/postwalk (fn [x]
-                                        (if (string? x)
-                                          (parse-and-substitute query stage-number param->value x)
-                                          x))
-                                      native-stage))]
+                       (match/replace-all native-stage
+                         #'string? (parse-and-substitute query stage-number param->value &match)))]
     (lib/update-query-stage query stage-number update :native update-stage)))

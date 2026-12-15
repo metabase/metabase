@@ -8,7 +8,7 @@ import { useGetFieldQuery } from "metabase/api";
 import { SelectButton } from "metabase/common/components/SelectButton";
 import CS from "metabase/css/core/index.css";
 import { SchemaTableAndFieldDataSelector } from "metabase/querying/common/components/DataSelector";
-import { Text } from "metabase/ui";
+import { Input } from "metabase/ui";
 import type { FieldId } from "metabase-types/api";
 
 import MappedFieldPickerS from "./MappedFieldPicker.module.css";
@@ -41,7 +41,7 @@ export function MappedFieldPicker({
 
   const selectedField = field && selectedFieldId ? field : null;
 
-  const selectButtonRef = useRef<HTMLButtonElement>(undefined);
+  const selectButtonRef = useRef<HTMLButtonElement>(null);
 
   const focusSelectButton = useCallback(() => {
     selectButtonRef.current?.focus();
@@ -64,19 +64,20 @@ export function MappedFieldPicker({
     return (
       <SelectButton
         classNames={{
-          root: cx(
+          input: cx(
             MappedFieldPickerS.StyledSelectButton,
             {
               [MappedFieldPickerS.hasValue]: selectedField,
             },
             className,
           ),
-          icon: MappedFieldPickerS.StyledSelectIcon,
+          section: selectedField
+            ? MappedFieldPickerS.StyledSelectSectionOnBrand
+            : undefined,
         }}
         hasValue={!!selectedField}
         tabIndex={tabIndex}
-        // Unjustified type cast. FIXME
-        ref={selectButtonRef as any}
+        ref={selectButtonRef}
         onClear={() => onChange(null)}
       >
         <span className={MappedFieldPickerS.StyledSelectButtonContent}>
@@ -90,9 +91,7 @@ export function MappedFieldPicker({
 
   return (
     <>
-      <Text fw="bold" c="text-secondary">
-        {label}
-      </Text>
+      <Input.Label>{label}</Input.Label>
       <SchemaTableAndFieldDataSelector
         className={cx(
           CS.flex,
