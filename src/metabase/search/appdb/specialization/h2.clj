@@ -44,7 +44,7 @@
     (doseq [[model model-entries] (group-by :model entries)]
       (search.db/delete-index-rows-written-before! conn table model (into #{} (map (comp str :model_id)) model-entries)
                                                    since))
-    (let [kept (search.db/index-keys conn table entries)]
+    (let [kept (search.db/index-keys conn table entries nil)]
       (when-let [missing (seq (remove #(kept [(:model %) (str (:model_id %))]) entries))]
         (search.db/insert-rows! conn table missing)))))
 

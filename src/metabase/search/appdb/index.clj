@@ -691,12 +691,30 @@
              (when (seq deleted)
                (search.db/delete-index-rows-written-before! conn table model (set (map str deleted)) checked-at)))))))))
 
+(defn- rebuild-batch-upsert!
+  "Write a rebuild's `entries` to `table` on `conn`, leaving a row written at or after `since`.
+  Queues a fresh look at the documents whose rows it left, and returns what [[safe-batch-upsert!]] returns."
+  [conn table since entries]
+  ;; One time for the whole batch tells its rows apart from those it left. A row it left may come from a write that
+  ;; read its document before the rebuild did, so only a fresh read settles which version is current.
+  (let [stamp   (search.db/current-timestamp conn)
+        entries (map #(assoc % :updated_at stamp) entries)
+        written (safe-batch-upsert! conn :pending table (constantly table)
+                                    #(specialization/batch-upsert-unless-newer! %1 %2 %3 since)
+                                    entries)]
+    (when-let [left (and written (not-empty (search.db/index-keys conn written entries [:<> :updated_at stamp])))]
+      (search.ingestion/ingest-maybe-async!
+       ;; The index holds ids as strings. A compound id stays one, and the selector splits it into its columns.
+       (for [[model ids] (u/group-by first #(or (parse-long (second %)) (second %)) left)]
+         (search.ingestion/reconcile model ids))))
+    written))
+
 (defn- batch-update!
   "Create the given search index entries in bulk.
   Commits after each batch.
 
   A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there, leaving any row an
-  incremental update wrote at or after `since`.
+  incremental update wrote at or after `since`, and queuing its document to be read again.
   Incremental updates pass nil and dual-write to the active and pending tables so an
   in-progress rebuild stays current."
   [reindex-table since documents]
@@ -719,9 +737,7 @@
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (safe-batch-upsert! conn :pending reindex-table (constantly reindex-table)
-                                                          #(specialization/batch-upsert-unless-newer! %1 %2 %3 since)
-                                                          entries)
+                                      (rebuild-batch-upsert! conn reindex-table since entries)
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)

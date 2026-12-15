@@ -1276,6 +1276,52 @@
                   (str refreshed) "Rebuilt name"}
                  (select-keys (names) (map str [renamed deleted refreshed])))))))))
 
+(deftest rebuild-rereads-a-document-whose-row-it-left-test
+  ;; An incremental write can land after the rebuild read a document, carrying a version that write read earlier.
+  (search.tu/with-temp-index-table
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {id :id} {:name "Second edit"}]
+        (let [table   (search.index/active-table)
+              read    (into [] (#'search.ingestion/query->documents
+                                (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+              rebuild (reify clojure.lang.IReduceInit
+                        (reduce [_ rf init]
+                          (search.index/index-docs! :search/updating [(assoc (first read) :name "First edit")])
+                          (reduce rf init read)))]
+          (search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table))
+          (is (= "Second edit" (t2/select-one-fn :name table :model "collection" :model_id (str id)))))))))
+
+(deftest rebuild-row-not-yet-read-changes-during-the-scan-test
+  ;; The scan can return a row as it was when its statement started, after an incremental write changed or deleted it.
+  (search.tu/with-temp-index-table
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {a :id} {:name "Collection A"}
+                     :model/Collection {b :id} {:name "Collection B"}
+                     :model/Collection {c :id} {:name "Collection C"}]
+        (let [table   (search.index/active-table)
+              upsert! specialization/batch-upsert-unless-newer!
+              read    #(#'search.ingestion/query->documents
+                        (#'search.ingestion/spec-index-reducible "collection" [:in :this.id %]))
+              changed (promise)
+              ;; Rename one collection the scan has not written yet and delete another, on connections of their own.
+              change! (fn [entries]
+                        (let [[renamed deleted] (remove (set (map :model_id entries)) [a b c])]
+                          (t2/with-connection [_ (mdb/app-db)]
+                            (t2/update! :model/Collection :id renamed {:name "New name"})
+                            (search.index/index-docs! :search/updating (into [] (read [renamed])))
+                            (t2/delete! :model/Collection :id deleted)
+                            (search.engine/delete! :search.engine/appdb "collection" [(str deleted)]))
+                          (deliver changed [(str renamed) (str deleted)])))]
+          (with-redefs [search.index/insert-batch-size            1
+                        specialization/batch-upsert-unless-newer! (fn [conn t entries since]
+                                                                    (when-not (realized? changed)
+                                                                      (change! entries))
+                                                                    (upsert! conn t entries since))]
+            (search.index/index-docs! :search/reindexing (read [a b c]) (search.index/rebuild-context table)))
+          (let [[renamed deleted] (deref changed 1000 nil)]
+            (is (= {renamed "New name"}
+                   (select-keys (t2/select-fn->fn :model_id :name table :model "collection") [renamed deleted])))))))))
+
 (deftest rebuild-keeps-an-uncommitted-incremental-write-test
   ;; The incremental write holds its row when the rebuild writes the same document, and commits afterwards.
   (search.tu/with-temp-index-table
@@ -1289,6 +1335,8 @@
               release (promise)
               writer  (future
                         (t2/with-transaction [conn]
+                          ;; The rename commits with the index write, so the rebuild's re-read finds it.
+                          (t2/query conn {:update :collection, :set {:name "New name"}, :where [:= :id id]})
                           (specialization/batch-upsert! conn table
                                                         [(#'search.index/document->entry
                                                           (assoc (first read) :name "New name"))])

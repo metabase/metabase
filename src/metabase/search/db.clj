@@ -305,19 +305,22 @@
                                                           {:allow-subquery true})}))))
 
 (mu/defn index-keys :- [:set [:tuple :string :string]]
-  "The `[model model_id]` keys of `entries` that have a row in the search index `table`."
+  "The `[model model_id]` keys of `entries` that have a row in the search index `table`, matching `where` when given."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]]
+   entries :- [:sequential SearchIndexRow]
+   where   :- [:maybe vector?]]
   (into #{}
         (map (juxt :model :model_id))
         (t2/query conn {:select [:model :model_id]
                         :from   [(keyword table)]
-                        :where  (into [:or]
-                                      (for [[model model-entries] (group-by :model entries)]
-                                        [:and
-                                         [:= :model model]
-                                         [:in :model_id (mapv (comp str :model_id) model-entries)]]))})))
+                        :where  [:and
+                                 (into [:or]
+                                       (for [[model model-entries] (group-by :model entries)]
+                                         [:and
+                                          [:= :model model]
+                                          [:in :model_id (mapv (comp str :model_id) model-entries)]]))
+                                 where]})))
 
 (defn current-timestamp
   "The app DB's clock, on the same base as the `updated_at` of search index rows.
