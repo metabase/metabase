@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
+   [metabase.users.models.user :as user]
    [metabase.util.encryption :as encryption]
    [methodical.core :as methodical]
    [ring.util.codec :as codec]
@@ -308,7 +309,7 @@
          (fn [result]
            (is (true? (:success? result)) (str "login result: " (pr-str result)))
            (testing "user is added to the mapped group"
-             (let [user (t2/select-one :model/User :%lower.email "oidc-group-user@example.com")]
+             (let [user (t2/select-one :model/User {:where [:= [:lower :email] "oidc-group-user@example.com"]})]
                (is (some? user))
                (is (contains?
                     (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))
@@ -327,7 +328,7 @@
          (fn [result]
            (is (true? (:success? result)))
            (testing "user is NOT added to the mapped group because sync is disabled"
-             (let [user (t2/select-one :model/User :%lower.email email)]
+             (let [user (t2/select-one :model/User {:where [:= [:lower :email] email]})]
                (is (some? user))
                (is (not (contains?
                          (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))
@@ -345,7 +346,7 @@
        (fn [result]
          (is (true? (:success? result)))
          (testing "user exists but only has the All Users group"
-           (let [user (t2/select-one :model/User :%lower.email email)]
+           (let [user (t2/select-one :model/User {:where [:= [:lower :email] email]})]
              (is (some? user))
              ;; All Users group (id=1) is the only group
              (is (= #{1} (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user)))))))))))
@@ -353,20 +354,21 @@
 (deftest oidc-group-sync-empty-mappings-keep-memberships-test
   (testing "Empty mappings leave a returning user's memberships alone, since only mapped groups are synced"
     (let [email (str "oidc-keep-" (random-uuid) "@example.com")]
-      (mt/with-temp [:model/PermissionsGroup           {group-id :id} {:name (str "OIDC Unmapped Group " (random-uuid))}
-                     :model/User                       {user-id :id}  {:email email}
-                     :model/PermissionsGroupMembership _              {:user_id user-id :group_id group-id}]
-        (let [provider-config (assoc test-provider
-                                     :group-sync {:enabled         true
-                                                  :group-attribute "groups"
-                                                  :group-mappings  {}})]
-          (do-with-group-sync-login!
-           provider-config {:groups ["test-group"]} email
-           (fn [result]
-             (is (true? (:success? result)) (str "login result: " (pr-str result)))
-             (testing "the unmapped group membership survives the login and nothing else is added"
-               (is (= #{1 group-id}
-                      (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id user-id)))))))))))
+      (mt/with-model-cleanup [:model/User]
+        (let [[{user-id :id}] (user/create-users! [{:email email}])]
+          (mt/with-temp [:model/PermissionsGroup           {group-id :id} {:name (str "OIDC Unmapped Group " (random-uuid))}
+                         :model/PermissionsGroupMembership _              {:user_id user-id :group_id group-id}]
+            (let [provider-config (assoc test-provider
+                                         :group-sync {:enabled         true
+                                                      :group-attribute "groups"
+                                                      :group-mappings  {}})]
+              (do-with-group-sync-login!
+               provider-config {:groups ["test-group"]} email
+               (fn [result]
+                 (is (true? (:success? result)) (str "login result: " (pr-str result)))
+                 (testing "the unmapped group membership survives the login and nothing else is added"
+                   (is (= #{1 group-id}
+                          (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id user-id)))))))))))))
 
 (deftest oidc-group-sync-single-string-value-test
   (testing "Single group value (string instead of array) should still work"
@@ -381,7 +383,7 @@
          (fn [result]
            (is (true? (:success? result)))
            (testing "user is added to the mapped group even with a string claim value"
-             (let [user (t2/select-one :model/User :%lower.email email)]
+             (let [user (t2/select-one :model/User {:where [:= [:lower :email] email]})]
                (is (some? user))
                (is (contains?
                     (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))
@@ -402,7 +404,7 @@
          provider-config {:groups ["group-a" "group-b"]} email
          (fn [result]
            (is (true? (:success? result)))
-           (let [user (t2/select-one :model/User :%lower.email email)]
+           (let [user (t2/select-one :model/User {:where [:= [:lower :email] email]})]
              (is (some? user))
              (let [group-ids (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))]
                (is (contains? group-ids group-a-id))
@@ -413,7 +415,7 @@
          (fn [result]
            (is (true? (:success? result)))
            (testing "user is removed from group-b but still in group-a"
-             (let [user      (t2/select-one :model/User :%lower.email email)
+             (let [user      (t2/select-one :model/User {:where [:= [:lower :email] email]})
                    group-ids (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))]
                (is (contains? group-ids group-a-id))
                (is (not (contains? group-ids group-b-id)))))))))))
@@ -477,7 +479,7 @@
          (fn [result]
            (is (true? (:success? result)))
            (testing "user is added to the mapped group via custom claim attribute"
-             (let [user (t2/select-one :model/User :%lower.email email)]
+             (let [user (t2/select-one :model/User {:where [:= [:lower :email] email]})]
                (is (some? user))
                (is (contains?
                     (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))
@@ -496,7 +498,7 @@
          (fn [result]
            (is (true? (:success? result)))
            (testing "user is added to the mapped group even with string-keyed claims"
-             (let [user (t2/select-one :model/User :%lower.email email)]
+             (let [user (t2/select-one :model/User {:where [:= [:lower :email] email]})]
                (is (some? user))
                (is (contains?
                     (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id user))

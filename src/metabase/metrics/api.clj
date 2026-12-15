@@ -4,12 +4,12 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
-   [metabase.events.core :as events]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.metrics.core :as metrics]
    [metabase.metrics.db :as metrics.db]
@@ -21,7 +21,6 @@
    [metabase.query-processor.streaming :as qp.streaming]
    [metabase.request.core :as request]
    [metabase.server.core :as server]
-   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -84,13 +83,14 @@
 
 (mu/defn- hydrated-metric [id :- ms/PositiveInt
                            include-orphaned? :- :boolean]
-  (api/read-check (metrics.db/metric-card id))
-  (metrics/sync-dimensions! :metadata/metric id)
-  (cond-> (-> (metrics.db/metric-card id)
-              metrics.perms/filter-dimensions-for-user
-              (update :dimensions #(or % []))
-              (update :dimension_mappings #(or % [])))
-    (not include-orphaned?) metrics/without-orphaned-dimensions))
+  (let [card (api/read-check (metrics.db/metric-card id))]
+    (cond-> (-> (first (metrics/with-dimensions [card]))
+                ;; The stored list is not part of the response: `:dimensions` holds what it resolves to.
+                (dissoc :curated_dimensions)
+                metrics.perms/filter-dimensions-for-user
+                (update :dimensions #(or % []))
+                (update :dimension_mappings #(or % [])))
+      (not include-orphaned?) metrics/without-orphaned-dimensions)))
 
 (api.macros/defendpoint :get "/:id" :- ::MetricWithDimensions
   "Fetch a `Metric` with ID.
@@ -191,6 +191,12 @@
                                  nil)))))
           leaves)))
 
+(mu/defn- definition-metadata-provider :- ::lib.schema.metadata/metadata-provider
+  "The metadata provider to plan `definition` with. A definition with no filters and no projections uses no dimension,
+  so its provider computes no dimension list for the metrics of its expression."
+  [{:keys [filters projections]} :- ::Definition]
+  (lib-metric/metadata-provider {:dimension-lists? (boolean (or (seq filters) (seq projections)))}))
+
 (defn- from-api-definition
   "Create a MetricDefinition from API definition parameters.
 
@@ -266,7 +272,7 @@
    _query-params
    {:keys [definition]} :- ::DatasetRequest]
   (let [metric-card-ids (check-expression-permissions (:expression definition))
-        definition      (from-api-definition (lib-metric/metadata-provider) definition)
+        definition      (from-api-definition (definition-metadata-provider definition) definition)
         plan            (lib-metric/->query-plan definition {:limit 10000})]
     (if (= :leaf (:plan/type plan))
       (qp.streaming/streaming-response [rff :api]
@@ -293,7 +299,7 @@
    _query-params
    {:keys [definition]} :- ::DatasetRequest]
   (let [metric-card-ids (check-expression-permissions (:expression definition))
-        definition      (from-api-definition (lib-metric/metadata-provider) definition)
+        definition      (from-api-definition (definition-metadata-provider definition) definition)
         plan            (lib-metric/->query-plan definition {:limit 100 :values-only true})
         result          (process-leaf-query (:plan/mbql plan) (some-> metric-card-ids vals first))
         col        (first (get-in result [:data :cols]))
@@ -360,38 +366,22 @@
 (defn- write-check-metric! [id]
   (api/write-check (metrics.db/metric-card id)))
 
-(defn- notify-dimensions-changed!
-  "Announce a write to metric `id`'s curated dimensions, given the `before` Card that
-   [[write-check-metric!]] already fetched.
-
-   These endpoints write `:dimensions`/`:dimension_mappings`, which are serialized columns, so the write has to
-   reach everything a Card update normally reaches — remote-sync dirty tracking above all, which listens only for
-   the standard per-model event families and so never saw the bespoke topic this replaces. Audit logging and the
-   dependency graph come along for the ride; a dimension edit is a card edit.
-
-   Revisions are unaffected: `metabase.revisions.impl.card` excludes both columns from the snapshot, and
-   `push-revision!` skips a revision whose serialization is unchanged."
-  [id before]
-  (events/publish-event! :event/card-update {:object          (metrics.db/metric-card id)
-                                             :previous-object before
-                                             :user-id         api/*current-user-id*}))
-
 (api.macros/defendpoint :get "/:id/dimension"
   :- [:map
       [:added   [:sequential :map]]
       [:addable [:sequential :map]]]
-  "List a metric's curated dimensions, and (when `with-addable=true`) the columns still available to
-  add, grouped by source table. Both can be filtered with a `query` name substring."
+  "List a metric's dimensions: its curated list, or its default list when it has none. With
+  `with-addable=true`, also list the columns that can still be added, grouped by source table. Both lists leave out
+  what the current user may not see, and both can be filtered with a `query` name substring."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    {:keys [query with-addable include-orphaned]} :- [:map {:closed true}
                                                      [:query            {:optional true} [:maybe :string]]
                                                      [:with-addable     {:optional true} [:maybe ms/BooleanValue]]
                                                      [:include-orphaned {:optional true} [:maybe ms/BooleanValue]]]]
   (read-check-metric! id)
-  (metrics/sync-dimensions! :metadata/metric id)
-  (metrics/list-dimensions :metadata/metric id {:query             query
-                                                :with-addable?     (boolean with-addable)
-                                                :include-orphaned? (boolean include-orphaned)}))
+  (metrics/list-dimensions id {:query             query
+                               :with-addable?     (boolean with-addable)
+                               :include-orphaned? (boolean include-orphaned)}))
 
 (api.macros/defendpoint :post "/:id/dimension/add"
   :- [:sequential :map]
@@ -403,7 +393,7 @@
    _query-params
    {:keys [dimensions]} :- [:map {:closed true}
                             [:dimensions [:sequential [:map {:closed true}
-                                                       [:id             ms/NonBlankString]
+                                                       [:id             ::lib-metric.schema/dimension-id]
                                                        [:display_name   {:optional true} ms/NonBlankString]
                                                        [:description    {:optional true} [:maybe :string]]
                                                        ;; This is not `::lib-metric.schema/dimension-mapping.target`
@@ -413,9 +403,8 @@
                                                                          [:= {:decode/normalize lib.schema.common/normalize-keyword} :field]
                                                                          [:ref ::lib.schema.ref/field.options]
                                                                          [:or ::lib.schema.common/non-blank-string ::lib.schema.id/field]]]]]]]]
-  (let [before (write-check-metric! id)]
-    (u/prog1 (metrics/add-dimensions! :metadata/metric id dimensions)
-      (notify-dimensions-changed! id before))))
+  (write-check-metric! id)
+  (metrics/add-dimensions! id dimensions))
 
 (api.macros/defendpoint :post "/:id/dimension/remove"
   :- [:sequential :map]
@@ -423,9 +412,8 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [dimension_ids]} :- [:map {:closed true} [:dimension_ids [:sequential ms/NonBlankString]]]]
-  (let [before (write-check-metric! id)]
-    (u/prog1 (metrics/remove-dimensions! :metadata/metric id dimension_ids)
-      (notify-dimensions-changed! id before))))
+  (write-check-metric! id)
+  (metrics/remove-dimensions! id dimension_ids))
 
 (api.macros/defendpoint :post "/:id/dimension/set-default"
   :- [:sequential :map]
@@ -435,9 +423,8 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [dimension_id]} :- [:map {:closed true} [:dimension_id [:maybe ms/NonBlankString]]]]
-  (let [before (write-check-metric! id)]
-    (u/prog1 (metrics/set-default-dimension! :metadata/metric id dimension_id)
-      (notify-dimensions-changed! id before))))
+  (write-check-metric! id)
+  (metrics/set-default-dimension! id dimension_id))
 
 (api.macros/defendpoint :post "/:id/dimension/reorder"
   :- [:sequential :map]
@@ -447,9 +434,8 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [dimension_ids]} :- [:map {:closed true} [:dimension_ids [:sequential ms/NonBlankString]]]]
-  (let [before (write-check-metric! id)]
-    (u/prog1 (metrics/reorder-dimensions! :metadata/metric id dimension_ids)
-      (notify-dimensions-changed! id before))))
+  (write-check-metric! id)
+  (metrics/reorder-dimensions! id dimension_ids))
 
 (api.macros/defendpoint :post "/:id/dimension/:dimension-key"
   :- :map
@@ -466,6 +452,5 @@
             [:description  {:optional true} [:maybe :string]]
             [:default_temporal_unit {:optional true} ms/NonBlankString]
             [:source       {:optional true} [:maybe [:map {:closed true} [:field-id ms/PositiveInt]]]]]]
-  (let [before (write-check-metric! id)]
-    (u/prog1 (metrics/update-dimension! :metadata/metric id dimension-key body)
-      (notify-dimensions-changed! id before))))
+  (write-check-metric! id)
+  (metrics/update-dimension! id dimension-key body))

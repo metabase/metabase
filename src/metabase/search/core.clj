@@ -12,6 +12,7 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
+   [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
@@ -33,6 +34,10 @@
   SearchableModel]
  [search.debug
   diagnose]
+ [search.instrumentation
+  with-operation
+  with-permit-attempt
+  with-stage]
  [search.engine
   model-set]
  [search.impl
@@ -47,9 +52,11 @@
   max-searchable-value-length
   searchable-value-trim-sql]
  [search.spec
+  explode-camel-case
+  indexed-model?
+  search-model-spec
   spec
-  specifications
-  define-spec]
+  specifications]
  [search.util
   collapse-id
   indexed-entity-id->model-index-id
@@ -102,6 +109,12 @@
   []
   (seq (search.engine/active-engines)))
 
+(defn index-not-found?
+  "Whether `e`, or an exception in its cause chain, says that no search index can serve the query. See
+  [[metabase.search.engine/results]]."
+  [e]
+  (boolean (:search/index-not-found? (u/all-ex-data e))))
+
 (defn check-for-removed-env-vars!
   "Fail startup when the removed MB_SEMANTIC_SEARCH_ENABLED kill switch is false, and would have been
   required to disable the engine, naming the exact configuration change that keeps semantic search off.
@@ -152,9 +165,7 @@
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
 
-(defn init-index!
-  "Ensure there is an index ready to be populated."
-  [& {:as opts}]
+(defn- init-index-logic! [opts]
   (search.engine/log-resolution!)
   (when-let [engines (seq (search.engine/active-engines))]
     (log/info "Initializing search indexes")
@@ -203,18 +214,28 @@
             (analytics/inc! :metabase-search/index-error)
             (throw e)))))))
 
+(defn init-index!
+  "Ensure there is an index ready to be populated.
+  Works in the default remote sync worktree, whichever one the caller works in."
+  [& {:as opts}]
+  ;; the indexes hold only the rows of the default worktree
+  (mdb/with-default-worktree-scope
+    (init-index-logic! opts)))
+
 (defn reindex!
   "Rebuild the search index.
   By default, stages a new index and activates it once populated.
   The active index keeps receiving updates meanwhile.
   With `:in-place? true`, empties and repopulates the active index instead.
   Runs asynchronously and returns a future.
-  Runs synchronously and returns a delivered promise when `:async?` is false or
-  [[search.ingestion/*force-sync*]] is true."
+  Runs synchronously and returns a delivered promise if `:async?` is false or [[search.ingestion/*force-sync*]] is true.
+  Works in the default remote sync worktree, whichever one the caller works in."
   [& {:keys [async?] :or {async? true} :as opts}]
   (let [f (fn []
             (try
-              (reindex-logic! opts)
+              ;; the indexes hold only the rows of the default worktree
+              (mdb/with-default-worktree-scope
+                (reindex-logic! opts))
               (catch Exception e
                 (log/errorf "Reindex failed: %s" (ex-message e))
                 (analytics/inc! :metabase-search/index-error)
@@ -286,14 +307,27 @@
              steps))))
 
 ;; Ingestion re-derives what these messages name, and purges a document named by its own id once its row is gone.
+(defn update-changed!
+  "Enqueue re-indexing derived from the updated `instances`, each only for the hooks its changes touch."
+  [instances]
+  (enqueue-hook-selectors! instances false))
+
 (defn bulk-update!
   "Enqueue re-indexing derived from `instances` unconditionally, e.g. the pre-images of deleted rows."
   [instances]
   (enqueue-hook-selectors! instances true))
 
+(defn reindex-documents!
+  "Enqueue the re-indexing of the documents of `search-models`, a set of search model names, that `instances` feed,
+  whatever changed."
+  [instances search-models]
+  (when (supports-index?)
+    (when-let [updates (seq (filter (comp search-models first) (hook-selectors instances true)))]
+      (search.ingestion/ingest-maybe-async! updates))))
+
 (defn feeds-documents?
-  "Whether [[bulk-update!]] would enqueue anything for `instances`.
-  A superseded revision or review, for one, feeds no document: every hook it would trigger requires `most_recent`."
+  "Whether [[bulk-update!]] would enqueue anything for `instances`, which a superseded moderation review, for one, does
+  not, since the hook it would trigger requires `most_recent`."
   [instances]
   (boolean (seq (hook-selectors instances true))))
 

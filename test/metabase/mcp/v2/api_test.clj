@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [mb.hawk.assert-exprs.approximately-equal :as =?]
    [metabase.ai-tracing.core :as ait]
    [metabase.api-scope.core :as api-scope]
    [metabase.api.macros :as api.macros]
@@ -15,6 +16,7 @@
    [metabase.mcp.settings :as mcp.settings]
    [metabase.mcp.ui-resource :as mcp.ui-resource]
    [metabase.mcp.v2.api :as v2.api]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.resources :as v2.resources]
    [metabase.mcp.v2.skills :as skills]
@@ -344,7 +346,7 @@
                                             :user_id   (mt/user->id :crowberto)
                                             :client_id client-id
                                             :scope     scopes
-                                            :expiry    (+ (System/currentTimeMillis) 3600000)})
+                                            :expiry    (u/wallclock-ms-in 3600000)})
                                (let [session-id (-> (client/client-full-response
                                                      :post 200 endpoint
                                                      {:request-options {:headers headers}}
@@ -625,6 +627,141 @@
            (is (not (contains? (tool-names (handshake)) "visualize_query"))))
          (mt/with-temporary-setting-values [mcp.settings/mcp-apps-cors-enabled-clients ["chatgpt"]]
            (is (contains? (tool-names (handshake)) "visualize_query"))))))))
+
+(defn- listed-input-schema
+  "The `inputSchema` that `tools/list` sends for `tool-name` to a client that initializes as `client-name`."
+  [auth-headers client-name tool-name & [initialize-headers tools-list-headers]]
+  (let [init       (jsonrpc-request "initialize" {:clientInfo {:name client-name}})
+        session-id (get-in (mcp-request auth-headers init initialize-headers) [:headers "Mcp-Session-Id"])]
+    (->> (mcp-request auth-headers (jsonrpc-request "tools/list")
+                      (assoc tools-list-headers "mcp-session-id" session-id))
+         :body :result :tools
+         (some #(when (= tool-name (:name %)) (:inputSchema %))))))
+
+(deftest tools-list-input-schemas-follow-the-client-test
+  (v2.tu/do-with-bearer-token!
+   v2.tu/all-scopes
+   (fn [auth]
+     (let [copilot-studio-clients ["mcs" "McpToolsListClient" "AgenticLoop"]]
+       (testing "clients that get the standard schemas are sent only the required arguments"
+         ;; Cursor initializes as "cursor-vscode": its own name wins over the VS Code it is built on
+         (doseq [client-name (concat copilot-studio-clients ["claude-code" "codex-mcp-client" "cursor-vscode" "Zed"])]
+           (testing client-name
+             (is (=? {:required   ["id"]
+                      :properties {:row_limit {:type "integer"}}}
+                     (listed-input-schema auth client-name "run_saved_question"))))))
+       (testing "only classic Copilot Studio needs JSON-text query arguments"
+         (doseq [[client-name expected] [["mcs" "string"]
+                                         ["MCS" "string"]
+                                         ["McpToolsListClient" "object"]
+                                         ["AgenticLoop" "object"]]]
+           (testing client-name
+             (is (=? {:properties {:query {:type expected}}}
+                     (listed-input-schema auth client-name "execute_query"))))))
+       (testing "every other client is sent the strict schemas"
+         ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
+         (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"
+                              "AgenticLoopRunner" "Visual Studio Code" "VS Code" "vscode"]]
+           (testing client-name
+             (is (=? {:required   ["id" "parameters" "row_limit"]
+                      :properties {:row_limit {:type ["integer" "null"]}}}
+                     (listed-input-schema auth client-name "run_saved_question"))))))))))
+
+(deftest tools-list-query-json-text-schema-test
+  (v2.tu/do-with-bearer-token!
+   v2.tu/all-scopes
+   (fn [auth]
+     (let [header  {"x-metabase-mcp-input-schema" "query-json-text"}
+           default (listed-input-schema auth "opencode" "execute_query")
+           text    (listed-input-schema auth "opencode" "execute_query" header)]
+       (testing "The initialize header lets clients send a query string or a cursor"
+         (is (= ["object" "null"] (get-in default [:properties :query :type])))
+         (is (nil? (:oneOf default)))
+         (is (= "string" (get-in text [:properties :query :type])))
+         (is (= "string" (get-in text [:properties :cursor :type])))
+         (is (empty? (:required text))))
+       (testing "The schema leaves the one-input rule to the descriptions and the server"
+         (is (nil? (:oneOf text)))
+         (doseq [k [:query :query_handle :cursor]]
+           (is (str/includes? (get-in text [:properties k :description])
+                              "Exactly one of query | query_handle | cursor")
+               (name k))))
+       (testing "A header on tools/list has no effect"
+         (is (= default (listed-input-schema auth "opencode" "execute_query" nil header))))
+       (testing "Other tools retain their schemas"
+         (is (= (listed-input-schema auth "opencode" "run_saved_question")
+                (listed-input-schema auth "opencode" "run_saved_question" header))))
+       (testing "Classic Copilot keeps its JSON-text query"
+         (is (= "string" (get-in (listed-input-schema auth "mcs" "execute_query" header)
+                                 [:properties :query :type]))))))))
+
+(deftest query-json-text-tools-get-both-halves-test
+  (testing "Every tool declared for the JSON-text query mode is listed with JSON-text arguments, and its calls drop the
+            \"null\" placeholders, so a new entry cannot get only one half"
+    (v2.tu/do-with-bearer-token!
+     v2.tu/all-scopes
+     (fn [auth]
+       (let [init     (fn [headers]
+                        (-> (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name "opencode"}}) headers)
+                            (get-in [:headers "Mcp-Session-Id"])))
+             schemas  (fn [session-id]
+                        (->> (mcp-request auth (jsonrpc-request "tools/list") {"mcp-session-id" session-id})
+                             :body :result :tools
+                             (into {} (map (juxt :name :inputSchema)))))
+             session  (init {"x-metabase-mcp-input-schema" "query-json-text"})
+             text     (schemas session)
+             default  (schemas (init nil))
+             declared @#'v2.api/query-json-text-tools]
+         (is (seq declared))
+         (doseq [[tool-name placeholder-keys] declared
+                 :let [object-args (:json-string-object-args (get @@#'registry/tools* tool-name))
+                       received    (atom nil)]]
+           (testing tool-name
+             (mt/with-dynamic-fn-redefs [registry/call-tool (fn [_scopes _session-id _tool-name arguments _opts]
+                                                              (reset! received arguments)
+                                                              {:result {}})]
+               (mcp-request auth
+                            (jsonrpc-request "tools/call" {:name      tool-name
+                                                           :arguments (-> (zipmap placeholder-keys (repeat "null"))
+                                                                          (assoc :kept "null"))})
+                            {"mcp-session-id" session}))
+             (is (=? {:object-args      seq
+                      :text-types       (zipmap object-args (repeat "string"))
+                      :default-types    (zipmap object-args (repeat #(not= "string" %)))
+                      :placeholder-keys seq
+                      :undeclared       []
+                      :received         (=?/exactly {:kept "null"})}
+                     {:object-args      object-args
+                      :text-types       (into {} (map (juxt identity #(get-in text [tool-name :properties % :type])))
+                                              object-args)
+                      :default-types    (into {} (map (juxt identity #(get-in default [tool-name :properties % :type])))
+                                              object-args)
+                      :placeholder-keys placeholder-keys
+                      :undeclared       (vec (remove #(contains? (get-in text [tool-name :properties]) %)
+                                                     placeholder-keys))
+                      :received         @received})))))))))
+
+(deftest tools-list-schemas-have-no-root-combinators-test
+  (testing "The Anthropic API refuses a tool whose input schema has `oneOf`, `allOf` or `anyOf` at its root, and
+            OpenAI's strict mode refuses `oneOf`, so no session is sent one"
+    (v2.tu/do-with-bearer-token!
+     v2.tu/all-scopes
+     (fn [auth]
+       (doseq [[client-name headers] [["opencode" nil]
+                                      ["opencode" {"x-metabase-mcp-input-schema" "query-json-text"}]
+                                      ["claude-code" {"x-metabase-mcp-input-schema" "query-json-text"}]
+                                      ["mcs" {"x-metabase-mcp-input-schema" "query-json-text"}]]]
+         (testing (pr-str client-name headers)
+           (let [session-id (-> (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name client-name}})
+                                             headers)
+                                (get-in [:headers "Mcp-Session-Id"]))
+                 tools      (-> (mcp-request auth (jsonrpc-request "tools/list") {"mcp-session-id" session-id})
+                                :body :result :tools)]
+             (is (some #(= "execute_query" (:name %)) tools))
+             (is (= []
+                    (for [{tool-name :name :keys [inputSchema]} tools
+                          :when (some #(contains? inputSchema %) [:oneOf :allOf :anyOf])]
+                      tool-name))))))))))
 
 (deftest tools-list-descriptions-fit-client-truncation-test
   (testing "GHY-4543: Claude Code (2.1.271) truncates each tool description at 2048 characters, silently dropping
@@ -1072,7 +1209,7 @@
                             :user_id   (mt/user->id :crowberto)
                             :client_id client-id
                             :scope     ["agent:content:read"]
-                            :expiry    (+ (System/currentTimeMillis) 3600000)})
+                            :expiry    (u/wallclock-ms-in 3600000)})
                (let [session-id (-> (client/client-full-response :post 200 endpoint
                                                                  {:request-options {:headers headers}}
                                                                  (jsonrpc-request "initialize" {:capabilities {}}))
@@ -1262,6 +1399,44 @@
      :stages   [{:lib/type     "mbql.stage/mbql"
                  :source-table [(:name (mt/db)) (:schema table) (:name table)]
                  :limit        1}]}))
+
+(deftest execute-query-json-text-null-inputs-test
+  (mt/with-model-cleanup [:model/McpQueryHandle]
+    (v2.tu/do-with-bearer-token!
+     v2.tu/all-scopes
+     (fn [auth]
+       (let [header  {"x-metabase-mcp-input-schema" "query-json-text"}
+             init    (fn [extra-headers]
+                       (-> (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name "opencode"}})
+                                        extra-headers)
+                           (get-in [:headers "Mcp-Session-Id"])))
+             call!   (fn [session-id arguments]
+                       (-> (mcp-request auth (jsonrpc-request "tools/call" {:name "execute_query", :arguments arguments})
+                                        {"mcp-session-id" session-id})
+                           (get-in [:body :result])))
+             page    (fn [result]
+                       (is (not (:isError result)))
+                       (-> result :content first :text v2.tu/strip-data-boundary str/split-lines first json/decode+kw))
+             session (init header)
+             args    {:query        (json/encode (assoc-in (orders-query) [:stages 0 :limit] 3))
+                      :query_handle "null"
+                      :cursor       "null"
+                      :row_limit    2}]
+         (testing "Query and cursor calls can use null strings for unused inputs"
+           (let [first-page (page (call! session args))
+                 last-page  (page (call! session (assoc args :query "null", :cursor (:next_cursor first-page))))]
+             (is (= [2 1] (mapv :returned [first-page last-page])))
+             (is (= [true false] (mapv :truncated [first-page last-page])))))
+         (testing "Null strings in every input leave no query input"
+           (let [result (call! session (assoc args :query "null"))]
+             (is (true? (:isError result)))
+             (is (str/includes? (-> result :content first :text) "Pass exactly one of query | query_handle | cursor."))))
+         (testing "A real handle still conflicts with a fresh query"
+           (let [result (call! session (assoc args :query_handle (str (random-uuid))))]
+             (is (true? (:isError result)))
+             (is (str/includes? (-> result :content first :text) "Omit the other two."))))
+         (testing "The default profile still rejects null strings as extra query inputs"
+           (is (true? (:isError (call! (init {}) args))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest baseline-token-runs-queries-without-stepping-up-test
@@ -1713,3 +1888,34 @@
         described   (#'v2.api/step-up-description description)]
     (testing "the note stays inside RFC 6750's error_description characters, or the header writer rewrites it"
       (is (re-matches #"[\x20\x21\x23-\x5B\x5D-\x7E]+" described)))))
+
+(deftest copilot-studio-argument-roundtrip-test
+  (v2.tu/do-with-temp-tool!
+   {:name                    "copilot_roundtrip_probe"
+    :json-string-object-args #{:query}
+    :scope                   "agent:query:run"
+    :default-access          :allowed
+    :description             "Echo JSON query arguments and a numeric result row."
+    :args                    [:map {:closed true} [:query [:map]]]
+    :handler                 (fn [{:keys [query]} _]
+                               (common/success-content {:query query, :rows [[18760]]}))}
+   (fn []
+     (v2.tu/do-with-bearer-token!
+      #{"agent:query:run"}
+      (fn [auth]
+        (doseq [client-name ["mcs" "AgenticLoop"]]
+          (let [classic?   (= "mcs" client-name)
+                session-id (get-in (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name client-name}}))
+                                   [:headers "Mcp-Session-Id"])
+                query      {:stages [{:aggregation [["count" {}]]}]}
+                response   (mcp-request auth
+                                        (jsonrpc-request "tools/call"
+                                                         {:name      "copilot_roundtrip_probe"
+                                                          :arguments {:query (if classic? (json/encode query) query)}})
+                                        {"mcp-session-id" session-id})
+                text       (-> response :body :result :content first :text)]
+            (is (= 200 (:status response)))
+            (is (nil? (get-in response [:body :error])))
+            (is (str/includes? text (if classic? "[ 18760 ]" "[[18760]]")))
+            (is (= {:query query, :rows [[18760]]}
+                   (json/decode+kw (v2.tu/strip-data-boundary text)))))))))))

@@ -1,9 +1,11 @@
 (ns metabase-enterprise.security-center.settings-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.security-center.settings :as settings]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.settings :as premium-features.settings]
    [metabase.premium-features.token-check :as token-check]
+   [metabase.security-center.schema :as security-center.schema]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -50,6 +52,26 @@
       (mt/user-http-request :crowberto :put 402 "setting/security-center-email-recipients"
                             {:value [{:type "notification-recipient/user" :user_id (mt/user->id :crowberto) :details nil}]}))))
 
+(deftest security-center-email-recipients-inactive-users-test
+  (testing "GET /api/setting/security-center-email-recipients leaves out users who are no longer active"
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temp [:model/User {active-id :id}   {}
+                     :model/User {inactive-id :id} {:is_active false}]
+        (let [active   {:type "notification-recipient/user" :user_id active-id :details nil}
+              inactive {:type "notification-recipient/user" :user_id inactive-id :details nil}
+              raw      {:type "notification-recipient/raw-value" :details {:value "user@example.com"}}]
+          (mt/with-temporary-raw-setting-values [security-center-email-recipients nil]
+            (testing "with other recipients"
+              (mt/user-http-request :crowberto :put 204 "setting/security-center-email-recipients"
+                                    {:value [active inactive raw]})
+              (is (= [active raw]
+                     (mt/user-http-request :crowberto :get 200 "setting/security-center-email-recipients"))))
+            (testing "as the only recipient"
+              (mt/user-http-request :crowberto :put 204 "setting/security-center-email-recipients"
+                                    {:value [inactive]})
+              (is (= []
+                     (mt/user-http-request :crowberto :get 200 "setting/security-center-email-recipients"))))))))))
+
 (deftest security-center-slack-channel-test
   (testing "PUT /api/setting/security-center-slack-channel"
     (mt/with-premium-features #{:admin-security-center}
@@ -75,3 +97,8 @@
     (mt/with-premium-features #{}
       (mt/user-http-request :crowberto :put 402 "setting/security-center-slack-channel"
                             {:value "#security"}))))
+
+(deftest ^:parallel default-severity-repeat-days-test
+  (testing "every severity has a default number of days between repeat notifications"
+    (is (= (set security-center.schema/severities)
+           (set (keys @#'settings/default-severity-repeat-days))))))

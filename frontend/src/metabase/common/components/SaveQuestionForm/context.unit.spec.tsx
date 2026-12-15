@@ -90,7 +90,7 @@ const setup = ({
   });
 
   setupEnterpriseOnlyPlugin("audit_app");
-  setupEnterpriseOnlyPlugin("collections");
+  setupEnterpriseOnlyPlugin("official_collections");
 
   renderWithProviders(
     <SaveQuestionProvider
@@ -126,6 +126,25 @@ describe("SaveQuestionContext", () => {
         expect(await screen.findByTestId("dashboardId")).toHaveTextContent(
           "10",
         );
+      });
+
+      it("should not suggest a recently selected dashboard the user cannot write to", async () => {
+        setupRecentViewsAndSelectionsEndpoints(
+          [
+            createMockRecentCollectionItem({
+              model: "dashboard",
+              id: 10,
+              can_write: false,
+            }),
+          ],
+          ["selections"],
+        );
+
+        setup();
+
+        await screen.findByTestId("recentsLoaded");
+        await screen.findByTestId("collectionId");
+        expect(screen.queryByTestId("dashboardId")).not.toBeInTheDocument();
       });
 
       it("should suggest a collection if one has been recently selected", async () => {

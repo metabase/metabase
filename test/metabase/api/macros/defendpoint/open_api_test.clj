@@ -41,6 +41,27 @@
              (#'defendpoint.open-api/normalize-raw-json-schema
               (mjs/transform (ms/maps-with-unique-key [:sequential [:map [:id :int]]] :id))))))))
 
+(deftest ^:parallel fix-json-schema-all-of-test
+  (testing "one conjunct left merges into the schema"
+    (is (= {:type :string, :minLength 1}
+           (#'defendpoint.open-api/fix-json-schema {:type :string, :allOf [{:minLength 1}]}))))
+  (testing "one conjunct left whose `anyOf` would overwrite the schema's stays, as both must hold"
+    (is (= {:anyOf [{:type :string} {:type :integer}]
+            :allOf [{:anyOf [{:minLength 1} {:maxLength 0}]}]}
+           (#'defendpoint.open-api/fix-json-schema
+            {:anyOf [{:type :string} {:type :integer}]
+             :allOf [{:anyOf [{:minLength 1} {:maxLength 0}]}]}))))
+  (testing "beside a conjunct that stays, the schema's properties still lose their optional ones from `required`"
+    (is (= {:type       :object
+            :properties {"a" {:type :integer}, "b" {:type :integer}}
+            :required   ["b"]
+            :allOf      [{:type :object, :additionalProperties false}]}
+           (#'defendpoint.open-api/fix-json-schema
+            {:type       :object
+             :properties {"a" {:type :integer, :optional true}, "b" {:type :integer}}
+             :required   ["a" "b"]
+             :allOf      [{:type :object, :additionalProperties false}]})))))
+
 (deftest ^:parallel default-params-are-optional-test
   (testing "a param carrying a :default is advertised as optional, since omitting it is safe"
     (binding [defendpoint.open-api/*definitions* (atom (sorted-map))]
@@ -174,3 +195,35 @@
                                       :docstr "Get it."
                                       :params {}
                                       :body   []})))))))))
+
+(deftest ^:parallel hidden-parameters-test
+  (let [schema [:map
+                [:public :string]
+                [:documented {:openapi/hidden false} :string]
+                [:internal {:openapi/hidden true} ::non-blank-string]
+                [:optional-internal {:optional true, :openapi/hidden true} :int]]]
+    (binding [defendpoint.open-api/*definitions* (atom (sorted-map))]
+      (let [params (#'defendpoint.open-api/schema->params* schema (constantly :query) nil)]
+        (is (= #{"public" "documented"} (set (map :name params))))
+        (is (every? :required params))
+        (is (empty? @@#'defendpoint.open-api/*definitions*))))
+    (testing "documentation metadata does not change validation"
+      (is (mr/validate schema {:public "bird", :documented "tern", :internal "hidden"}))
+      (is (not (mr/validate schema {:public "bird", :documented "tern"}))))))
+
+(mr/def ::parameters-with-internal
+  [:map
+   [:public ::non-blank-string]
+   [:internal {:openapi/hidden true} :int]])
+
+(deftest ^:parallel hidden-parameters-preserve-references-test
+  (doseq [schema [::parameters-with-internal [:map
+                                              [:public ::non-blank-string]
+                                              [:internal {:openapi/hidden true} :int]]]]
+    (binding [defendpoint.open-api/*definitions* (atom (sorted-map))]
+      (let [[param :as params] (#'defendpoint.open-api/schema->params* schema (constantly :query) nil)]
+        (is (= ["public"] (mapv :name params)))
+        (is (= "#/components/schemas/metabase.api.macros.defendpoint.open-api-test.non-blank-string"
+               (get-in param [:schema :$ref])))
+        (is (contains? @@#'defendpoint.open-api/*definitions*
+                       "metabase.api.macros.defendpoint.open-api-test.non-blank-string"))))))

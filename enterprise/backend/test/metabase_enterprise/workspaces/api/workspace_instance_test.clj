@@ -7,6 +7,7 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
+   [metabase.config.core :as config]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -204,3 +205,43 @@
                                          :to_table_name   "orders"})
       (let [result (mt/user-http-request :crowberto :get 200 "ee/workspace-instance/table-remappings")]
         (is (some #(= "orders" (:from_table_name %)) result))))))
+
+(deftest release-version-header-test
+  (testing "characterization: a workspace-instance response carries the release in x-metabase-version and no X-Metabase-Workspaces-Version"
+    (let [release   (fn [resp] (get-in resp [:headers "x-metabase-version"]))
+          ws-header (fn [resp] (get-in resp [:headers "X-Metabase-Workspaces-Version"]))
+          tag       (:tag config/mb-version-info)]
+      (is (string? tag) "premise: the build has a release tag")
+      (testing "200"
+        (mt/with-dynamic-fn-redefs [ws/instance-workspace (constantly nil)]
+          (let [resp (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-instance/current")]
+            (is (= tag (release resp)))
+            (is (nil? (ws-header resp))))))
+      (testing "errors an endpoint throws keep their status and body, and carry the release"
+        (testing "403"
+          (let [resp (mt/user-http-request-full-response :rasta :get 403 "ee/workspace-instance/current")]
+            (is (= "You don't have permissions to do that." (:body resp)))
+            (is (= tag (release resp)))))
+        (testing "400 from request validation"
+          (let [resp (mt/user-http-request-full-response :crowberto :post 400 "ee/workspace-instance/current" {:name 1})]
+            (is (=? {:errors map?} (:body resp)))
+            (is (= tag (release resp)))))
+        (testing "400 an endpoint throws"
+          (let [resp (mt/user-http-request-full-response :crowberto :post 400 "ee/workspace-instance/current"
+                                                         {:databases [{:database_id Integer/MAX_VALUE :schema "ws"}]})]
+            (is (= (str "Unknown database ids: [" Integer/MAX_VALUE "]") (:body resp)))
+            (is (= tag (release resp)))))
+        (testing "500"
+          (mt/with-dynamic-fn-redefs [ws/instance-workspace (fn [] (throw (ex-info "boom" {})))]
+            (let [resp (mt/user-http-request-full-response :crowberto :get 500 "ee/workspace-instance/current")]
+              (is (=? {:message "boom"} (:body resp)))
+              (is (= tag (release resp)))))))
+      (testing "responses no endpoint builds carry the release too"
+        (testing "401 from the auth wrapper"
+          (is (= tag (release (mt/client-full-response :get 401 "ee/workspace-instance/current")))))
+        (testing "402 for a missing :workspaces feature"
+          (mt/with-premium-features #{}
+            (is (= tag (release (mt/user-http-request-full-response :crowberto :get 402 "ee/workspace-instance/current"))))))
+        (testing "404 of a path no route matches"
+          (is (= tag (release (mt/user-http-request-full-response :crowberto :get 404
+                                                                  "ee/workspace-instance/no-such-route")))))))))

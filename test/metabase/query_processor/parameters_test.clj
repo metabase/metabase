@@ -458,19 +458,23 @@
                              :value  [1 2]}]}))))))
 
 (deftest ^:parallel native-with-boolean-params-test
-  (testing "Make sure we can convert a parameterized query with boolean params to a native query"
-    (doseq [value [false true]]
-      (let [query {:type       :native
-                   :native     {:query         "SELECT CASE WHEN {{x}} = {{x}} THEN 1 ELSE 0 END"
-                                :template-tags {"x"
-                                                {:name         "x"
-                                                 :display-name "X"
-                                                 :type         :boolean}}}
-                   :database   (mt/id)
-                   :parameters [{:type   :boolean/=
-                                 :target [:variable [:template-tag "x"]]
-                                 :value  [value]}]}]
-        (is (= [[1]] (mt/rows (qp/process-query query))))))))
+  ;; test `:sql` drivers that support native parameters
+  (mt/test-drivers (set (filter #(isa? driver/hierarchy % :sql) (mt/normal-drivers-with-feature :native-parameters)))
+    (testing "Make sure we can convert a parameterized query with boolean params to a native query"
+      (let [count-venues (:query (qp.compile/compile (mt/mbql-query venues {:aggregation [[:count]]})))]
+        (doseq [value [false true]]
+          (let [query {:type       :native
+                       :native     {:query         (str count-venues " WHERE {{x}} = {{x}}")
+                                    :template-tags {"x"
+                                                    {:name         "x"
+                                                     :display-name "X"
+                                                     :type         :boolean}}}
+                       :database   (mt/id)
+                       :parameters [{:type   :boolean/=
+                                     :target [:variable [:template-tag "x"]]
+                                     :value  [value]}]}]
+            (is (= [[100]]
+                   (mt/formatted-rows [int] (qp/process-query query))))))))))
 
 (defmethod driver/database-supports? [::driver/driver ::get-parameter-count]
   [_driver _feature _database]
@@ -807,7 +811,7 @@
               query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                         (lib/expression "Quantity_2" (lib.metadata/field mp (mt/id :orders :quantity))))
               query (assoc query :parameters [{:type   :number/=
-                                               :target [:dimension (lib.convert/->legacy-MBQL
+                                               :target [:dimension (lib.convert/->legacy-MBQL-ref
                                                                     (lib/expression-ref query "Quantity_2"))]
                                                :value  [14]}])]
           (is (= 1
@@ -864,7 +868,7 @@
                                            (lib/returned-columns query)))
               query   (assoc query :parameters [{:type   :string/=
                                                  :value  ["Facebook MN"]
-                                                 :target [:dimension (lib.convert/->legacy-MBQL (lib/ref ss-col))]}])
+                                                 :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/ref ss-col))]}])
               rows    (mt/rows (qp/process-query query))]
           (is (some? ss-idx))
           (is (seq rows))

@@ -6,6 +6,9 @@
   It saves them through the shared writer in [[metabase.metabot.toolkit.dashboard-write]], which MCP's
   `dashboard_write` uses too, so both tools get the same permission checks, transactions and events.
 
+  The model sees the ops as one flat object with the fields of all ops. Malli still checks each op with its own closed
+  map, after the null fields of the op are removed.
+
   The `add_card` and `replace_card` ops also take a `chart_id` from the conversation.
   The tool saves each such chart as a question of the target dashboard, in the same transaction as the ops, so a
   failed call saves nothing.
@@ -14,8 +17,12 @@
   A successful call returns the saved dashboard to the model and sends the frontend a `dashboard_saved` data part."
   (:require
    [clojure.string :as str]
+   [flatland.ordered.map :refer [ordered-map]]
+   [malli.core :as mc]
+   [malli.json-schema :as mjs]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.curation :as curation]
@@ -32,8 +39,9 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.models.interface :as mi]
-   [metabase.queries.core :as queries]
+   [metabase.queries.models.card :as queries.card]
    [metabase.util :as u]
+   [metabase.util.malli.json-schema :as mu.json-schema]
    [metabase.util.quoting :as quoting]
    [toucan2.core :as t2]))
 
@@ -51,20 +59,11 @@
   "The ops that take a chart from the conversation in place of a `card_id`."
   #{"add_card" "replace_card"})
 
-(def ^:private chart-id-schema
-  "The `chart_id` argument: [[save-entity/chart-id-schema]], described for the model."
-  (let [[tag props] save-entity/chart-id-schema]
-    [tag (assoc props :description (str "Id of a chart you created in this conversation. Pass this or `card_id`. "
-                                        "The chart is saved as a question on this dashboard."))]))
-
 (def ^:private chart-source-entries
   "The entries that replace `card_id` in [[chart-ops]]."
-  [[:card_id {:optional true}
-    [:maybe [:int {:description "Numeric id of a saved question, model or metric. Pass this or `chart_id`."}]]]
-   [:chart_id {:optional true}
-    [:maybe chart-id-schema]]
-   [:name {:optional true}
-    [:maybe (save-entity/name-schema "Name of the question a `chart_id` becomes. Required with `chart_id`.")]]])
+  [[:card_id {:optional true} [:maybe :int]]
+   [:chart_id {:optional true} [:maybe save-entity/chart-id-schema]]
+   [:name {:optional true} [:maybe (save-entity/name-schema nil)]]])
 
 (defn- with-chart-source
   "An op entry of [[dashboard-op-schema/op-schema]], with its `card_id` replaced by [[chart-source-entries]]."
@@ -73,15 +72,161 @@
                  (mapcat #(if (= :card_id (first %)) chart-source-entries [%]))
                  entries)])
 
+(defn- with-field-list-error
+  "An op entry whose closed map, given a field it does not take, names its own fields in the error.
+  Any other error keeps Malli's text, because the `:error/fn` returns nil for it."
+  [[op-name [tag props & entries]]]
+  (let [fields  (map #(str "`" (name (first %)) "`") entries)
+        message (str "is not taken by `" op-name "`, which takes only "
+                     (str/join ", " (butlast fields)) " and " (last fields))]
+    [op-name (into [tag (assoc props :error/fn (fn [{error-type :type} _]
+                                                 (when (= ::mc/extra-key error-type)
+                                                   message)))]
+                   entries)]))
+
+(defn- without-null-fields
+  "`op` without its null fields, or any other value unchanged.
+  A null means \"left out\" in an op, and a model can send null for every field of the flat op object."
+  [op]
+  (cond-> op
+    (map? op) u/remove-nils))
+
+;;; The model sees one flat object for an op, with the fields of all ops, not one closed object for each op. The
+;;; closed Malli maps of [[op-schema]] still check each op.
+
+(def ^:private field-descriptions
+  "The only description the model sees for a field of the flat op object.
+
+  Each field has one text for all ops, and a field with no entry has none."
+  {:id                   "Negative id you choose for a new card or tab (-1, -2, …); later ops can use it."
+   :dashcard_id          "Real id, or a negative id from this call."
+   :card_id              "Id of a saved question, model or metric."
+   :chart_id             "Id of a chart from this conversation. It is saved as a question on this dashboard."
+   :name                 "Name of the question saved from `chart_id`, or label of the tab or filter."
+   :tab                  "Tab id, or a negative id from this call. Omit it when the dashboard has no tabs."
+   :position             "Zero-based slot on the 24-column grid. Omit it to use the first free slot."
+   :size                 "In grid cells. Required by `resize`; elsewhere omit it for the default size."
+   :series               "Ids of cards to overlay."
+   :inline_parameters    "Parameter ids to show on this card, not in the header."
+   :text                 "Plain text."
+   :index                "Zero-based place, counting the other tabs or parameters only."
+   :parameter_id         "Short string you choose and reuse."
+   :target_field         "Field id to filter on; the usual choice."
+   :target_tag           "Template tag name of a SQL question."
+   :target               (str "Raw mapping target, only when `target_field` and `target_tag` cannot say it, e.g. "
+                              "[\"text-tag\",\"name\"] for {{name}} in a text card.")
+   :autowire             "With `target_field`: also connect every other card that has the field."
+   :type                 (str "Parameter type, e.g. \"string/=\", \"string/contains\", \"number/=\", "
+                              "\"number/between\", \"date/all-options\", \"date/relative\", \"id\", \"temporal-unit\".")
+   :sectionId            "\"string\", \"number\", \"date\" or \"id\"."
+   :default              "A scalar, or an array for multi-select."
+   :required             "The dashboard needs a value; pair it with a default."
+   :temporal_units       "Allowed units of a \"temporal-unit\" parameter."
+   :values_query_type    "Dropdown list, search box or free text."
+   :values_source_type   "Omit it to use the values of the connected field."
+   :values_source_config "{\"values\": [...]} for static-list, {\"card_id\": n, \"value_field\": target} for card."
+   :filteringParameters  "Ids of parameters whose values narrow this one."
+   :clear                "Settings to remove."})
+
+(def ^:private parameter-settings
+  "The optional settings of `add_parameter` and `update_parameter`, as their op lines name them."
+  (str "type?, sectionId?, default?, required?, isMultiSelect?, temporal_units?, values_query_type?, "
+       "values_source_type?, values_source_config?, filteringParameters?"))
+
+(def ^:private op-lines
+  "The line of each op in the description of `ops`: its fields, with `?` after an optional one, and then a note after
+  the first period. The field list must name exactly the fields of the op; a test checks it against [[op-schema]]."
+  {"add_card"         "id, card_id or (chart_id and name), tab?, position?, size?, series?, inline_parameters?"
+   "add_text"         "id, markdown, tab?, position?, size?, inline_parameters?"
+   "add_heading"      "id, text, tab?, position?, size?, inline_parameters?"
+   "add_link"         "id, url or entity, tab?, position?, size?, inline_parameters?"
+   "duplicate_card"   "id, dashcard_id, tab?, position?"
+   "replace_card"     (str "dashcard_id, card_id or (chart_id and name). Keeps slot and size; resets series, filter "
+                           "connections and visualization settings.")
+   "move"             "dashcard_id, tab?, position?"
+   "resize"           "dashcard_id, size"
+   "remove"           "dashcard_id"
+   "set_series"       "dashcard_id, card_ids. Replaces the overlaid series; [] clears them."
+   "add_tab"          (str "id, name. Existing cards go to it only when it is the only tab; otherwise `move` them in "
+                           "the same call.")
+   "rename_tab"       "tab_id, name"
+   "move_tab"         "tab_id, index"
+   "duplicate_tab"    "id, tab_id"
+   "remove_tab"       "tab_id. Also deletes its cards."
+   "add_parameter"    (str "parameter_id, name, " parameter-settings ". Filters nothing until wire_parameter.")
+   "update_parameter" (str "parameter_id, name?, clear?, " parameter-settings ". Only what you pass changes; null "
+                           "changes nothing, so name a setting in `clear` to remove it.")
+   "remove_parameter" "parameter_id. Archives the subscriptions that set a value for it."
+   "move_parameter"   "parameter_id, index or dashcard_id. With `dashcard_id`, shows it on that card."
+   "wire_parameter"   "parameter_id, dashcard_id, target_field or target_tag or target, autowire?"
+   "unwire_parameter" "parameter_id, dashcard_id?. Omit `dashcard_id` to disconnect every card."})
+
+(defn- field-json-schema
+  "The JSON Schema of the op field `schema`, with `[:maybe X]` unwrapped and every description removed, its own too."
+  [schema]
+  (->> (mjs/transform (cond-> schema
+                        (= :maybe (mc/type schema)) (-> mc/children first)))
+       (mu.json-schema/postwalk-schemas #(dissoc % :description))))
+
+(defn- merged-field-json-schema
+  "One JSON Schema for the `field` that several ops give the JSON Schemas `json-schemas`. It keeps the keywords they
+  all agree on, so a bound that only some ops set is not published. Throws when they disagree on `type` or `enum`."
+  [field json-schemas]
+  (let [[json-schema :as variants] (distinct json-schemas)]
+    (when (next (distinct (map (juxt :type :enum) variants)))
+      (throw (ex-info (str "The ops give the field " field " different types or enums.")
+                      {:field field, :json-schemas variants})))
+    (into {}
+          (filter (fn [[k v]] (every? #(= v (get % k)) variants)))
+          json-schema)))
+
+(defn- nullable
+  "`json-schema` that also accepts null, as a published `[:maybe X]` does."
+  [json-schema]
+  ;; a schema that accepts anything accepts null already, and the shared helper would wrap it in an `anyOf`
+  (cond-> json-schema
+    (not-every? mu.json-schema/annotation-keys (keys json-schema)) mu.json-schema/nullable))
+
+(defn- flat-op-json-schema
+  "The JSON Schema the model sees for one op of the `:multi` `op-schema`: one object with the fields of all ops, and
+  `op` as the only required field. The properties keep the order of the op schemas, with `op` first."
+  [[_tag _props & children]]
+  (let [field-schemas (reduce (fn [acc [field _props schema]]
+                                (update acc field (fnil conj []) (field-json-schema schema)))
+                              (ordered-map)
+                              (for [[_op-name op-map] children
+                                    entry             (mc/children (mc/schema op-map))
+                                    :when             (not= :op (first entry))]
+                                entry))]
+    {:type       "object"
+     :required   ["op"]
+     :properties (into (ordered-map :op {:type "string", :enum (mapv first children)})
+                       (for [[field json-schemas] field-schemas]
+                         [field (cond-> (nullable (merged-field-json-schema field json-schemas))
+                                  (field-descriptions field) (assoc :description (field-descriptions field)))]))}))
+
 (def ^:private op-schema
-  "One op: [[dashboard-op-schema/op-schema]] without [[excluded-ops]], with [[chart-ops]] taking a `chart_id`."
+  "One op: [[dashboard-op-schema/op-schema]] without [[excluded-ops]], with [[chart-ops]] taking a `chart_id`.
+  Its null fields are removed before the check, and the model sees it as [[flat-op-json-schema]]."
   (let [[tag props & children] dashboard-op-schema/op-schema
         children               (into []
                                      (comp (remove (comp excluded-ops first))
-                                           (map #(cond-> % (chart-ops (first %)) with-chart-source)))
+                                           (map #(cond-> % (chart-ops (first %)) with-chart-source))
+                                           (map with-field-list-error))
+                                     children)
+        schema                 (into [tag (assoc props
+                                                 :error/message (str "should be one of: "
+                                                                     (str/join ", " (map first children)))
+                                                 :decode/llm-null-fields without-null-fields)]
                                      children)]
-    (into [tag (assoc props :error/message (str "should be one of: " (str/join ", " (map first children))))]
-          children)))
+    (assoc-in schema [1 :json-schema] (flat-op-json-schema schema))))
+
+(def ^:private ops-description
+  "The description of the `ops` argument: one line for each op, from [[op-lines]]."
+  (str/join "\n" (cons (str "Edits applied in order and saved together. Each op takes only the fields listed here"
+                            " (? = optional; `a or b` = exactly one of them):")
+                       (for [[op-name] (drop 2 op-schema)]
+                         (str "- " op-name ": " (op-lines op-name))))))
 
 ;; A null means "left out" for every argument, because strict providers fill every unset optional field with null.
 (def ^:private args-schema
@@ -106,7 +251,7 @@
    [:clear {:optional true}
     [:maybe [:sequential [:enum {:description "Existing dashboards only: attributes to remove."} "description"]]]]
    [:ops {:optional true}
-    [:maybe [:sequential {:description "Edits applied in order and saved together."} op-schema]]]])
+    [:maybe [:sequential {:description ops-description} op-schema]]]])
 
 (def ^:private plain-attribute-keys
   "The dashboard attributes the writer takes as the model sends them. The `collection_id` and `clear` are resolved."
@@ -199,13 +344,14 @@
   (str/join ", " ids))
 
 (tools/defrecoverable cards-not-curated!
-  "This Metabot only uses curated content, and the ops add or place questions that aren't curated.
+  "This Metabot only uses curated content, and the ops use questions that aren't curated.
+  They add or place those questions, or make a filter take its values from one.
   The `:card-ids` are those questions, each one the user can read."
   {:payload [:map {:closed true} [:card-ids [:sequential {:min 1} :int]]]}
   [{:keys [card-ids]}]
   {:message  (str (if (next card-ids) "Questions " "Question ") (ids-text card-ids)
-                  " can't be added: this Metabot only uses curated content (verified, official, or Library"
-                  " content). Nothing was saved.")
+                  " can't be added or give a filter its values: this Metabot only uses curated content."
+                  " Nothing was saved.")
    :recovery [{:uses #{"search"}
                :text "Call `search` to find curated questions, models, or metrics and add one of those instead."}]})
 
@@ -510,22 +656,70 @@
                           ("add_card" "replace_card") (cons card_id series)
                           "set_series"                card_ids
                           nil)))
-              (remove nil?)
+              ;; The lookups that judge these take only ids. The ops compiler rejects any other value.
+              (filter pos-int?)
               (distinct))
         ops))
 
+(defn- final-parameters
+  "The filters in `stored`, a map of filter id to filter, by id, as `ops` leave them."
+  [stored ops]
+  (reduce (fn [params {op-name :op :keys [parameter_id] :as op}]
+            (case op-name
+              "add_parameter"    (assoc params parameter_id (dissoc op :op :parameter_id))
+              "update_parameter" (cond-> params
+                                   (contains? params parameter_id)
+                                   (update parameter_id dashboard-ops/updated-parameter op))
+              "remove_parameter" (dissoc params parameter_id)
+              params))
+          stored
+          ops))
+
+(defn- source-card-ids
+  "The ids of the questions that `ops` make a filter of `dashboard`, nil on a create, take its values from.
+  A question the filter already took its values from is left out, so renaming that filter doesn't judge it again."
+  [dashboard ops]
+  (let [stored (u/index-by :id (:parameters dashboard))]
+    (into []
+          (comp (keep (fn [[id param]]
+                        (let [card (dashboard-ops/source-card-id param)]
+                          ;; As in [[placed-card-ids]], a value that isn't an id is left to the ops compiler.
+                          (when (and (pos-int? card)
+                                     (not= card (some-> (get stored id) dashboard-ops/source-card-id)))
+                            card))))
+                (distinct))
+          (final-parameters stored ops))))
+
+(defn- saved-by-this-conversation?
+  "Whether `card` is live, outside any document, saved from a chart of this conversation, and over curated content.
+  The conversation is no proof of curation, as the card may have been saved while curation was off, so its query is
+  judged again, as [[save-entity/savable-chart]] judges a chart's."
+  [card]
+  (let [conversation-id (shared/current-conversation-id)]
+    (and conversation-id
+         (= conversation-id (:metabot_conversation_id card))
+         ;; Curation never counts an archived or document card, and the writer refuses a document card only as a
+         ;; dashcard's own card, not as a series.
+         (not (:archived card))
+         (nil? (:document_id card))
+         ;; A stored query that can't be parsed reads back as `{}`, which can't be judged, so it isn't curated.
+         (some-> (not-empty (:dataset_query card)) curation/curated-query?))))
+
 (defn- check-cards-curated!
-  "Under [[shared/curated-only?]], throws [[cards-not-curated!]] unless every saved question `ops` place is curated.
+  "Under [[shared/curated-only?]], throws [[cards-not-curated!]] unless every saved question `ops` use is curated.
+  That covers each question they place, and each one they make a filter of `dashboard` take its values from.
+  A question that is [[saved-by-this-conversation?]] counts as curated.
   The dashboard itself is a destination, so it needn't be curated. A question the user can't read is left to the ops
   compiler, which reports it as unknown, so the refusal doesn't reveal whether it is curated."
-  [ops]
+  [dashboard ops]
   (when (shared/curated-only?)
-    (when-let [card-ids (seq (placed-card-ids ops))]
+    (when-let [card-ids (seq (distinct (concat (placed-card-ids ops) (source-card-ids dashboard ops))))]
       (let [curated   (curation/curated-ids (map #(vector "card" %) card-ids))
             uncurated (into [] (remove #(contains? curated ["card" %])) card-ids)
             refused   (into []
-                            (comp (filter mi/can-read?) (map :id))
-                            (t2/hydrate (metabot.db/cards-with-ids uncurated) :can_read))]
+                            (comp (remove saved-by-this-conversation?)
+                                  (map :id))
+                            (mi/readable (metabot.db/cards-with-ids uncurated)))]
         (when (seq refused)
           (cards-not-curated! {:card-ids refused}))))))
 
@@ -553,54 +747,70 @@
 
 (defn- requested-charts
   "The charts the ops name, in order, each `{:chart-id :name :dataset_query :display}`.
-  Each must be one [[save-entity/savable-chart]] accepts. A chart that several ops name takes the name from the first."
+  Each must be one [[save-entity/savable-charts]] accepts. A chart that several ops name takes the name from the first."
   [ops]
-  (->> ops
-       (filter :chart_id)
-       (m/distinct-by :chart_id)
-       (mapv (fn [{:keys [chart_id] :as op}]
-               (assoc (save-entity/savable-chart chart_id) :chart-id chart_id :name (:name op))))))
+  (let [ops (->> ops (filter :chart_id) (m/distinct-by :chart_id) vec)]
+    (mapv (fn [{:keys [chart_id] :as op} chart]
+            (assoc chart :chart-id chart_id :name (:name op)))
+          ops
+          (when (seq ops)
+            (save-entity/savable-charts (mapv :chart_id ops))))))
 
 (defn- comparable-query
-  "A value equal for two forms of the same query, such as a chart's legacy query and the question saved from it."
+  "A value equal for two forms of the same query, such as a chart's query and the question saved from it."
   [query]
   ;; The results cache's key: its canonical form drops uuids and names each aggregation ref by index, in every stage.
   (vec (lib-be/query-hash query)))
 
-(defn- reusable-card-id
-  "The id of a question of the dashboard with `dashboard-id` that was saved from `chart-id` in the conversation with
-  `conversation-id`, and holds `dataset-query` shown as `display`, or nil."
-  [conversation-id chart-id dashboard-id dataset-query display]
+(defn- reusable-card
+  "A question among `cards`, the questions of the dashboard saved from the chart in this conversation, oldest first,
+  that holds `dataset-query` shown as `display`, or nil."
+  [cards dataset-query display]
   ;; The viewing context names a chart after the saved question the user is viewing, so the same chart id can hold
   ;; an edited query or display on a later turn. Matching both keeps that edit from being dropped for the old question.
   (let [wanted (comparable-query dataset-query)]
-    (some (fn [{:keys [id dataset_query] :as card}]
+    (some (fn [{:keys [dataset_query] :as card}]
             (when (and (= (keyword display) (keyword (:display card)))
                        (= wanted (comparable-query dataset_query)))
-              id))
-          (metabot.db/conversation-dashboard-questions conversation-id chart-id dashboard-id))))
+              card))
+          cards)))
 
-(defn- save-chart!
-  "Saves `chart` as a question of the dashboard with `dashboard-id`, and returns `{:chart-id :card-id :card}`.
-  A question already saved from the chart, with the same query and display, to this dashboard in this conversation is
-  reused, without a `:card`."
-  [dashboard-id {:keys [chart-id name dataset_query display]}]
-  (let [conversation-id (shared/current-conversation-id)]
-    (if-let [card-id (some-> conversation-id
-                             (reusable-card-id chart-id dashboard-id dataset_query display))]
-      {:chart-id chart-id, :card-id card-id}
-      (let [card (queries/create-card! {:name                   name
-                                        :dataset_query          dataset_query
-                                        :display                display
-                                        :visualization_settings {}
-                                        :dashboard_id           dashboard-id}
-                                       {:id api/*current-user-id*}
-                                       :delay-event
-                                       ;; The ops place the card, so the save must not place it too.
-                                       false)]
-        (when conversation-id
-          (metabot.db/link-card-to-conversation! (:id card) conversation-id chart-id))
-        {:chart-id chart-id, :card-id (:id card), :card card}))))
+(defn- reused-chart
+  "The `{:chart-id :card-id}` of `chart` when [[reusable-card]] finds one of `cards`, the questions of the dashboard
+  saved from it in this conversation, with `:kept-name` the question's name when the chart asked for another, or nil."
+  [cards {:keys [chart-id name dataset_query display]}]
+  (when-let [reused (reusable-card cards dataset_query display)]
+    (cond-> {:chart-id chart-id, :card-id (:id reused)}
+      (not= name (:name reused)) (assoc :kept-name (:name reused)))))
+
+(defn- save-charts!
+  "Saves each of `charts` as a question of the dashboard with `dashboard-id` and returns `{:chart-id :card-id :card}`
+  of each in order, reusing without a `:card` a question saved from the same chart with the same query and display in
+  this conversation, whose kept name is `:kept-name` when the chart asked for another."
+  [dashboard-id charts]
+  (let [conversation-id (shared/current-conversation-id)
+        chart-cards     (when (and conversation-id (seq charts))
+                          (group-by :metabot_chart_id
+                                    (metabot.db/conversation-dashboard-chart-questions
+                                     conversation-id (mapv :chart-id charts) dashboard-id)))
+        reused          (mapv #(reused-chart (get chart-cards (:chart-id %)) %) charts)
+        new-charts      (into [] (keep-indexed (fn [i chart] (when-not (nth reused i) chart))) charts)
+        cards           (when (seq new-charts)
+                          (queries.card/create-cards!
+                           (mapv (fn [{:keys [name dataset_query display]}]
+                                   (queries.card/new-card-row {:name                   name
+                                                               :dataset_query          dataset_query
+                                                               :display                display
+                                                               :visualization_settings {}
+                                                               :dashboard_id           dashboard-id}
+                                                              api/*current-user-id*))
+                                 new-charts)))
+        created         (mapv (fn [{:keys [chart-id]} card] {:chart-id chart-id, :card-id (:id card), :card card})
+                              new-charts cards)]
+    (when (and conversation-id (seq created))
+      (queries.card/link-to-metabot-conversation! conversation-id (mapv (juxt :card-id :chart-id) created)))
+    (let [id->created (zipmap (map :chart-id created) created)]
+      (mapv (fn [chart reused] (or reused (id->created (:chart-id chart)))) charts reused))))
 
 (defn- with-card-ids
   "The ops in `ops`, with each `chart_id` replaced by the id of the question saved from it.
@@ -633,9 +843,9 @@
   (vec (repeatedly 64 #(Object.))))
 
 (defn- dashboard-lock
-  "The lock for the dashboard with `dashboard-id`, or one shared by creates when it is nil."
+  "The lock for the dashboard with `dashboard-id`."
   ^Object [dashboard-id]
-  (nth dashboard-locks (mod (or dashboard-id 0) (count dashboard-locks))))
+  (nth dashboard-locks (mod dashboard-id (count dashboard-locks))))
 
 (defn- save-in-transaction!
   "Saves the change as [[save!]] does, once it holds the dashboard's lock."
@@ -647,30 +857,34 @@
                              (t2/hydrate [:dashcards :series :card] :tabs)))
           ;; A parallel call may have trashed it since the first read.
           _            (some-> current (check-not-trashed! attrs))
+          ;; Judged against the reread, as a parallel call may have changed a filter this call's ops merge into.
+          _            (check-cards-curated! current ops)
           ;; A dashboard question needs its dashboard, so a create with charts saves the dashboard first.
           created      (when (and (nil? current) (seq charts))
-                         (dashboard-write/write! {:attrs attrs}))
+                         (:dashboard (dashboard-write/write! {:attrs attrs})))
           target       (or current created)
-          saved-charts (mapv (partial save-chart! (:id target)) charts)
-          ops          (with-card-ids ops (into {} (map (juxt :chart-id :card-id)) saved-charts))]
-      {:before       current
-       :dashboard    (dashboard-write/write! (cond-> {:ops ops}
-                                               target        (assoc :dashboard target)
-                                               (not created) (assoc :attrs attrs)))
-       :saved-charts saved-charts})))
+          saved-charts (save-charts! (:id target) charts)
+          ops          (with-card-ids ops (into {} (map (juxt :chart-id :card-id)) saved-charts))
+          written      (dashboard-write/write! (cond-> {:ops ops}
+                                                 target        (assoc :dashboard target)
+                                                 (not created) (assoc :attrs attrs)))]
+      (assoc written :before current :saved-charts saved-charts))))
 
 (defn- save!
-  "Saves the change to `dashboard`, nil on a create, and returns `{:before :dashboard :saved-charts}`.
+  "Saves the change to `dashboard`, nil on a create, and returns `{:before :dashboard :effects :saved-charts}`.
   The dashboard is reread before it is changed, and `:before` is that reread, nil on a create.
-  The saved dashboard is hydrated as [[dashboard-write/write!]] returns it.
+  The saved dashboard and its effects are as [[dashboard-write/write!]] returns them.
   Everything is saved in one transaction, the charts' questions included."
   [dashboard attrs ops charts]
   ;; The tool calls of one model step run in parallel, and ops save a full-replacement layout. So an edit holds the
   ;; dashboard's lock until it commits, and compiles against the dashboard as it is then. Otherwise a parallel edit's
   ;; cards would be deleted, or one chart saved twice. The lock is per JVM, which covers one conversation's calls.
-  (let [lock (dashboard-lock (:id dashboard))]
-    (locking lock
-      (save-in-transaction! dashboard attrs ops charts))))
+  ;; A create has no layout for a parallel call to overwrite, so it takes no lock, and creates don't wait on each other.
+  (if dashboard
+    (let [lock (dashboard-lock (:id dashboard))]
+      (locking lock
+        (save-in-transaction! dashboard attrs ops charts)))
+    (save-in-transaction! dashboard attrs ops charts)))
 
 ;;; -------------------------------------------------- Results -----------------------------------------------------
 
@@ -688,9 +902,7 @@
   Such a card isn't curated: its id and name are shown because this conversation saved them, and a tool that later
   uses the card judges it again."
   [dashcards saved-charts]
-  (let [readable (into #{}
-                       (comp (filter mi/can-read?) (map :id))
-                       (t2/hydrate (into [] (keep :card) dashcards) :can_read))]
+  (let [readable (into #{} (map :id) (mi/readable (into [] (keep :card) dashcards)))]
     (if-not (shared/curated-only?)
       #(contains? readable (:id %))
       (let [card-ids        (into #{} (keep (comp :id :card)) dashcards)
@@ -764,14 +976,79 @@
   NLQ Metabot only links it."
   #{:internal :internal-sql})
 
+(defn- dropped-connections-text
+  "The lines telling the model which filters lost connections in `dropped`, naming each filter from `parameters`, and
+  what it can do about them."
+  [parameters dropped]
+  (let [parameter-name (into {} (map (juxt :id :name)) parameters)
+        dashcards-text (fn [connections]
+                         (let [ids (distinct (map :dashcard_id connections))]
+                           (str (if (next ids) "dashcards " "dashcard ") (ids-text ids))))]
+    [(for [[parameter-id connections] (group-by :parameter_id dropped)
+           :let [{series true, cards false} (group-by (comp boolean :series) connections)]]
+       (str "The " (pr-str (or (parameter-name parameter-id) parameter-id)) " filter is no longer connected to "
+            (str/join " or to "
+                      (cond-> []
+                        (seq cards)  (conj (dashcards-text cards))
+                        ;; A series is named by its dashcard, not its card: [[card-shown-fn]] judges only each
+                        ;; dashcard's own card, so a series card's name could show one the user can't read, or one
+                        ;; that isn't curated.
+                        (seq series) (conj (str "the series on " (dashcards-text series)))))
+            "."))
+     (when (some (complement :series) dropped)
+       "Connect a dashcard again with `wire_parameter` if its card has the field.")
+     ;; `write_dashboard` leaves out `patch_dashcard`, the only op that can connect a filter to a series card.
+     (when (some :series dropped)
+       "You can't connect a filter to a series again.")
+     "Tell the user about any you don't connect again."]))
+
+(defn- archived-subscriptions-text
+  "The lines telling the model which of `subscriptions`, the `:archived-subscriptions` effect of
+  [[dashboard-write/write!]], the save archived, and what to tell the user.
+  A subscription the user can't read is counted, not described."
+  [subscriptions]
+  ;; The creator's name, filter names and channel types are stored values that could carry instructions, so channels
+  ;; show by fixed labels and names are quoted.
+  (let [channel-label  {:email "email", :slack "Slack", :http "webhook"}
+        filter-label   (fn [{:keys [id name]}]
+                         (pr-str (if (str/blank? name) id name)))
+        describe       (fn [{:keys [creator-name channels recipient-count parameters]}]
+                         (str "  - A subscription created by " (pr-str (str creator-name))
+                              (if-let [labels (seq (keep channel-label channels))]
+                                (str " by " (str/join " and " labels) " to " recipient-count " "
+                                     (u/format-plural recipient-count "recipient"))
+                                " with no recipients")
+                              ", which used " (str/join ", " (map filter-label parameters))))
+        {readable   true
+         unreadable false} (group-by :readable? subscriptions)
+        {broken true
+         caused false}     (group-by :already-broken? readable)]
+    [(when (seq caused)
+       (cons "The change removed filters that these subscriptions set values for, so they were archived:"
+             (map describe caused)))
+     (when (seq broken)
+       (cons "These subscriptions already used filters the dashboard no longer had, and were archived too:"
+             (map describe broken)))
+     (when (seq unreadable)
+       ;; Unreadable ones aren't split into caused and already-broken, so the line says either could apply.
+       (let [n (count unreadable)]
+         (str "The change " (when (seq readable) "also ") "archived " n " " (u/format-plural n "subscription")
+              " the user can't see, which used filters the dashboard doesn't have. This change may have removed "
+              "them, or they were missing before.")))
+     (str "Tell the user. " (appearance/application-name) " notifies each subscription's creator and the dashboard's "
+          "creator, when email is set up. Restoring the dashboard from its History doesn't bring the subscriptions "
+          "back.")]))
+
 (defn- result
-  "The tool result for the saved `dashboard`."
-  [{:keys [id name collection_id] :as dashboard} action saved-charts profile-id]
+  "The tool result for a save: the `dashboard` and `effects` [[dashboard-write/write!]] returned, the `action` the save
+  took, the `saved-charts` it saved, and the `profile-id` of the Metabot that made it."
+  [{{:keys [id name collection_id parameters] :as dashboard}                 :dashboard
+    {:keys [pushed-dashcard-ids dropped-connections archived-subscriptions]} :effects
+    :keys                                                                    [action saved-charts profile-id]}]
   ;; Trashing doesn't navigate, so a trashed dashboard the user is viewing stays in view.
   (let [open?       (and (not= "trashed" action) (contains? opening-profiles profile-id))
         link        (str "metabase://dashboard/" id)
         layout?     (contains? #{"created" "updated"} action)
-        pushed      (dashboard-ops/pushed-dashcard-ids dashboard)
         chart-pairs (for [{:keys [chart-id card-id]} saved-charts]
                       {:chart_id chart-id, :card_id card-id})
         output      (te/lines
@@ -791,9 +1068,17 @@
                        "trashed"  "Tell the user you moved it to the trash, and that they can restore it from there."
                        "restored" "Tell the user you restored it."
                        "Tell the user what you changed and where the dashboard is saved.")
-                     (when (seq pushed)
-                       (str (if (next pushed) "Cards " "Card ") (ids-text pushed)
+                     (for [{:keys [chart-id card-id kept-name]} saved-charts
+                           :when kept-name]
+                       (str "Chart " chart-id " was already saved here as question " card-id ", so it kept its name "
+                            (quoting/quoted kept-name) ". Use that name when you tell the user."))
+                     (when (seq pushed-dashcard-ids)
+                       (str (if (next pushed-dashcard-ids) "Cards " "Card ") (ids-text pushed-dashcard-ids)
                             " moved down to make room for the cards you placed. Mention it to the user."))
+                     (when (seq dropped-connections)
+                       (dropped-connections-text parameters dropped-connections))
+                     (when (seq archived-subscriptions)
+                       (archived-subscriptions-text archived-subscriptions))
                      (str "Link it as " (te/link name link) "."))]
     {:output            output
      :structured-output {:result-type  :dashboard-saved
@@ -813,20 +1098,15 @@
 (def ^:private tool-description
   "Describe how to call `write_dashboard`."
   (te/lines
-   "Create, edit, trash or restore a dashboard. Each call saves at once; don't ask the user to confirm first."
+   (str "Create, edit, trash or restore a dashboard. Each call saves at once; don't ask the user to confirm first."
+        " If any op fails, nothing is saved.")
    ""
-   "- Create: omit `dashboard_id` and pass `name`. A new dashboard goes to the user's personal collection unless"
-   "  you pass `collection_id`. To build a dashboard about a topic, create the charts first, then add them all in"
-   "  one call with `ops`."
-   "- Edit: pass `dashboard_id` with `name`, `description`, `collection_id`, `clear` or `ops`."
+   "- Create: omit `dashboard_id` and pass `name`. Add all the charts or questions in one call with `ops`."
+   "- Edit: pass `dashboard_id` with what changes."
    "- Trash or restore: pass `dashboard_id` and `archived`, with no `ops`."
    ""
-   "Ops apply in order and save together; if any fails, nothing is saved. `add_card` and `replace_card` take a"
-   "`card_id` for a saved question, or a `chart_id` and `name` for a chart from this conversation."
-   "Give each new card or tab its own negative id (-1, -2, …) and use it in later ops of the same call."
    "Before your first call, load the `write-dashboard` skill for the grid, layout and filter rules."
-   ""
-   "The result is the saved dashboard with real ids. Tell the user what changed and link the dashboard."))
+   "Tell the user what changed and link the dashboard."))
 
 (defrecord WriteDashboardTool []
   tools/Tool
@@ -847,16 +1127,12 @@
         (check-collection-writable! (:collection_id attrs) (nil? dashboard)))
       (check-request! args)
       (check-op-sources! dashboard_id ops)
-      (check-cards-curated! ops)
       (check-cards-not-in-other-dashboards! dashboard ops)
       (let [charts (requested-charts ops)
-            {saved :dashboard :keys [before saved-charts]}
+            {:keys [before] :as saved}
             (save-entity/do-with-save-rejections
              #(do-with-op-errors dashboard_id (fn [] (save! dashboard attrs ops charts))))]
-        (doseq [{:keys [card]} saved-charts
-                :when card]
-          (save-entity/publish-card-create! card))
-        (result saved (action before attrs) saved-charts profile-id)))))
+        (result (assoc saved :action (action before attrs) :profile-id profile-id))))))
 
 (def write-dashboard-tool
   "Create, edit, trash or restore a dashboard, saving charts from this conversation onto it."

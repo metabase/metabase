@@ -5,6 +5,7 @@
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.change-log.db :as change-log.db]
+   [metabase.change-log.spec :as change-log.spec]
    [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
@@ -16,9 +17,7 @@
   "The tracked models that have loaded, by table name."
   []
   (into {}
-        (for [model (descendants :hook/change-log)
-              ;; other keywords derive from models too, such as `:metadata/card`
-              :when (= "model" (namespace model))]
+        (for [model (change-log.spec/tracked-models)]
           [(name (t2/table-name model)) model])))
 
 (defn- cascades
@@ -46,19 +45,20 @@
   of a tracked child, from `table->pk`."
   [fks table->pk]
   (loop [kept #{}]
-    (let [parents (into #{} (map :parent) kept)
-          more    (into #{}
-                        (filter #(or (table->pk (:child %))
-                                     (and (= :cascade (:rule %)) (parents (:child %)))))
-                        fks)]
+    (let [kept-parents (into #{} (map :parent) kept)
+          more         (into #{}
+                             (filter #(or (table->pk (:child %))
+                                          (and (= :cascade (:rule %)) (kept-parents (:child %)))))
+                             fks)]
       (if (= kept more)
         (group-by :parent (map #(assoc % :child-pk (table->pk (:child %))) kept))
         (recur more)))))
 
 (def ^:private foreign-keys*
+  "The foreign keys of the tracked tables, cached by the tracked models that have loaded, so that a model that loads
+  later gets a new entry."
   (mdb/memoize-for-application-db
-   ;; cached by the hook's descendants, so that a model that loads later gets a new entry
-   (fn [_descendants]
+   (fn [_tracked]
      (to-tracked-tables (cascades (change-log.db/foreign-keys))
                         (update-vals (tracked-models) #(first (t2/primary-keys %)))))))
 
@@ -71,7 +71,7 @@
 
   `:child-pk` is nil for a child that is not tracked."
   []
-  (foreign-keys* (descendants :hook/change-log)))
+  (foreign-keys* (set (vals (tracked-models)))))
 
 (defn referenced-columns
   "The columns of `table-name` that the [[foreign-keys]] `fks` point to."
@@ -94,8 +94,7 @@
                            :let  [columns (cond->> (referenced-columns fks child)
                                             child-pk (cons child-pk))
                                   rows    (remove (get found k #{})
-                                                  (mapcat #(change-log.db/rows-where child column % columns)
-                                                          (partition-all 1000 values)))]
+                                                  (change-log.db/rows-where child column (vec values) columns))]
                            :when (seq rows)]
                        [k rows])]
         (recur (into (vec queue) (for [[[child _ action] rows] children :when (= "delete" action)] [child rows]))

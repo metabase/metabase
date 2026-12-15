@@ -1,0 +1,24 @@
+## Rename duplicate tag names before the worktree migration creates the final unique index. The former global
+## index remains as a no-op, with its rollback, for databases that ran an earlier v66 build.
+
+databaseChangeLog:
+  - changeSet:
+      id: tgn4u7
+      author: ranquild
+      comment: Rename transform tags that share a name
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.RenameDuplicateTransformTags
+      rollback:
+
+  - changeSet:
+      id: tgx7k2
+      validCheckSum: ANY
+      author: ranquild
+      comment: Retired global transform tag name index; the worktree migration creates the final index
+      changes:
+        - empty: {}
+      rollback:
+        - dropIndex:
+            tableName: transform_tag
+            indexName: idx_transform_tag_name

@@ -6,7 +6,7 @@
    [metabase-enterprise.advanced-config.db :as advanced-config.db]
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.advanced-config.settings :as advanced-config.settings]
-   [metabase-enterprise.workspaces.core :as ws]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.sample-data.core :as sample-data]
@@ -14,6 +14,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]))
 
 (s/def :metabase-enterprise.advanced-config.file.databases.config-file-spec/name
@@ -106,6 +107,14 @@
     (quick-task/submit-task! (fn [] (sync/sync-database! (u/the-id database))))
     (log/info "Sync on database creation when initializing from file is disabled. Skipping sync.")))
 
+(defn- check-connection-details
+  "Throw when the connection details of `database` are unsafe to store."
+  [{:keys [engine details] :as database}]
+  (let [driver (keyword engine)]
+    (driver.u/with-database-network-policy database
+      (driver/validate-db-details! driver details)
+      (driver.u/validate-connection-hosts! driver details))))
+
 (defn- init-from-config-file!
   [database]
   (cond
@@ -120,18 +129,16 @@
                         {:database-name (:name database)})))
       (when-let [{existing-database-id :id} (advanced-config.db/database-by-name (:name database))]
         (log/info (u/format-color :blue "Deleting Database with ID %s" existing-database-id))
-        (advanced-config.db/delete-database! existing-database-id)))
+        (database/delete-databases! [existing-database-id])))
 
     (:is_sample database)
     (init-sample-database! database)
 
     :else
-    (let [database (lib/normalize ::warehouses.schema/database.update database)]
-      ;; assert that we are able to connect to this Database. Otherwise, throw an Exception.
-      ;; Stubs are placeholders with no usable details, so we skip the connection test.
+    (let [database (lib/normalize ::warehouses.schema/database.create database)]
+      ;; Stubs are placeholders with no usable details, so we skip the details check.
       (when-not (:is_stub database)
-        (driver.u/with-database-network-policy database
-          (driver.u/can-connect-with-details? (keyword (:engine database)) (:details database) :throw-exceptions)))
+        (check-connection-details database))
       (let [existing (advanced-config.db/database-by-name (:name database))]
         (cond
           (and existing (:is_stub database))
@@ -142,26 +149,23 @@
           (let [previous      (advanced-config.db/database (:id existing))
                 stored-schema (get-in previous [:settings :database-workspace-schema])]
             (log/info (u/format-color :blue "Updating Database %s with ID %s" (:engine database) (:id existing)))
-            (advanced-config.db/update-database! (:id existing)
-                                                 (cond-> (normalize-settings database)
-                                                   ;; The entry's `settings` replace the stored map. Keep the stored
-                                                   ;; `database-workspace-schema` when the entry does not name the key:
-                                                   ;; dropping it deletes the database's remap rows below.
-                                                   (and (some? stored-schema)
-                                                        (:settings database)
-                                                        (not (contains? (:settings database) :database-workspace-schema)))
-                                                   (assoc-in [:settings :database-workspace-schema] stored-schema)
-                                                   (:is_attached_dwh database) strip-attached-dwh-update-ks
-                                                   (:is_stub existing)         (assoc :is_stub             false
-                                                                                      :initial_sync_status "incomplete")))
-            ;; A changed `database-workspace-schema` leaves remap rows pointing at the old schema.
-            (ws/delete-stale-table-remappings! previous (advanced-config.db/database (:id existing)))
+            (database/update-databases! [(assoc (cond-> (normalize-settings database)
+                                                  ;; The entry's `settings` replace the stored map. Keep the stored
+                                                  ;; `database-workspace-schema` when the entry does not name the key:
+                                                  ;; dropping it deletes the database's remap rows below.
+                                                  (and (some? stored-schema)
+                                                       (:settings database)
+                                                       (not (contains? (:settings database) :database-workspace-schema)))
+                                                  (assoc-in [:settings :database-workspace-schema] stored-schema)
+                                                  (:is_attached_dwh database) strip-attached-dwh-update-ks
+                                                  (:is_stub existing)         (assoc :is_stub             false
+                                                                                     :initial_sync_status "incomplete")) :id (:id existing))])
             (when (:is_stub existing)
               (sync-if-configured! (advanced-config.db/database (:id existing)))))
 
           :else
-          (let [db (advanced-config.db/insert-database! (cond-> (normalize-settings database)
-                                                          (:is_stub database) (assoc :initial_sync_status "complete")))]
+          (let [db (first (database/create-databases! [(cond-> (normalize-settings database)
+                                                         (:is_stub database) (assoc :initial_sync_status "complete"))]))]
             (log/info (u/format-color :green "Created new %s Database" (:engine database)))
             (if (:is_stub database)
               (log/info "Created stub database; skipping sync.")

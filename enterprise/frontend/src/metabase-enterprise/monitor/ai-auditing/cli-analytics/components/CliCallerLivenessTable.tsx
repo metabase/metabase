@@ -5,7 +5,7 @@ import { Skeleton } from "metabase/ui";
 import type { CliFilters } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/query-utils";
 import { buildCallerLivenessQuery } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/query-utils";
 import { BreakoutChartCard } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationStatsPage/BreakoutChartCard";
-import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAdhocBreakoutQuery";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type {
   CardMetadata,
   MetadataProvider,

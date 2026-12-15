@@ -156,23 +156,26 @@
 
 (mr/def ::DateUnit
   "Valid unit for date bucketing."
-  (into [:enum {:error/message "date bucketing unit"}] date-bucketing-units))
+  (into [:enum {:error/message "date bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        date-bucketing-units))
 
 ;; it could make sense to say hour-of-day(field) =  hour-of-day("2018-10-10T12:00")
 ;; but it does not make sense to say month-of-year(field) = month-of-year("08:00:00"),
 ;; does it? So we'll restrict the set of units a TimeValue can have to ones that have no notion of day/date.
 (mr/def ::TimeUnit
   "Valid unit for time bucketing."
-  (into [:enum {:error/message "time bucketing unit"}] time-bucketing-units))
+  (into [:enum {:error/message "time bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        time-bucketing-units))
 
 (mr/def ::DateTimeUnit
   "Valid unit for *datetime* bucketing."
-  (into [:enum {:error/message "datetime bucketing unit"}] datetime-bucketing-units))
+  (into [:enum {:error/message "datetime bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        datetime-bucketing-units))
 
 (mr/def ::TemporalExtractUnit
   "Valid units to extract from a temporal."
   [:enum
-   {:error/message "temporal extract unit"}
+   {:error/message "temporal extract unit", :decode/normalize helpers/normalize-keyword}
    :year-of-era
    :quarter-of-year
    :month-of-year
@@ -513,8 +516,12 @@
 
 (defmethod options-style-method :aggregation [_tag] ::options-style.last-unless-empty)
 
+;; TODO (Cam 2026-11-16) give this a name to make it clear that it's not ANY ref (Metrics/Segments/Measures aren't
+;; allowed by this schema) -- just the subset that refers to specific columns. See my note on
+;; `:metabase.lib.schema.ref/ref`.
 (mr/def ::Reference
-  "Schema for any type of valid Field clause, or for an indexed reference to an aggregation clause."
+  "Schema for any type of valid Field clause, expression reference, or for an indexed reference to an aggregation
+  clause."
   (one-of aggregation expression field))
 
 (defclause ^{:added "0.50.0"} offset
@@ -1800,8 +1807,7 @@
   "The native query itself: a SQL string, or for drivers like MongoDB a query in the driver's own shape."
   [:or
    :string
-   [:schema {::mr/deliberately-open true
-             :description "a driver's native query when it is not a string, e.g. a MongoDB pipeline; its shape is the driver's"}
+   [:schema {:description "a driver's native query when it is not a string, e.g. a MongoDB pipeline; its shape is the driver's"}
     :some]])
 
 (mr/def ::NativeQuery.Common
@@ -2135,7 +2141,6 @@
      :boolean]
     [:fk-field-name              {:optional true} [:maybe :string]]
     [:fk-join-alias              {:optional true} [:maybe ::lib.schema.join/alias]]
-    [:qp/keep-default-join-alias {:optional true} :boolean]
     [:qp/stage-is-from-source-card {:optional true} [:ref ::lib.schema.id/card]]
     [:parameters                 {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]]
    ;; additional constraints

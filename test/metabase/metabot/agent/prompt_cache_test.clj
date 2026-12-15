@@ -8,7 +8,9 @@
 
   Snippets under `shared/prompt_snippets/` are also asserted to be free of
   Selmer template directives, since they are intended to be safe to embed
-  anywhere in the cacheable prompt without coupling to runtime context."
+  anywhere in the cacheable prompt without coupling to runtime context. The one
+  exception is `{{application_name}}`, an instance value that every system prompt
+  is rendered with."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -37,8 +39,8 @@
     (doseq [^java.io.File f (snippet-files)]
       (let [body (slurp f)]
         (testing (.getName f)
-          (is (not (re-find #"\{\{" body))
-              "snippet contains `{{ … }}` interpolation")
+          (is (not (re-find #"\{\{(?!application_name\}\})" body))
+              "snippet contains `{{ … }}` interpolation other than the application name")
           (is (not (re-find #"\{%" body))
               "snippet contains `{% … %}` tag"))))))
 
@@ -64,7 +66,9 @@
    #"current_user_info"
    #"viewing_context"
    #"recent_views"
-   #"first_day_of_week"])
+   #"first_day_of_week"
+   ;; The SQL editor's engine: the dialect instructions go into the turn that first meets the engine instead.
+   #"sql_dialect"])
 
 (deftest ^:parallel system-templates-have-no-per-request-vars-test
   (testing "system prompt templates must not reference per-request context variables"

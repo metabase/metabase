@@ -11,7 +11,7 @@ redirect_from:
 
 With query-based transforms, you can write a query in SQL or Metabase's query builder, and then write the results of the query back into the database on schedule.
 
-![Query transform](../images/sql-transform.png)
+![Query transform](https://cdn.metabase.com/docs/74f942c7b1cecb68a79ea7382d7ee1428005ad913fe6cea715cb6f65b5eb9d4d/sql-transform.png)
 
 For general information about Metabase transforms, see [Transforms](transforms-overview.md).
 
@@ -191,4 +191,4 @@ If the transform runs successfully, but the source swap fails afterward, the tra
 
 Once conversion completes, all content that previously queried the model now queries the transform's output table. The original model just becomes a question.
 
-Newly created tables will be created with default permissions and will _not_ inherit the model's permissions. As an alternative, consider manually creating and running the transform first, setting up the permissions, then using [Replace data sources](../tools/replace-data-sources.md) to swap the model for the transform's output table once you configured permissions.
+Newly created tables will be created with default permissions and will _not_ inherit the model's permissions. This includes [row and column security](../../permissions/row-and-column-security.md): if the model's tables have row and column security policies, you'll need to set up new policies on the transform's output table. As an alternative, consider manually creating and running the transform first, setting up the permissions, then using [Replace data sources](../tools/replace-data-sources.md) to swap the model for the transform's output table once you configured permissions.

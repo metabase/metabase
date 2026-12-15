@@ -456,6 +456,8 @@
   [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database]
   (log/debug (u/format-color :cyan "Creating new connection pool for %s database %s (%s) ..."
                              driver id (driver.conn/connection-telemetry-info)))
+  ;; the row, not `database`, which a caller can have read before the Database became a stub
+  (some-> (driver.db/database-stub-flag id) driver.u/check-not-stub)
   (let [details             (driver.conn/effective-details database)
         ;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
         ;; here as well as at connection-test time narrows the DNS-rebinding window and covers databases that never
@@ -630,7 +632,7 @@
   (let [{:keys [password-expiry-timestamp tunnel-session]} pool-spec]
     (cond
       (and (int? password-expiry-timestamp)
-           (<= password-expiry-timestamp (System/currentTimeMillis)))
+           (<= password-expiry-timestamp (u/now-epoch-ms)))
       :password-expired
 
       (nil? tunnel-session)
@@ -778,6 +780,7 @@
   [db :- ::lib.schema.metadata/database]
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
+        _            (driver.u/check-not-stub db)
         cache-key    (pool-cache-key db)
         ;; Check for workspace detail swaps (for pool routing: canonical pools state vs Guava TTL cache).
         ;; The actual swap is applied inside effective-details, not here.
@@ -813,14 +816,21 @@
           (get-canonical-pool cache-key details-hash false)
           ;; create a new pool and add it to our cache, then return it
           (u/prog1 (create-pool! db)
-            (set-canonical-pool! cache-key details-hash <> db))))))))
+            (set-canonical-pool! cache-key details-hash <> db)
+            ;; the row again, since the Database can have become a stub while the pool was being made
+            (when-let [row (driver.db/database-stub-flag (:id db))]
+              (when (driver.u/stub? row)
+                (invalidate-pool-for-db! (:id db))
+                (driver.u/check-not-stub row))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                             metabase.driver impls                                              |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn do-with-connection-spec-for-testing-connection
-  "Impl for [[with-connection-spec-for-testing-connection]]."
+(defn do-with-unpooled-connection-spec
+  "Calls `f` with a JDBC spec built from `details` as given, outside the connection pools, and returns what `f`
+  returns. The spec is valid only inside `f`: an SSH tunnel closes when `f` returns. Throws when `details` hold a
+  connection parameter that Metabase does not allow."
   [driver details f]
   (driver.u/validate-connection-parameters! driver details)
   (let [details (-> details
@@ -834,6 +844,11 @@
             _                 (driver.u/validate-connection-parameters! driver details-with-auth)
             spec              (connection-details->spec driver details-with-auth)]
         (f spec)))))
+
+(defn do-with-connection-spec-for-testing-connection
+  "Impl for [[with-connection-spec-for-testing-connection]]."
+  [driver details f]
+  (do-with-unpooled-connection-spec driver details f))
 
 (defmacro with-connection-spec-for-testing-connection
   "Execute `body` with an appropriate [[clojure.java.jdbc]] connection spec based on connection `details`. Handles SSH

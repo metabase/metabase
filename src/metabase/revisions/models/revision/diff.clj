@@ -46,6 +46,14 @@
     [:embedding_params _ _]
     (deferred-tru "changed the embedding parameters")))
 
+(def data-test-subject-models
+  "The model of the subject of a data test, by the key that holds the subject's id."
+  {:transform_id :model/Transform
+   :card_id      :model/Card
+   :action_id    :model/Action
+   :segment_id   :model/Segment
+   :measure_id   :model/Measure})
+
 (defn- match-2 [k v1 v2 identifier names]
   (match/match-one [k v1 v2]
     [:archived _ after]
@@ -113,6 +121,23 @@
     [:source _ _]
     (deferred-tru "changed the source")
 
+    ;; Data test specific
+    [:inputs _ _]
+    (deferred-tru "changed the inputs")
+
+    [:expectations _ _]
+    (deferred-tru "changed the expectations")
+
+    [:now _ _]
+    (deferred-tru "changed the time the test reads as now")
+
+    [(subject-key :guard data-test-subject-models) _ _]
+    (let [model (data-test-subject-models subject-key)]
+      (deferred-tru "moved {0} from {1} to {2}"
+                    identifier
+                    (or (get-in names [:subject-names model v1]) (str "#" v1))
+                    (or (get-in names [:subject-names model v2]) (str "#" v2))))
+
     ;;  whenever database_id, query_type, table_id changed,
     ;; the dataset_query will changed so we don't need a description for this
     [#{:table_id :database_id :query_type} _ _]
@@ -121,8 +146,14 @@
     ;; Don't recurse, bail on fallthrough.
     _ nil))
 
-(defn- diff-string [k v1 v2 identifier names]
-  (or (match-1 k v1 v2 identifier)
+(def ^:private model-diff-strings
+  "The description of a change of a key, by model and key, for a key whose meaning in that model differs from its
+  meaning in the others."
+  {["ActionTest" :parameters] (deferred-tru "changed the parameter values")})
+
+(defn- diff-string [model k v1 v2 identifier names]
+  (or (get model-diff-strings [model k])
+      (match-1 k v1 v2 identifier)
       (match-2 k v1 v2 identifier names)))
 
 (defn build-sentence
@@ -145,7 +176,10 @@
     "Exploration"   (deferred-tru "Exploration")
     "Transform"     (deferred-tru "Transform")
     "TransformTest" (deferred-tru "Transform test")
-    "CardTest"      (deferred-tru "Card test")))
+    "CardTest"      (deferred-tru "Card test")
+    "ActionTest"    (deferred-tru "Action test")
+    "SegmentTest"   (deferred-tru "Segment test")
+    "MeasureTest"   (deferred-tru "Measure test")))
 
 (defn diff-strings*
   "Create a seq of string describing how `o1` is different from `o2`, naming Collections and Dashboards from `names`.
@@ -171,6 +205,6 @@
           strings
           (let [k          (first ks)
                 identifier (if (zero? identifier-count) (deferred-tru "this {0}" model-name) (deferred-tru "it"))]
-            (if-let [diff-str (diff-string k (k before) (k after) identifier names)]
+            (if-let [diff-str (diff-string model k (k before) (k after) identifier names)]
               (recur (rest ks) (inc identifier-count) (conj strings diff-str))
               (recur (rest ks) identifier-count strings))))))))

@@ -111,11 +111,15 @@ Reference items using: [name](metabase://type/id)")
        "`show_chart: false`) and run that query with `run_query`."))
 
 (defn query-hidden-instructions-for
-  "Instructions for a query, SQL or notebook, that the model asked not to show the user."
-  [query-id]
+  "Instructions for a query, SQL or notebook, that the model asked not to show the user. When `create-chart?`, the
+   create_chart tool is offered, and the model is told it can show the query with it rather than build it again."
+  [query-id create-chart?]
   (str "The user has not been shown this query.\n"
        "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
        "your answer.\n"
+       (when create-chart?
+         (str "- If the user asked to see this data or a chart, show it to them: call `create_chart` with `query_id` `"
+              query-id "` in `data_source`. Don't build the query again.\n"))
        "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"
        not-saved-instruction))
 
@@ -127,38 +131,46 @@ Reference items using: [name](metabase://type/id)")
 (defn- delivery-instruction
   "The delivery line for an updated query, by how it reached the user.
    That is `:editor` when it is proposed in their open editor buffer for them to accept or reject.
-   It is `:link` when it is handed back as a query they open themselves, and `:hidden` when it is not shown at all."
-  [query-id delivery]
+   It is `:link` when it is handed back as a query they open themselves, and `:hidden` when it is not shown at all.
+   When `create-chart?`, the create_chart tool is offered: an editor proposal points at it for a chart the user asked
+   for, since the proposal sets only the SQL, and a hidden query points at it to be shown without being built again."
+  [query-id delivery create-chart?]
   (case delivery
     :editor (str "- The updated query is proposed in the user's SQL editor for them to accept or reject — "
-                 "tell them it's waiting there, do not offer a link")
+                 "tell them it's waiting there, do not offer a link"
+                 (when create-chart?
+                   (str "\n- The proposal changes only the SQL, not how the results are displayed. If the user asked "
+                        "for a chart or a chart type, also call `create_chart` with `query_id` `" query-id "` in "
+                        "`data_source` and that `chart_type` in `viz_settings`.")))
     :link   (str "- Always provide a direct link using: "
                  "`[Updated Query](metabase://query/" query-id ")` "
                  "where Updated Query is a meaningful link text\n"
                  not-saved-instruction)
-    :hidden (query-hidden-instructions-for query-id)))
+    :hidden (query-hidden-instructions-for query-id create-chart?)))
 
 (defn edit-sql-query-instructions-for
   "Generate instructions for an edited SQL query.
-   The `delivery` argument is how the result reached the user, as [[delivery-instruction]] takes it."
-  [query-id delivery]
+   The `delivery` argument is how the result reached the user, and `create-chart?` whether create_chart is offered, as
+   [[delivery-instruction]] takes them."
+  [query-id delivery create-chart?]
   (str "The updated query is shown in the result data above.\n\n"
        "After you have edited the query, do a thorough analysis of the query to find any potential errors.\n\n"
        "**If the returned SQL query is NOT correct:**\n\n"
        "- Make further refinements using this tool again\n\n"
        "**If the returned SQL query is correct:**\n\n"
-       (delivery-instruction query-id delivery)))
+       (delivery-instruction query-id delivery create-chart?)))
 
 (defn replace-sql-query-instructions-for
   "Generate instructions for a replaced SQL query.
-   The `delivery` argument is how the result reached the user, as [[delivery-instruction]] takes it."
-  [query-id delivery]
+   The `delivery` argument is how the result reached the user, and `create-chart?` whether create_chart is offered, as
+   [[delivery-instruction]] takes them."
+  [query-id delivery create-chart?]
   (str "The updated query is shown in the result data above.\n\n"
        "After you have replaced the query, do a thorough analysis of the query to find any potential errors.\n\n"
        "**If the returned SQL query is NOT correct:**\n\n"
        "- Make further refinements using this tool or edit_sql_query again\n\n"
        "**If the returned SQL query is correct:**\n\n"
-       (delivery-instruction query-id delivery)))
+       (delivery-instruction query-id delivery create-chart?)))
 
 (def sql-dialect-checklist
   "Dialect differences to check after SQL syntax validation fails."
@@ -170,3 +182,33 @@ Reference items using: [name](metabase://type/id)")
    "- Date/time literal syntax and formatting functions\n"
    "- NULL handling differences between dialects\n"
    "- Case sensitivity of identifiers\n"))
+
+(defn sql-reference-warnings-instructions
+  "Instructions that list possible bad table references in a constructed SQL query, or nil when there are none.
+
+  When `repeated?`, this turn has already shown each of the warnings and the query is accepted, so the text asks the
+  model to do nothing about them."
+  [warnings repeated?]
+  (when (seq warnings)
+    (let [warning-list (apply str (map #(str "- " % "\n") warnings))]
+      (if repeated?
+        (str "The query was created and accepted, although checking its table references against the "
+             "database metadata found possible problems that this turn has already reported:\n"
+             warning-list)
+        (str "The query was created, but checking its table references against the database metadata "
+             "found possible problems:\n"
+             warning-list
+             "\n"
+             "This check can report false positives. Verify each reference against the table metadata you "
+             "have gathered, and fix any that are wrong. If the references are correct, keep the query: when you can "
+             "only respond with tool calls, send the same complete SQL again to accept it (after an edit, as a full "
+             "replacement of the query). If you are unsure, "
+             "ask the user (with `ask_for_sql_clarification` when that tool is available).")))))
+
+(defn with-sql-reference-warnings
+  "`text` followed by [[sql-reference-warnings-instructions]] for the `:warnings` of `validation-result`, or `text`
+  when there are none."
+  [text {:keys [warnings repeated-warnings?] :as _validation-result}]
+  (if-let [warnings-text (sql-reference-warnings-instructions warnings repeated-warnings?)]
+    (str text "\n\n" warnings-text)
+    text))

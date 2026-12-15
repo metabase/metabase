@@ -1,7 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterprisePlugins } from "__support__/enterprise";
+import {
+  setupEnterpriseOnlyPlugin,
+  setupEnterprisePlugins,
+} from "__support__/enterprise";
 import {
   findRequests,
   setupCollectionByIdEndpoint,
@@ -31,6 +34,7 @@ import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
 import { TEST_METABOT_IDS } from "metabase/metabot/tests/utils";
 import { reinitialize } from "metabase/plugins";
 import type {
+  EnterpriseSettings,
   MetabotId,
   MetabotInfo,
   RecentItem,
@@ -93,13 +97,57 @@ const defaultSeedCollections = [
     },
   },
 ];
-const setup = async (
-  initialPathParam: MetabotId = TEST_METABOT_IDS.INTERNAL,
-  metabots: MetabotInfo[] = defaultMetabots,
+type SetupOpts = {
+  metabotId?: MetabotId;
+  metabots?: MetabotInfo[];
+  seedCollections?: typeof defaultSeedCollections;
+  settings?: EnterpriseSettings;
+  settingDefinitions?: SettingDefinition[];
+  hasContentVerificationFeature?: boolean;
+  hasOfficialCollectionsFeature?: boolean;
+  hasRemoteSyncFeature?: boolean;
+  hasLibraryFeature?: boolean;
+  hasEmbeddingFeature?: boolean;
+};
+
+const setup = async ({
+  metabotId = TEST_METABOT_IDS.INTERNAL,
+  metabots = defaultMetabots,
   seedCollections = defaultSeedCollections,
   settings = createMockSettings({ "llm-metabot-configured?": true }),
-  settingDefinitions: SettingDefinition[] = [],
-) => {
+  settingDefinitions = [],
+  hasContentVerificationFeature = false,
+  hasOfficialCollectionsFeature = false,
+  hasRemoteSyncFeature = false,
+  hasLibraryFeature = false,
+  hasEmbeddingFeature = false,
+}: SetupOpts = {}) => {
+  mockSettings({
+    "token-features": createMockTokenFeatures({
+      content_verification: hasContentVerificationFeature,
+      official_collections: hasOfficialCollectionsFeature,
+      remote_sync: hasRemoteSyncFeature,
+      library: hasLibraryFeature,
+      embedding_sdk: hasEmbeddingFeature,
+    }),
+  });
+  if (hasEmbeddingFeature) {
+    setupEnterprisePlugins();
+    setupCustomVizPluginListEndpoint([]);
+  }
+  if (hasContentVerificationFeature) {
+    setupEnterpriseOnlyPlugin("content_verification");
+  }
+  if (hasOfficialCollectionsFeature) {
+    setupEnterpriseOnlyPlugin("official_collections");
+  }
+  if (hasRemoteSyncFeature) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
+  if (hasLibraryFeature) {
+    setupEnterpriseOnlyPlugin("library");
+  }
+
   setupPropertiesEndpoints(settings);
   setupSettingsEndpoints(settingDefinitions);
   setupMetabotsEndpoints(metabots);
@@ -125,8 +173,7 @@ const setup = async (
     }),
   );
 
-  const metabot =
-    metabots.find((mb) => mb.id === initialPathParam) ?? metabots[0];
+  const metabot = metabots.find((mb) => mb.id === metabotId) ?? metabots[0];
 
   const view = renderWithProviders(<MetabotSettingsPanel metabot={metabot} />, {
     storeInitialState: {
@@ -157,16 +204,13 @@ const setupQueryExecution = ({
   envName?: string;
   metabotEnabled?: boolean;
 } = {}) =>
-  setup(
-    TEST_METABOT_IDS.INTERNAL,
-    defaultMetabots,
-    defaultSeedCollections,
-    createMockSettings({
+  setup({
+    settings: createMockSettings({
       "llm-metabot-configured?": true,
       "metabot-enabled?": metabotEnabled,
       "metabot-query-execution-enabled?": enabled,
     }),
-    [
+    settingDefinitions: [
       createMockSettingDefinition({
         key: "metabot-enabled?",
         value: metabotEnabled,
@@ -178,31 +222,12 @@ const setupQueryExecution = ({
         env_name: envName,
       }),
     ],
-  );
+  });
 
 const getLastSettingUpdateCall = (settingKey: string) =>
   fetchMock.callHistory.lastCall(
     `path:/api/setting/${encodeURIComponent(settingKey)}`,
   );
-
-const setupEmbeddingPlugin = () => {
-  mockSettings({
-    "token-features": createMockTokenFeatures({
-      embedding_sdk: true,
-    }),
-  });
-  setupEnterprisePlugins();
-  setupCustomVizPluginListEndpoint([]);
-};
-
-const setupContentVerificationPlugin = () => {
-  mockSettings({
-    "token-features": createMockTokenFeatures({
-      content_verification: true,
-    }),
-  });
-  setupEnterprisePlugins();
-};
 
 describe("MetabotSettingsPanel", () => {
   mockGetBoundingClientRect();
@@ -239,27 +264,34 @@ describe("MetabotSettingsPanel", () => {
   });
 
   it("should render a selected collection for embedded metabot", async () => {
-    setupEmbeddingPlugin();
-    await setup(TEST_METABOT_IDS.EMBEDDED);
+    await setup({
+      metabotId: TEST_METABOT_IDS.EMBEDDED,
+      hasEmbeddingFeature: true,
+    });
     expect(await screen.findByText("Collection Two")).toBeInTheDocument();
   });
 
   it("should render a root collection if collection_id is null for metabot", async () => {
-    setupEmbeddingPlugin();
-    await setup(TEST_METABOT_IDS.EMBEDDED, [
-      createMockMetabotInfo({
-        id: TEST_METABOT_IDS.EMBEDDED,
-        name: "Embedded Metabot",
-        entity_id: FIXED_METABOT_ENTITY_IDS.EMBEDDED,
-        collection_id: null,
-      }),
-    ]);
+    await setup({
+      metabotId: TEST_METABOT_IDS.EMBEDDED,
+      hasEmbeddingFeature: true,
+      metabots: [
+        createMockMetabotInfo({
+          id: TEST_METABOT_IDS.EMBEDDED,
+          name: "Embedded Metabot",
+          entity_id: FIXED_METABOT_ENTITY_IDS.EMBEDDED,
+          collection_id: null,
+        }),
+      ],
+    });
     expect(await screen.findByText("Our Analytics")).toBeInTheDocument();
   });
 
   it("should change selected collection for embedded metabot", async () => {
-    setupEmbeddingPlugin();
-    await setup(TEST_METABOT_IDS.EMBEDDED);
+    await setup({
+      metabotId: TEST_METABOT_IDS.EMBEDDED,
+      hasEmbeddingFeature: true,
+    });
 
     expect(
       fetchMock.callHistory.calls(
@@ -289,8 +321,10 @@ describe("MetabotSettingsPanel", () => {
   });
 
   it("should show special copy for embedded metabot", async () => {
-    setupEmbeddingPlugin();
-    await setup(TEST_METABOT_IDS.EMBEDDED);
+    await setup({
+      metabotId: TEST_METABOT_IDS.EMBEDDED,
+      hasEmbeddingFeature: true,
+    });
 
     expect(
       await screen.findByText(/embedding the metabot component/i),
@@ -298,8 +332,10 @@ describe("MetabotSettingsPanel", () => {
   });
 
   it("should toggle embedded metabot enabled state", async () => {
-    setupEmbeddingPlugin();
-    await setup(TEST_METABOT_IDS.EMBEDDED);
+    await setup({
+      metabotId: TEST_METABOT_IDS.EMBEDDED,
+      hasEmbeddingFeature: true,
+    });
 
     // Shows title but NOT description for embedded
     expect(
@@ -318,7 +354,7 @@ describe("MetabotSettingsPanel", () => {
     expect(call?.options?.body).toBe(JSON.stringify({ value: false }));
   });
 
-  it("should not show verification switch without content_verification feature", async () => {
+  it("should not show verification switch without curation features", async () => {
     await setup();
 
     expect(
@@ -330,9 +366,7 @@ describe("MetabotSettingsPanel", () => {
   });
 
   it("should show verification switch with content_verification feature", async () => {
-    setupContentVerificationPlugin();
-
-    await setup();
+    await setup({ hasContentVerificationFeature: true });
 
     expect(
       await screen.findByText("Verified or curated content"),
@@ -347,10 +381,38 @@ describe("MetabotSettingsPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("should allow enabling/disabling verified switch affecting use_verified_content", async () => {
-    setupContentVerificationPlugin();
+  it("should show verification switch with only official_collections feature", async () => {
+    await setup({ hasOfficialCollectionsFeature: true });
 
-    await setup();
+    expect(
+      await screen.findByRole("switch", {
+        name: "Only use verified or curated content",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("should show verification switch with only remote_sync feature", async () => {
+    await setup({ hasRemoteSyncFeature: true });
+
+    expect(
+      await screen.findByRole("switch", {
+        name: "Only use verified or curated content",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("should show verification switch with only library feature", async () => {
+    await setup({ hasLibraryFeature: true });
+
+    expect(
+      await screen.findByRole("switch", {
+        name: "Only use verified or curated content",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("should allow enabling/disabling verified switch affecting use_verified_content", async () => {
+    await setup({ hasContentVerificationFeature: true });
 
     const verifiedSwitch = await screen.findByRole("switch", {
       name: "Only use verified or curated content",
@@ -431,8 +493,10 @@ describe("MetabotSettingsPanel query execution", () => {
   });
 
   it("doesn't show query execution for embedded Metabot", async () => {
-    setupEmbeddingPlugin();
-    await setup(TEST_METABOT_IDS.EMBEDDED);
+    await setup({
+      metabotId: TEST_METABOT_IDS.EMBEDDED,
+      hasEmbeddingFeature: true,
+    });
 
     expect(await screen.findByText("Collection Two")).toBeInTheDocument();
     expect(

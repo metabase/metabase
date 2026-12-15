@@ -187,6 +187,7 @@
                 :database/settings
                 :database/is_audit
                 :database/is_attached_dwh
+                :database/is_stub
                 :database/details
                 :database/write_data_details
                 :database/admin_details
@@ -222,7 +223,7 @@
                                          #_resolved-query clojure.lang.IPersistentMap]
   [query-type model parsed-args honeysql]
   (merge (next-method query-type model parsed-args honeysql)
-         {:select [:id :db_id :name :display_name :schema :active :visibility_type :database_require_filter]
+         {:select [:id :db_id :name :display_name :schema :active :data_layer :database_require_filter]
           :from   [(t2/table-name :model/Table)]}))
 
 (t2/define-after-select :metadata/table

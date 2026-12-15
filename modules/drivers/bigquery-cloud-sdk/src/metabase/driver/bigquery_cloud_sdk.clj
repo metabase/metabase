@@ -27,6 +27,7 @@
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema :as lib.schema]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.http :as u.http]
@@ -34,7 +35,8 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :as perf])
+   [metabase.util.performance :as perf]
+   [metabase.warehouses.models.database :as database])
   (:import
    (clojure.core.async.impl.channels ManyToManyChannel)
    (clojure.lang PersistentList)
@@ -249,11 +251,16 @@
   (.listDatasets client project-id (u/varargs BigQuery$DatasetListOption [(BigQuery$DatasetListOption/pageSize 1)]))
   nil)
 
+(def ^:private list-datasets-page-size
+  "Datasets fetched per `datasets.list` request. Without it the API returns 50 a page: listing 3500 datasets took 72
+  requests and ~17s, and at 1000 a page it took 4 requests and ~2s. The API returns no more than 1000 a page."
+  1000)
+
 (defn- list-datasets
   "Fetch all datasets given database `details`, applying dataset filters if specified.
 
   When the filter names its datasets outright they are fetched by name. Listing is paginated over every dataset in
-  the project, which is unrelated to how many the filter keeps -- 3400 datasets took ~18s, past the
+  the project, which is unrelated to how many the filter keeps, and can take longer than the
   [[metabase.driver.settings/db-connection-timeout-ms]] budget that `can-connect?` runs under."
   [{:keys [dataset-filters-type dataset-filters-patterns] :as details} & {:keys [logging-schema-exclusions?]}]
   (let [client (database-details->client details)
@@ -266,7 +273,8 @@
         (when-not found
           (assert-project-reachable! client project-id))
         found)
-      (let [datasets (.listDatasets client project-id (u/varargs BigQuery$DatasetListOption))
+      (let [datasets (.listDatasets client project-id (u/varargs BigQuery$DatasetListOption
+                                                        [(BigQuery$DatasetListOption/pageSize list-datasets-page-size)]))
             inclusion-patterns (when (= "inclusion" dataset-filters-type) dataset-filters-patterns)
             exclusion-patterns (when (= "exclusion" dataset-filters-type) dataset-filters-patterns)]
         (for [^Dataset dataset (.iterateAll datasets)
@@ -1151,13 +1159,16 @@
             (thunk)
             (throw e)))))))
 
-(defmethod driver/execute-reducible-query :bigquery-cloud-sdk
-  [_driver {{sql :query, :keys [params]} :native, :as outer-query} _context respond]
+(mu/defmethod driver/execute-reducible-query :bigquery-cloud-sdk
+  [_driver                                              :- :keyword
+   {[{sql :native, params :params}] :stages, :as query} :- ::lib.schema/native-only-query
+   _context                                             :- ::driver/execute-reducible-query.context
+   respond                                              :- ::driver/execute-reducible-query.respond-fn]
   (let [database (driver-api/database (driver-api/metadata-provider))]
     (binding [bigquery.common/*bigquery-timezone-id* (effective-query-timezone-id database)]
       (log/tracef "Running BigQuery query in %s timezone" bigquery.common/*bigquery-timezone-id*)
       (let [sql (if (:include-user-id-and-hash (driver.conn/effective-details database) true)
-                  (str sql "\n\n-- " (driver-api/query->remark :bigquery-cloud-sdk outer-query))
+                  (str sql "\n\n-- " (driver-api/query->remark :bigquery-cloud-sdk query))
                   sql)]
         (*process-native* respond database sql params (driver-api/canceled-chan))))))
 
@@ -1180,12 +1191,14 @@
                               ;; clustering is the only index-equivalent, inlined as CLUSTER BY (no standalone DDL)
                               :index/fetch                      true
                               :index/inline-create              true
+                              :mbql-5-native-query-execution    true
                               :metadata/key-constraints         false
                               :metadata/table-existence-check   true
                               :native-pivot-tables              true
                               :nested-fields                    true
                               :now                              true
                               :percentile-aggregations          true
+                              :percentile-aggregations/discrete true
                               :regex/lookaheads-and-lookbehinds false
                               ;; we can't support `alter table .. rename ..` in general since it won't work for
                               ;; streaming tables
@@ -1266,7 +1279,7 @@
                               (assoc :dataset-filters-type "inclusion")
                               (assoc :dataset-filters-patterns dataset-id)
                               (dissoc :dataset-id))]
-      (bigquery.db/update-database-details! db-id updated-details)
+      (database/update-databases! [{:id db-id :details updated-details}])
       (assoc database :details updated-details))))
 
 ;; TODO: THIS METHOD SHOULD NOT BE UPDATING THE APP-DB (which it does in [convert-dataset-id-to-filters!])

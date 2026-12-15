@@ -8,6 +8,7 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -113,7 +114,6 @@
   "An MBQL 5 external query as the LLM wrote it, before [[execute-representations-query]] repairs and validates it: its
   keys are the LLM's until then."
   [:map {:closed                false
-         ::mr/deliberately-open true
          :description           "An LLM-authored MBQL 5 query, structurally unvalidated here; real validation happens at the entry-point boundaries."}])
 
 (def LLMQueryArgument
@@ -136,9 +136,12 @@
   `lib.normalize/normalize ::lib.schema/query`); the args schema here only asserts `:query`
   is map-shaped so the LLM-input forgiveness layer in repair has a chance to fix common
   shortcuts (missing `{}` options, etc.). Per `repr-plan.md` step 13, this schema deliberately
-  omits `:source_entity` and `:referenced_entities` — the query body is self-describing."
+  omits `:source_entity` and `:referenced_entities` — the query body is self-describing.
+
+  `:reasoning` is not published, and no code reads it. The schema still accepts it, so stored and new calls that send
+  it pass the closed-map check."
   [:map {:closed true}
-   [:reasoning {:optional true} :string]
+   [:reasoning {:optional true :metabot/unpublished true} :string]
    [:query LLMQueryArgument]
    shared/visualization-arg
    shared/show-chart-arg
@@ -434,7 +437,7 @@
                      (lib.metadata.protocols/table metadata-provider table-id)
                      (catch Exception _ nil))]
     (when (and (not (false? (:active table)))
-               (not (contains? #{:hidden :technical :cruft} (:visibility-type table))))
+               (not (contains? #{:hidden "hidden"} (:data-layer table))))
       table)))
 
 (def ^:private hidden-field-visibility-types
@@ -644,7 +647,7 @@
 (defn- uncurated-source!
   "Reject the query: a curated-only Metabot may not read `uncurated`, the `[kind id]` pairs it names."
   [uncurated]
-  (throw (ex-info (str "This Metabot only uses curated content (verified, official, or Library content), "
+  (throw (ex-info (str "This Metabot only uses curated content, "
                        "and the query reads a table, model, or metric that is not curated.")
                   {:agent-error? true
                    :status-code  400
@@ -681,7 +684,7 @@
         by-id     (if repr.resolve/*numeric-ids-allowed?*
                     (metabot.db/cards-with-ids (into [] (comp (filter pos-int?) (distinct)) refs))
                     [])
-        readable  (into #{} (comp (filter mi/can-read?) (map :id)) (t2/hydrate (into by-eid by-id) :can_read))
+        readable  (into #{} (map :id) (mi/readable (into by-eid by-id)))
         eid->card (into {} (comp (filter (comp readable :id)) (map (juxt :entity_id identity))) by-eid)
         id->card  (into {} (comp (filter (comp readable :id)) (map (juxt :id identity))) by-id)]
     (fn [ref]
@@ -1278,8 +1281,7 @@
 
   Pipeline:
     1. Convert to the string-keyed portable form the repair pipeline operates on.
-    2. Reject unknown stage keys, such as `aggreagation` for `aggregation`
-       ([[repr/assert-known-stage-keys!]]).
+    2. Normalize known stage keys and reject unknown or conflicting keys ([[repr/normalize-stage-keys]]).
     3. Resolve the database id from the first stage's `source-table:` / `source-card:`
        ([[resolve-database-id-from-first-stage]]) and build an application-DB-backed
        `MetadataProvider`.
@@ -1305,7 +1307,8 @@
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
-  Returns a map with `:structured-output` and `:instructions` keys. Throws with an
+  Returns a map with `:structured-output` and `:instructions` keys. `:repairs` in `:structured-output` names the
+  repair passes that changed the query ([[repr.repair/repairs]]). Throws with an
   `:agent-error?` ex-data flag when the LLM input is invalid, so the outer tool wrapper can
   surface a helpful message to the LLM without a stack trace.
 
@@ -1315,16 +1318,7 @@
   pass stamps `database:` into the portable form before lib.schema / resolve need it."
   [external-query]
   (let [parsed      (try
-                      ;; Step 1 — convert to the string-keyed portable form the repair pipeline
-                      ;; operates on.
-                      ;; Step 2 — boundary check that every stage's top-level keys are known.
-                      ;; Catches LLM-authored typos (e.g. `aggreagation` for `aggregation`)
-                      ;; that `lib.schema` does not enforce — `::lib.schema.mbql-stage/mbql` is
-                      ;; not a closed map, so unknown stage keys would otherwise be silently
-                      ;; dropped at resolve / lib.normalize time.
-                      (let [portable (repr/external-query->portable external-query)]
-                        (repr/assert-known-stage-keys! portable)
-                        portable)
+                      (repr/normalize-stage-keys (repr/external-query->portable external-query))
                       (catch clojure.lang.ExceptionInfo e
                         (throw (as-agent-input-error e))))
         database-id (resolve-database-id-from-first-stage parsed)
@@ -1381,7 +1375,10 @@
         {:structured-output {:query-id       query-id
                              :query          pmbql-query
                              :query-json     exported-repr
-                             :result-columns (result-columns-for-query pmbql-query mp)}
+                             :result-columns (result-columns-for-query pmbql-query mp)
+                             ;; For the `agent_used_tool` event only. The model reads `:output`, which does
+                             ;; not hold it, and persistence does not store it.
+                             :repairs        (repr.repair/repairs repaired)}
          :instructions      (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
@@ -1413,8 +1410,8 @@
              "source table and columns.")
 
         "Failed to replace metric"
-        (str "Metabase could not expand a metric reference. Check that it is in an aggregation and applies "
-             "to this stage's source.")
+        (str (appearance/application-name) " could not expand a metric reference. Check that it is in an "
+             "aggregation and applies to this stage's source.")
 
         nil))))
 
@@ -1431,7 +1428,7 @@
                  (not-any? #(or (= 403 (:status-code (ex-data %)))
                                 (instance? java.sql.SQLException %)
                                 (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str "Metabase could not prepare this query to run: "
+          (throw (ex-info (str (appearance/application-name) " could not prepare this query to run: "
                                message)
                           {:agent-error? true
                            :error        :query-preprocessing-failed
@@ -1483,15 +1480,13 @@
 
   See repr-plan.md step 18."
   [{:keys [query-id query query-json result-columns]}]
-  (let [legacy-query (when (and (map? query) (:lib/type query))
-                       #_{:clj-kondo/ignore [:discouraged-var]}
-                       (lib/->legacy-MBQL query))]
-    {:query-type    "notebook"
-     :query-id      query-id
-     :database_id   (:database legacy-query)
-     :query-content (query-json->llm-content query-json)
-     :result        (when (seq result-columns)
-                      {:result_columns result-columns})}))
+  {:query-type    "notebook"
+   :query-id      query-id
+   :database_id   (when (and (map? query) (:lib/type query))
+                    (:database query))
+   :query-content (query-json->llm-content query-json)
+   :result        (when (seq result-columns)
+                    {:result_columns result-columns})})
 
 (defn- structured->chart-xml
   "Render the full chart XML for the construct_notebook_query tool result."
@@ -1512,13 +1507,11 @@
 (def ^:private tool-description
   "What the model is told `construct_notebook_query` is."
   (str
-   "Construct and visualize a notebook query from a metric, model, or table.\n"
+   "Construct and visualize a notebook query from a metric, model, or table. "
+   "Prefer it whenever a notebook query can answer the question; it takes an MBQL 5 query as a JSON object.\n"
    "\n"
-   "Accepts an MBQL 5 query as a JSON object matching `::lib.schema/external-query`, plus a\n"
-   "short, human-friendly `title` shown above the resulting chart. Also provide a concise\n"
-   "one- or two-sentence `description` of what the chart shows (the metric, the grouping, and\n"
-   "any notable filter); if the chart is saved, it becomes the description of the saved question. See\n"
-   "`resources/metabot/prompts/tools/construct_notebook_query.md` for the prompt contract."))
+   "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
+   "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
 
 (defn- chart-instructions
   "What to tell the model to do with the chart it just got."
@@ -1542,7 +1535,7 @@
   (te/lines
    "Your query has been created."
    ""
-   (instructions/query-hidden-instructions-for query-id)
+   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
 

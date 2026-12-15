@@ -87,20 +87,17 @@ jobs:
       CYPRESS_MB_PRO_CLOUD_TOKEN: ${{ secrets.STAGING_MB_PRO_CLOUD_TOKEN }}
       CYPRESS_MB_PRO_SELF_HOSTED_TOKEN: ${{ secrets.STAGING_MB_PRO_SELF_HOSTED_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           submodules: true
           token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
 
-      - name: Setup python-runner
-        if: ${{ inputs.name == 'python' }}
-        uses: ./.github/actions/setup-python-runner
-        with:
-          metabase-automation-token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
-
-      - name: Prepare Docker containers
+      # Images pull in the background while the toolchain installs; "Wait for Docker containers" below
+      # blocks on them just before Metabase starts.
+      - name: Start Docker containers
         uses: ./.github/actions/e2e-prepare-containers
         with:
+          mode: start
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           maildev: true
@@ -112,6 +109,12 @@ jobs:
           mysql: true
           mongo: true
           mocksaml: true
+
+      - name: Setup python-runner
+        if: ${{ inputs.name == 'python' }}
+        uses: ./.github/actions/setup-python-runner
+        with:
+          metabase-automation-token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
 
       - name: Retrieve uberjar artifact for ${{ inputs.edition }}
         uses: ./.github/actions/fetch-artifact
@@ -134,11 +137,33 @@ jobs:
           test-plan-artifact-id: ${{ inputs.test-plan-artifact-id }}
           require-download: true
 
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
+      # Running the uberjar only needs a JDK. The Clojure CLI and the M2 cache are for compiling CLJS,
+      # which "Prepare back-end environment" below sets up only when there is no pre-built CLJS.
+      - name: Prepare JDK
+        uses: actions/setup-java@v5.2.0
+        with:
+          java-version: "25"
+          distribution: "temurin"
 
-      # Overlap backend startup with Cypress preparation and the CLJS download.
-      # The runner exits once the detached Java process passes its health check.
+      - name: Wait for Docker containers
+        uses: ./.github/actions/e2e-prepare-containers
+        # Same services as "Start Docker containers": these inputs pick the ports to wait on.
+        with:
+          mode: wait
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          maildev: true
+          openldap: true
+          webhook: true
+          snowplow: true
+          metaplow: true
+          postgres: true
+          mysql: true
+          mongo: true
+          mocksaml: true
+
+      # Metabase boots in the background while Cypress and the CLJS bundle are prepared. "Wait for
+      # Metabase" blocks on it before anything talks to the backend.
       - name: Start Metabase in background
         id: metabase-start
         background: true
@@ -182,6 +207,10 @@ jobs:
           name: e2e-cljs-${{ github.event.pull_request.head.sha || github.sha }}
           path: target/cljs_dev
 
+      - name: Prepare back-end environment
+        if: steps.prebuilt-cljs.outcome != 'success'
+        uses: ./.github/actions/prepare-backend
+
       - name: Compile CLJS
         if: steps.prebuilt-cljs.outcome != 'success'
         run: bun run build-pure:cljs
@@ -189,23 +218,62 @@ jobs:
       # Export this job's numeric GitHub job id as $JOB_ID for the Cypress runs
       # below (ci-conductor failed-tests reporting reads it in after:spec).
       # Snapshot generation is itself a Cypress run that fires after:spec, so
-      # this must precede it. Placed late, not after checkout: the Actions jobs
-      # API is eventually consistent, so the longer the job has been alive the
-      # more reliably the lookup resolves. JOB_ID exported here persists to the
-      # steps below. DEV-1999.
+      # this must precede it. JOB_ID exported here persists to the steps below.
+      # DEV-1999.
       - uses: ./.github/actions/resolve-job-id
+
+      - name: Wait for Metabase
+        wait: metabase-start
+
+      # The snapshot job runs alongside this one rather than ahead of it, so its artifact is often
+      # ready by the time this job gets here. Waiting is capped at a little more than generating the
+      # snapshots costs (~1 min), so a slow or failed snapshot job never delays this job by much.
+      - name: Wait for database snapshots
+        id: wait-snapshots
+        if: ${{ inputs.snapshots-artifact != '' && inputs.edition == 'ee' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/github-script@v9
+        env:
+          SNAPSHOTS_ARTIFACT: ${{ inputs.snapshots-artifact }}
+          MAX_WAIT_SECONDS: 90
+        with:
+          script: | # js
+            const name = process.env.SNAPSHOTS_ARTIFACT;
+            const deadline = Date.now() + Number(process.env.MAX_WAIT_SECONDS) * 1000;
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+            while (true) {
+              try {
+                const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: context.runId,
+                  name,
+                  per_page: 1,
+                });
+                if (data.artifacts.some((artifact) => !artifact.expired)) {
+                  console.log(`${name} is available`);
+                  return;
+                }
+              } catch (error) {
+                console.log(`Looking up ${name} failed, retrying: ${error.message}`);
+              }
+              if (Date.now() >= deadline) {
+                core.setFailed(`${name} is not available yet; generating the snapshots in this job instead`);
+                return;
+              }
+              await sleep(10_000);
+            }
 
       - name: Download database snapshots
         id: snapshots
-        if: ${{ inputs.snapshots-artifact != '' && inputs.edition == 'ee' }}
+        if: ${{ steps.wait-snapshots.outcome == 'success' }}
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: ${{ inputs.snapshots-artifact }}
           path: e2e
-
-      - name: Wait for Metabase
-        wait: metabase-start
 
       - name: Generate database snapshots
         if: ${{ steps.snapshots.outcome != 'success' }}
@@ -233,7 +301,7 @@ jobs:
         run: |
           echo "Running tests with specs: $SPEC_PATH"
           node e2e/runner/run_cypress_ci.js e2e \
-            --expose grepTags="-@mongo+-@python+-@OSS" \
+            --expose grepTags="-@python+-@OSS" \
             --spec "$SPEC_PATH"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
@@ -251,7 +319,7 @@ jobs:
         run: |
           echo "Running tests with specs: $SPEC_PATH"
           node e2e/runner/run_cypress_ci.js e2e \
-          --expose grepTags="${{ inputs.tags || '-@mongo+-@python+-@OSS' }}" \
+          --expose grepTags="${{ inputs.tags || '-@python+-@OSS' }}" \
           --spec "$SPEC_PATH"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true

@@ -1,4 +1,5 @@
 import { DataApp, InteractiveQuestion } from "@metabase/embedding-sdk-react";
+import { useState } from "react";
 
 import { ORDERS_QUESTION_ID } from "e2e/support/cypress_sample_instance_data";
 import type { EmbeddedDataApp } from "e2e/support/helpers";
@@ -132,6 +133,80 @@ describe("scenarios > embedding-sdk > data app component", () => {
     cy.get("@ssoSession.all").should("have.length", 2);
   });
 
+  it("navigates within the app when the host changes the path", () => {
+    mockAuthProviderAndJwtSignIn();
+
+    cy.get<EmbeddedDataApp>("@app").then(({ slug }) =>
+      mountSdkContent(<HostWithNavigation slug={slug} />),
+    );
+
+    appIframe()
+      .findByLabelText("Order count", { timeout: 30_000 })
+      .should("have.text", "18760");
+
+    appIframe().findByTestId("current-pathname").should("have.text", "/orders");
+    appIframe().findByLabelText("Notes").type("Keep this note");
+
+    cy.log("host navigates to another route of the same app");
+    cy.findByRole("button", { name: "Host: order details" }).click();
+
+    appIframe()
+      .findByTestId("current-pathname")
+      .should("have.text", "/orders/details");
+
+    cy.get<HTMLIFrameElement>(APP_FRAME)
+      .its("0.contentWindow.location.search")
+      .should("eq", "?tab=summary");
+
+    cy.log("iframe is not reloaded");
+    appIframe().findByLabelText("Notes").should("have.value", "Keep this note");
+
+    cy.log("host navigates back");
+    cy.findByRole("button", { name: "Host: orders" }).click();
+
+    appIframe().findByTestId("current-pathname").should("have.text", "/orders");
+
+    cy.get<HTMLIFrameElement>(APP_FRAME)
+      .its("0.contentWindow.location.search")
+      .should("eq", "");
+
+    appIframe().findByLabelText("Notes").should("have.value", "Keep this note");
+  });
+
+  it("navigates back to the host's path after the user navigates inside the app", () => {
+    mockAuthProviderAndJwtSignIn();
+
+    cy.get<EmbeddedDataApp>("@app").then(({ slug }) => {
+      mountSdkContent(<HostWithNavigation slug={slug} />);
+
+      appIframe()
+        .findByLabelText("Order count", { timeout: 30_000 })
+        .should("have.text", "18760");
+
+      cy.log("user navigates inside the app");
+      appIframe().findByRole("button", { name: "Order details" }).click();
+
+      appIframe()
+        .findByTestId("current-pathname")
+        .should("have.text", "/orders/details");
+
+      cy.log("host path follows the app");
+      cy.findByTestId("host-path").should(
+        "have.text",
+        `${slug}/orders/details?tab=summary`,
+      );
+
+      cy.log("host navigates back to its previous path");
+      cy.findByRole("button", { name: "Host: orders" }).click();
+
+      appIframe()
+        .findByTestId("current-pathname")
+        .should("have.text", "/orders");
+
+      cy.findByTestId("host-path").should("have.text", `${slug}/orders`);
+    });
+  });
+
   function trackFrameSessionRequests() {
     const requests = new Set<MessageEventSource>();
 
@@ -164,6 +239,30 @@ describe("scenarios > embedding-sdk > data app component", () => {
   }
 });
 
+function HostWithNavigation({ slug }: { slug: string }) {
+  const [path, setPath] = useState(`${slug}/orders`);
+
+  return (
+    <>
+      <button type="button" onClick={() => setPath(`${slug}/orders`)}>
+        Host: orders
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setPath(`${slug}/orders/details?tab=summary`)}
+      >
+        Host: order details
+      </button>
+
+      <p data-testid="host-path">{path}</p>
+      <DataApp path={path} onPathChange={setPath} height={300} />
+    </>
+  );
+}
+
+const appIframe = () => dataAppIframe(0, 1);
+
 const expireProviderAndFrameSessions = (sessionAlias: string) =>
   cy.get<MetabaseEmbeddingSessionToken>(sessionAlias).then(({ exp }) => {
     expect(exp).to.be.a("number");
@@ -182,10 +281,10 @@ const expireProviderAndFrameSessions = (sessionAlias: string) =>
     });
   });
 
-const dataAppIframe = (index: number) =>
+const dataAppIframe = (index: number, count = 2) =>
   cy
     .get<HTMLIFrameElement>(APP_FRAME)
-    .should("have.length", 2)
+    .should("have.length", count)
     .eq(index)
     .its("0.contentDocument.body")
     .should("not.be.empty")

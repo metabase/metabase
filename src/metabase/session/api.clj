@@ -8,6 +8,7 @@
    [metabase.api.open-api :as open-api]
    [metabase.appearance.core :as appearance]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.auth-identity.models.auth-identity :as models.auth-identity]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.settings :as channel.settings]
    [metabase.config.core :as config]
@@ -109,9 +110,18 @@
            (throw (ex-info (str (:message result)) {:errors {:_error (:error result)}
                                                     :status-code 401}))))))))
 
-(mu/defn- email-login :- [:maybe [:or session.schema/SessionSchema [:map [:mfa/pending? [:= true]]]]]
+(def ^:private LoginResult
+  "What a login returns in place of throwing: a new Session, an MFA-pending result map when a second factor is
+  required, or a password-reset-required result map when an admin has forced the user to set a new password."
+  [:or
+   session.schema/SessionSchema
+   [:map [:mfa/pending? [:= true]]]
+   [:map {:closed true} [:password-reset-required? [:= true]]]])
+
+(mu/defn- email-login :- [:maybe LoginResult]
   "Find a matching `User` if one exists and return a new Session for them (or an MFA-pending result
-  map when a second factor is required), or `nil` if they couldn't be authenticated."
+  map when a second factor is required, or a password-reset-required result map when an admin has forced them to set
+  a new password), or `nil` if they couldn't be authenticated."
   [username    :- ms/NonBlankString
    password    :- [:maybe ms/NonBlankString]
    device-info :- request/DeviceInfo]
@@ -120,6 +130,8 @@
                                       :password password
                                       :device-info device-info})]
     (cond
+      ;; only reached with the right password, so it tells nobody without it that the account is locked
+      (= :password-reset-required (:error result)) {:password-reset-required? true}
       (contains? #{:invalid-credentials :server-error :authentication-expired} (:error result)) nil
       (:success? result) (if (:mfa/pending? result) result (:session result))
       :else (throw (ex-info (str (:message result)) {:errors {:_error (:error result)}
@@ -131,9 +143,10 @@
   (when-not throttling-disabled?
     (throttle/check throttler throttle-key)))
 
-(mu/defn- login :- [:or session.schema/SessionSchema [:map [:mfa/pending? [:= true]]]]
+(mu/defn- login :- LoginResult
   "Attempt to login with different available methods with `username` and `password`, returning a new Session (or an
-  MFA-pending result map when a second factor is required) or throwing an Exception if login could not be completed."
+  MFA-pending or password-reset-required result map, see [[LoginResult]]) or throwing an Exception if login could not
+  be completed."
   [username    :- ms/NonBlankString
    password    :- ms/NonBlankString
    device-info :- request/DeviceInfo]
@@ -254,6 +267,12 @@
         do-login   (fn []
                      (let [result (login username password (request/device-info request))]
                        (cond
+                         ;; The password was right, but an admin has forced a reset, so it no longer signs anyone in.
+                         ;; Tells the client to explain that and offer a reset email. No cookies are set.
+                         (:password-reset-required? result)
+                         {:status 200
+                          :body   {:password_reset_required true}}
+
                          ;; First factor OK, but this user does not have a second factor enrolled. However the
                          ;; instance is configured to require MFA, so force this user to enroll a second factor.
                          ;; Expects the user to send a POST /mfa/enroll.
@@ -294,7 +313,7 @@
   [_route-params _query-params _body {:keys [metabase-session-key], :as _request}]
   (api/check-404 (not-empty metabase-session-key))
   (let [session-key-hashed (session/hash-session-key metabase-session-key)
-        rows-ended         (session.db/end-sessions! {:key_hashed session-key-hashed} "logout" :self)]
+        rows-ended         (session/end-session-for-key! session-key-hashed "logout" :self)]
     ;; clear the cookie even when no row matched (e.g. a session hashed under a previous secret), or the browser
     ;; would keep resending the dead cookie
     (request/clear-session-cookie
@@ -321,11 +340,11 @@
     (let [grant-ends-at (get-in auth-identity [:credentials :grant_ends_at])]
       (when (and grant-ends-at (t/before? (t/instant) (t/instant grant-ends-at)))
         (let [token (auth-identity/generate-reset-token user-id)]
-          (session.db/set-auth-identity-credentials! (:id auth-identity)
-                                                     {:token_hash   (u.password/hash-bcrypt token)
-                                                      :expires_at   (t/plus (t/instant) (t/hours 48))
-                                                      :grant_ends_at grant-ends-at
-                                                      :consumed_at  nil})
+          (models.auth-identity/update-auth-identities! [{:id          (:id auth-identity)
+                                                          :credentials {:token_hash    (u.password/hash-bcrypt token)
+                                                                        :expires_at    (t/plus (t/instant) (t/hours 48))
+                                                                        :grant_ends_at grant-ends-at
+                                                                        :consumed_at   nil}}])
           token)))))
 
 (defn- forgot-password-impl
@@ -469,8 +488,11 @@
   (let [auth-result (auth-identity/with-fallback auth-identity/authenticate
                       [:provider/support-access-grant
                        :provider/emailed-secret-password-reset]
-                      {:token token})]
-    {:valid (:success? auth-result)}))
+                      {:token token})
+        valid?      (true? (:success? auth-result))]
+    ;; whether an admin forced this reset, so the page can say why the user is setting a new password
+    {:valid                   valid?
+     :password_reset_required (boolean (and valid? (auth-identity/password-reset-required? (:user-id auth-result))))}))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

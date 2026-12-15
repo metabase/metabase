@@ -7,7 +7,6 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { useModalOpen } from "metabase/common/hooks/use-modal-open";
-import { useUniqueId } from "metabase/common/hooks/use-unique-id";
 import { ActionIcon, Box, Icon, Modal, TextInput } from "metabase/ui";
 import resizeObserver from "metabase/utils/resize-observer";
 import type { RecentContexts } from "metabase-types/api";
@@ -121,8 +120,6 @@ export function EntityPickerModal({
     { capture: true },
   );
 
-  const titleId = useUniqueId("entity-picker-modal-title-");
-
   const modalContentResizeHandler = useCallback(
     (entry: ResizeObserverEntry) => {
       const width = entry.contentRect.width;
@@ -176,7 +173,6 @@ export function EntityPickerModal({
       <Modal.Overlay />
       <Modal.Content
         className={S.modalContent}
-        aria-labelledby={titleId}
         miw={`min(${modalContentMinWidth}px, 80vw)`}
         w="fit-content"
         maw="80vw"
@@ -188,9 +184,7 @@ export function EntityPickerModal({
           pb="1rem"
           bg="background_page-primary"
         >
-          <Modal.Title id={titleId} fz="lg">
-            {title}
-          </Modal.Title>
+          <Modal.Title fz="lg">{title}</Modal.Title>
           <Modal.CloseButton size={21} pos="relative" top="1px" />
         </Modal.Header>
         <Modal.Body className={S.modalBody} p="0">
@@ -234,7 +228,7 @@ const SearchInput = ({
       classNames={{ input: S.textInput }}
       data-autofocus
       type="search"
-      leftSection={<Icon name="search" size={16} />}
+      leftSection={<Icon name="search" />}
       miw="min(400px, 100%)"
       placeholder={t`Search…`}
       value={localValue}
@@ -247,13 +241,14 @@ const SearchInput = ({
         value.length ? (
           <ActionIcon
             variant="subtle"
+            size="sm"
             onClick={() => {
               setLocalValue("");
               onChange("");
             }}
             data-testid="clear-search"
           >
-            <Icon name="close" size={16} />
+            <Icon name="close" />
           </ActionIcon>
         ) : null
       }

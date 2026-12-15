@@ -16,8 +16,7 @@
    [metabase.lib.test-util.metadata-providers.merged-mock :as merged-mock]
    [metabase.lib.util :as lib.util]
    [metabase.types.core :as types]
-   [metabase.util.malli :as mu]
-   [metabase.util.match :as match]))
+   [metabase.util.malli :as mu]))
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
@@ -78,14 +77,19 @@
                                          :fields [[:field (meta/id :venues :id) nil]]
                                          :filters [[:= [:expression "math"] 2]]}}))))
   (testing "filling in works for nested join queries"
-    (let [clause (as-> (lib/expression (lib.tu/venues-query) "CC" (lib/+ 1 1)) $q
-                   (lib/join-clause $q [(lib/= (meta/field-metadata :venues :id)
-                                               (lib/expression-ref $q "CC"))]))
-          query (lib/join (lib.tu/venues-query) clause)
-          ;; Make a legacy query but don't put types in :field and :expression
-          converted-query (lib.convert/->mbql5
-                           (match/replace-all (lib.convert/->legacy-MBQL query)
-                             #'map? (dissoc &match :base-type :effective-type)))]
+    ;; A legacy query without types in :field and :expression
+    (let [converted-query (lib.convert/->mbql5
+                           {:database (meta/id)
+                            :type     :query
+                            :query    {:source-table (meta/id :venues)
+                                       :joins        [{:fields       :all
+                                                       :strategy     :left-join
+                                                       :alias        "Venues_2"
+                                                       :condition    [:=
+                                                                      [:field (meta/id :venues :id) {:join-alias "Venues_2"}]
+                                                                      [:expression "CC"]]
+                                                       :source-query {:source-table (meta/id :venues)
+                                                                      :expressions  {"CC" [:+ 1 1]}}}]}})]
       (is (=? {:stages [{:joins [{:conditions [[:= {}
                                                 [:field {:base-type :type/BigInteger} (meta/id :venues :id)]
                                                 [:expression
@@ -196,6 +200,7 @@
       false :question (assoc (lib.tu/venues-query) :database nil) ; database unknown - no permissions
       true  :question (lib/native-query meta/metadata-provider "SELECT")
       false :question (lib/native-query meta/metadata-provider "")
+      false :metric   (lib/native-query meta/metadata-provider "SELECT")
       false :metric   (lib.tu/venues-query)
       true  :metric   (-> (lib.tu/venues-query)
                           (lib/aggregate (lib/count)))
@@ -237,6 +242,7 @@
       false :question (assoc (lib.tu/venues-query) :database nil)           ; database unknown - no permissions
       true  :question (lib/native-query meta/metadata-provider "SELECT")
       false :question (lib/native-query meta/metadata-provider "")
+      false :metric   (lib/native-query meta/metadata-provider "SELECT")
       false :metric   (lib.tu/venues-query)
       true  :metric   (-> (lib.tu/venues-query)
                           (lib/aggregate (lib/count)))
@@ -523,8 +529,7 @@
                        (lib/aggregate (lib/sum (meta/field-metadata :venues :price)))
                        (lib/breakout (meta/field-metadata :venues :category-id))
                        (lib/breakout (meta/field-metadata :venues :latitude))
-                       (lib/breakout (meta/field-metadata :venues :longitude))
-                       lib.convert/->legacy-MBQL)}
+                       (lib/breakout (meta/field-metadata :venues :longitude)))}
         base-mp (lib.tu/mock-metadata-provider
                  meta/metadata-provider
                  {:cards [(assoc base-card :id question-id           :type :question)
@@ -539,8 +544,7 @@
                       :source-card-id model-id
                       :dataset-query
                       (-> (lib/query base-mp (lib.metadata/card base-mp model-id))
-                          (lib/aggregate (lib/count))
-                          lib.convert/->legacy-MBQL)
+                          (lib/aggregate (lib/count)))
                       :type :metric}]})]
     (is (=? {:lib/type :mbql/query
              :database (meta/id)
@@ -643,3 +647,13 @@
          (with-redefs [lib.convert/->mbql5 (fn [& _] (throw (Error. "boom")))]
            (is (thrown? Error
                         (lib/query meta/metadata-provider legacy))))))))
+
+(deftest ^:parallel with-parameters-test
+  (let [query      (lib/native-query meta/metadata-provider "SELECT * FROM venues WHERE id = {{id}}")
+        parameters [{:id "id" :type :number :target [:variable [:template-tag "id"]] :value 1}]]
+    (testing "the query carries the given parameters"
+      (is (= parameters (:parameters (lib/with-parameters query parameters)))))
+    (testing "new parameters replace the old ones"
+      (is (= [] (:parameters (lib/with-parameters (lib/with-parameters query parameters) [])))))
+    (testing "nil removes them"
+      (is (not (contains? (lib/with-parameters (lib/with-parameters query parameters) nil) :parameters))))))

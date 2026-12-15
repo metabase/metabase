@@ -7,13 +7,13 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
-   [metabase.util.log :as log]
-   [toucan2.core :as t2]))
+   [metabase.util.log :as log]))
 
 (defn handle-agent-error
   "Return an output for legacy agent errors, rethrowing declared tool errors and other exceptions.
@@ -511,7 +511,7 @@
   Only cards visible to the current user are returned, excluding those backed by a destination
   (routed) database (see [[destination-db-ids]])."
   [metabot-id & {:keys [limit]}]
-  (let [cards (metabot.db/metabot-metrics-and-models metabot-id limit)
+  (let [cards (metabot.db/metabot-metrics-and-models metabot-id (metabot.curation/feature-gates) limit)
         destination-ids (destination-db-ids (into #{} (keep :database_id) cards))]
     (if (seq destination-ids)
       (remove #(contains? destination-ids (:database_id %)) cards)
@@ -537,7 +537,7 @@
   (when (seq card-ids)
     (into {}
           (u/index-by :id)
-          (filterv mi/can-read? (t2/hydrate (metabot.db/card-source-rows card-ids) :can_read)))))
+          (mi/readable (metabot.db/card-source-rows card-ids)))))
 
 (defn card-source-table-id
   "Return the ID of the table that the card with `card-id` reads from, following its source cards.

@@ -3,21 +3,28 @@
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [honey.sql :as sql]
    [java-time.api :as t]
    [java-time.clock]
+   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.global-system.mutable-component :as mc]
    [metabase.llm.settings :as llm.settings]
+   [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.tools.search :as metabot.search]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.test-util :as search.tu]
    [metabase.server.settings :as server.settings]
    [metabase.session.api :as session.api]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.testing-api.api :as testing]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
-   [metabase.util.queue :as queue]))
+   [metabase.util.queue :as queue]
+   [metabase.util.throttle :as u.throttle]))
 
 (set! *warn-on-reflection* true)
 
@@ -128,13 +135,13 @@
   (let [snapshot-name (str (random-uuid))]
     (mt/with-temp-empty-app-db [_conn :h2]
       (jdbc/execute! {:datasource (mdb/app-db)} ["create table test_table (a int)"])
-      (jdbc/execute! {:datasource (mdb/app-db)} ["insert into test_table (a) values (1)"])
+      (jdbc/execute! {:datasource (mdb/app-db)} (sql/format {:insert-into :test_table :columns [:a] :values [[1]]} {:quoted false}))
       (jdbc/execute! {:datasource (mdb/app-db)} ["create or replace view test_view as select a from test_table"])
       (jdbc/execute! {:datasource (mdb/app-db)} ["alter table test_table add column b int"])
       (#'testing/save-snapshot! snapshot-name))
     (mt/with-temp-empty-app-db [_conn :h2]
       (#'testing/restore-snapshot! snapshot-name)
-      (is (= [{:a 1}] (jdbc/query {:datasource (mdb/app-db)} ["select a from test_view"]))))))
+      (is (= [{:a 1}] (jdbc/query {:datasource (mdb/app-db)} (sql/format {:select [:a] :from [:test_view]} {:quoted false})))))))
 
 (deftest set-time-test
   (try
@@ -159,7 +166,7 @@
 (deftest reset-throttlers-test
   (let [throttler (:username @#'session.api/login-throttlers)]
     (try
-      (reset! (:attempts throttler) (list ["someone@metabase.test" (System/currentTimeMillis)]))
+      (reset! (:attempts throttler) (list ["someone@metabase.test" (u.throttle/now-ms)]))
       (testing "POST /api/testing/reset-throttlers clears accumulated throttle state"
         (is (= {:success true}
                (mt/user-http-request :rasta :post 200 "testing/reset-throttlers")))
@@ -201,3 +208,150 @@
     (testing "a nil value unsets it"
       (is (nil? (mt/user-http-request :rasta :put 204 "testing/isolated-origin" {:value nil})))
       (is (nil? (server.settings/isolated-origin))))))
+
+(deftest ^:parallel metabot-retrieve-is-for-admins-test
+  (is (= "You don't have permissions to do that."
+         (mt/user-http-request :rasta :post 403 "testing/metabot/retrieve"
+                               {:retriever "general", :arguments {:keyword_queries ["orders"]}}))))
+
+(deftest metabot-retrieve-debug-test
+  (search.tu/with-legacy-search
+    (let [body   {:retriever "general", :arguments {:keyword_queries [(str (random-uuid))]}}
+          replay #(mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve" %)]
+      (doseq [[rule k] [[:cutoff nil] [:floor 12]]]
+        (mt/with-temporary-setting-values [metabot-search-vector-selection rule
+                                           metabot-search-vector-k         12]
+          (let [plain (replay body)]
+            (is (= #{:output} (set (keys plain))))
+            (is (= (assoc plain :debug {:engines          ["in-place"]
+                                        :vector_selection (name rule)
+                                        :vector_k         k
+                                        :candidates       0
+                                        :close_candidates 0
+                                        :page_candidates  0
+                                        :visible          0
+                                        :beyond_page      0})
+                   (replay (assoc body :debug true))))))))))
+
+(deftest metabot-retrieve-context-test
+  (let [seen (atom [])
+        body {:retriever   "nlq"
+              :arguments   {:keyword_queries ["orders"]}
+              :for_user_id (mt/user->id :rasta)
+              :metabot_id  metabot.config/embedded-metabot-id}]
+    (mt/with-dynamic-fn-redefs [metabot.search/search (fn [{:keys [profile-id metabot]}]
+                                                        (swap! seen conj [api/*current-user-id* api/*is-superuser?*
+                                                                          profile-id (:entity_id metabot)])
+                                                        [])]
+      (mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve" body)
+      (mt/user-http-request :rasta :post 403 "testing/metabot/retrieve"
+                            (assoc body :debug true :for_user_id (mt/user->id :crowberto)))
+      (mt/user-http-request :crowberto :post 404 "testing/metabot/retrieve" (assoc body :for_user_id Integer/MAX_VALUE))
+      (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve" (assoc body :metabot_id "missing-metabot"))
+      (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve" (assoc body :debug true :retriever "library"))
+      (is (= [[(mt/user->id :rasta) false "nlq" metabot.config/embedded-metabot-id]] @seen)))))
+
+(deftest metabot-retrieve-runs-the-named-tool-test
+  (doseq [[retriever types arguments] [["general"
+                                        ["dashboard" "document" "measure" "metric" "model" "question" "segment" "table"]
+                                        {:keyword_queries ["orders"]}]
+                                       ["nlq"
+                                        ["metric" "measure" "segment" "model" "question" "table"]
+                                        {:keyword_queries ["orders"]}]
+                                       ["sql"
+                                        ["model" "table"]
+                                        {:keyword_queries ["orders"], :database_id (mt/id)}]]]
+    (testing retriever
+      (let [opts (atom nil)]
+        (mt/with-dynamic-fn-redefs [metabot.search/search (fn [search-opts] (reset! opts search-opts) [])]
+          (is (string? (:output (mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve"
+                                                      {:retriever retriever, :arguments arguments})))))
+        (is (= types (vec (:entity-types @opts))))
+        (is (= ["orders"] (:term-queries @opts)))))))
+
+(deftest metabot-retrieve-rejects-bad-arguments-test
+  (testing "an unknown retriever is rejected by the route's schema"
+    (is (some? (:errors (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve"
+                                              {:retriever "run_sql", :arguments {}})))))
+  (testing "arguments the tool rejects are the caller's mistake"
+    (doseq [[retriever arguments] [["sql"     {:keyword_queries ["orders"]}]
+                                   ["general" {:keyword_queries ["orders"], :entity_typo ["table"]}]]]
+      (is (=? {:error-class "validation"}
+              (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve"
+                                    {:retriever retriever, :arguments arguments})))))
+  (testing "arguments that pass the tool's schema but name nothing to search are the caller's mistake too"
+    (doseq [[retriever arguments code] [["general" {:keyword_queries [" "]}
+                                         "metabase.metabot.tools.search/missing-query"]
+                                        ["library" {:user_search_prompt " "}
+                                         "metabase.metabot.tools.entity-retrieval/blank-search-prompt"]
+                                        ["sql"     {:keyword_queries ["orders"], :database_id Integer/MAX_VALUE}
+                                         "metabase.metabot.tools.search/unavailable-database"]]]
+      (is (=? {:error-code code, :error-class "recoverable"}
+              (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve"
+                                    {:retriever retriever, :arguments arguments}))))))
+
+(deftest metabot-retrieve-passes-arguments-through-test
+  (testing "a null the tool accepts reaches the tool"
+    (mt/with-dynamic-fn-redefs [metabot.search/search (constantly [])]
+      (is (string? (:output (mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve"
+                                                  {:retriever "general"
+                                                   :arguments {:keyword_queries ["orders"], :limit nil}})))))))
+
+(deftest metabot-retrieve-reports-a-failed-call-test
+  (mt/with-premium-features #{}
+    (is (=? {:error-code  "metabase.metabot.tools.entity-retrieval/library-search-unavailable"
+             :error-class "recoverable"}
+            (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve"
+                                  {:retriever "library"
+                                   :arguments {:user_search_prompt "Where are the orders?"}})))))
+
+(deftest metabot-retrieve-reports-failed-queries-test
+  (testing "a search that lost some of its queries is a failure, not a smaller result"
+    (let [debug    {:engines          ["appdb"]
+                    :candidates       2
+                    :close_candidates 1
+                    :page_candidates  1
+                    :visible          0
+                    :beyond_page      1
+                    :vector_selection :cutoff
+                    :vector_k         nil}
+          metadata {:failed-queries ["people"], :total 2, :strong-total 1}
+          body     {:retriever "general", :arguments {:keyword_queries ["orders" "people"], :limit 1}}]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [{:keys [debug?]}]
+                                                          (with-meta [] (cond-> metadata debug? (assoc :search-debug debug))))]
+        (let [plain (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve" body)
+              debug (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve" (assoc body :debug true))]
+          (is (= ["people"] (:failed-queries plain) (:failed-queries debug)))
+          (is (re-find #"Showing 0 of 2 retrieved candidates" (:output plain)))
+          (is (= (:output plain) (:output debug)))
+          (is (not (contains? plain :debug)))
+          (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
+                  (:debug debug))))))))
+
+(deftest metabot-search-config-test
+  (testing "Only an admin can inspect the effective search configuration"
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :get 403 "testing/metabot/search-config"))))
+  (doseq [[settings expected] [[{} {:vector_selection "cutoff", :vector_k nil}]
+                               [{:metabot-search-vector-selection :cutoff
+                                 :metabot-search-vector-k         20}
+                                {:vector_selection "cutoff", :vector_k nil}]
+                               [{:metabot-search-vector-selection :floor
+                                 :metabot-search-vector-k         10}
+                                {:vector_selection "floor", :vector_k 10}]
+                               [{:metabot-search-vector-selection :floor
+                                 :metabot-search-vector-k         20}
+                                {:vector_selection "floor", :vector_k 20}]]]
+    (testing (str "Capture the getter values " settings)
+      (let [get-setting (mt/original-fn #'setting/get)
+            registered? (mt/original-fn #'setting/registered?)]
+        (mt/with-dynamic-fn-redefs [setting/registered? (fn [key]
+                                                          (if (#{:metabot-search-vector-selection :metabot-search-vector-k} key)
+                                                            (contains? settings key)
+                                                            (registered? key)))
+                                    setting/get         (fn [key]
+                                                          (if (contains? settings key)
+                                                            (get settings key)
+                                                            (get-setting key)))]
+          (is (= expected
+                 (mt/user-http-request :crowberto :get 200 "testing/metabot/search-config"))))))))

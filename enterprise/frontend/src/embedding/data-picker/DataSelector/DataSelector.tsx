@@ -237,7 +237,7 @@ export function DataSourceSelector(props: DataSourceSelectorProps) {
   // `{ data: null }`), or when the user can't read it. `allLoading` makes the
   // picker wait for it.
   const { data: libraryCollection, isLoading: isLibraryLoading } =
-    PLUGIN_LIBRARY.useGetLibraryCollection({
+    PLUGIN_LIBRARY.useGetLibraryQuery({
       skip: !props.canSelectSemanticLayer,
     });
 
@@ -593,7 +593,7 @@ export class UnconnectedDataSelector extends Component<
   ): Promise<CollectionId | null> {
     try {
       const table = await this.props.fetchFields(tableId);
-      return table.collection != null ? table.collection_id : null;
+      return table.collection?.id ?? null;
     } catch {
       return null;
     }

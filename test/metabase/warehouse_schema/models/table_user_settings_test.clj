@@ -1,6 +1,8 @@
 (ns metabase.warehouse-schema.models.table-user-settings-test
   (:require
    [clojure.test :refer :all]
+   [metabase.collections.models.collection :as collection]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
@@ -39,23 +41,68 @@
         (is (= :alphabetical (:field_order (user-table table-id))))
         (is (nil? (t2/select-one :model/TableUserSettings :table_id table-id)))))))
 
-(deftest visibility-pair-is-recorded-whole-test
-  (testing "visibility_type and data_layer are one choice, so setting either records both"
+(deftest data-layer-is-recorded-test
+  (testing "setting data_layer records it as the user's choice"
     (mt/with-temp [:model/Table {table-id :id :as table} {}]
-      (table-user-settings/upsert-table-user-settings! table {:visibility_type :hidden})
-      (is (=? {:visibility_type :hidden :data_layer :hidden} (user-table table-id)))
+      (table-user-settings/upsert-table-user-settings! table {:data_layer :hidden})
+      (is (=? {:data_layer :hidden} (user-table table-id)))
+      (is (true? (t2/select-one-fn :data_layer_set :model/TableUserSettings :table_id table-id)))
       (table-user-settings/upsert-table-user-settings! table {:data_layer :internal})
-      (is (=? {:visibility_type nil :data_layer :internal} (user-table table-id))))))
+      (is (=? {:data_layer :internal} (user-table table-id))))))
 
 (deftest publishing-is-recorded-as-a-pair-test
   (testing "collection_id is only meaningful alongside is_published, which is NOT NULL and answers for the pair"
     (mt/with-temp [:model/Collection {collection-id :id} {}
                    :model/Table      {table-id :id :as table} {}]
       (table-user-settings/upsert-table-user-settings! table {:is_published true :collection_id collection-id})
-      (is (=? {:is_published true :collection_id collection-id} (user-table table-id)))
+      (is (=? {:is_published true :collection_id collection-id}
+              (t2/select-one :model/TableUserSettings :table_id table-id)))
       (testing "a Table published into the root collection keeps its NULL collection_id"
         (table-user-settings/upsert-table-user-settings! table {:is_published true :collection_id nil})
-        (is (=? {:is_published true :collection_id nil} (user-table table-id)))))))
+        (is (=? {:is_published true :collection_id nil}
+                (t2/select-one :model/TableUserSettings :table_id table-id)))))))
+
+(deftest only-published-tables-sit-in-collections-test
+  (mt/with-temp [:model/Collection {coll-id :id} {}
+                 :model/Table      {table-id :id} {}]
+    (testing "inserting settings that put unpublished Table into Collection is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Only a published Table can be in a Collection"
+                            (t2/insert! :model/TableUserSettings {:table_id table-id :collection_id coll-id})))
+      (is (nil? (t2/select-one :model/TableUserSettings :table_id table-id))))
+    (t2/insert! :model/TableUserSettings {:table_id table-id :display_name "Unpublished"})
+    (testing "putting an unpublished Table into a Collection is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Only a published Table can be in a Collection"
+                            (t2/update! :model/TableUserSettings :table_id table-id {:collection_id coll-id}))))
+    (testing "publishing a Table into a Collection is accepted"
+      (t2/update! :model/TableUserSettings :table_id table-id {:is_published true :collection_id coll-id})
+      (is (= [true coll-id] ((juxt :is_published :collection_id)
+                             (t2/select-one :model/TableUserSettings :table_id table-id)))))
+    (testing "unpublishing a Table while it stays in its Collection is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Only a published Table can be in a Collection"
+                            (t2/update! :model/TableUserSettings :table_id table-id {:is_published false}))))
+    (testing "a published Table without a Collection is accepted"
+      (t2/update! :model/TableUserSettings :table_id table-id {:collection_id nil})
+      (is (= [true nil] ((juxt :is_published :collection_id)
+                         (t2/select-one :model/TableUserSettings :table_id table-id)))))))
+
+(deftest collection-of-published-table-test
+  (testing "collection_id FK constraint prevents referencing non-existent collection"
+    (mt/with-temp [:model/Table {table-id :id} {}]
+      (is (thrown?
+           Exception
+           (t2/with-transaction [_conn]
+             (t2/insert! :model/TableUserSettings
+                         {:table_id table-id :is_published true :collection_id Integer/MAX_VALUE}))))
+      (is (= table-id (:id (user-table table-id))))))
+  (testing "deleting a collection unpublishes the tables in it"
+    (mt/with-temp [:model/Collection {coll-id :id} {:name "Test Collection"}
+                   :model/Table {table-1-id :id} {}
+                   :model/TableUserSettings _ {:table_id table-1-id :is_published true :collection_id coll-id}
+                   :model/Table {table-2-id :id} {}
+                   :model/TableUserSettings _ {:table_id table-2-id :is_published true :collection_id coll-id}]
+      (collection/delete-collections! [coll-id])
+      (is (= #{[false nil]} (t2/select-fn-set (juxt :is_published :collection_id) :model/TableUserSettings
+                                              :table_id [:in [table-1-id table-2-id]]))))))
 
 (deftest bulk-upsert-test
   (testing "a bulk edit records the same values on every Table it names"
@@ -81,16 +128,21 @@
         (t2/insert! :model/TableUserSettings {:table_id table-id :display_name "n" :description "d"})
         (t2/update! :model/TableUserSettings :table_id table-id {:description nil :description_set false})
         (is (false? (t2/select-one-fn :description_set :model/TableUserSettings :table_id table-id))))
-      (testing "both halves of the visibility choice move together"
-        (t2/update! :model/TableUserSettings :table_id table-id {:visibility_type :hidden})
-        (is (=? {:visibility_type :hidden :data_layer :hidden
-                 :visibility_type_set true :data_layer_set true}
-                (t2/select-one :model/TableUserSettings :table_id table-id))))
-      (testing "a change a user may not make is refused whoever writes it"
-        (table-user-settings/upsert-table-user-settings! table {:data_authority :authoritative})
+      (testing "a change the Table refuses rolls back its settings too"
+        (table-user-settings/upsert-table-user-settings! table {:data_authority :computed})
         (is (thrown-with-msg? Exception #"Cannot set data_authority back to unconfigured"
-                              (t2/update! :model/TableUserSettings :table_id table-id
-                                          {:data_authority :unconfigured})))))))
+                              (table-user-settings/upsert-table-user-settings! table {:data_authority :unconfigured})))
+        (is (= :computed (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)))
+        (is (= :computed (:data_authority (user-table table-id))))))))
+
+(deftest bulk-upsert-rolls-back-settings-test
+  (testing "a bulk change one Table refuses leaves the settings of every Table as they were"
+    (mt/with-temp [:model/Table {t1 :id} {:data_source :metabase-transform}
+                   :model/Table {t2 :id} {}]
+      (is (thrown-with-msg? Exception #"Cannot change data_source from metabase-transform"
+                            (table-user-settings/upsert-table-user-settings-for-tables! #{t1 t2} {:data_source :ingested})))
+      (is (empty? (warehouse-schema.db/table-ids-with-user-settings #{t1 t2})))
+      (is (= [:metabase-transform nil] (map (comp :data_source user-table) [t1 t2]))))))
 
 (deftest custom-order-fields-test
   (testing "a custom order is recorded as the Fields' user custom_position and applied to their position"
@@ -106,17 +158,35 @@
 (deftest deleting-settings-keeps-table-row-test
   (testing "deleting the settings leaves the Table as it is for sync to take over"
     (mt/with-temp [:model/Table {table-id :id :as table} {:name "sync_name" :data_authority :unconfigured}]
-      (table-user-settings/upsert-table-user-settings! table {:data_authority :authoritative
+      (table-user-settings/upsert-table-user-settings! table {:data_authority :computed
                                                               :display_name   "User Name"
                                                               :description    "user description"})
-      (table-user-settings/delete-table-user-settings! [table-id])
-      (is (=? {:data_authority :authoritative :description "user description" :display_name "User Name"}
+      (table-user-settings/delete-table-user-settings! (table-user-settings/ids-of-tables [table-id]))
+      (is (=? {:data_authority :computed :description "user description" :display_name "User Name"}
               (user-table table-id)))
       (is (nil? (t2/select-one :model/TableUserSettings :table_id table-id))))))
 
-(deftest unchanged-half-of-visibility-pair-is-recorded-test
-  (testing "setting data_layer to its current value records visibility_type as set too"
-    (mt/with-temp [:model/Table {table-id :id :as table} {:visibility_type :cruft :data_layer :hidden}]
-      (table-user-settings/upsert-table-user-settings! table {:data_layer :hidden})
-      (is (=? {:visibility_type :cruft :data_layer :hidden :visibility_type_set true :data_layer_set true}
-              (t2/select-one :model/TableUserSettings :table_id table-id))))))
+(deftest upsert-after-concurrent-insert-updates-stored-row-test
+  (testing "settings another writer inserts between the read and the insert are updated, not duplicated"
+    (mt/with-temp [:model/Table {table-id :id :as table} {}]
+      (t2/insert! :model/TableUserSettings {:table_id table-id :display_name "Other Writer"})
+      (let [reads    (atom 0)
+            original (mt/original-fn #'warehouse-schema.db/table-user-settings)]
+        (mt/with-dynamic-fn-redefs [warehouse-schema.db/table-user-settings (fn [id]
+                                                                              (when (> (swap! reads inc) 1)
+                                                                                (original id)))]
+          (table-user-settings/upsert-table-user-settings! table {:description "User Description"})))
+      (is (=? [{:display_name "Other Writer" :description "User Description" :description_set true}]
+              (t2/select :model/TableUserSettings :table_id table-id)))
+      (is (= "User Description" (:description (user-table table-id)))))))
+
+(deftest retired-authoritative-data-authority-serdes-import-test
+  (testing "Importing the retired authoritative data_authority in settings keeps the Table's own value (BOT-2735)"
+    (mt/with-temp [:model/Table {table-id :id :as table} {:is_upload true :data_authority :ingested}]
+      (table-user-settings/upsert-table-user-settings! table {:data_authority :ingested})
+      (let [settings  (t2/select-one :model/TableUserSettings :table_id table-id)
+            extracted (first (serialization/export-batch :model/TableUserSettings [settings]))]
+        (serialization/load :model/TableUserSettings [(assoc extracted :data_authority "authoritative")])
+        (is (= {:settings nil, :table :ingested}
+               {:settings (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)
+                :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))

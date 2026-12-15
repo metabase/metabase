@@ -174,7 +174,7 @@
                 {:filter   [:between $id 21 22]
                  :order-by [[:asc $id]]})))))))
 
-(deftest between-test-2
+(deftest ^:mb/report-timezone-parallel between-test-2
   (mt/test-drivers (mt/normal-drivers)
     (testing ":between with dates"
       ;; Prevent an issue with Snowflake were a previous connection's report-timezone setting can affect this
@@ -1038,11 +1038,11 @@
                    :order-by [[$id :asc]]
                    :limit 1}))))))))
 
-(deftest order-by-nulls-test
+(deftest ^:mb/report-timezone-parallel order-by-nulls-test
   (testing "Check that we can sort by numeric columns that contain NULLs (#6615)"
     (mt/dataset daily-bird-counts
       (mt/test-drivers (mt/normal-drivers)
-        (mt/with-temporary-setting-values [report-timezone "UTC"]
+        (mt/with-report-timezone-id! "UTC"
           ;; the rows returned should be the ones with a nil count, in increasing ID order
           (is (= (if (mt/sorts-nil-first? driver/*driver* :type/Integer)
                    ;; if nils come first, we expect the first three rows having a nil count, in id ascending order
@@ -1059,11 +1059,11 @@
                     {:order-by [[:asc $count] [:asc $id]]
                      :limit    3})))))))))
 
-(deftest filter-on-specific-date-test
+(deftest ^:mb/report-timezone-parallel filter-on-specific-date-test
   (testing (str "Filtering on a specific date (DATE column) should work correctly regardless of report timezone/DB"
                 " timezone support (#39769)")
     (mt/test-drivers (mt/normal-drivers)
-      (mt/with-temporary-setting-values [report-timezone "America/Los_Angeles"]
+      (mt/with-report-timezone-id! "America/Los_Angeles"
         (let [metadata-provider (lib.tu/merged-mock-metadata-provider
                                  (mt/metadata-provider)
                                  {:database {:timezone "America/Los_Angeles"}})
@@ -1083,10 +1083,11 @@
                              (u/pprint-to-str
                               (select-keys checkins-date [:base-type :effective-type :database-type])))
               (testing "\nPreprocessing should give us a [:= field date] filter, not [:between field datetime datetime]"
-                (is (=? {:query {:filter [:=
-                                          [:field (mt/id :checkins :date) {:base-type #(isa? % :type/Date), :temporal-unit :default}]
-                                          [:absolute-datetime #t "2014-05-08" :default]]}}
-                        (lib/->legacy-MBQL preprocessed))))
+                (is (=? {:stages [{:filters [[:=
+                                              {}
+                                              [:field {:base-type #(isa? % :type/Date), :temporal-unit :default} (mt/id :checkins :date)]
+                                              [:absolute-datetime {} #t "2014-05-08" :default]]]}]}
+                        preprocessed)))
               (testing (format "\nPreprocessed =\n%s" (u/pprint-to-str preprocessed))
                 (mt/with-native-query-testing-context query
                   (testing "Results: should return correct rows"
@@ -1098,11 +1099,11 @@
                             [int str]
                             (qp/process-query query))))))))))))))
 
-(deftest filter-on-specific-date-timestamptz-test
+(deftest ^:mb/report-timezone-parallel filter-on-specific-date-timestamptz-test
   (testing (str "Filtering on a specific date (TIMESTAMP WITH TIME ZONE column) should work correctly regardless of"
                 " report timezone/DB timezone support (#39769)")
     (mt/test-drivers (mt/normal-drivers)
-      (mt/with-temporary-setting-values [report-timezone "America/Los_Angeles"]
+      (mt/with-report-timezone-id! "America/Los_Angeles"
         (let [metadata-provider (lib.tu/merged-mock-metadata-provider
                                  (mt/metadata-provider)
                                  {:database {:timezone "America/Los_Angeles"}})
@@ -1122,14 +1123,17 @@
                              (u/pprint-to-str
                               (select-keys orders-created-at [:base-type :effective-type :database-type])))
               (testing "\nPreprocessing should give us an optimized temporal filter"
-                (is (=? {:query {:filter [:and
-                                          [:>=
-                                           [:field (:id orders-created-at) {:temporal-unit :default}]
-                                           [:absolute-datetime #t "2019-02-11T00:00-08:00" :default]]
-                                          [:<
-                                           [:field (:id orders-created-at) {:temporal-unit :default}]
-                                           [:absolute-datetime #t "2019-02-12T00:00-08:00" :default]]]}}
-                        (lib/->legacy-MBQL preprocessed))))
+                (is (=? {:stages [{:filters [[:and
+                                              {}
+                                              [:>=
+                                               {}
+                                               [:field {:temporal-unit :default} (:id orders-created-at)]
+                                               [:absolute-datetime {} #t "2019-02-11T00:00-08:00" :default]]
+                                              [:<
+                                               {}
+                                               [:field {:temporal-unit :default} (:id orders-created-at)]
+                                               [:absolute-datetime {} #t "2019-02-12T00:00-08:00" :default]]]]}]}
+                        preprocessed)))
               (testing (format "\nPreprocessed =\n%s" (u/pprint-to-str preprocessed))
                 (mt/with-native-query-testing-context query
                   (testing "Results: should return correct rows"

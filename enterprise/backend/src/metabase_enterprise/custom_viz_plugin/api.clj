@@ -6,12 +6,13 @@
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
    [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
    [metabase-enterprise.custom-viz-plugin.manifest :as manifest]
+   [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
+   [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.custom-viz-plugin.settings :as custom-viz.settings]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.events.core :as events]
    [metabase.server.streaming-response :as sr]
    [metabase.util.http :as u.http]
    [metabase.util.log :as log]
@@ -95,21 +96,27 @@
   (nil? (:bundle_hash plugin)))
 
 (defn- plugin-warnings
-  "Warnings for a plugin. Dev-only plugins get no version warnings."
+  "Warnings for a plugin. Dev-only plugins get no version warnings, nor do error plugins: they have no manifest to
+   derive them from."
   [plugin]
-  (cond-> (if (dev-only-plugin? plugin)
+  (cond-> (if (or (dev-only-plugin? plugin) (= :error (:status plugin)))
             []
             (manifest/warnings plugin))
     ;; a legacy pre-validation identifier; /list skips such plugins entirely
     (manifest/identifier-error (:identifier plugin))
-    (conj {:type "invalid-identifier" :identifier (:identifier plugin)})))
+    (conj {:type "invalid-identifier" :identifier (:identifier plugin)})
+
+    ;; a legacy bitmap icon, kept by serdes imports; responses hide it so the frontend shows its default icon
+    (manifest/icon-error (:icon plugin))
+    (conj {:type "invalid-icon" :icon (:icon plugin)})))
 
 (defn- plugin->response
   "Convert a plugin record to API response format."
   [plugin]
   (-> plugin
       (assoc :dev_only (dev-only-plugin? plugin)
-             :warnings (plugin-warnings plugin))
+             :warnings (plugin-warnings plugin)
+             :icon     (manifest/servable-icon (:icon plugin)))
       ;; never expose the raw bundle bytes
       (dissoc :bundle)))
 
@@ -122,7 +129,7 @@
   (cond-> {:id           id
            :identifier   identifier
            :display_name display_name
-           :icon         icon
+           :icon         (manifest/servable-icon icon)
            :bundle_url   (cond-> (format "/api/ee/custom-viz-plugin/%d/bundle" id)
                            bundle_hash (str "?v=" bundle_hash))
            :bundle_hash  bundle_hash
@@ -144,18 +151,15 @@
   [_route-params
    _query-params
    {:keys [file]} :- BundleUploadParts]
-  (api/check-superuser)
+  ;; checked before the upload is read
+  (api/create-check :model/CustomVizPlugin {})
   (let [tempfile (check-upload! file)]
     (try
       (let [bundle-bytes (Files/readAllBytes (.toPath tempfile))
-            validated    (cache/validate-bundle! bundle-bytes)
+            validated    (cache/check-bundle-icon! (cache/validate-bundle! bundle-bytes))
             identifier   (get-in validated [:manifest :name])
-            _            (api/check-400
-                          (not (custom-viz-plugin.db/plugin-identifier-exists? identifier))
-                          (format "A custom visualization with identifier \"%s\" already exists." identifier))
-            plugin       (cache/insert-bundle! identifier validated)]
-        (events/publish-event! :event/custom-viz-plugin-create {:object  plugin
-                                                                :user-id api/*current-user-id*})
+            _            (cache/check-new-identifiers-free! [identifier])
+            plugin       (custom-viz-plugin/insert-bundle! identifier validated)]
         (plugin->response (dissoc plugin :bundle)))
       (finally
         (try (.delete tempfile) (catch Exception _))))))
@@ -167,9 +171,9 @@
   [_route-params
    _query-params
    {:keys [identifier dev_bundle_url]} :- [:map {:closed true}
-                                           [:identifier     {:optional true} [:maybe ms/NonBlankString]]
+                                           [:identifier     {:optional true} [:maybe ::custom-viz-plugin.schema/custom-viz-plugin.identifier]]
                                            [:dev_bundle_url ms/NonBlankString]]]
-  (api/check-superuser)
+  (api/create-check :model/CustomVizPlugin {})
   (check-dev-mode-enabled!)
   (let [manifest     (cache/fetch-dev-manifest dev_bundle_url)
         identifier   (or identifier
@@ -180,23 +184,20 @@
                                          {:status-code 400})))
         _            (when-let [error (manifest/identifier-error identifier)]
                        (throw (ex-info error {:status-code 400})))
-        _            (api/check-400
-                      (not (custom-viz-plugin.db/plugin-identifier-exists? identifier))
-                      (format "A custom visualization with identifier \"%s\" already exists." identifier))
+        _            (cache/check-new-identifiers-free! [identifier])
         display-name (or (:name manifest) identifier)
         icon         (:icon manifest)
         version-str  (get-in manifest [:metabase :version])
-        plugin       (custom-viz-plugin.db/insert-plugin! {:display_name     display-name
-                                                           :identifier       identifier
-                                                           :status           :active
-                                                           :enabled          true
-                                                           :dev_bundle_url   dev_bundle_url
-                                                           :icon             icon
-                                                           :manifest         manifest
-                                                           :metabase_version version-str})]
-    (cache/set-or-clear-dev-bundle! (:id plugin) dev_bundle_url)
-    (events/publish-event! :event/custom-viz-plugin-create {:object  plugin
-                                                            :user-id api/*current-user-id*})
+        plugin       (first (custom-viz-plugin/create-custom-viz-plugins!
+                             [{:display_name     display-name
+                               :identifier       identifier
+                               :status           :active
+                               :enabled          true
+                               :dev_bundle_url   dev_bundle_url
+                               :icon             icon
+                               :manifest         manifest
+                               :metabase_version version-str}]))]
+    (custom-viz-plugin/set-or-clear-dev-bundle! (:id plugin) dev_bundle_url)
     (plugin->response plugin)))
 
 (api.macros/defendpoint :get "/" :- [:sequential CustomVizPluginResponse]
@@ -225,12 +226,9 @@
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Remove a custom visualization plugin and evict its on-disk cache."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (let [plugin (api/write-check (custom-viz-plugin.db/non-blob-plugin id))]
-    (custom-viz-plugin.db/delete-plugin! id)
-    (cache/purge-plugin-cache! plugin)
-    (events/publish-event! :event/custom-viz-plugin-delete {:object  plugin
-                                                            :user-id api/*current-user-id*})
-    nil))
+  (api/write-check (custom-viz-plugin.db/non-blob-plugin id))
+  (custom-viz-plugin/delete-custom-viz-plugins! [id])
+  nil)
 
 (api.macros/defendpoint :put "/:id" :- CustomVizPluginResponse
   "Update a custom visualization plugin. Currently only `enabled` may be toggled."
@@ -238,14 +236,12 @@
    _query-params
    body :- [:map {:closed true}
             [:enabled {:optional true} [:maybe :boolean]]]]
-  (let [existing (api/write-check (custom-viz-plugin.db/non-blob-plugin id))
-        updates  (select-keys body [:enabled])]
+  (let [existing (api/check-404 (custom-viz-plugin.db/non-blob-plugin id))
+        updates  (select-keys body [:enabled])
+        _        (api/update-check existing updates)]
     (when (seq updates)
-      (custom-viz-plugin.db/update-plugin! id updates))
+      (custom-viz-plugin/update-custom-viz-plugins! [(assoc updates :id id)]))
     (let [result (custom-viz-plugin.db/non-blob-plugin id)]
-      (events/publish-event! :event/custom-viz-plugin-update {:object          result
-                                                              :previous-object existing
-                                                              :user-id         api/*current-user-id*})
       (plugin->response result))))
 
 (api.macros/defendpoint :put "/:id/bundle" :- CustomVizPluginResponse
@@ -266,12 +262,9 @@
     (try
       (let [bundle-bytes (Files/readAllBytes (.toPath tempfile))
             validated    (->> (cache/validate-bundle! bundle-bytes)
-                              (cache/check-bundle-identifier! (:identifier existing)))
-            result       (cache/save-bundle! existing validated)]
-        (events/publish-event! :event/custom-viz-plugin-update
-                               {:object          result
-                                :previous-object existing
-                                :user-id         api/*current-user-id*})
+                              (cache/check-bundle-identifier! (:identifier existing))
+                              cache/check-bundle-icon!)
+            result       (custom-viz-plugin/save-bundle! existing validated)]
         (plugin->response (dissoc result :bundle)))
       (finally
         (try (.delete tempfile) (catch Exception _))))))
@@ -349,9 +342,10 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [dev_bundle_url]} :- [:map {:closed true} [:dev_bundle_url [:maybe :string]]]]
-  (api/write-check (custom-viz-plugin.db/non-blob-plugin id))
+  (api/update-check (api/check-404 (custom-viz-plugin.db/non-blob-plugin id))
+                    {:dev_bundle_url (not-empty dev_bundle_url)})
   (check-dev-mode-enabled!)
-  (cache/set-or-clear-dev-bundle! id dev_bundle_url)
+  (custom-viz-plugin/set-or-clear-dev-bundle! id dev_bundle_url)
   {:dev_bundle_url (cache/resolve-dev-bundle id)})
 
 (api.macros/defendpoint :get "/:id/dev-sse" :- :any
@@ -405,15 +399,11 @@
           manifest     (or (cache/fetch-dev-manifest dev-url)
                            (throw (ex-info "Failed to fetch manifest from dev server" {:status-code 502})))
           version-str  (get-in manifest [:metabase :version])]
-      (custom-viz-plugin.db/update-plugin! id
-                                           {:display_name     (or (:name manifest) (:identifier plugin))
-                                            :icon             (:icon manifest)
-                                            :manifest         manifest
-                                            :metabase_version version-str})
+      (custom-viz-plugin/update-custom-viz-plugins! [{:id id :display_name     (or (:name manifest) (:identifier plugin))
+                                                      :icon             (:icon manifest)
+                                                      :manifest         manifest
+                                                      :metabase_version version-str}])
       (let [result (custom-viz-plugin.db/non-blob-plugin id)]
-        (events/publish-event! :event/custom-viz-plugin-update {:object          result
-                                                                :previous-object plugin
-                                                                :user-id         api/*current-user-id*})
         (plugin->response result)))))
 
 (def routes
