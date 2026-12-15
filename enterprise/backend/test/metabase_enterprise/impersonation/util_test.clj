@@ -9,7 +9,8 @@
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.users :as test.users]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (defn- do-with-conn-impersonation-defs
   [group [{:keys [db-id attribute] :as impersonation-def} & more] f]
@@ -66,8 +67,14 @@
     (testing "Returns true when a user has an active connection impersonation policy"
       (with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
                              :attributes     {"KEY" "VAL"}}
-        (is (impersonation.util/impersonated-user?))))
-    (testing "Returns true if current user is a superuser, even if they are in a group with an impersonation policy in place"
+        (t2/with-call-count [call-count]
+          (is (impersonation.util/impersonated-user?))
+          (is (= 1 (call-count))))
+        (mt/with-test-user :lucky
+          (t2/with-call-count [call-count]
+            (is (false? (impersonation.util/impersonated-user?)))
+            (is (= 1 (call-count)))))))
+    (testing "Returns false if current user is a superuser, even if they are in a group with an impersonation policy in place"
       (with-impersonations-for-user! :crowberto {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
                                                  :attributes     {"KEY" "VAL"}}
         (is (not (impersonation.util/impersonated-user?)))))
