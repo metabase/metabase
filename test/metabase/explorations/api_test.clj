@@ -1101,15 +1101,7 @@
           users-country  "00000000-0000-0000-0000-00000000cccc"]
       (mt/with-model-cleanup [:model/User]
         (let [[u] (user/create-users! [{:email "ambig@example.com"}])]
-          (mt/with-temp [:model/Card revenue (assoc (valid-metric-card (:id u))
-                                                    :name "Revenue"
-                                                    :dimensions
-                                                    [{:id users-created  :name "CREATED_AT" :display-name "Created At"
-                                                      :group {:id "g-users"  :type "main"       :display-name "Users"}}
-                                                     {:id orders-created :name "CREATED_AT" :display-name "Created At"
-                                                      :group {:id "g-orders" :type "connection" :display-name "Orders"}}
-                                                     {:id users-country  :name "COUNTRY"    :display-name "Country"
-                                                      :group {:id "g-users"  :type "main"       :display-name "Users"}}])]
+          (mt/with-temp [:model/Card revenue (assoc (valid-metric-card (:id u)) :name "Revenue")]
             (testing "two dims sharing a display_name keep the curated label (no group prefix)"
               (let [body {:name "ambig"
                           :metrics    [{:card_id (:id revenue)
@@ -1163,12 +1155,7 @@
           orders-created "00000000-0000-0000-0000-00000000eeee"]
       (mt/with-model-cleanup [:model/User]
         (let [[u] (user/create-users! [{:email "dim-name-ambig@example.com"}])]
-          (mt/with-temp [:model/Card metric (assoc (valid-metric-card (:id u))
-                                                   :dimensions
-                                                   [{:id users-created  :name "CREATED_AT" :display-name "Created At"
-                                                     :group {:id "g-users"  :type "main"       :display-name "Users"}}
-                                                    {:id orders-created :name "CREATED_AT" :display-name "Created At"
-                                                     :group {:id "g-orders" :type "connection" :display-name "Orders"}}])]
+          (mt/with-temp [:model/Card metric (valid-metric-card (:id u))]
             (let [body   {:name "ambig"
                           :metrics    [{:card_id (:id metric)
                                         :dimension_mappings
@@ -2933,13 +2920,7 @@
           orders-field   (mt/id :venues :longitude)]
       (mt/with-model-cleanup [:model/User]
         (let [[u] (user/create-users! [{:email "explore-further-ambig@example.com"}])]
-          (mt/with-temp [:model/Card metric (assoc (venues-metric-card (:id u))
-                                                   :name "Revenue"
-                                                   :dimensions
-                                                   [{:id users-created  :name "LATITUDE"  :display-name "Created At"
-                                                     :group {:id "g-users"  :type "main"       :display-name "Users"}}
-                                                    {:id orders-created :name "LONGITUDE" :display-name "Created At"
-                                                     :group {:id "g-orders" :type "connection" :display-name "Orders"}}])]
+          (mt/with-temp [:model/Card metric (assoc (venues-metric-card (:id u)) :name "Revenue")]
             (let [body      {:name       "ambig drill"
                              :metrics    [{:card_id (:id metric)
                                            :dimension_mappings

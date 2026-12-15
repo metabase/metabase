@@ -201,7 +201,7 @@
 
 (def ^:private derived-or-kept-columns
   "The columns without a null by model that a file can leave out, since an import computes them or keeps the local ones."
-  {"Card"                     #{:card_schema :database_id}
+  {"Card"                     #{:database_id}
    "Collection"               #{:slug :parent_id}
    "DashboardCard"            #{:entity_id}
    "Database"                 #{:engine}

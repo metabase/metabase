@@ -181,7 +181,7 @@
           (testing "with PRODUCTS blocked, rasta sees none of its columns"
             (is (= [] (products-dims :rasta))))
           (testing "the list is still not stored"
-            (is (=? {:dimensions nil} (metrics.tu/stored-dimension-list (:id metric))))))))))
+            (is (=? {:dimensions_for_downgrade nil} (metrics.tu/stored-dimension-list (:id metric))))))))))
 
 (defn- with-people-blocked!
   "Call `thunk` with All Users holding view-data and query-builder on ORDERS and PRODUCTS, and no view-data on PEOPLE."

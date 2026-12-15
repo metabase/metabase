@@ -526,7 +526,8 @@
         ;; A curated dimension whose column is gone, so that the read has a status to report.
         (metrics.tu/orphan-first-dimension! metric-id)
         (t2/update! :model/Card :id metric-id {:updated_at #t "2000-01-01T00:00:00Z"})
-        (let [row    #(t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings :updated_at]
+        (let [row    #(t2/query-one {:select [:curated_dimensions :dimensions_for_downgrade
+                                              :dimension_mappings_for_downgrade :updated_at]
                                      :from   [(t2/table-name :model/Card)]
                                      :where  [:= :id metric-id]})
               before (row)]
