@@ -1,0 +1,293 @@
+## A transform run on a workspace writes a copy of its target table and leaves the target as it is. The copy is a
+## warehouse table, so it has a Table row and Field rows of its own, which sync writes. A row of table_remapping names
+## the target and the copy, and belongs to the remote sync worktree whose workspace wrote the copy; from_table_id and
+## to_table_id hold the ids of their Table rows once the copy is synced, and the remapping is then linked.
+##
+## The rows of the copy, and only those, are marked:
+##
+## - remapping_worktree_id, on the Table of the copy and on each of its Fields, from their insert on: the worktree of
+##   the remapping. A row with a value is part of a copy, and no reader gets it as a row of its own.
+##
+## and whoever links the remapping names on them the rows of the target:
+##
+## - remapping_target_table_id, on the Table of the copy: the Table of the target that it stands in for.
+## - remapping_target_field_id, on a top-level Field of the copy: the top-level Field of the target that it stands in
+##   for. NULL on a nested Field.
+##
+## The unique keys let a worktree have one copy of a target, and different worktrees different copies. A reader joins
+## each row of a target to the copy of the worktree whose copies it follows (metabase.app-db.worktree).
+##
+## The columns on metabase_table and metabase_field have no foreign key, because of the tables that one delete then
+## reaches:
+##
+## - remapping_worktree_id: a cascade from remote_sync_worktree into metabase_table would add the Tables and every
+##   table under them to the delete of a worktree.
+## - remapping_target_table_id and remapping_target_field_id: with a key from metabase_table or metabase_field to
+##   itself, the delete of a Table or a Database that has a copy reaches more than the 30 tables that MySQL 9 allows
+##   a cascade. The row of a copy whose target is deleted keeps the id, which no row has again, so no reader joins it,
+##   and the copy stays hidden.
+
+databaseChangeLog:
+  - changeSet:
+      id: cw949r
+      author: nvoxland
+      comment: Add worktree_id to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree whose workspace the remapping belongs to
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: u6yewh
+      author: nvoxland
+      comment: Index table_remapping.worktree_id before its foreign key, so that MySQL makes no index of its own
+      changes:
+        - createIndex:
+            tableName: table_remapping
+            indexName: idx_table_remapping_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: kxnysa
+      author: nvoxland
+      comment: Delete the table_remapping rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 44gzkq
+      author: nvoxland
+      comment: End the unique keys of table_remapping with worktree_id. On H2 the database_id foreign key is added again around them, since H2 hands the index of a dropped key to it.
+      changes:
+        - sql:
+            dbms: postgresql
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name, worktree_id);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name, worktree_id);
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_source, ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name, worktree_id);
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_target, ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name, worktree_id);
+        - sql:
+            dbms: h2
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT fk_table_remapping_database_id;
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name, worktree_id);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name, worktree_id);
+              ALTER TABLE table_remapping ADD CONSTRAINT fk_table_remapping_database_id FOREIGN KEY (database_id) REFERENCES metabase_database (id) ON DELETE CASCADE;
+      rollback:
+        - sql:
+            sql: DELETE FROM table_remapping WHERE worktree_id <> 1
+        - sql:
+            dbms: postgresql
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name);
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_source, ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name);
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_target, ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name);
+        - sql:
+            dbms: h2
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT fk_table_remapping_database_id;
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name);
+              ALTER TABLE table_remapping ADD CONSTRAINT fk_table_remapping_database_id FOREIGN KEY (database_id) REFERENCES metabase_database (id) ON DELETE CASCADE;
+
+  - changeSet:
+      id: fhckyk
+      author: nvoxland
+      comment: Add the Table id of the target to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: from_table_id
+                  type: int
+                  remarks: The Table row of the target, set with to_table_id once the copy is synced
+
+  - changeSet:
+      id: 9twsby
+      author: nvoxland
+      comment: Add the Table id of the copy to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: to_table_id
+                  type: int
+                  remarks: The Table row of the copy, set with from_table_id once the copy is synced
+
+  - changeSet:
+      id: a6d041
+      author: nvoxland
+      comment: Add the time of the last sync of the copy to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: synced_at
+                  type: ${timestamp_type}
+                  remarks: When the copy was last synced
+
+  # Each unique key comes before the foreign key on its leading column, so that MySQL makes no index of its own for
+  # that one.
+  - changeSet:
+      id: ujwvzi
+      author: nvoxland
+      comment: A Table is the target of one table_remapping of a worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            columnNames: from_table_id, worktree_id
+            constraintName: uq_table_remapping_from_table_id
+
+  - changeSet:
+      id: 6z5lyz
+      author: nvoxland
+      comment: A Table is the copy of one table_remapping of a worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            columnNames: to_table_id, worktree_id
+            constraintName: uq_table_remapping_to_table_id
+
+  - changeSet:
+      id: rhu2sg
+      author: nvoxland
+      comment: Unlink a table_remapping when the Table of its target is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: from_table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_from_table_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: 1xepz4
+      author: nvoxland
+      comment: Unlink a table_remapping when the Table of its copy is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: to_table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_to_table_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: ridulq
+      author: nvoxland
+      comment: Add the worktree whose copy a Table is part of
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: remapping_worktree_id
+                  type: int
+                  remarks: The remote sync worktree of the linked table_remapping whose copy this Table is, or NULL
+
+  - changeSet:
+      id: 2q0yxf
+      author: nvoxland
+      comment: Add the Table of the target that the Table of a copy stands in for
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: remapping_target_table_id
+                  type: int
+                  remarks: The Table of the target that this copy stands in for in its worktree
+
+  # Serves the check whether any Table is part of a copy.
+  - changeSet:
+      id: z0hob1
+      author: nvoxland
+      comment: Index the Tables that are part of a copy
+      changes:
+        - createIndex:
+            tableName: metabase_table
+            indexName: idx_metabase_table_remapping_worktree_id
+            columns:
+              - column:
+                  name: remapping_worktree_id
+
+  - changeSet:
+      id: 2ppon6
+      author: nvoxland
+      comment: A worktree has one copy of a Table
+      changes:
+        - addUniqueConstraint:
+            tableName: metabase_table
+            columnNames: remapping_target_table_id, remapping_worktree_id
+            constraintName: uq_metabase_table_remapping_target
+
+  - changeSet:
+      id: 0r6zwp
+      author: nvoxland
+      comment: Add the worktree whose copy a Field is part of
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: remapping_worktree_id
+                  type: int
+                  remarks: The remote sync worktree of the linked table_remapping whose copy this Field is part of, or NULL
+
+  - changeSet:
+      id: btmd4u
+      author: nvoxland
+      comment: Add the Field of the target that a top-level Field of a copy stands in for
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: remapping_target_field_id
+                  type: int
+                  remarks: The top-level Field of the target that this top-level Field of a copy stands in for in its worktree
+
+  - changeSet:
+      id: 4gstt7
+      author: nvoxland
+      comment: A worktree has one copy of a Field
+      changes:
+        - addUniqueConstraint:
+            tableName: metabase_field
+            columnNames: remapping_target_field_id, remapping_worktree_id
+            constraintName: uq_metabase_field_remapping_target

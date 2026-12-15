@@ -18,7 +18,8 @@
    [metabase.request.core :as request]
    [metabase.sync.core :as sync]
    [metabase.sync.util :as sync-util]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.workspaces.core :as workspaces]))
 
 (defn- build-field-statistics [fvs fp limit]
   (merge
@@ -40,7 +41,8 @@
   (or fingerprint
       (let [result (try
                      ;; Run with admin perms to match behavior during normal sync.
-                     (request/as-admin (sync/refingerprint-field! field))
+                     (request/as-admin
+                       (workspaces/call-refingerprinting-field field #(sync/refingerprint-field! field)))
                      (catch Exception e
                        (if (sync-util/transient-exception? e)
                          (do

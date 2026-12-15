@@ -5,7 +5,9 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.server.middleware.worktree :as mw.worktree]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.workspaces.core :as workspaces]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -24,9 +26,22 @@
       (if (:scope result) (:scope result) (:status result)))))
 
 (deftest request-without-worktree-runs-across-every-worktree-test
-  (testing "signed-in request runs in every worktree while none but default one exists"
+  (testing "signed-in request runs in every worktree while none but the default one exists"
     (is (= {:type :all} (run-middleware (mt/user->id :crowberto) true nil)))
     (is (= {:type :all} (run-middleware (mt/user->id :rasta) false nil))))
+  (testing "but in the default worktree in workspace mode, in which the default worktree can have copies, which the
+            scope of every worktree does not read"
+    (mt/with-dynamic-fn-redefs [workspaces/workspace-mode? (constantly true)]
+      (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :crowberto) true nil)))
+      (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :rasta) false nil)))))
+  (testing "the choice reads nothing from the app DB beyond the list of worktrees"
+    (let [statements (fn [] (t2/with-call-count [call-count]
+                              (run-middleware (mt/user->id :rasta) false nil)
+                              (call-count)))]
+      (statements)
+      (is (= (statements)
+             (mt/with-dynamic-fn-redefs [workspaces/workspace-mode? (constantly true)]
+               (statements))))))
   (testing "request without user runs in default worktree"
     (is (= mdb/default-worktree-scope (run-middleware nil false nil))))
   (testing "header naming default worktree by id works while worktrees are not enabled"

@@ -18,6 +18,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [redux.core :as redux]))
 
 (defn incomplete-analysis-kvs
@@ -90,7 +91,16 @@
   issues when syncing."
   1234)
 
-(mu/defn- sample-fingerprints
+(defn- with-warehouse-names
+  "`table` with the schema and name of the warehouse table that its workspace remapping gives, or as it is with none.
+  For a driver that samples a table by those names, and not with a query, which the query processor remaps."
+  [table]
+  (let [place (ws.table-remapping/workspace-remap-schema+name (:db_id table)
+                                                              {:schema (:schema table) :name (:name table)})]
+    (cond-> table
+      place (merge (select-keys place [:schema :name])))))
+
+(mu/defn sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows: `:rows`, the update rows that save them, and
   `:stats`."
   [table  :- ::warehouse-schema.schema/table
@@ -104,7 +114,7 @@
         driver (driver.u/database->driver (:db_id table))
         opts {:truncation-size *truncation-size*}]
     (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table (:name table) :sync/field-count (count fields)}
-      (driver/table-rows-sample driver table fields rff opts))))
+      (driver/table-rows-sample driver (with-warehouse-names table) fields rff opts))))
 
 (mu/defn- fingerprint-fields!
   "Fingerprint `fields` of `table` from a sample of its rows and save the fingerprints, returning their stats."

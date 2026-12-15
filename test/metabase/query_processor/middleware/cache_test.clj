@@ -41,6 +41,7 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copies-known]]
    [pretty.core :as pretty]
    [toucan2.core :as t2])
   (:import
@@ -1100,3 +1101,15 @@
           "Stale-only keys from @final-metadata are still deep-merged in")
       (is (= [[1] [2]] (get-in result [:data :rows]))
           "Replayed cached rows are preserved"))))
+
+(deftest cache-key-without-copies-is-the-query-hash-test
+  (testing "with no linked remapping in its Database, cached results keep the key they had before copies were linked"
+    (let [query {:database (mt/id), :type :native, :native {:query "SELECT 1"}}]
+      (testing "premise: the Database has no linked remapping"
+        (is (not (t2/exists? :table_remapping :database_id (mt/id) :to_table_id [:not= nil]))))
+      (doseq [[what copies?] {"in a worktree with no copies"           false
+                              "in a worktree with copies in another Database" true}]
+        (testing what
+          (with-copies-known copies?
+            (is (= (vec (qp.util/query-hash query))
+                   (vec (#'cache/cache-key query))))))))))

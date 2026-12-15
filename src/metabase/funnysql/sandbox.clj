@@ -27,9 +27,9 @@
   (get row-filters (identifier-key x)))
 
 (defn- substitute
-  "The table `ctx` reads in place of the table `x`, or nil."
+  "The table `ctx` reads in place of the table `x`, or nil, forcing a delayed one."
   [{:keys [table-substitutions]} x]
-  (get table-substitutions (identifier-key x)))
+  (force (get table-substitutions (identifier-key x))))
 
 (defn- ->sequence
   "The clause value `x`, a single item or a sequence or set of them, as a sequence of items, or nil when it is nil."

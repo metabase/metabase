@@ -794,11 +794,16 @@
    [:column :keyword]
    [:value  ::bindable]])
 
+(mr/def ::sandbox.substitution
+  "What a sandboxed query reads in place of a table: another table; or a delay of one, or of nil for the table itself,
+  which the sandbox forces only when the query names the table."
+  [:or :keyword [:fn {:error/message "a delay"} delay?]])
+
 (mr/def ::sandbox.options
   "How [[metabase.funnysql.sandbox/sandbox-query]] rewrites a query: the tables it reads in place of others, and the
   rows of each table it keeps."
   [:map {:closed true}
-   [:table-substitutions {:optional true} [:map-of :keyword :keyword]]
+   [:table-substitutions {:optional true} [:map-of :keyword ::sandbox.substitution]]
    [:row-filters         {:optional true} [:map-of :keyword ::sandbox.row-filter]]])
 
 (mr/def ::form

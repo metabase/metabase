@@ -253,12 +253,15 @@
         output?     (output-changed? event)
         part?       (u.events/changed-any? event (:part-columns spec))
         parts?      (boolean (:written-with-parts? spec))
-        data-apps?  (data-apps-changed? event)]
+        data-apps?  (data-apps-changed? event)
+        ;; a Table is touched when what its readers see changed with no change of its row, such as the link of the
+        ;; Table to its copy in a workspace
+        touched?    (and (= :model/Table model) (u.events/touch? event))]
     (when (or dependency? parts?)
       (mark-own! batched :dependency own))
     (when analysis?
       (mark-own! batched :analysis own))
-    (when output?
+    (when (or output? touched?)
       (mark-output-changed! batched entity-type object))
     (when part?
       (run! #(mark-part-owner! batched %) (distinct [(part-owner lookups model previous-object)
@@ -270,7 +273,7 @@
         nil))
     (when data-apps?
       (mark-data-apps! batched [(:collection_id previous-object) (:collection_id object)]))
-    (or dependency? parts? analysis? output? part? data-apps?
+    (or dependency? parts? analysis? output? part? data-apps? touched?
         (case model
           :model/Dimension   (boolean (when (u.events/changed-any? event dimension-columns)
                                         (run! #(mark-dimension! batched lookups %) (distinct [previous-object object]))

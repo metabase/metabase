@@ -176,16 +176,17 @@
                                                                   [:= :table.id (u/qualified-key (t2/table-name :model/Field) :table_id)]]]
               :limit      limit}))
 
-(mu/defn table-ids-for-database
-  "The ids of the Tables of the Database with `database-id`."
+(mu/defn active-table-ids-for-database
+  "The ids of the active Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (t2/select-fn-set :id :model/Table, :db_id database-id))
+  (t2/select-fn-set :id :model/Table, :db_id database-id, :active true))
 
 (mu/defn non-sensitive-fields-for-tables
-  "The id, name, display name, Table id, and types of the non-sensitive Fields of the Tables with `table-ids`."
+  "The id, name, display name, Table id, and types of the active non-sensitive Fields of the Tables with `table-ids`."
   [table-ids :- [:set ::lib.schema.id/table]]
   (mdb/select-batched #(t2/select [:model/Field :id :name :display_name :table_id :base_type :semantic_type]
                                   :table_id        [:in %]
+                                  :active          true
                                   :visibility_type [:not-in ["sensitive" "retired"]])
                       table-ids))
 

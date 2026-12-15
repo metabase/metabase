@@ -173,11 +173,6 @@
   [field-id :- ::lib.schema.id/field]
   (t2/select-one [:model/Field :base_type :visibility_type :has_field_values :preview_display] :id field-id))
 
-(mu/defn field-ids-for-table
-  "The IDs of the Fields of the ::warehouse-schema.schema/table with `table-id`."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-pks-set :model/Field {:where [:= :table_id table-id]}))
-
 (mu/defn active-field-ids-for-table
   "The IDs of the active Fields of the ::warehouse-schema.schema/table with `table-id`."
   [table-id :- ::lib.schema.id/table]
@@ -228,17 +223,17 @@
 
 (mu/defn field-fk-target-column :- :keyword
   "The indexed column of the Field table aliased `table-alias` holding the FK target stored on a Field's row, for a
-  lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` of the view in
-  a worktree other than the default one, and `fk_target_field_id` otherwise."
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` where this
+  thread reads Fields through a view ([[app-db/reads-field-view?]]), and `fk_target_field_id` otherwise."
   [table-alias :- :keyword]
-  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :field_fk_target_field_id :fk_target_field_id)))
+  (u/qualified-key table-alias (if (app-db/reads-field-view?) :field_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn settings-fk-target-column :- :keyword
   "The indexed column of the Field table aliased `table-alias` holding the FK target a user set for a Field, for a
-  lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` of the view
-  in a worktree other than the default one, and `fk_target_field_id` otherwise."
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` where this
+  thread reads Fields through a view ([[app-db/reads-field-view?]]), and `fk_target_field_id` otherwise."
   [table-alias :- :keyword]
-  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
+  (u/qualified-key table-alias (if (app-db/reads-field-view?) :settings_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn targeting-field-ids-query :- [:fn map?]
   "The query of the ids of the Fields whose FK target is one of `field-ids`, as one SELECT. An id can appear once for

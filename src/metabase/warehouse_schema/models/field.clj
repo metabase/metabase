@@ -123,17 +123,26 @@
    :out (comp update-semantic-numeric-values mi/json-out-with-keywordization)})
 
 (def ^:private field-transforms
-  {:base_type         transform-field-base-type
-   :effective_type    transform-field-effective-type
-   :coercion_strategy transform-field-coercion-strategy
-   :semantic_type     transform-field-semantic-type
-   :visibility_type   mi/transform-keyword
-   :has_field_values  mi/transform-keyword
-   :data_sensitivity  mi/transform-keyword
-   :fingerprint       transform-json-fingerprints
-   :settings          mi/transform-json
-   :nfc_path          mi/transform-json
-   :json_unfolding    mi/transform-boolean})
+  {:active                     mi/transform-boolean
+   :base_type                  transform-field-base-type
+   :effective_type             transform-field-effective-type
+   :coercion_strategy          transform-field-coercion-strategy
+   :semantic_type              transform-field-semantic-type
+   :visibility_type            mi/transform-keyword
+   :has_field_values           mi/transform-keyword
+   :data_sensitivity           mi/transform-keyword
+   :fingerprint                transform-json-fingerprints
+   :settings                   mi/transform-json
+   :nfc_path                   mi/transform-json
+   :json_unfolding             mi/transform-boolean
+   :preview_display            mi/transform-boolean
+   :database_indexed           mi/transform-boolean
+   :database_is_auto_increment mi/transform-boolean
+   :database_is_generated      mi/transform-boolean
+   :database_is_nullable       mi/transform-boolean
+   :database_is_pk             mi/transform-boolean
+   :database_partitioned       mi/transform-boolean
+   :database_required          mi/transform-boolean})
 
 (t2/deftransforms :model/Field field-transforms)
 
@@ -147,8 +156,11 @@
 
 (t2/define-after-select :model/Field
   [field]
+  ;; the link of a workspace copy marks the Fields of the copy with `remapping_worktree_id` and
+  ;; `remapping_target_field_id`, which only the code that writes the link reads
   (dissoc field :is_defective_duplicate :unique_field_helper :worktree_id
-          :field_fk_target_field_id :settings_fk_target_field_id))
+          :field_fk_target_field_id :settings_fk_target_field_id
+          :remapping_target_field_id :remapping_worktree_id))
 
 (defn- enforce-effective-type-invariant
   "GHY-3388 invariant: a Field row with no coercion_strategy must have effective_type=base_type.
@@ -820,7 +832,7 @@
            :nfc_path :database_required :json_unfolding :database_is_auto_increment :database_partitioned
            :database_is_pk :database_is_nullable :database_is_generated :database_default :data_sensitivity]
    :skip  [:database_indexed :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
-           :is_defective_duplicate :unique_field_helper]})
+           :is_defective_duplicate :unique_field_helper :remapping_target_field_id :remapping_worktree_id]})
 
 (defmethod serialization/spec :model/Field [_]
   {:schema        ::warehouse-schema.schema/external-field
@@ -832,7 +844,7 @@
                    :json_unfolding :name :nfc_path :points_of_interest :position :preview_display :semantic_type
                    :settings :visibility_type]
    :skip          [:custom_position :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
-                   :is_defective_duplicate :unique_field_helper]
+                   :is_defective_duplicate :unique_field_helper :remapping_target_field_id :remapping_worktree_id]
    :children      {:dimensions :model/Dimension}
    :transform     {:table_id           serialization/table-transform
                    :fk_target_field_id serialization/field-transform

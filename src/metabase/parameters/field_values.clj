@@ -2,11 +2,14 @@
   "Code related to fetching FieldValues for Fields to populate parameter widgets. Always used by the field
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
+   [metabase.models.interface :as mi]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (declare get-or-create-field-values! get-or-create-field-values-with-hash-input!)
@@ -29,16 +32,67 @@
         (select-keys [:values :field_id :has_more_values]))
     {:values [], :field_id (u/the-id field), :has_more_values false}))
 
-(defn default-field-id->field-values-for-current-user
-  "OSS implementation; used as a fallback for the EE implementation for any fields that aren't subject to sandboxing."
+(defn- queryable-fields
+  "Those of `fields` whose Table the current user can query, with `:table` hydrated. List values are rows of the Table,
+  so reading its metadata is not enough."
+  [fields]
+  (into [] (comp (filter mi/can-query?) (map #(dissoc % :can_query)))
+        (t2/hydrate fields :table :can_query)))
+
+(defn- value-field-ids
+  "A map from each of `field-ids` to the id of the Field whose full FieldValues hold its values: the Field of its name
+  in the copy of its Table that a transform wrote into a workspace, when this thread reads that copy in the place of
+  the Table, and else the Field itself."
   [field-ids]
-  (when (seq field-ids)
-    (let [field-ids (->> (parameters.db/fields (set field-ids))
-                         field/readable-fields-only
-                         (map :id))]
-      (when (seq field-ids)
-        (update-vals (field-values/batched-get-latest-full-field-values field-ids)
-                     #(select-keys % [:field_id :human_readable_values :values]))))))
+  (let [field-id->copy-field-id (workspaces/copy-field-ids (set field-ids))]
+    (into {} (map (fn [id] [id (get field-id->copy-field-id id id)])) field-ids)))
+
+(defn- as-values-of
+  "`field-values`, the full FieldValues that hold the values of the Field with `field-id`, as the FieldValues of that
+  Field, with the human-readable values of `own`, its own full FieldValues, when they belong to another Field."
+  [field-values field-id own]
+  (if (= field-id (:field_id field-values))
+    field-values
+    (let [human-readable-values (field-values/fixup-human-readable-values own (:values field-values))]
+      (cond-> (assoc field-values :field_id field-id)
+        human-readable-values (assoc :human_readable_values human-readable-values)))))
+
+(defn- latest-full-field-values
+  "The latest full FieldValues that hold the values of the Fields with `field-ids`, by the id of the Field that has
+  them, and `value-id`, the [[value-field-ids]] of `field-ids`. Reads the own FieldValues of a Field too, when another
+  Field holds its values."
+  [field-ids]
+  (let [value-id (value-field-ids field-ids)]
+    {:value-id value-id
+     :stored   (field-values/batched-get-latest-full-field-values (distinct (concat (vals value-id) field-ids)))}))
+
+(defn- full-field-values
+  "The latest full FieldValues of the Fields with `field-ids`, by Field id."
+  [field-ids]
+  (let [{:keys [value-id stored]} (latest-full-field-values field-ids)]
+    (into {}
+          (keep (fn [id]
+                  (when-let [field-values (get stored (value-id id))]
+                    [id (select-keys (as-values-of field-values id (get stored id))
+                                     [:field_id :human_readable_values :values])])))
+          field-ids)))
+
+(defn- get-or-create-full-field-values!
+  "The full FieldValues of `field`, created when they should exist and do not. When this thread reads a copy of the
+  Table of `field` in a workspace in the place of the Table, they are those of the Field of the copy, which sync
+  writes, returned as the values of `field`."
+  [{field-id :id :as field}]
+  (let [value-id (get (value-field-ids [field-id]) field-id)]
+    (if (= value-id field-id)
+      (field-values/get-or-create-full-field-values! field)
+      ;; the Field of the copy is a row of the copies of the worktree that this thread follows, which only that scope
+      ;; reads; a query on it there reads the copy
+      (let [own (field-values/get-latest-full-field-values field-id)]
+        (mdb/with-copy-rows-scope (mdb/copies-worktree-id)
+          (when-let [copy-field (first (parameters.db/fields #{value-id}))]
+            (some-> (field-values/get-or-create-full-field-values!
+                     (merge copy-field (select-keys field [:has_field_values :visibility_type])))
+                    (as-values-of field-id own))))))))
 
 (defn- database-hash-input
   "The part of the [[hash-input-for-field-values]] of a Field of the Database with `database-id` that depends only on
@@ -47,17 +101,28 @@
   (merge (field-values/hash-input-for-impersonation database-id)
          (field-values/hash-input-for-database-routing database-id)))
 
+(defn- copies-hash-input
+  "The part of the [[hash-input-for-field-values]] of a restricted Field of the Database with `database-id` that names
+  the copies of tables that the query for its values can read in place of the tables, and when each was last synced."
+  [database-id]
+  (when-let [remappings (not-empty (workspaces/linked-remappings-of-database database-id))]
+    {:table-copies remappings}))
+
 (defn- hash-input-in-database
-  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database."
-  [field database-input constraints extra]
-  (let [hash-input (merge
-                    {:field-id (u/the-id field)}
-                    (field-values/hash-input-for-sandbox field)
-                    database-input
-                    (field-values/hash-input-for-linked-filters field constraints)
-                    (when (seq extra) {:extra extra}))]
+  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database
+  and `copies-input` a function that returns its [[copies-hash-input]], called only when `field` is restricted: the
+  values of an unrestricted Field are full FieldValues, which a sync of the copy writes."
+  [field database-input copies-input constraints extra]
+  (let [unrestricted {:field-id (u/the-id field)}
+        hash-input   (merge
+                      unrestricted
+                      (field-values/hash-input-for-sandbox field)
+                      database-input
+                      (field-values/hash-input-for-linked-filters field constraints)
+                      (when (seq extra) {:extra extra}))]
     (when (every? some? (vals hash-input))
-      hash-input)))
+      (cond-> hash-input
+        (not= hash-input unrestricted) (merge (copies-input))))))
 
 (defn hash-input-for-field-values
   "Generate a hash input map for a given field, used to determine cache keys for FieldValues.
@@ -70,6 +135,8 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
+    - for a field that any other entry of this list restricts, `extra` included, the copies of the tables of its
+      database that transforms wrote into a workspace, and when each was last synced.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 
@@ -79,10 +146,12 @@
   be keyed, because its premium feature is unavailable or it can't be resolved. No cached FieldValues may be served to
   or created for such a user."
   [field & [constraints extra]]
-  (hash-input-in-database field
-                          (database-hash-input (field/field-id->database-id (u/the-id field)))
-                          constraints
-                          extra))
+  (let [database-id (field/field-id->database-id (u/the-id field))]
+    (hash-input-in-database field
+                            (database-hash-input database-id)
+                            #(copies-hash-input database-id)
+                            constraints
+                            extra)))
 
 (defn- hash-inputs-by-table
   "A function from each of `fields` to its [[hash-input-for-field-values]], computed once per Table and its Database
@@ -98,11 +167,13 @@
         table-id->database-id (merge hydrated (parameters.db/table-database-ids missing))
         database-id->input    (into {} (map (juxt identity database-hash-input))
                                     (set (vals table-id->database-id)))
+        copies-input          (memoize copies-hash-input)
         table-id->hash-input  (into {}
                                     (map (fn [[table-id table-fields]]
                                            [table-id (hash-input-in-database
                                                       (first table-fields)
                                                       (database-id->input (table-id->database-id table-id))
+                                                      #(copies-input (table-id->database-id table-id))
                                                       nil
                                                       nil)]))
                                     table-id->fields)]
@@ -133,15 +204,14 @@
   FieldValues, or whose restrictions can't be keyed for the current User, maps to an empty map."
   [field-ids]
   (let [fields                 (when (seq field-ids)
-                                 (t2/hydrate (parameters.db/fields (set field-ids)) :table))
+                                 (queryable-fields (parameters.db/fields (set field-ids))))
         hash-input             (hash-inputs-by-table fields)
         {normal-fields   false
          advanced-fields true} (group-by #(not= (hash-input %) {:field-id (:id %)}) fields)]
     (merge
      ;; use the normal OSS batched implementation for any Fields that aren't subject to sandboxing.
      (when (seq normal-fields)
-       (default-field-id->field-values-for-current-user
-        (map u/the-id normal-fields)))
+       (full-field-values (map u/the-id normal-fields)))
      ;; for sandboxed (or otherwise advanced) fields, fetch the sandboxed values individually.
      (let [stored (stored-advanced-field-values advanced-fields hash-input)]
        (into {} (for [{field-id :id, :as field} advanced-fields]
@@ -222,7 +292,7 @@
    (when (and hash-input (field-values/field-should-have-field-values? field))
      (if (not= hash-input {:field-id (u/the-id field)})
        (get-or-create-advanced-field-values! field constraints hash-input extra stored)
-       (field-values/get-or-create-full-field-values! field)))))
+       (get-or-create-full-field-values! field)))))
 
 (defn get-or-create-field-values!
   "Gets or creates field values. Returns nil when `field` shouldn't have any, or when [[hash-input-for-field-values]]
@@ -241,16 +311,18 @@
   `:table_id`."
   [fields]
   (let [hash-input (hash-inputs-by-table fields)
-        cached     (field-values/batched-get-latest-full-field-values
-                    (for [field fields
-                          :when (and (= (hash-input field) {:field-id (:id field)})
-                                     (field-values/field-should-have-field-values? field))]
-                      (:id field)))
+        {:keys [value-id]
+         cached :stored} (latest-full-field-values
+                          (for [field fields
+                                :when (and (= (hash-input field) {:field-id (:id field)})
+                                           (field-values/field-should-have-field-values? field))]
+                            (:id field)))
         last-used  (field-values/fields-last-used-at (vec (vals cached)))
         stored     (stored-advanced-field-values fields hash-input)]
     (into {} (for [{:keys [id] :as field} fields
-                   :let [fv (get cached id)]]
-               [id (or (when (and fv (not (field-values/inactive? fv (get last-used id)))) fv)
+                   :let [fv (get cached (value-id id))]]
+               [id (or (when (and fv (not (field-values/inactive? fv (get last-used (:field_id fv)))))
+                         (as-values-of fv id (get cached id)))
                        (get-or-create-field-values-with-hash-input! field nil (hash-input field) nil stored)
                        {})]))))
 

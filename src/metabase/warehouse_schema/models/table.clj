@@ -120,7 +120,10 @@
    :gold   :final})
 
 (t2/deftransforms :model/Table
-  {:entity_type             mi/transform-keyword
+  {:active                  mi/transform-boolean
+   :database_require_filter mi/transform-boolean
+   :is_writable             mi/transform-boolean
+   :entity_type             mi/transform-keyword
    :show_in_getting_started mi/transform-boolean
    :data_layer              (mi/transform-validator-with-fixes
                              mi/transform-keyword
@@ -231,7 +234,10 @@
 
 (t2/define-after-select :model/Table
   [table]
-  (dissoc table :is_defective_duplicate :unique_table_helper :worktree_id))
+  ;; the link of a workspace copy marks the Table of the copy with `remapping_worktree_id` and
+  ;; `remapping_target_table_id`, which only the code that writes the link reads
+  (dissoc table :is_defective_duplicate :unique_table_helper :worktree_id :remapping_worktree_id
+          :remapping_target_table_id))
 
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
@@ -565,6 +571,14 @@
                                                     (mapv #(hash-map :id %) (keys stored))
                                                     {:objects (tables-by-ids (keys stored))}))))))
 
+(mu/defn touch-tables! :- :nil
+  "Publish the update event of the Tables with `table-ids` with no changed column, after a write of other rows changed
+  what readers see of them, such as the link of a Table to its copy in a workspace."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (when-let [tables (not-empty (vec (vals (tables-by-ids table-ids))))]
+    (events/publish-event! :event/table-update (events/touch-event tables)))
+  nil)
+
 (mu/defn ids-of-database :- [:set ::lib.schema.id/table]
   "The ids of the Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
@@ -666,7 +680,8 @@
            :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
            :transform_target]
-   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
+   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper
+           :remapping_target_table_id :remapping_worktree_id]})
 
 (defn- loaded-entities
   "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
@@ -684,7 +699,7 @@
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
                          :database_require_filter :is_writable :data_source :data_layer :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
-                         :is_defective_duplicate :unique_table_helper]
+                         :is_defective_duplicate :unique_table_helper :remapping_target_table_id :remapping_worktree_id]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
@@ -707,7 +722,7 @@
                     :estimated_row_count :field_order :initial_sync_status :is_defective_duplicate
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
                     :show_in_getting_started :transform_target :unique_table_helper]
-   :skip           [:view_count]
+   :skip           [:view_count :remapping_target_table_id :remapping_worktree_id]
    :topics         {}})
 
 (defmethod search/spec :model/Table
