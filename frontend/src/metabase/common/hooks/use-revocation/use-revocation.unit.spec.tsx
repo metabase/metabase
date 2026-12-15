@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { NetworkError } from "metabase/api/client";
 
 import { useRevocation } from "./use-revocation";
 
@@ -11,27 +12,52 @@ const REQUEST: Request = { ids: ["first", "second"] };
 const MESSAGES = {
   revoked: (count: number) => `Revoked ${count} items`,
   raced: (count: number) => `${count} new items arrived while revoking`,
-  failed: "Could not revoke items.",
+  failed: () => "Could not revoke items.",
+};
+
+const MESSAGES_NAMING_THE_REQUEST = {
+  revoked: (count: number, { ids }: Request) =>
+    `Revoked ${count} of ${ids.join(", ")}`,
+  raced: (count: number, { ids }: Request) =>
+    `${count} came back to ${ids.join(", ")}`,
+  failed: ({ ids }: Request) => `Could not revoke ${ids.join(", ")}.`,
+};
+
+const MESSAGES_WITHOUT_RACE = {
+  revoked: MESSAGES.revoked,
+  failed: MESSAGES.failed,
 };
 
 type SetupOpts = {
   remaining?: number;
   error?: unknown;
+  messages?:
+    | typeof MESSAGES
+    | typeof MESSAGES_NAMING_THE_REQUEST
+    | typeof MESSAGES_WITHOUT_RACE;
 };
 
-const setup = ({ remaining = 0, error }: SetupOpts = {}) => {
-  const revoke = jest.fn((_request: Request) => ({
-    unwrap: () =>
-      error === undefined
-        ? Promise.resolve({ revoked: 2, remaining })
-        : Promise.reject(error),
-  }));
+const setup = ({
+  remaining = 0,
+  error,
+  messages = MESSAGES,
+}: SetupOpts = {}) => {
+  function respondWith<TResult>(result: TResult) {
+    return jest.fn((_request: Request) => ({
+      unwrap: () =>
+        error === undefined ? Promise.resolve(result) : Promise.reject(error),
+    }));
+  }
+  const revocation =
+    "raced" in messages
+      ? { revoke: respondWith({ revoked: 2, remaining }), messages }
+      : { revoke: respondWith({ revoked: 2 }), messages };
+  const { revoke } = revocation;
   const onRevoked = jest.fn();
 
   const Harness = () => {
     const { confirmModal, confirmRevoke } = useRevocation({
-      revoke,
-      messages: MESSAGES,
+      ...revocation,
       onRevoked,
     });
     return (
@@ -104,6 +130,38 @@ describe("useRevocation", () => {
     ).toBeInTheDocument();
   });
 
+  it("reports only success for a revoke that leaves nothing behind", async () => {
+    const { onRevoked } = setup({ messages: MESSAGES_WITHOUT_RACE });
+
+    await confirmRevoke();
+
+    expect(await screen.findByText("Revoked 2 items")).toBeInTheDocument();
+    expect(onRevoked).toHaveBeenCalledWith(REQUEST);
+  });
+
+  it("passes the request to messages that take it", async () => {
+    setup({ remaining: 1, messages: MESSAGES_NAMING_THE_REQUEST });
+
+    await confirmRevoke();
+
+    expect(
+      await screen.findByText("Revoked 2 of first, second"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("1 came back to first, second"),
+    ).toBeInTheDocument();
+  });
+
+  it("passes the request to a failure message that takes it", async () => {
+    setup({ error: { status: 500 }, messages: MESSAGES_NAMING_THE_REQUEST });
+
+    await confirmRevoke();
+
+    expect(
+      await screen.findByText("Could not revoke first, second."),
+    ).toBeInTheDocument();
+  });
+
   it("revokes nothing when the confirmation is cancelled", async () => {
     const { revoke, onRevoked } = setup();
 
@@ -130,15 +188,23 @@ describe("useRevocation", () => {
     expect(onRevoked).not.toHaveBeenCalled();
   });
 
-  it("falls back to the feature's own message when the failure carries none", async () => {
-    const { onRevoked } = setup({ error: { status: 500 } });
+  it.each([
+    ["a response with no body", { status: 500 }],
+    ["a response with an empty body", { status: 500, data: {} }],
+    ["no response at all", new NetworkError("Failed to fetch")],
+  ])(
+    "falls back to the feature's own message for %s",
+    async (_description, error) => {
+      const { onRevoked } = setup({ error });
 
-    await confirmRevoke();
+      await confirmRevoke();
 
-    expect(
-      await screen.findByText("Could not revoke items."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/^Revoked /)).not.toBeInTheDocument();
-    expect(onRevoked).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByText("Could not revoke items."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Failed to fetch")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Revoked /)).not.toBeInTheDocument();
+      expect(onRevoked).not.toHaveBeenCalled();
+    },
+  );
 });
