@@ -37,7 +37,7 @@ export type MetabaseQueryColumn = SchemaColumn & { type: "column" };
 
 /**
  * What `defineQuery` wraps: the question `entityId` names, and the columns it
- * returns by name. `enabled: false` holds the query back.
+ * returns by name. With `enabled: false`, the hooks do not run the query.
  *
  * @category useMetabaseQuery
  */
@@ -579,8 +579,8 @@ type QueryBreakoutColumns<TQuery, TColumns = never> = TQuery extends {
   : never;
 
 /**
- * Clauses layered on top of a query, which are the part a UI changes at
- * runtime. They run as their own stage, on the columns the query returns.
+ * Clauses that the hooks run as a second stage, on the columns that the query
+ * returns. They are the part of a query that a UI changes at runtime.
  */
 export type MetabaseDynamicQuery<TQuery = unknown> = StageClauses<
   MetabaseDynamicColumn<TQuery>,

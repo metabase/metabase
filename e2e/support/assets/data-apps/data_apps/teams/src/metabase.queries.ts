@@ -1,4 +1,4 @@
-// Generated from the app's YAML files. Do not edit: change those and generate this file again.
+// Generated from the app's question files by `mb data-app generate-queries <slug>`. Do not edit: change those files and run the command again.
 import { defineQuery } from "@metabase/embedding-sdk-react/data-app";
 
 export const teamList = defineQuery({
