@@ -40,7 +40,8 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.system-info :as u.system-info]
-   [metabase.warehouses.models.database :as database])
+   [metabase.warehouses.models.database :as database]
+   [metabase.workspaces.core :as workspaces])
   (:import
    (java.lang.management ManagementFactory)
    (sun.misc Signal SignalHandler)))
@@ -303,6 +304,8 @@
   ;; negatives, but for now there's not much we can do
   (mdb/setup-db! :create-sample-content? (not config/is-test?))
   (mdb/encrypt-plaintext-columns!)
+  ;; fails the startup when MB_WORKSPACES_ENABLED differs from the mode the app DB was set up in
+  (workspaces/lock-workspace-mode!)
   ;; fetch the premium token status now, so that everything below sees this instance's features
   (premium-features/refresh-at-startup!)
   (premium-features/start-refresher!)

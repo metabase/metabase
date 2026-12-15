@@ -292,13 +292,6 @@
   []
   (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
 
-(mu/defn table-remapping-database-ids-of-all-worktrees :- [:set ::lib.schema.id/database]
-  "The ids of the Databases that have a TableRemapping in any remote sync worktree."
-  []
-  (app-db/with-all-worktrees-scope
-    ;; `select-fn-set` returns nil, not #{}, when there are no rows
-    (set (t2/select-fn-set :database_id :model/TableRemapping))))
-
 (mu/defn worktree-has-table-remappings? :- :boolean
   "Whether the remote sync worktree of this thread has a TableRemapping, in any Database."
   []
@@ -354,7 +347,7 @@
 (mr/def ::linked-table-remapping
   "A linked TableRemapping: its id, its Database, the Tables of its target and its copy, and when the copy was last
   synced."
-  [:map
+  [:map {:closed true}
    [:id            ms/PositiveInt]
    [:database_id   ::lib.schema.id/database]
    [:from_table_id ::lib.schema.id/table]
@@ -364,11 +357,6 @@
 (def ^:private linked-columns
   [:model/TableRemapping :id :database_id :from_table_id :to_table_id :synced_at])
 
-(mu/defn all-linked-table-remappings :- [:sequential ::linked-table-remapping]
-  "The linked TableRemappings of the worktree of this thread."
-  []
-  (t2/select linked-columns {:where linked-clause}))
-
 (mu/defn linked-table-remappings-of-databases :- [:sequential ::linked-table-remapping]
   "The linked TableRemappings of the Databases with `database-ids`, ordered by id."
   [database-ids :- [:sequential ::lib.schema.id/database]]
@@ -376,33 +364,63 @@
                                                      :order-by [[:id :asc]]})
                          database-ids))
 
-(mu/defn linked-table-remappings-into :- [:sequential ::linked-table-remapping]
-  "The linked TableRemappings of the Database with `database-id` whose copy is in the `(to-db, to-schema)`
-  namespace."
-  [database-id :- ::lib.schema.id/database
-   to-db       :- :string
-   to-schema   :- :string]
-  (t2/select linked-columns :database_id database-id :to_db to-db :to_schema to-schema {:where linked-clause}))
-
 (mu/defn linked-table-remappings-by-ids :- [:sequential ::linked-table-remapping]
   "The linked ones of the TableRemappings with `ids`."
   [ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select linked-columns {:where [:and [:in :id %] linked-clause]}) ids))
 
-(mu/defn table-remappings-for-update :- [:sequential [:map
-                                                      [:id            ms/PositiveInt]
-                                                      [:worktree_id   pos-int?]
-                                                      [:database_id   ::lib.schema.id/database]
-                                                      [:from_table_id [:maybe ::lib.schema.id/table]]
-                                                      [:to_table_id   [:maybe ::lib.schema.id/table]]]]
-  "The TableRemappings with `ids`, each with its `:id`, `:worktree_id`, `:database_id`, `:from_table_id` and
-  `:to_table_id`, locked until the end of the transaction."
-  [ids :- [:sequential ms/PositiveInt]]
+(mr/def ::locked-table-remapping
+  "A TableRemapping as a write that locks it reads it: its id, its worktree, its Database, and the Tables of its target
+  and of its copy, which a linked one has."
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:worktree_id   pos-int?]
+   [:database_id   ::lib.schema.id/database]
+   [:from_table_id [:maybe ::lib.schema.id/table]]
+   [:to_table_id   [:maybe ::lib.schema.id/table]]])
+
+(defn- select-for-update
+  "The TableRemappings of the worktree of this thread that match the Toucan conditions `conditions`, locked until the
+  end of the transaction."
+  [& conditions]
   ;; rows read through the model have no `worktree_id`
-  (app-db/select-batched #(t2/select [(t2/table-name :model/TableRemapping)
-                                      :id :worktree_id :database_id :from_table_id :to_table_id]
-                                     {:where [:in :id %], :for :update})
-                         ids))
+  (apply t2/select
+         [(t2/table-name :model/TableRemapping) :id :worktree_id :database_id :from_table_id :to_table_id]
+         (concat conditions [{:for :update}])))
+
+(mu/defn table-remappings-for-update :- [:sequential ::locked-table-remapping]
+  "The TableRemappings with `ids`, locked until the end of the transaction."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched #(select-for-update :id [:in %]) ids))
+
+(mu/defn table-remapping-for-update :- [:sequential ::locked-table-remapping]
+  "The TableRemapping of the Database with `database-id` whose source is `from-spec`, if any, locked until the end of
+  the transaction."
+  [database-id :- ::lib.schema.id/database
+   from-spec   :- ::table-spec]
+  ;; the model reads an absent level as `""`, which the column holds; this read does not go through the model
+  (select-for-update :database_id     database-id
+                     :from_db         (or (:db from-spec) "")
+                     :from_schema     (or (:schema from-spec) "")
+                     :from_table_name (:table from-spec)))
+
+(mu/defn table-remappings-of-databases-for-update :- [:sequential ::locked-table-remapping]
+  "The TableRemappings of the Databases with `database-ids`, locked until the end of the transaction."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(select-for-update :database_id [:in %]) database-ids))
+
+(mu/defn table-remappings-into-for-update :- [:sequential ::locked-table-remapping]
+  "The TableRemappings of the Database with `database-id` whose copy is in the `(to-db, to-schema)` namespace, locked
+  until the end of the transaction."
+  [database-id :- ::lib.schema.id/database
+   to-db       :- :string
+   to-schema   :- :string]
+  (select-for-update :database_id database-id :to_db to-db :to_schema to-schema))
+
+(mu/defn all-table-remappings-for-update :- [:sequential ::locked-table-remapping]
+  "Every TableRemapping of the worktree of this thread, locked until the end of the transaction."
+  []
+  (select-for-update))
 
 (mu/defn link-table-remappings! :- :nil
   "Set the Tables of the target and of the copy of each TableRemapping of `links`, and `synced-at` as the time of the
@@ -422,7 +440,7 @@
 ;; `:model/Field` write those columns. These functions read the rows of targets and of the copies of any worktree, so
 ;; they read in the scope of every worktree, which filters no row.
 
-(mu/defn stored-fields-of-tables :- [:sequential [:map
+(mu/defn stored-fields-of-tables :- [:sequential [:map {:closed true}
                                                   [:id                ::lib.schema.id/field]
                                                   [:table_id          ::lib.schema.id/table]
                                                   [:name              :string]
@@ -449,7 +467,7 @@
                                              :remapping_worktree_id [:not= nil])
                                  table-ids))))
 
-(mu/defn copy-fields :- [:sequential [:map
+(mu/defn copy-fields :- [:sequential [:map {:closed true}
                                       [:id                        ::lib.schema.id/field]
                                       [:remapping_target_field_id ::lib.schema.id/field]
                                       [:remapping_worktree_id     pos-int?]]]
@@ -471,36 +489,7 @@
   (app-db/with-stored-rows-scope
     (t2/select :model/Field :table_id table-id :parent_id nil {:order-by [[:database_position :asc] [:id :asc]]})))
 
-(mu/defn delete-table-remapping!
-  "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`. Returns the number of
-  rows deleted."
-  [database-id :- ::lib.schema.id/database
-   from-spec   :- ::table-spec]
-  (t2/delete! :model/TableRemapping
-              :database_id     database-id
-              :from_db         (:db from-spec)
-              :from_schema     (:schema from-spec)
-              :from_table_name (:table from-spec)))
-
-(mu/defn delete-table-remappings-of-database!
-  "Delete the TableRemappings of the Database with `database-id`. Returns the number of rows deleted."
-  [database-id :- ::lib.schema.id/database]
-  (t2/delete! :model/TableRemapping :database_id database-id))
-
-(mu/defn delete-table-remappings-of-databases!
-  "Delete the TableRemappings of the Databases with `database-ids`, returning the number of rows deleted."
-  [database-ids :- [:sequential {:min 1} ::lib.schema.id/database]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :database_id [:in %]) database-ids))
-
-(mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose copy is in the `(to-db, to-schema)`
-  namespace. Returns the number of rows deleted."
-  [database-id :- ::lib.schema.id/database
-   to-db       :- :string
-   to-schema   :- :string]
-  (t2/delete! :model/TableRemapping :database_id database-id :to_db to-db :to_schema to-schema))
-
-(mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping of the worktree of this thread."
-  []
-  (t2/delete! :model/TableRemapping))
+(mu/defn delete-table-remappings! :- :int
+  "Delete the TableRemappings with `ids`, returning the number of rows deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :id [:in %]) ids))

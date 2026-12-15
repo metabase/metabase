@@ -27,10 +27,7 @@
         "settings": {
           "type": "object",
           "x-pr": 86735,
-          "description": "The settings form (#86735). `workspaces-enabled: true` here plus `settings.database-workspace-schema` on each workspace database does what the `workspace` section does. The parent still emits only the `workspace` section; switching it is a later PR, since MB Code checks for that section. No setting records which workspace of which parent the sidecar serves (decision 0034).",
-          "properties": {
-            "workspaces-enabled": { "type": "boolean" }
-          }
+          "description": "The settings form (#86735). `workspaces-enabled` can't be set here: it is read-only, set only by the `MB_WORKSPACES_ENABLED` env var, and a `settings.workspaces-enabled` key stops the boot. On a sidecar started with `MB_WORKSPACES_ENABLED=true`, `settings.database-workspace-schema` on each workspace database does what the `workspace` section does. The parent still emits only the `workspace` section; switching it is a later PR, since MB Code checks for that section. No setting records which workspace of which parent the sidecar serves (decision 0034)."
         }
       }
     }
@@ -129,7 +126,7 @@
       "type": "object",
       "required": ["name", "databases"],
       "x-pr": 86735,
-      "description": "Translated at boot into workspaces-enabled plus each database's database-workspace-schema (output.schema, or output.db when output.schema is not set); name and input_schemas are accepted and ignored (#86735). The section does not make POST or DELETE /api/ee/workspace-instance/current return 400. Its absence does not turn `workspaces-enabled` off: workspace mode stored by an earlier boot or by POST /current stays, with its remap rows. To stop using an app DB as a sidecar's, start a new Metabase on a new app DB: leaving workspace mode and entering it again is not supported (decision 0035). `MB_WORKSPACES_ENABLED=false` leaves the remap rows. The section carries no id or URL of the parent's workspace (decision 0034). When a database's `settings.database-workspace-schema` and this section's entry for the same database (output.schema, or output.db when output.schema is not set) name different schemas, the sidecar refuses to boot and applies nothing from the file. The error is `Database \"<name>\" has two workspace schemas in config.yml: \"<schema>\" in its settings, \"<schema>\" in the workspace section.` The comparison ignores leading and trailing whitespace.",
+      "description": "Translated at boot into each database's database-workspace-schema (output.schema, or output.db when output.schema is not set), as POST /api/ee/workspace-instance/current sets them; name and input_schemas are accepted and ignored (#86735). It does not turn workspace mode on: only `MB_WORKSPACES_ENABLED=true` does, and the section stops the boot without it (\"This instance is not a workspace. Start Metabase with MB_WORKSPACES_ENABLED=true to set workspace schemas.\"). The mode can't change after the app DB is set up (see \"Mode lock\" in sidecar.openapi.yaml). To stop using an app DB as a sidecar's, start a new Metabase on a new app DB (decision 0035). The section carries no id or URL of the parent's workspace (decision 0034). When a database's `settings.database-workspace-schema` and this section's entry for the same database (output.schema, or output.db when output.schema is not set) name different schemas, the sidecar refuses to boot and applies nothing from the file. The error is `Database \"<name>\" has two workspace schemas in config.yml: \"<schema>\" in its settings, \"<schema>\" in the workspace section.` The comparison ignores leading and trailing whitespace.",
       "properties": {
         "name": { "type": "string", "pattern": "\\S" },
         "databases": {

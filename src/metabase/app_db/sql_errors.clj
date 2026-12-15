@@ -97,8 +97,8 @@
 ;; for a thunk that inserts rows of more than one key.
 (def ^:private duplicate-key-attempts 3)
 
-;; A loop of its own, since it retries only a duplicate-key error, at once: `u/auto-retry` retries an error of any kind,
-;; and `metabase.util.retry/with-retry` is made for waits between attempts.
+;; A loop of its own, since it retries only a duplicate-key error, at once: [[metabase.util/auto-retry]] retries an
+;; error of any kind, and [[metabase.util.retry/with-retry]] is made for waits between attempts.
 (mu/defn call-retrying-duplicate-keys
   "Call `thunk`, which reads or deletes the rows there are and inserts the ones missing, and return its value. Calls it
   again, a few times, when an insert fails on a unique key because a concurrent writer inserted the row first. Not for

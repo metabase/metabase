@@ -1,25 +1,24 @@
 openapi: 3.1.0
 info:
   title: Workspace instance API (sidecar Metabase)
-  version: 2026-12-08
+  version: 2026-12-15
   description: |
-    The API that MB Code (Metabase Code, the desktop app) uses on a sidecar to put it in workspace mode and to
+    The API that MB Code (Metabase Code, the desktop app) uses on a sidecar to set its output namespaces and to
     inspect its table remappings. Same terms and the same `x-status` and `x-source` conventions as
     `parent.openapi.yaml`: parent, workspace, workspace database, output namespace, workspace user and sidecar are
     defined there. "Decision NNNN" names a record in the Workspaces decision log
     (https://linear.app/metabase/document/decision-log-6af7826ea1e4).
 
     Terms added here:
-    - Workspace mode: the state of an instance whose `workspaces-enabled` setting is on. "Workspace" alone
-      always means the parent's row, never this mode.
+    - Workspace mode: the state of an instance started with `MB_WORKSPACES_ENABLED=true`, which is the only
+      source of its `workspaces-enabled` setting. "Workspace" alone always means the parent's row, never this mode.
     - Workspace copy: the table in the output namespace that a transform writes in place of its production table.
     - Remap row: a `TableRemapping` row. It sends reads of one production table to its workspace copy.
 
     Supported deployment (decisions 0027, 0031, 0035). A sidecar is one node on one build with its own app DB. The
-    supported flow is a new Metabase that is put into workspace mode once. A sidecar is replaced, not upgraded:
-    two builds never run against one sidecar app DB, and a sidecar is not rolled back to an older build. An
-    instance that leaves workspace mode and enters it again is not supported. The code does not enforce these
-    limits.
+    supported flow is a new Metabase that is started with `MB_WORKSPACES_ENABLED=true` on every start. A sidecar is
+    replaced, not upgraded: two builds never run against one sidecar app DB, and a sidecar is not rolled back to an
+    older build. The code does not enforce these limits, except the mode lock below.
 
     In workspace mode the sidecar redirects transform output into the output namespace and records a remap row
     per redirected table. Queries that name a remapped table read the workspace copy; every other table is read
@@ -38,20 +37,26 @@ info:
     `POST /api/persist/card/{id}/refresh` answer 400. The scheduled refresh and prune jobs do nothing and log a
     warning.
     `POST /current` checks the shape of the body and refuses an unknown database id with 400 (#86735). It does not
-    check the schemas it names (`EE/core.clj:184`).
+    check the schemas it names (`EE/core.clj:174`).
 
-    Remapping follows remap rows, not the mode: queries are rewritten whenever rows exist
-    (`src/metabase/workspaces/core.clj:12-17`). Booting without the `config.yml` `workspace:` section does
-    not turn `workspaces-enabled` off; an app DB that was a sidecar's stays in workspace mode with
-    its remap rows. To stop using an app DB as a sidecar's, start a new Metabase on a new app DB. `DELETE /current`
-    leaves workspace mode, but entering it again afterwards is not supported (decision 0035).
+    Remapping follows remap rows only in workspace mode: queries, native SQL, sync and the drop of a transform's
+    target are rewritten while rows exist (`src/metabase/workspaces/core.clj:13-20`). To stop using an app DB as a
+    sidecar's, start a new Metabase on a new app DB.
+
+    Mode lock. The mode of an instance can't change after its app DB is set up. At startup, before it serves
+    requests, Metabase reads the `workspaces-enabled` value stored in its app DB. With none (a new app DB, or one
+    from an older release), it stores the value of `MB_WORKSPACES_ENABLED` (unset is `false`). With one that differs
+    from the env var, the startup fails with "This application database was set up with
+    MB_WORKSPACES_ENABLED=<stored>, but Metabase was started with MB_WORKSPACES_ENABLED=<env>. ...". So a sidecar
+    must be started with `MB_WORKSPACES_ENABLED=true` every time, and an app DB that a production Metabase set up
+    can't become a sidecar's.
 
     Request bodies: the server ignores unknown keys instead of rejecting them, also where a schema says
     `additionalProperties: false` (`src/metabase/api/macros.clj:428-437`).
 
     Every `/api/ee/workspace-instance` route needs a session or API key (401 otherwise), the `:workspaces` premium
-    feature (402 otherwise), and a superuser on the sidecar (403 otherwise). The two core routes at the end of
-    `paths` (#86735) need no premium feature.
+    feature (402 otherwise), and a superuser on the sidecar (403 otherwise). The core route at the end of
+    `paths` (#86735) needs no premium feature.
 
     Release version. Detect what a sidecar supports by its Metabase release, in the `X-Metabase-Version` header,
     as "Release version" in `parent.openapi.yaml` describes. Every response of the `/api/ee/workspace-instance`
@@ -60,31 +65,18 @@ info:
     1.67), and `vLOCAL_DEV`, `vUNKNOWN` or no tag as a build of no release with every feature. The workspaces API
     needs Metabase 1.66 or later.
 
-    Workspace mode is two ordinary settings (#86735), so the settings API, env vars and `config.yml` set it as
-    well as `/current`:
-    - `workspaces-enabled`: instance setting, boolean, env `MB_WORKSPACES_ENABLED`. On = this instance is in
-      workspace mode. `PUT /api/setting/workspaces-enabled` with `true` returns 400 on an instance that has
-      workspaces of its own (a parent); a write of `false` or `null` there returns 204. Turning it off through a
-      setter (`DELETE /current`, the settings API) deletes every remap row. The env var is not a setter:
-      `MB_WORKSPACES_ENABLED=false` turns the mode off but leaves the remap rows.
-      Booting without the `workspace:` section does not turn `workspaces-enabled` off.
-    - `database-workspace-schema`: database-local string, set with `PUT /api/database/{id}`
-      `{"settings": {"database-workspace-schema": "..."}}`. It names the output namespace: the schema that
-      database's transforms write to (on MySQL, a database name).
-
-    Env lock (#86735, decision 0014). While `MB_WORKSPACES_ENABLED` is set, to `true` or to `false`, the sidecar
-    refuses with 400:
-    - a write of the other boolean value to `workspaces-enabled`;
-    - a change to any database's `database-workspace-schema` through `PUT /api/database/{id}` or `POST /current`.
-      A write of the value the database already has is not a change.
-    Under the env var, `database-workspace-schema` changes only through `config.yml` or a restart with new
-    configuration.
+    Workspace mode is two settings (#86735):
+    - `workspaces-enabled`: instance setting, boolean, read-only. Only the env var `MB_WORKSPACES_ENABLED` sets
+      it: `true` = this instance is in workspace mode. The settings API and the `config.yml` `settings` section
+      can't change it (`PUT /api/setting/workspaces-enabled` fails, a `config.yml` `settings.workspaces-enabled`
+      stops the boot). The mode lock keeps it equal to the value stored at setup.
+    - `database-workspace-schema`: database-local string, set with `POST /current`, the `config.yml` `workspace`
+      section, or `PUT /api/database/{id}` `{"settings": {"database-workspace-schema": "..."}}`. It names the output
+      namespace: the schema that database's transforms write to (on MySQL, a database name).
 
     `/current` is a wrapper over the two settings (`WorkspaceInstanceSettings`). It has no `name`, `input_schemas`
-    or `can_write`. The `instance-workspace` setting and `MB_INSTANCE_WORKSPACE` are removed. At startup, a
-    stored `instance-workspace` value or `MB_INSTANCE_WORKSPACE` is translated into `workspaces-enabled` and each
-    database's `database-workspace-schema`, unless `workspaces-enabled` is already stored or set by its env var.
-    The stored `instance-workspace` value is then deleted.
+    or `can_write`. The `instance-workspace` setting and `MB_INSTANCE_WORKSPACE` are removed, and nothing at
+    startup reads them.
 
     A sidecar does not record which workspace of which parent it serves. No request or response of this API
     carries the parent's workspace id or URL (decision 0034).
@@ -107,12 +99,12 @@ info:
        sidecar syncs every schema the workspace user can see. Wait for the initial sync, or
        `POST /api/database/{id}/sync_schema`. Stub databases and the sample database are optional; they only make
        the sidecar's metadata match the parent's.
-    3. Enter workspace mode with the sidecar's new database ids:
+    0. Start the sidecar with `MB_WORKSPACES_ENABLED=true`.
+    3. Set the schemas with the sidecar's new database ids:
        `POST /current` `{databases: [{database_id, schema}]}`, where `schema` is `output.schema`
        (`output.db` on MySQL). Equivalent: `PUT /api/database/{id}` `{"settings": {"database-workspace-schema":
-       "..."}}` per database (`setDatabaseWorkspaceSchema`), then `PUT /api/setting/workspaces-enabled`
-       `{"value": true}` last (`setWorkspacesEnabled`).
-    4. Check with `GET /current`.
+       "..."}}` per database (`setDatabaseWorkspaceSchema`).
+    4. Check with `GET /current`. `{"data": null}` means the sidecar is not in workspace mode.
     The details from step 1 contain the workspace user's password: treat the response as a secret, as `config.yml`.
 servers:
   - url: "{sidecar}/api/ee/workspace-instance"
@@ -133,7 +125,7 @@ paths:
       x-source: EE/api/workspace_instance.clj:48
       x-pr: 86735
       description: |
-        `data` is `WorkspaceInstanceSettings`, or null when `workspaces-enabled` is off (#86735). It does not
+        `data` is `WorkspaceInstanceSettings`, or null outside workspace mode (#86735). It does not
         say which workspace of the parent the sidecar serves (decision 0034).
       responses:
         "200":
@@ -154,27 +146,23 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: setCurrentWorkspace
-      summary: Enter workspace mode at runtime, without a restart. Persists across restarts.
+      summary: Set the output namespace of each database. Persists across restarts.
       description: |
         Keyed by database id (config.yml keys by database name). The sidecar must already have the databases,
         connected as the workspace user; this call does not carry credentials.
 
         The body and response are `WorkspaceInstanceSettings` (#86735). It sets each listed database's
-        `database-workspace-schema`, clears it on every other database, and turns `workspaces-enabled` on. It
-        writes the schemas first and the flag last, in one transaction. A database whose schema changes or is
-        cleared loses its remap rows. It answers 400:
-        - for an unknown database id;
+        `database-workspace-schema` and clears it on every other database, in one transaction. It does not turn
+        workspace mode on: only `MB_WORKSPACES_ENABLED=true` does. A database whose schema changes or is cleared
+        loses its remap rows. A body that names the schema each database already has is not a change. It answers
+        400:
+        - outside workspace mode ("This instance is not a workspace. Start Metabase with MB_WORKSPACES_ENABLED=true
+          to set workspace schemas.");
         - on a parent (an instance that has workspaces of its own);
-        - while `MB_WORKSPACES_ENABLED=false`;
-        - while `MB_WORKSPACES_ENABLED` is set, for a body that would change or clear any database's
-          `database-workspace-schema` (decision 0014). A body that names the schema each database already has is
-          not a change.
-
-        Call it once, on a new Metabase. Entering workspace mode a second time, after leaving it, is not supported
-        (decision 0035).
+        - for an unknown database id.
       x-status: master
       x-pr: 86735
-      x-source: EE/api/workspace_instance.clj:56, EE/core.clj:184
+      x-source: EE/api/workspace_instance.clj:57, EE/core.clj:174
       requestBody:
         required: true
         content:
@@ -188,32 +176,8 @@ paths:
           description: The stored workspace-mode settings.
         "400":
           description: |
-            Invalid body. The other causes are an unknown database id, a parent, `MB_WORKSPACES_ENABLED=false`,
-            and a schema change while `MB_WORKSPACES_ENABLED` is set (see the operation's description).
-          x-pr: 86735
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "402": { $ref: "#/components/responses/FeatureMissing" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    delete:
-      operationId: clearCurrentWorkspace
-      summary: Leave workspace mode and delete every remap row.
-      description: |
-        Turns `workspaces-enabled` off and deletes every remap row (#86735). It keeps each database's
-        `database-workspace-schema`. 400 only while `MB_WORKSPACES_ENABLED=true`: the env var's value overrides the
-        stored value.
-
-        Entering workspace mode again after this call is not supported (decision 0035). The kept schema settings
-        take effect again when `workspaces-enabled` is turned on through the settings route, also on databases
-        that the new setup does not name.
-      x-status: master
-      x-pr: 86735
-      x-source: EE/api/workspace_instance.clj:72
-      responses:
-        "204":
-          description: Not in workspace mode.
-        "400":
-          description: |
-            Only while `MB_WORKSPACES_ENABLED=true`.
+            Invalid body. The other causes are an instance outside workspace mode, a parent and an unknown database
+            id (see the operation's description).
           x-pr: 86735
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "402": { $ref: "#/components/responses/FeatureMissing" }
@@ -224,7 +188,7 @@ paths:
       operationId: listTableRemappings
       summary: Every remap row, ordered by id.
       x-status: master
-      x-source: EE/api/workspace_instance.clj:83
+      x-source: EE/api/workspace_instance.clj:71
       responses:
         "200":
           content:
@@ -269,7 +233,7 @@ paths:
       responses:
         "204": { description: Remap row gone. }
 
-  # Two Metabase core routes, outside /api/ee/workspace-instance. They set workspace mode without /current (#86735).
+  # A Metabase core route, outside /api/ee/workspace-instance. It sets a workspace schema without /current (#86735).
   /database/{id}:
     servers:
       - url: "{sidecar}/api"
@@ -286,14 +250,11 @@ paths:
         value; a blank value means no schema.
 
         A changed value deletes this database's remap rows, so reads do not follow old rows into the old schema.
-        The value has no effect while `workspaces-enabled` is off. In workspace mode, a transform whose
-        database has no value is refused with 400.
-
-        Env lock (decision 0014): while `MB_WORKSPACES_ENABLED` is set, to `true` or to `false`, a request that
-        would change the stored value is refused with 400. A request that sends the stored value passes.
+        The value has no effect outside workspace mode. In workspace mode, a transform whose database has no value
+        is refused with 400.
       x-status: master
       x-pr: 86735
-      x-source: src/metabase/warehouses_rest/api.clj:834, EE/settings.clj:54, EE/events.clj:11
+      x-source: src/metabase/warehouses_rest/api.clj:1071, EE/settings.clj:30, EE/events.clj:1
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
       requestBody:
@@ -330,10 +291,6 @@ paths:
             Invalid body, a `database-workspace-schema` that is not a string or null ("Setting
             database-workspace-schema must be a string."), the sample database, or a connection test failed (only
             when the same request changes `details` or `engine`).
-
-            Also a value that differs from the stored one while `MB_WORKSPACES_ENABLED` is set
-            ("database-workspace-schema can't be changed at runtime while the MB_WORKSPACES_ENABLED env var is set.
-            Change it in config.yml, or restart with new configuration.").
         "403":
           description: |
             Sending `database-workspace-schema` needs a superuser, whatever the value: a new value, `null`, or the
@@ -342,55 +299,6 @@ paths:
             text/plain:
               schema: { type: string }
         "404": { description: No such database. }
-
-  /setting/workspaces-enabled:
-    servers:
-      - url: "{sidecar}/api"
-        variables:
-          sidecar:
-            default: http://localhost:3000
-    put:
-      operationId: setWorkspacesEnabled
-      summary: Turn workspace mode on or off.
-      description: |
-        `PUT /api/setting/workspaces-enabled`, the generic settings route. On a sidecar, set each database's
-        `database-workspace-schema` first and turn this on last. Turning it off deletes every remap row and
-        leaves each `database-workspace-schema` in place. Needs no premium feature.
-
-        While `MB_WORKSPACES_ENABLED` is set:
-        - a write of the other boolean value is refused with 400, and nothing changes (no remap rows are deleted);
-        - a write of the env var's own value succeeds;
-        - a write of `null` succeeds (204). It resets the stored value. The env var still decides the mode, and no
-          remap rows are deleted.
-
-        Turning it on again after it was turned off is not supported (decision 0035). Each database's kept
-        `database-workspace-schema` takes effect again.
-      x-status: master
-      x-pr: 86735
-      x-source: src/metabase/settings_rest/api.clj:83, EE/settings.clj:22
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [value]
-              properties:
-                value:
-                  type: [boolean, "null"]
-                  description: "`null` resets the stored value to the default, off."
-      responses:
-        "204": { description: Stored. }
-        "400":
-          description: |
-            `true` on an instance that has workspaces of its own (a parent) ("This instance manages workspaces, so
-            it can't run in workspace mode."). A write of `false` or `null` on a parent is not refused.
-
-            Or the boolean value other than the env var's while `MB_WORKSPACES_ENABLED` is set ("workspaces-enabled
-            is set to <value> by the MB_WORKSPACES_ENABLED env var and can't be changed at runtime."). A write of
-            `null` is not refused.
-        "403": { description: Not a superuser on the sidecar. Plain-text body. }
 
 components:
   securitySchemes:

@@ -3799,8 +3799,7 @@
            util
            warehouses
            warehouses.schema
-           warehouses.secrets
-           workspaces}
+           warehouses.secrets}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database

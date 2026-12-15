@@ -5,7 +5,6 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
-   [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
@@ -32,7 +31,9 @@
 (use-fixtures :each
   (fn [thunk]
     (mt/with-premium-features #{:workspaces}
-      (thunk))))
+      ;; the default worktree follows remappings only in workspace mode
+      (ws.tu/with-workspace-mode
+        (thunk)))))
 
 (defn- drivers
   "The drivers under test: the SQL drivers with workspaces, whose warehouse takes the statements below, and H2, whose
@@ -59,9 +60,7 @@
   [driver]
   (let [suffix (u/lower-case-en (mt/random-name))
         fold   (if (= :h2 driver) u/upper-case-en identity)]
-    ;; the schema of a table of the test data, and the database on a driver whose tables have no schema
-    {:home        (or (t2/select-one-fn :schema :model/Table :id (mt/id :orders))
-                      (:db (:details (mt/db))))
+    {:home        (copy.tu/test-data-schema)
      :orders      (fold (str "wsc_orders_" suffix))
      :people      (fold (str "wsc_people_" suffix))
      :namespace   (fold (str "wsc_ns_" suffix))
@@ -197,15 +196,6 @@
          ffirst
          long)))
 
-(defn- sync-copy!
-  "What a run in the worktree of this thread does after it wrote the copy of `table`, a Table of `database`."
-  [database table]
-  (ws.table-copy/sync-copy! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
-                            (select-keys table [:schema :name])
-                            (fn [link!]
-                              (link!)
-                              true)))
-
 (deftest ^:synchronized a-copy-in-the-namespace-of-a-workspace-test
   (mt/test-drivers (drivers)
     (do-with-warehouse!
@@ -263,12 +253,7 @@
                        (t2/select (t2/table-name :model/TableRemapping) :database_id db-id)))))
            (testing "a run in the worktree syncs and links the copy, and returns the Table of the table"
              (is (= table-id
-                    (:id (in-w #(ws.table-copy/sync-copy! (lib.metadata/database
-                                                           (lib-be/application-database-metadata-provider db-id))
-                                                          (select-keys table [:schema :name])
-                                                          (fn [link!]
-                                                            (link!)
-                                                            true)))))))
+                    (:id (in-w #(copy.tu/sync-copy! database table))))))
            (testing "the worktree reads the columns of the copy under the ids of the Table and of its Fields"
              (is (= {"id" true, "total" true, "status" true, "gone" false, "person_id" true, "extra" true}
                     (in-w active)))
@@ -374,13 +359,13 @@
                                             (ws.table-remapping/spec-for-table database table)
                                             (to-spec table copy))
            (write-copy!)
-           (is (= table-id (:id (sync-copy! database table))))
+           (is (= table-id (:id (copy.tu/sync-copy! database table))))
            ;; `same` has a workspace of its own, with a copy of another table of the Database
            ((in same) #(ws.table-remapping/add-mapping! db-id
                                                         (ws.table-remapping/spec-for-table database people-tbl)
                                                         (to-spec people-tbl people-copy)))
            (write-copy! :people-copy)
-           (is (= (:id people-tbl) (:id ((in same) #(sync-copy! database people-tbl)))))
+           (is (= (:id people-tbl) (:id ((in same) #(copy.tu/sync-copy! database people-tbl)))))
            ;; `other` has a workspace of its own, with a remapping in another Database only
            ((in other) #(ws.table-remapping/add-mapping! (:id other-db)
                                                          (ws.table-remapping/spec-for-table database table)

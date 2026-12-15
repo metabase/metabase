@@ -10,14 +10,11 @@
      waits until the warehouse work completes.
 
    - **Instance-side state.** An instance is a workspace when its `workspaces-enabled`
-     setting is on. Each database's database-local `database-workspace-schema` setting
-     names the schema its transforms write to. `workspaces-enabled` is set through the
-     settings API, `MB_WORKSPACES_ENABLED` or `config.yml`; `database-workspace-schema`
-     through `PUT /api/database/:id` or `config.yml`. `POST /current` sets both. While
-     `MB_WORKSPACES_ENABLED` is set, `PUT /api/database/:id` and `POST /current` refuse to
-     change `database-workspace-schema`. The
-     `config.yml` `:workspace` section (`metabase-enterprise.advanced-config.file.workspace`)
-     sets both from the format that came before these settings.
+     setting is on, which only the `MB_WORKSPACES_ENABLED` env var sets. Each database's
+     database-local `database-workspace-schema` setting names the schema its transforms
+     write to. It is set through `POST /current`, `PUT /api/database/:id` or `config.yml`,
+     whose `:workspace` section (`metabase-enterprise.advanced-config.file.workspace`) sets
+     it from the format that came before these settings.
      Workspace-aware code (transform target rewriting, table-remapping QP middleware)
      reads them via [[workspace-mode?]] / [[db-workspace-namespace]].
 
@@ -82,11 +79,9 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.settings.core :as setting]
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.models.database :as database]
@@ -176,65 +171,35 @@
                                 [(:id database) schema])))
                       (ws.db/all-databases))}))
 
-(defenterprise check-database-workspace-schema-write!
-  "EE impl: throw a 400 when a write would change a database's `database-workspace-schema` from `stored-schema` to
-   `new-schema` while the `MB_WORKSPACES_ENABLED` env var is set, to either value. Does nothing when the two are
-   equal, so a write of the stored value passes. Under the env var the schema changes only through `config.yml` or
-   a restart with new configuration, which do not call this.
-
-   Ungated like [[workspace-mode?]]: the lock holds whatever the token state."
-  :feature :none
-  [stored-schema new-schema]
-  (when (and (not= stored-schema new-schema)
-             (some? (some-> (setting/env-var-value :workspaces-enabled) setting/string->boolean)))
-    (throw (ex-info (tru "database-workspace-schema can''t be changed at runtime while the MB_WORKSPACES_ENABLED env var is set. Change it in config.yml, or restart with new configuration.")
-                    {:status-code 400}))))
-
-(defn check-instance-workspace-schemas-unlocked!
-  "Throw the 400 of [[check-database-workspace-schema-write!]] when [[set-instance-workspace!]] with `schemas`
-   would change or clear any database's `database-workspace-schema`."
-  [schemas]
-  (doseq [database (ws.db/all-databases)]
-    (check-database-workspace-schema-write! (database-workspace-schema database)
-                                            (some-> (get schemas (:id database)) str/trim)))
-  nil)
-
 (mu/defn set-instance-workspace! :- :nil
-  "Make this instance a workspace: set each database's `database-workspace-schema` from
-   `schemas`, a map of database id to schema, then turn `workspaces-enabled` on. Clears
-   the schema of every database not in `schemas`. A database whose schema changes, or is
-   cleared because it is not in `schemas`, loses its remap rows and the checkpoints of the
-   incremental transforms that write to it. The writes run in one
-   transaction, and the flag is written last. If the flag write throws, no schema is
-   stored. Other nodes see the flag only after the commit, so they see every schema no
-   later than the flag. On this node, other threads see the flag before the commit.
-   When the transaction rolls back, reloads this process's settings cache, so that
-   [[workspace-mode?]] matches the stored flag.
-   Throws a 400 for an unknown database id, when this instance manages workspaces, or
-   while `MB_WORKSPACES_ENABLED=false`.
+  "Set each database's `database-workspace-schema` from `schemas`, a map of database id to
+   schema, and clear the schema of every database not in `schemas`. A database whose
+   schema changes, or is cleared, loses its remap rows and the checkpoints of the
+   incremental transforms that write to it. The writes run in one transaction.
+   Throws a 400 outside workspace mode, when this instance manages workspaces, or for an
+   unknown database id.
    Trims each schema, so a repeat call with `\" ws \"` matches the stored `\"ws\"`
    and keeps the remap rows."
   [schemas :- [:map-of ::lib.schema.id/database ms/NonBlankString]]
-  (try
-    (t2/with-transaction [_conn]
-      (let [schemas   (update-vals schemas str/trim)
-            databases (ws.db/all-databases)]
-        (when-let [unknown (seq (remove (set (map :id databases)) (keys schemas)))]
-          (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
-                          {:status-code 400 :database_ids (vec unknown)})))
-        (let [changed (filterv #(not= (get schemas (:id %)) (database-workspace-schema %)) databases)]
-          (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
-          ;; Rows pointing at the old schema would keep redirecting reads there.
-          (when (seq changed)
-            (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))
-            ;; Their targets are gone, so a run from the checkpoint would write only the rows after it.
-            (transforms/forget-checkpoints! (mapv :id changed))))
-        (ws.settings/workspaces-enabled! true)))
-    (catch Throwable e
-      ;; The setter puts the flag in this process's settings cache before the commit, and a rollback does not
-      ;; undo that. Reload the cache from the app DB.
-      (setting/restore-cache!)
-      (throw e)))
+  (when-not (ws.settings/workspaces-enabled)
+    (throw (ex-info (tru "This instance is not a workspace. Start Metabase with MB_WORKSPACES_ENABLED=true to set workspace schemas.")
+                    {:status-code 400})))
+  (when (ws.db/any-workspace-exists?)
+    (throw (ex-info (tru "This instance manages workspaces, so it can''t run in workspace mode.")
+                    {:status-code 400})))
+  (t2/with-transaction [_conn]
+    (let [schemas   (update-vals schemas str/trim)
+          databases (ws.db/all-databases)]
+      (when-let [unknown (seq (remove (set (map :id databases)) (keys schemas)))]
+        (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
+                        {:status-code 400 :database_ids (vec unknown)})))
+      (let [changed (filterv #(not= (get schemas (:id %)) (database-workspace-schema %)) databases)]
+        (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
+        ;; Rows pointing at the old schema would keep redirecting reads there.
+        (when (seq changed)
+          (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))
+          ;; Their targets are gone, so a run from the checkpoint would write only the rows after it.
+          (transforms/forget-checkpoints! (mapv :id changed))))))
   nil)
 
 (defn delete-stale-table-remappings!
@@ -254,49 +219,9 @@
     (transforms/forget-checkpoints! database-ids))
   nil)
 
-(defn clear-instance-workspace!
-  "Turn `workspaces-enabled` off and delete every `:model/TableRemapping` row of the worktree of this thread.
-   Leaves each database's `database-workspace-schema` in place; it has no effect
-   while the instance is not a workspace. Throws a 400 when `MB_WORKSPACES_ENABLED=true`,
-   since that value wins over the stored one."
-  []
-  (ws.settings/workspaces-enabled! false)
-  ;; The setting's setter deletes the remap rows only when the value changes. Delete
-  ;; them here too, so that rows left while the setting was already off also go.
-  (table-remapping/delete-all-table-remappings!)
-  nil)
-
-(defn translate-instance-workspace-setting!
-  "Startup step for the removed `instance-workspace` setting, stored or set by
-   `MB_INSTANCE_WORKSPACE`. When it names a workspace and `workspaces-enabled` is neither
-   stored nor set by its env var, store each of its databases' schemas as
-   `database-workspace-schema`, skipping database ids that no longer exist, then turn
-   `workspaces-enabled` on. The remap rows stay: they point at the schemas the old setting
-   named, which are the ones stored. Then delete the stored value, so that only the new
-   settings say whether this instance is a workspace. Without this step an upgraded sidecar
-   leaves workspace mode, and its transforms write the production tables."
-  []
-  (when-let [{:keys [databases]} (ws.settings/instance-workspace)]
-    (when-not (or (setting/db-stored-value :workspaces-enabled)
-                  (setting/env-var-value :workspaces-enabled))
-      (log/warn (str "Translating the removed instance-workspace setting into workspaces-enabled and"
-                     " database-workspace-schema"))
-      (t2/with-transaction [_conn]
-        (let [pairs (vec (for [[database-id {:keys [output]}] databases
-                               :let  [database (ws.db/database (parse-long (name database-id)))
-                                      schema   (some-> (or (:schema output) (:db output)) str/trim not-empty)]
-                               :when (and database schema)]
-                           [database schema]))]
-          (database/update-databases! (mapv (fn [[database schema]] (workspace-schema-row database schema)) pairs)
-                                      {:databases (mapv first pairs)}))
-        (ws.settings/workspaces-enabled! true)))
-    (when (setting/db-stored-value :instance-workspace)
-      (ws.settings/instance-workspace! nil)))
-  nil)
-
 (defenterprise workspace-mode?
-  "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting
-   is on). Single source of truth for gating features that conflict with workspace
+  "EE impl: true iff this instance is a workspace (`MB_WORKSPACES_ENABLED=true`, which the
+   `workspaces-enabled` setting reads). Single source of truth for gating features that conflict with workspace
    remapping (DB routing, impersonation, writeback, CSV upload, model persistence).
    Use [[db-workspace-namespace]] when you need per-database scoping.
 
@@ -306,6 +231,13 @@
   :feature :none
   []
   (ws.settings/workspaces-enabled))
+
+(defenterprise lock-workspace-mode!
+  "EE impl: [[ws.settings/lock-workspaces-enabled!]]. Ungated like [[workspace-mode?]]: it runs before a token is
+   installed."
+  :feature :none
+  []
+  (ws.settings/lock-workspaces-enabled!))
 
 (defenterprise workspace-database-exists?
   "EE impl: whether any WorkspaceDatabase row references the Database with `database-id`.

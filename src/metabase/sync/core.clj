@@ -3,7 +3,7 @@
   -- Tables and Fields. The stored Table and Field rows describe the warehouse for every remote sync worktree, so a
   function here reads and writes the stored rows, whatever worktree its caller works in, unless its docstring says that
   it reads what its caller reads. A caller that syncs the copy of a table in a workspace calls these functions inside
-  `mdb/with-copy-rows-scope`: they then read and write the rows of the copies of that worktree, and find the warehouse
+  [[mdb/with-copy-rows-scope]]: they then read and write the rows of the copies of that worktree, and find the warehouse
   table of a copy through its remapping."
   (:require
    [metabase.app-db.core :as mdb]
@@ -21,6 +21,7 @@
    [metabase.sync.sync-metadata.tables :as sync-metadata.tables]
    [metabase.sync.task.sync-database :as task.sync-database]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.schema :as warehouses.schema]))
 
@@ -162,13 +163,24 @@
   (with-sync-rows
     (sync-metadata.fields.sync-instances/ensure-fields! table field-metadatas)))
 
-(mu/defn match-fields :- [:map-of [:map [:name :string]] [:map [:id ::lib.schema.id/field] [:name :string]]]
+(mr/def ::match-column
+  [:map {:closed true}
+   [:id {:optional true} ::lib.schema.id/field]
+   [:name :string]])
+
+(mr/def ::match-field
+  [:map {:closed true}
+   [:id     ::lib.schema.id/field]
+   [:name   :string]
+   [:active :boolean]])
+
+(mu/defn match-fields :- [:map-of ::match-column ::match-field]
   "The Field of `fields` that each column of `columns` is, as sync matches a column to a Field by name: by exact name
   first, then by lower-cased name, where of several Fields it is the active one, or else the newest. Each Field is at
-  most one column, and the columns choose in their order. A map of column to Field, without the columns with no Field.
-  Reads nothing."
-  [columns :- [:sequential [:map [:name :string]]]
-   fields  :- [:sequential [:map [:id ::lib.schema.id/field] [:name :string] [:active :boolean]]]]
+  most one column, and the columns choose in their order. A column may carry the `:id` of a Field of its own, which
+  keeps two columns of one name apart. A map of column to Field, without the columns with no Field. Reads nothing."
+  [columns :- [:sequential ::match-column]
+   fields  :- [:sequential ::match-field]]
   (sync-metadata.fields.sync-instances/match-fields columns fields))
 
 (mu/defn schedule-database-sync!

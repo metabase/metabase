@@ -5,6 +5,7 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.app-db.core :as mdb]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -19,7 +20,9 @@
 (use-fixtures :each
   (fn [thunk]
     (mt/with-premium-features #{:workspaces}
-      (thunk))))
+      ;; the default worktree follows remappings only in workspace mode
+      (workspaces.tu/with-workspace-mode
+        (thunk)))))
 
 (def ^:private warehouse
   "A table `A` and a copy of it whose column `STORED_ROW_WRITES_V` has another type, and a table `B` with no copy. No

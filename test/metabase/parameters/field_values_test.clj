@@ -107,30 +107,32 @@
 (deftest field-values-of-a-copied-table-need-query-permission-test
   (when config/ee-available?
     (mt/with-premium-features #{:workspaces}
-      ((copy-tu :do-with-warehouse!)
-       copied-orders
-       (fn [database]
-         (sync/sync-database! (:id database))
-         (let [table-id  (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")
-               status-id (t2/select-one-pk :model/Field :table_id table-id :name "STATUS")
-               values    (fn [user]
-                           (mt/with-no-data-perms-for-all-users!
-                             (mt/with-test-user user
-                               (update-vals (params.field-values/field-id->field-values-for-current-user [status-id])
-                                            :values))))]
-           (t2/update! :model/Field :id status-id {:has_field_values :list})
-           (testing "before the copy, a user with no data permissions gets no values"
-             (is (= {} (values :rasta))))
-           ((copy-tu :remap!) database "ORDERS")
-           ((copy-tu :sync-copy!) database "ORDERS")
-           (testing "after the copy, an admin gets the values of the copy, once a list of them is stored"
-             (is (= {} (values :crowberto)))
-             (mt/with-test-user :crowberto
-               (params.field-values/get-or-create-field-values-for-current-user!
-                (t2/select-one :model/Field :id status-id)))
-             (is (= {status-id ["copy-1" "copy-2"]} (values :crowberto))))
-           (testing "after the copy, a user with no data permissions gets no values"
-             (is (= {} (values :rasta))))))))))
+      ;; the default worktree reads the copy only in workspace mode
+      (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
+        ((copy-tu :do-with-warehouse!)
+         copied-orders
+         (fn [database]
+           (sync/sync-database! (:id database))
+           (let [table-id  (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")
+                 status-id (t2/select-one-pk :model/Field :table_id table-id :name "STATUS")
+                 values    (fn [user]
+                             (mt/with-no-data-perms-for-all-users!
+                               (mt/with-test-user user
+                                 (update-vals (params.field-values/field-id->field-values-for-current-user [status-id])
+                                              :values))))]
+             (t2/update! :model/Field :id status-id {:has_field_values :list})
+             (testing "before the copy, a user with no data permissions gets no values"
+               (is (= {} (values :rasta))))
+             ((copy-tu :remap!) database "ORDERS")
+             ((copy-tu :sync-copy!) database "ORDERS")
+             (testing "after the copy, an admin gets the values of the copy, once a list of them is stored"
+               (is (= {} (values :crowberto)))
+               (mt/with-test-user :crowberto
+                 (params.field-values/get-or-create-field-values-for-current-user!
+                  (t2/select-one :model/Field :id status-id)))
+               (is (= {status-id ["copy-1" "copy-2"]} (values :crowberto))))
+             (testing "after the copy, a user with no data permissions gets no values"
+               (is (= {} (values :rasta)))))))))))
 
 (deftest field-values-need-query-permission-test
   (when config/ee-available?

@@ -13,7 +13,6 @@
    [metabase-enterprise.serialization.v2.storage :as serdes.storage]
    [metabase-enterprise.serialization.v2.storage.files :as serdes.storage.files]
    [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
    [metabase.collections.models.collection :as collection]
@@ -3701,18 +3700,15 @@
             still answers in workspace mode"
     (mt/with-premium-features #{:workspaces :serialization}
       (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :settings {:database-workspace-schema "ws_src"}}]
-        (try
+        (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
           (let [extracted      (assoc-in (ts/extract-one "Database" db-id) [:settings :database-workspace-schema] 42)
                 current-status #(:status (mt/user-http-request-full-response
                                           :crowberto :get "ee/workspace-instance/current"))]
-            (ws.settings/workspaces-enabled! true)
             (testing "control: before the import"
               (is (= 200 (current-status))))
             (serdes.load/load-metabase! (ts/ingestion-in-memory [extracted]))
             (is (= 200 (current-status)))
-            (is (= "ws_src" (get-in (t2/select-one :model/Database :id db-id) [:settings :database-workspace-schema]))))
-          (finally
-            (ws/clear-instance-workspace!)))))))
+            (is (= "ws_src" (get-in (t2/select-one :model/Database :id db-id) [:settings :database-workspace-schema])))))))))
 
 (deftest import-sets-a-setting-that-is-not-exported-test
   (testing "an import sets a setting that is not exported, other than workspaces-enabled"
@@ -3733,19 +3729,19 @@
                             (serdes.load/load-metabase!
                              (ts/ingestion-in-memory [{:serdes/meta [{:model "Setting"}] :key setting-key :value value}])))]
               (try
-                (testing "false over a stored true leaves workspace mode on and keeps the remap rows"
-                  (ws.settings/workspaces-enabled! true)
-                  (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "public" :from_table_name "t"
-                                                     :to_db "" :to_schema "ws" :to_table_name "public__t"})
-                  (import! "false")
-                  (is (true? (ws/workspace-mode?)))
-                  (is (t2/exists? :model/TableRemapping :database_id db-id)))
-                (testing "true over a stored false leaves workspace mode off"
-                  (ws/clear-instance-workspace!)
+                (testing "false in workspace mode leaves workspace mode on and keeps the remap rows"
+                  (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
+                    (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "public" :from_table_name "t"
+                                                       :to_db "" :to_schema "ws" :to_table_name "public__t"})
+                    (import! "false")
+                    (is (true? (ws/workspace-mode?)))
+                    (is (t2/exists? :model/TableRemapping :database_id db-id))))
+                (testing "true outside workspace mode leaves workspace mode off, and stores nothing"
                   (import! "true")
-                  (is (false? (ws/workspace-mode?))))
+                  (is (false? (ws/workspace-mode?)))
+                  (is (not (t2/exists? :model/Setting :key "workspaces-enabled"))))
                 (finally
-                  (ws/clear-instance-workspace!))))))))))
+                  (t2/delete! :model/TableRemapping :database_id db-id))))))))))
 
 (deftest import-changing-workspace-schema-leaves-no-remap-row-to-another-schema-test
   (testing "an import does not change a database's database-workspace-schema, so no remap row points at another schema"

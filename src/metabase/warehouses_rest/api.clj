@@ -45,7 +45,6 @@
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
-   [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -683,8 +682,9 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (warehouses/get-database id)
-  (let [fields (mi/readable (-> (warehouses-rest.db/non-sensitive-fields-for-tables (warehouses-rest.db/active-table-ids-for-database id))
-                                (t2/hydrate :table)))]
+  (let [table-ids (warehouses-rest.db/active-table-ids-for-database id)
+        fields    (mi/readable (-> (warehouses-rest.db/non-sensitive-fields-for-tables table-ids)
+                                   (t2/hydrate :table)))]
     (for [{:keys [id name display_name table table_id base_type semantic_type]} fields]
       {:id            id
        :name          name
@@ -1046,8 +1046,6 @@
                            (= :admin (:visibility (setting/resolve-setting setting-kw)))))
                     (keys settings))
           (api/check-superuser))
-        (workspaces/check-database-workspace-schema-write! (:database-workspace-schema existing-settings)
-                                                           (:database-workspace-schema pending-settings))
         (doseq [setting-kw (database/changed-settings settings existing-settings)]
           (try
             (setting/validate-settable setting-kw)

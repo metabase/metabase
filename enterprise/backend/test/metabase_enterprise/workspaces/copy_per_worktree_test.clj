@@ -5,9 +5,15 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.worktree :as mdb.worktree]
    [metabase.funnysql.core :as funnysql]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.parameters.field-values :as params.field-values]
+   [metabase.query-processor :as qp]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -426,6 +432,118 @@
            (is (= (inc (count-in all metadata)) (count-in w2-scope metadata))))
          (testing "reads of no Table or Field cost none more"
            (is (= (count-in all other) (count-in w2-scope other)))))))))
+
+;;; ------------------------------------- Worktree 1 of a production instance --------------------------------------
+
+(defn- remap-venues-to-categories!
+  "In the worktree with `worktree-id`, record a remapping of the test data table VENUES to CATEGORIES that is not linked
+  yet, as a run does before it syncs its copy."
+  [worktree-id]
+  (mdb/with-worktree-scope worktree-id
+    (table-remapping/upsert-table-remapping! (mt/id)
+                                             {:db "" :schema "PUBLIC" :table "VENUES"}
+                                             {:db "" :schema "PUBLIC" :table "CATEGORIES"})))
+
+(defn- delete-test-data-remappings!
+  "Delete the remappings of the test data Database in the worktree with `worktree-id`."
+  [worktree-id]
+  (mdb/with-worktree-scope worktree-id
+    (table-remapping/delete-table-remappings-of-database! (mt/id))))
+
+(defn- first-venue-names
+  "The first three names of VENUES that a query of this thread reads, in order."
+  []
+  (let [mp         (mt/metadata-provider)
+        venue-name (lib.metadata/field mp (mt/id :venues :name))]
+    (->> (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+             (lib/with-fields [venue-name])
+             (lib/order-by venue-name)
+             (lib/limit 3))
+         qp/process-query
+         mt/rows
+         (mapv first))))
+
+(def ^:private venue-names ["20th Century Cafe" "25°" "33 Taps"])
+
+(def ^:private category-names ["African" "American" "Artisan"])
+
+(deftest field-values-read-through-an-unlinked-remapping-stay-in-their-worktree-test
+  (testing "the values of a Field that a side worktree reads through a remapping that is not linked yet are not the
+            values that a user of worktree 1 gets"
+    (mt/with-premium-features #{:workspaces :transforms-basic :remote-sync}
+      (mt/test-helpers-set-global-values!
+        (mt/with-temp [:model/RemoteSyncWorktree {w :id} {:branch (mt/random-name)}]
+          (mdb/with-worktree-scope w (remote-sync/ensure-built-ins!))
+          (let [field-id (mt/id :venues :name)
+                saved    (t2/select :model/FieldValues :field_id field-id)
+                values   (fn [user & args]
+                           (->> (apply mt/user-http-request user :get 200 (str "field/" field-id "/values") args)
+                                :values
+                                (take 3)
+                                (mapv first)))]
+            (try
+              (testing "control: worktree 1 gets the names of the venues"
+                (is (= venue-names (values :rasta))))
+              (remap-venues-to-categories! w)
+              (testing "premise: the side worktree reads the remapped table"
+                (is (= category-names (mt/with-current-user (mt/user->id :crowberto)
+                                        (mdb/with-worktree-scope w (first-venue-names)))))
+                (is (= venue-names (first-venue-names))))
+              (t2/delete! :model/FieldValues :field_id field-id)
+              (values :crowberto {:request-options {:headers {"x-metabase-worktree-id" (str w)}}})
+              (testing "worktree 1 still gets the names of the venues"
+                (is (= venue-names (values :rasta))))
+              (finally
+                (delete-test-data-remappings! w)
+                (t2/delete! :model/FieldValues :field_id field-id)
+                (t2/insert! :model/FieldValues (map #(dissoc % :id) saved))))))))))
+
+(deftest linked-filter-values-read-through-an-unlinked-remapping-stay-in-their-worktree-test
+  (testing "the linked-filter values of a Field that a side worktree reads through a remapping that is not linked yet
+            are not the values that a user of worktree 1 gets with the same constraints"
+    (mt/with-premium-features #{:workspaces :transforms-basic :remote-sync}
+      (mt/test-helpers-set-global-values!
+        (mt/with-temp [:model/RemoteSyncWorktree {w :id} {:branch (mt/random-name)}]
+          (mdb/with-worktree-scope w (remote-sync/ensure-built-ins!))
+          (let [field-id    (mt/id :venues :name)
+                constraints [{:field-id (mt/id :venues :id) :op :< :value 1000}]
+                values      #(->> (params.field-values/get-or-create-linked-filter-field-values!
+                                   (t2/select-one :model/Field :id field-id) constraints)
+                                  :values
+                                  (map first)
+                                  sort
+                                  (take 3)
+                                  vec)]
+            (try
+              (t2/delete! :model/FieldValues :field_id field-id :type :advanced)
+              (remap-venues-to-categories! w)
+              (testing "premise: the side worktree reads the remapped table"
+                (is (= category-names (mt/with-current-user (mt/user->id :crowberto)
+                                        (mdb/with-worktree-scope w (values))))))
+              (testing "worktree 1 gets the names of the venues"
+                (is (= venue-names (mt/with-current-user (mt/user->id :rasta)
+                                     (values)))))
+              (finally
+                (delete-test-data-remappings! w)
+                (t2/delete! :model/FieldValues :field_id field-id :type :advanced)))))))))
+
+(deftest worktree-1-queries-cost-the-same-when-a-side-worktree-has-a-remapping-test
+  (testing "outside workspace mode, a query of worktree 1 runs as many app DB statements on a Database that a side
+            worktree has remapped as before the remapping"
+    (mt/with-premium-features #{:workspaces}
+      (mt/with-temp-env-var-value! [mb-workspaces-enabled "false"]
+        (mt/with-temp [:model/RemoteSyncWorktree {w :id} {:branch (mt/random-name)}]
+          (let [statements #(mdb/with-worktree-scope mdb/default-worktree-id
+                              (copy.tu/statement-count
+                               (fn [] (qp/process-query (mt/native-query {:query "SELECT 1"})))))
+                before     (statements)]
+            (try
+              (remap-venues-to-categories! w)
+              (testing "premise: the side worktree reads the remapped table"
+                (is (= category-names (mdb/with-worktree-scope w (first-venue-names)))))
+              (is (= before (statements)))
+              (finally
+                (delete-test-data-remappings! w)))))))))
 
 ;;; ------------------------------------------- Form of the generated SQL -------------------------------------------
 

@@ -25,17 +25,10 @@
   "Where the remapping says that the warehouse has the copy of VENUES: a place of its own, as a workspace gives a copy."
   {:schema "WS", :name "PUBLIC__VENUES"})
 
-(defn- drop-remappings-cache!
-  "Drop this process's cache of the Databases that have a remapping, as the write functions of a remapping do.
-  [[link-tables!]] inserts its remapping without them, and sync would then learn of the remapping up to a minute later."
-  []
-  (when config/ee-available?
-    ((requiring-resolve 'metabase-enterprise.workspaces.models.table-remapping/invalidate-database-ids!))))
-
 (defn- link-odd-copy!
   "Give VENUES a copy that has only its columns ID and NAME, so that a reader sees of VENUES only those, and return the
   id of the Table of the copy. Like every copy, it has the schema and the name of its table. The remapping names
-  [[copy-place]] as the place of the copy, and this process knows of the remapping from then on."
+  [[copy-place]] as the place of the copy."
   []
   (let [venues  (t2/select-one :model/Table :id (mt/id :venues))
         copy-id (mdb/with-copy-rows-scope mdb/default-worktree-id
@@ -48,7 +41,6 @@
                                                 :database_type     (name base-type)
                                                 :database_position position}))))]
     (link-tables! venues (assoc copy-place :id copy-id))
-    (drop-remappings-cache!)
     copy-id))
 
 (defn- comparable
@@ -80,52 +72,54 @@
 
 (deftest sync-ignores-linked-copies-test
   (mt/test-driver :h2
-    (with-copies-read
-      (mt/with-temp-copy-of-db
-        (sync/sync-database! (mt/id))
-        (let [copy-id     (link-odd-copy!)
-              before      (stored-rows)
-              copy-before (copy-rows copy-id)]
-          (testing "premise: the default worktree reads the copy, which has rows of its own that no reader lists"
-            (is (= #{"ID" "NAME"} (t2/select-fn-set :name :model/Field :table_id (mt/id :venues) :active true)))
-            (is (=? [{:name "VENUES", :active true, :remapping_target_table_id (mt/id :venues)}
-                     [{:name "ID"} {:name "NAME"} {:active false} {:active false} {:active false} {:active false}]]
-                    copy-before))
-            (is (nil? (t2/select-one :model/Table :id copy-id)))
-            (is (not (contains? (first before) copy-id)) "the stored rows that describe the warehouse have none"))
-          (when config/ee-available?
-            (testing "premise: sync knows of the remapping, and leaves only the copy's place out of its table list"
-              (let [venues-place {:schema "PUBLIC", :name "VENUES"}]
-                (is (= #{venues-place}
-                       (ws.table-remapping/filter-workspace-side-tables (hash-set venues-place copy-place)
-                                                                        (mt/id)))))))
-          (doseq [[what sync!] {"a full sync"
-                                #(sync/sync-database! (mt/id))
+    ;; the default worktree follows a remapping only in workspace mode
+    (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
+      (with-copies-read
+        (mt/with-temp-copy-of-db
+          (sync/sync-database! (mt/id))
+          (let [copy-id     (link-odd-copy!)
+                before      (stored-rows)
+                copy-before (copy-rows copy-id)]
+            (testing "premise: the default worktree reads the copy, which has rows of its own that no reader lists"
+              (is (= #{"ID" "NAME"} (t2/select-fn-set :name :model/Field :table_id (mt/id :venues) :active true)))
+              (is (=? [{:name "VENUES", :active true, :remapping_target_table_id (mt/id :venues)}
+                       [{:name "ID"} {:name "NAME"} {:active false} {:active false} {:active false} {:active false}]]
+                      copy-before))
+              (is (nil? (t2/select-one :model/Table :id copy-id)))
+              (is (not (contains? (first before) copy-id)) "the stored rows that describe the warehouse have none"))
+            (when config/ee-available?
+              (testing "premise: sync knows of the remapping, and leaves only the copy's place out of its table list"
+                (let [venues-place {:schema "PUBLIC", :name "VENUES"}]
+                  (is (= #{venues-place}
+                         (ws.table-remapping/filter-workspace-side-tables (hash-set venues-place copy-place)
+                                                                          (mt/id)))))))
+            (doseq [[what sync!] {"a full sync"
+                                  #(sync/sync-database! (mt/id))
 
-                                "a sync of the Table"
-                                #(sync/sync-table! (venues))
+                                  "a sync of the Table"
+                                  #(sync/sync-table! (venues))
 
-                                "a sync of the Table's Fields"
-                                #(sync/sync-fields-for-table! (venues))
+                                  "a sync of the Table's Fields"
+                                  #(sync/sync-fields-for-table! (venues))
 
-                                "a scan of the Table's values"
-                                #(sync/update-field-values-for-table! (venues))
+                                  "a scan of the Table's values"
+                                  #(sync/update-field-values-for-table! (venues))
 
-                                "a scan of the Database's values"
-                                #(sync/update-field-values! (mt/id))
+                                  "a scan of the Database's values"
+                                  #(sync/update-field-values! (mt/id))
 
-                                "the job that syncs one Database"
-                                #(#'task.sync-database/sync-database! (mt/id))
+                                  "the job that syncs one Database"
+                                  #(#'task.sync-database/sync-database! (mt/id))
 
-                                "the job that syncs on a schedule"
-                                #(#'task.sync-databases/sync-and-analyze-database*! (mt/id))}]
-            (testing what
-              (sync!)
-              (is (= before (stored-rows)))
-              (is (= copy-before (copy-rows copy-id)) "and writes no row of the copy")))
-          (testing "and the copy is still what the default worktree reads"
-            (is (= #{"ID" "NAME"}
-                   (t2/select-fn-set :name :model/Field :table_id (mt/id :venues) :active true)))))))))
+                                  "the job that syncs on a schedule"
+                                  #(#'task.sync-databases/sync-and-analyze-database*! (mt/id))}]
+              (testing what
+                (sync!)
+                (is (= before (stored-rows)))
+                (is (= copy-before (copy-rows copy-id)) "and writes no row of the copy")))
+            (testing "and the copy is still what the default worktree reads"
+              (is (= #{"ID" "NAME"}
+                     (t2/select-fn-set :name :model/Field :table_id (mt/id :venues) :active true))))))))))
 
 (deftest metadata-copy-sends-stored-rows-test
   (with-copies-read

@@ -157,8 +157,8 @@
     body-fn))
 
 (defn- with-remapping!
-  "Insert a TableRemapping row pointing canonical -> workspace, run `body-fn`,
-   delete the row on the way out.
+  "Insert a TableRemapping row pointing canonical -> workspace, run `body-fn` in workspace mode, in which alone the
+   default worktree follows the row, and delete the row on the way out.
 
    Nil schema (MySQL/ClickHouse) is normalized to the empty-string sentinel so the
    row can be persisted regardless of warehouse. The QP rewriter prunes the sentinel
@@ -172,7 +172,8 @@
                          :to_schema       to-schema
                          :to_table_name   to-name})]
     (try
-      (body-fn)
+      (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
+        (body-fn))
       (finally
         (t2/delete! :model/TableRemapping :id remap-id)))))
 

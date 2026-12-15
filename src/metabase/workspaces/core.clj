@@ -4,7 +4,8 @@
    ## Three related-but-distinct concepts
 
    1. **Workspace mode** — an *instance-level state*. True iff the EE
-      `workspaces-enabled` setting is on. The `workspace-mode?` predicate.
+      `workspaces-enabled` setting is on, which only the `MB_WORKSPACES_ENABLED` env var
+      sets. The `workspace-mode?` predicate.
 
    2. **Workspace-managed database** — a *database-scoped state*. True iff this
       instance is in workspace mode AND the database has a `database-workspace-schema`
@@ -13,9 +14,10 @@
    3. **Table remapping engaged** — a *query-time data state*. True iff
       `:model/TableRemapping` rows exist for the database. The
       `(ws.remapping/enabled-for-db? db-id)` predicate. Transforms create the
-      rows only while the database is workspace-managed, but rows can outlive
-      that state. The rewriting responds to row existence alone; it does not
-      check workspace mode.
+      rows only while the database is workspace-managed. The default worktree
+      follows the rows only in workspace mode, which can't change after the app
+      DB is set up ([[lock-workspace-mode!]]); another worktree follows its own
+      rows.
 
    ## What this namespace gates
 
@@ -41,7 +43,7 @@
 
 (defenterprise workspace-mode?
   "True if this instance is running in workspace mode — the EE `workspaces-enabled`
-   setting is on.
+   setting is on, which only the `MB_WORKSPACES_ENABLED` env var sets.
 
    For the per-database check, use the EE function
    `metabase-enterprise.workspaces.core/db-workspace-namespace` (returns the
@@ -53,20 +55,20 @@
   []
   false)
 
+(defenterprise lock-workspace-mode!
+  "Startup step: keep this instance in the mode its application database was set up in. Stores the value of
+   `MB_WORKSPACES_ENABLED` (unset is false) in an application database that has none, and throws when the stored
+   value differs from it, which stops the startup. The OSS fallback does nothing."
+  metabase-enterprise.workspaces.core
+  []
+  nil)
+
 (defenterprise workspace-database-exists?
   "True if any workspace has a database row for the Database with `database-id`. The OSS
    fallback returns false, since OSS has no workspaces."
   metabase-enterprise.workspaces.core
   [_database-id]
   false)
-
-(defenterprise check-database-workspace-schema-write!
-  "Throws an HTTP 400 `ex-info` when a write would change a database's `database-workspace-schema` from
-   `stored-schema` to `new-schema` while the `MB_WORKSPACES_ENABLED` env var is set. Does nothing when the two are
-   equal. The OSS fallback does nothing."
-  metabase-enterprise.workspaces.core
-  [_stored-schema _new-schema]
-  nil)
 
 (defenterprise call-refingerprinting-field
   "Make a new fingerprint of `field`, usually after its type changed, and return its stats, or the Exception or
@@ -80,7 +82,8 @@
 (defenterprise linked-remappings-of-database
   "The remappings of tables of the Database with `_database-id` to the copies that transforms wrote into a workspace
   and that a reader in the worktree of this thread sees in the place of the tables, each as `[id synced-at]`, the time
-  of the last sync of the copy in milliseconds, ordered by id. A later run that writes a copy again changes its time. The OSS fallback is empty."
+  of the last sync of the copy in milliseconds, ordered by id. A later run that writes a copy again changes its time.
+  The OSS fallback is empty."
   metabase-enterprise.workspaces.table-copy
   [_database-id]
   [])
@@ -94,8 +97,8 @@
 
 (defenterprise copy-field-ids
   "A map from Field id to the id of the Field of a copy that stands in for it, for each of the Fields with `_field-ids`
-  whose Table has a linked copy that this thread follows (by `metabase.app-db.core/copies-worktree-id`). The Field of the copy holds
-  the fingerprint and the list values. The OSS fallback is empty."
+  whose Table has a linked copy that this thread follows (by [[metabase.app-db.core/copies-worktree-id]]). The Field
+  of the copy holds the fingerprint and the list values. The OSS fallback is empty."
   metabase-enterprise.workspaces.table-copy
   [_field-ids]
   {})

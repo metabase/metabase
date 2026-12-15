@@ -4,11 +4,12 @@
   whose stored rows do not change but for an inactive Field for each column that only the copy has."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.app-db.core :as mdb]
    [metabase.driver.common.table-rows-sample :as table-rows-sample]
+   [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.events.impl :as events.impl]
    [metabase.lib-be.core :as lib-be]
@@ -35,7 +36,9 @@
 (use-fixtures :each
   (fn [thunk]
     (mt/with-premium-features #{:workspaces}
-      (thunk))))
+      ;; the default worktree follows remappings only in workspace mode
+      (workspaces.tu/with-workspace-mode
+        (thunk)))))
 
 (def ^:private warehouse
   "A production table, and a copy of it with another range, no keys, a retyped column, and columns of its own."
@@ -91,9 +94,6 @@
 
 (defn- value-range [field]
   ((juxt :min :max) (get-in field [:fingerprint :type :type/Number])))
-
-(defn- lib-database [database]
-  (lib.metadata/database (lib-be/application-database-metadata-provider (:id database))))
 
 ;;; -------------------------------------------------- What a run links --------------------------------------------------
 
@@ -265,18 +265,6 @@
        (is (nil? (copy.tu/copy-table-id database "ORDERS")))
        (is (= {} (copy-worktrees database)))))))
 
-(deftest a-run-that-is-not-saved-links-no-copy-test
-  (copy.tu/do-with-warehouse!
-   ["CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
-   (fn [database]
-     (copy.tu/remap! database "NEW_ONE")
-     (is (nil? (ws.table-copy/sync-copy!
-                (lib-database database) {:schema "PUBLIC" :name "NEW_ONE"} (constantly false))))
-     (testing "the copy is synced, and nobody lists it or the table"
-       (is (nil? (copy.tu/copy-table-id database "NEW_ONE")))
-       (is (empty? (t2/select-fn-set :name :model/Table :db_id (:id database) :active true)))))))
-
 (deftest concurrent-inserts-of-the-stored-rows-test
   (copy.tu/do-with-warehouse!
    ["CREATE SCHEMA WS"
@@ -293,7 +281,7 @@
          [sync.db/table-by-schema-and-name
           (fn [database-id schema table-name]
             (u/prog1 (find-table database-id schema table-name)
-              (once! (table-of) #(sync-metadata.tables/create-table! (lib-database database)
+              (once! (table-of) #(sync-metadata.tables/create-table! (driver.u/lib-database (:id database))
                                                                      {:schema schema :name table-name}))))
           sync.updates/create-fields!
           (fn [rows]
@@ -351,7 +339,7 @@
    (fn [database table-id]
      (let [copy-id  (copy.tu/copy-table-id database "ORDERS")
            archive! #(mdb/with-stored-rows-scope
-                       (#'sync-metadata.tables/archive-tables! (lib-database database)))
+                       (#'sync-metadata.tables/archive-tables! (driver.u/lib-database (:id database))))
            old      (.minusDays (java.time.OffsetDateTime/now) 15)
            retire!  (fn [id]
                       (t2/update! :model/Table :id id {:active false})
@@ -565,9 +553,8 @@
            earliest #(get-in % ["TOTAL" :fingerprint :type :type/DateTime :earliest])]
        (testing "a new fingerprint for a Field whose type a user changed is of the copy, and the stored row of the
                  table keeps its own"
-         ;; in workspace mode, in which a request of a user runs in the default worktree, which has the copy, and which
-         ;; deletes the remappings when it ends
-         (mt/with-temporary-setting-values [workspaces-enabled true]
+         ;; in workspace mode, in which a request of a user runs in the default worktree, which has the copy
+         (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
            (coerce! "Coercion/UNIXSeconds->DateTime")
            (is (= "1970-01-01T00:16:41Z" (earliest (fields table-id))))
            (is (= [1.0 100.0] (value-range (get (stored-fields table-id) "TOTAL"))))))))))

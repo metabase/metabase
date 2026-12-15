@@ -149,7 +149,8 @@
                                     (log/warnf "Cannot update Field values for Database %d: Database does not exist." database-id)))]
             (if (:is_full_sync database)
               (sync.field-values/update-field-values! database-id)
-              (log/infof "Skipping update, automatic Field value updates are disabled for Database %d." database-id))))))))
+              (log/infof "Skipping update, automatic Field value updates are disabled for Database %d."
+                         database-id))))))))
 
 (task/defjob UpdateFieldValues
   "Update field values"

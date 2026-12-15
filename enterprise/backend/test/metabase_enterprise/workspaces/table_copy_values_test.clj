@@ -8,6 +8,7 @@
    [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -29,7 +30,9 @@
 (use-fixtures :each
   (fn [thunk]
     (mt/with-premium-features #{:workspaces}
-      (thunk))))
+      ;; the default worktree follows remappings only in workspace mode
+      (workspaces.tu/with-workspace-mode
+        (thunk)))))
 
 (def ^:private warehouse
   ["CREATE TABLE PUBLIC.PEOPLE (ID INT PRIMARY KEY, CITY VARCHAR(20))"
@@ -59,7 +62,7 @@
                      :city      (field-id "PEOPLE" "CITY")}]
        (t2/update! :model/Field :id [:in [(:status fields) (:city fields)]] {:has_field_values :list})
        (t2/delete! :model/FieldValues :field_id [:in (vals fields)])
-       (mt/with-temporary-setting-values [workspaces-enabled true]
+       (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
          (f database fields))))))
 
 (defn- copy-orders! [database]

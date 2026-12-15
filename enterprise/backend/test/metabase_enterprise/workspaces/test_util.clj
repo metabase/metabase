@@ -1,8 +1,7 @@
 (ns metabase-enterprise.workspaces.test-util
   "Shared test helpers for the workspaces module."
   (:require
-   [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.settings :as ws.settings]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase.driver :as driver]
    [metabase.test :as mt]))
 
@@ -17,15 +16,22 @@
   (try (driver/the-initialized-driver engine) true
        (catch Throwable _ false)))
 
+(defmacro with-workspace-mode
+  "Run `body` in workspace mode, as `MB_WORKSPACES_ENABLED=true` gives it. Not in a `^:parallel` test: the env var is
+   process-wide."
+  [& body]
+  `(mt/with-temp-env-var-value! [~'mb-workspaces-enabled "true"]
+     ~@body))
+
 (defn with-workspace-db!
-  "Make this instance a workspace in which the Database `db-id` writes to `schema`
-   (its `database-workspace-schema`), run `thunk`, then turn workspace mode off and
-   restore the database's settings. Teardown deletes every `TableRemapping` row."
+  "Run `thunk` in workspace mode, as `MB_WORKSPACES_ENABLED=true` gives it, with the Database `db-id` writing to
+   `schema` (its `database-workspace-schema`). Then leave workspace mode, restore the database's settings and delete
+   every `TableRemapping` row of the worktree of this thread."
   [db-id schema thunk]
   (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-workspace-schema schema}}
-    (ws.settings/workspaces-enabled! true)
-    (try (thunk)
-         (finally (ws/clear-instance-workspace!)))))
+    (with-workspace-mode
+      (try (thunk)
+           (finally (table-remapping/delete-all-table-remappings!))))))
 
 (defn with-redshift-describe-filter-disabled
   "Call `thunk` so that the sync of a Redshift test Database describes every table of its schemas. The test code of

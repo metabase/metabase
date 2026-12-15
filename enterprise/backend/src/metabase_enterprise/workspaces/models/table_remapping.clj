@@ -12,16 +12,15 @@
    Inserts and deletes invalidate the QP cache for the affected database —
    Phase 2's SQL rewriter doesn't run on cache hits, so a stale canonical-
    identifier result post-remap would silently breach workspace isolation.
-   They also drop this process's [[database-ids-with-remappings-in-any-worktree]] cache.
 
    A row belongs to a remote sync worktree; its reads and writes keep to the worktree of the thread. A row is linked
    when `from_table_id` and `to_table_id` hold the Tables of its target and its copy. Readers of its worktree outside
    the stored-rows scope then see the copy in the place of the target, as the link columns of the Table and Field rows
    of the copy say: `remapping_worktree_id`, `remapping_target_table_id` and `remapping_target_field_id`. Only the write
    functions here write the last two; a row of a copy gets `remapping_worktree_id` at its insert, from the copy-rows
-   scope. A worktree has copies, for `app-db/read-copies?`, when it has a row here, and the default worktree only in
-   workspace mode. The write functions tell the scope of the thread when it has them (`app-db/copies-written!`) and
-   when it may have none any more (`app-db/copies-deleted!`)."
+   scope. A worktree has copies, for [[app-db/read-copies?]], when it has a row here, and the default worktree only in
+   workspace mode. The write functions tell the scope of the thread when it has them ([[app-db/copies-written!]]) and
+   when it may have none any more ([[app-db/copies-deleted!]])."
   (:require
    [java-time.api :as t]
    [metabase-enterprise.workspaces.db :as ws.db]
@@ -71,46 +70,8 @@
 (t2/define-before-update :model/TableRemapping [row]    (coerce-sentinels true  row))
 (t2/define-before-select :model/TableRemapping [query]  (update query :kv-args #(coerce-sentinels false %)))
 
-;; `:generation` counts invalidations, so a read that raced a write never caches what it read. `:read-at` is the
-;; `System/nanoTime` of the read, so a cached value expires after [[database-ids-max-age-ns]].
-(defonce ^:private database-ids-cache (atom {:generation 0, :database-ids nil, :read-at 0}))
-
-(def ^:private database-ids-max-age-ns
-  "How long a cached value is used. Bounds how long a node misses rows that another node inserted."
-  (* 60 1000 1000 1000))
-
-(defn invalidate-database-ids!
-  "Drop this process's [[database-ids-with-remappings-in-any-worktree]] cache, so that the next call queries the app DB."
-  []
-  (swap! database-ids-cache (fn [{:keys [generation]}] {:generation (inc generation), :database-ids nil, :read-at 0})))
-
-(defn database-ids-with-remappings-in-any-worktree
-  "The set of Database ids that have a TableRemapping in any remote sync worktree, as this process last read it. Queries the app DB on first use,
-  inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete or sees
-  the `workspaces-enabled` setting change. Other calls cost no query.
-
-  Inside a transaction it queries and leaves the cache alone: that transaction may have written rows it later rolls
-  back, and a rollback runs no hook to drop what it cached.
-
-  A write on another node does not drop it, so it can miss that node's rows for up to a minute."
-  []
-  (let [{:keys [generation database-ids read-at]} @database-ids-cache]
-    (cond
-      (app-db/in-transaction?)
-      (ws.db/table-remapping-database-ids-of-all-worktrees)
-
-      (and database-ids (< (- (System/nanoTime) (long read-at)) (long database-ids-max-age-ns)))
-      database-ids
-
-      :else
-      (let [now (System/nanoTime)
-            ids (ws.db/table-remapping-database-ids-of-all-worktrees)]
-        (swap! database-ids-cache #(cond-> %
-                                     (= generation (:generation %)) (assoc :database-ids ids, :read-at now)))
-        ids))))
-
-(defmethod app-db/read-copies? :metabase.app-db.worktree/copies
-  [worktree-id]
+(mu/defmethod app-db/read-copies? :metabase.app-db.worktree/copies :- :boolean
+  [worktree-id :- pos-int?]
   ;; the default worktree has a workspace only on an instance in workspace mode; elsewhere it writes the real tables
   (and (or (not= app-db/default-worktree-id worktree-id)
            (workspaces/workspace-mode?))
@@ -119,18 +80,15 @@
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (defn- invalidate!
-  "Invalidate the QP cache of the Databases with `database-ids`, once for all of them, and drop this process's
-  [[database-ids-with-remappings-in-any-worktree]] cache after the commit, since another thread that read before the commit would
-  otherwise cache the rows as they were before this write."
+  "Invalidate the QP cache of the Databases with `database-ids`, once for all of them."
   [database-ids]
   (when (seq database-ids)
-    (cache-config/invalidate! {:databases (vec database-ids)})
-    (app-db/do-after-commit invalidate-database-ids!)))
+    (cache-config/invalidate! {:databases (vec database-ids)})))
 
 (defn- linked?
   "Whether the TableRemapping `remapping` is linked."
-  [{:keys [from_table_id to_table_id]}]
-  (boolean (and from_table_id to_table_id)))
+  [{target-table-id :from_table_id, copy-table-id :to_table_id}]
+  (boolean (and target-table-id copy-table-id)))
 
 (defn- linked-table-remapping
   "The TableRemapping of the Database with `database-id` whose source is `from-spec`, when it is linked."
@@ -143,18 +101,18 @@
   "The link columns of the Fields of the copy of `link`, from `table-id->fields`, the stored Fields of its Tables: each
   top-level Field of the copy names the top-level Field of the target that sync matches to it by name, if any, and
   each Field of the copy carries the worktree of the TableRemapping and the Database of the copy."
-  [{:keys [from_table_id to_table_id worktree_id]} table-id->fields]
-  (let [top-level (fn [table-id order]
-                    (sort-by order (remove :parent_id (table-id->fields table-id))))
-        ;; the columns of the copy, in the order in which a run gives them to `sync/ensure-fields!`, so that both
+  [{target-table-id :from_table_id, copy-table-id :to_table_id, worktree-id :worktree_id} table-id->fields]
+  (let [top-level (fn [table-id order ks]
+                    (map #(select-keys % ks) (sort-by order (remove :parent_id (table-id->fields table-id)))))
+        ;; the columns of the copy, in the order in which a run gives them to [[sync/ensure-fields!]], so that both
         ;; find the same Field for a name that two Fields have in different case
         target-id (into {}
                         (map (fn [[copy-field field]] [(:id copy-field) (:id field)]))
-                        (sync/match-fields (top-level to_table_id (juxt :database_position :id))
-                                           (top-level from_table_id :id)))]
-    (for [{field-id :id} (table-id->fields to_table_id)]
+                        (sync/match-fields (top-level copy-table-id (juxt :database_position :id) [:id :name])
+                                           (top-level target-table-id :id [:id :name :active])))]
+    (for [{field-id :id} (table-id->fields copy-table-id)]
       {:id                        field-id
-       :remapping_worktree_id     worktree_id
+       :remapping_worktree_id     worktree-id
        :remapping_target_field_id (target-id field-id)})))
 
 (defn- copy-table-ids
@@ -170,11 +128,11 @@
     (field/clear-copy-links-of-tables! ids)))
 
 (defn- call-on-copies
-  "Call `f` with the ids of the Tables with `table-ids` that are part of a copy of one worktree, once for each worktree,
-  in the scope of the copies of that worktree, which alone reads and writes those rows."
+  "Call `f` once with the ids of the Tables with `table-ids` that are part of a copy, of any worktree, in the scope of
+  every worktree, which reads and writes the rows of the copies of all of them at once."
   [table-ids f]
-  (doseq [[worktree-id ids] (u/group-by val key (ws.db/copy-worktree-ids (vec table-ids)))]
-    (app-db/with-copy-rows-scope worktree-id
+  (when-let [ids (not-empty (vec (keys (ws.db/copy-worktree-ids (vec table-ids)))))]
+    (app-db/with-all-worktrees-scope
       (f ids))))
 
 (defn- write-links!
@@ -185,10 +143,10 @@
                                               (into [] (comp (mapcat (juxt :from_table_id :to_table_id)) (distinct))
                                                     links)))]
     (clear-links! (concat earlier links))
-    (table/set-copy-links! (mapv (fn [{:keys [from_table_id to_table_id worktree_id]}]
-                                   {:id                        to_table_id
-                                    :remapping_worktree_id     worktree_id
-                                    :remapping_target_table_id from_table_id})
+    (table/set-copy-links! (mapv (fn [link]
+                                   {:id                        (:to_table_id link)
+                                    :remapping_worktree_id     (:worktree_id link)
+                                    :remapping_target_table_id (:from_table_id link)})
                                  links))
     (field/set-copy-links! (into [] (mapcat #(field-links % table-id->fields)) links))))
 
@@ -201,17 +159,20 @@
     (call-on-copies (copy-table-ids remappings) table/delete-tables!)
     (table/touch-tables! (mapv :from_table_id remappings))))
 
-(defn- call-deleting
-  "Call `delete!`, which deletes TableRemappings, in a transaction, then follow the unlinking of the linked ones that
-  `read-linked` returns before it, and return what `delete!` returns."
-  [read-linked delete!]
+(defn- delete-locked!
+  "Delete the TableRemappings that `lock` returns, which reads them with a lock, by id, in a transaction, then follow
+  the unlinking of the linked ones, and return the number of rows deleted."
+  [lock]
   (t2/with-transaction [_conn]
     ;; read whatever the scope knows about copies: another node may have linked one, and only an unlink clears the
     ;; link columns of its rows
-    (let [linked (read-linked)]
-      (u/prog1 (delete!)
+    (let [remappings (lock)]
+      (u/prog1 (if (seq remappings)
+                 (ws.db/delete-table-remappings! (mapv :id remappings))
+                 0)
+        (invalidate! (into [] (comp (map :database_id) (distinct)) remappings))
         (app-db/copies-deleted!)
-        (unlinked! linked)))))
+        (unlinked! (filter linked? remappings))))))
 
 (mu/defn upsert-table-remapping!
   "Make the TableRemapping of the Database with `database-id` from `from-spec` point at `to-spec`. One that pointed at
@@ -264,27 +225,17 @@
   rows deleted."
   [database-id :- ms/PositiveInt
    from-spec   :- ::ws.db/table-spec]
-  (call-deleting
-   #(some-> (linked-table-remapping database-id from-spec) vector)
-   #(u/prog1 (ws.db/delete-table-remapping! database-id from-spec)
-      (when (pos? <>) (invalidate! [database-id])))))
+  (delete-locked! #(ws.db/table-remapping-for-update database-id from-spec)))
 
 (mu/defn delete-table-remappings-of-database!
   "Delete the TableRemappings of the Database with `database-id`, returning the number of rows deleted."
   [database-id :- ms/PositiveInt]
-  (call-deleting
-   #(ws.db/linked-table-remappings-of-databases [database-id])
-   #(u/prog1 (ws.db/delete-table-remappings-of-database! database-id)
-      (when (pos? <>) (invalidate! [database-id])))))
+  (delete-locked! #(ws.db/table-remappings-of-databases-for-update [database-id])))
 
 (mu/defn delete-table-remappings-of-databases!
-  "Delete the TableRemappings of the Databases with `database-ids` in one statement, returning the number of rows
-  deleted."
+  "Delete the TableRemappings of the Databases with `database-ids`, returning the number of rows deleted."
   [database-ids :- [:sequential {:min 1} ms/PositiveInt]]
-  (call-deleting
-   #(ws.db/linked-table-remappings-of-databases database-ids)
-   #(u/prog1 (ws.db/delete-table-remappings-of-databases! database-ids)
-      (when (pos? <>) (invalidate! database-ids)))))
+  (delete-locked! #(ws.db/table-remappings-of-databases-for-update database-ids)))
 
 (mu/defn delete-table-remappings-into!
   "Delete the TableRemappings of the Database with `database-id` whose copy is in the `(to-db, to-schema)`
@@ -292,19 +243,12 @@
   [database-id :- ms/PositiveInt
    to-db       :- :string
    to-schema   :- :string]
-  (call-deleting
-   #(ws.db/linked-table-remappings-into database-id to-db to-schema)
-   #(u/prog1 (ws.db/delete-table-remappings-into! database-id to-db to-schema)
-      (when (pos? <>) (invalidate! [database-id])))))
+  (delete-locked! #(ws.db/table-remappings-into-for-update database-id to-db to-schema)))
 
 (mu/defn delete-all-table-remappings!
   "Delete every TableRemapping of the remote sync worktree this thread works in."
   []
-  (call-deleting
-   ws.db/all-linked-table-remappings
-   #(let [database-ids (ws.db/table-remapping-database-ids-of-all-worktrees)]
-      (u/prog1 (ws.db/delete-all-table-remappings!)
-        (invalidate! database-ids)))))
+  (delete-locked! ws.db/all-table-remappings-for-update))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

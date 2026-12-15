@@ -8,6 +8,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copies-read]]
    [toucan2.core :as t2]))
 
@@ -27,6 +28,47 @@
                          (events.tu/statement-count! #(table-remapping/delete-table-remappings-of-databases! ids)))]
       (delete! (take 1 database-ids))
       (is (= (delete! (take 2 database-ids)) (delete! (take 6 database-ids)))))))
+
+(defn- delete-with-linked-copies-in-worktrees!
+  "Give each of `n` new worktrees a copy, a Table with a Field, of one Table of a new Database, and a TableRemapping
+  linked to it, then delete the TableRemappings of the Database in the scope of every worktree. Returns the number of
+  statements of the delete and the number of rows of copies of the Database left after it."
+  [n]
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (let [worktree-ids (vec (repeatedly n #(t2/insert-returning-pk! :model/RemoteSyncWorktree
+                                                                    {:branch (mt/random-name)})))
+          target-id    (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "T" :active true})]
+      (try
+        (doseq [worktree-id worktree-ids]
+          (let [copy-id (mdb/with-copy-rows-scope worktree-id
+                          (u/prog1 (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "T"
+                                                                          :active true})
+                            (t2/insert! :model/Field {:table_id <> :name "ID" :base_type :type/Integer
+                                                      :database_type "INT"})))]
+            (mdb/with-all-worktrees-scope
+              (t2/insert! :table_remapping {:database_id     db-id, :worktree_id worktree-id
+                                            :from_db         "", :from_schema "PUBLIC", :from_table_name "T"
+                                            :to_db           "", :to_schema "WS", :to_table_name "T"
+                                            :from_table_id   target-id, :to_table_id copy-id
+                                            :created_at      [:now]}))))
+        {:statements  (events.tu/statement-count!
+                       #(mdb/with-all-worktrees-scope
+                          (table-remapping/delete-table-remappings-of-database! db-id)))
+         :copies-left (mdb/with-all-worktrees-scope
+                        (+ (t2/count :metabase_table :db_id db-id :remapping_worktree_id [:not= nil])
+                           (t2/count :metabase_field :table_id [:in (t2/select-pks-vec :metabase_table :db_id db-id)]
+                                     :remapping_worktree_id [:not= nil])))}
+        (finally
+          (mdb/with-all-worktrees-scope
+            (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids])))))))
+
+(deftest delete-statement-counts-do-not-grow-with-worktrees-test
+  (delete-with-linked-copies-in-worktrees! 1)
+  (let [few  (delete-with-linked-copies-in-worktrees! 2)
+        many (delete-with-linked-copies-in-worktrees! 6)]
+    (testing "premise: the delete deletes the rows of every copy"
+      (is (= [0 0] (map :copies-left [few many]))))
+    (is (= (:statements few) (:statements many)))))
 
 ;;; ------------------------------------------------- Link columns --------------------------------------------------
 

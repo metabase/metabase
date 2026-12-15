@@ -6,11 +6,18 @@
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.remapping-cleanup :as ws.remapping-cleanup]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.driver :as driver]
    [metabase.driver.sql :as driver.sql]
    [metabase.test :as mt]
    [metabase.test.util.thread-local :as tu.thread-local]
    [toucan2.core :as t2]))
+
+(use-fixtures :each
+  (fn [thunk]
+    ;; the default worktree follows remappings only in workspace mode
+    (workspaces.tu/with-workspace-mode
+      (thunk))))
 
 ;;; Register a fake `db-schema-table`-shape engine so this test can exercise the
 ;;; 3-slot iso-db-slot path without depending on the sqlserver driver module

@@ -80,11 +80,14 @@
 (defn- get-or-create-full-field-values!
   "The full FieldValues of `field`, created when they should exist and do not. When this thread reads a copy of the
   Table of `field` in a workspace in the place of the Table, they are those of the Field of the copy, which sync
-  writes, returned as the values of `field`."
+  writes, returned as the values of `field`. Otherwise they are the values of the stored Field, which every worktree
+  shares."
   [{field-id :id :as field}]
   (let [value-id (get (value-field-ids [field-id]) field-id)]
     (if (= value-id field-id)
-      (field-values/get-or-create-full-field-values! field)
+      ;; a query in this worktree can read a copy whose remapping is not linked yet, which no worktree shares
+      (mdb/with-stored-rows-scope
+        (field-values/get-or-create-full-field-values! field))
       ;; the Field of the copy is a row of the copies of the worktree that this thread follows, which only that scope
       ;; reads; a query on it there reads the copy
       (let [own (field-values/get-latest-full-field-values field-id)]
@@ -103,10 +106,15 @@
 
 (defn- copies-hash-input
   "The part of the [[hash-input-for-field-values]] of a restricted Field of the Database with `database-id` that names
-  the copies of tables that the query for its values can read in place of the tables, and when each was last synced."
+  the worktree whose remappings the query for its values follows, when that is not the default one, and the copies of
+  tables that the query can read in place of the tables, and when each was last synced."
   [database-id]
-  (when-let [remappings (not-empty (workspaces/linked-remappings-of-database database-id))]
-    {:table-copies remappings}))
+  (let [worktree-id (mdb/copies-worktree-id)
+        remappings  (workspaces/linked-remappings-of-database database-id)]
+    (cond-> nil
+      ;; the worktree too, since a remapping changes what a query reads before its copy is synced and linked
+      (not= mdb/default-worktree-id worktree-id) (assoc :worktree worktree-id)
+      (seq remappings)                           (assoc :table-copies remappings))))
 
 (defn- hash-input-in-database
   "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database
@@ -135,8 +143,9 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
-    - for a field that any other entry of this list restricts, `extra` included, the copies of the tables of its
-      database that transforms wrote into a workspace, and when each was last synced.
+    - for a field that any other entry of this list restricts, `extra` included, the worktree whose remappings the
+      query follows, when that is not the default one, and the copies of the tables of its database that transforms
+      wrote into a workspace, and when each was last synced.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 

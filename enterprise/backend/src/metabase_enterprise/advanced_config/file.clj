@@ -101,7 +101,6 @@
    [metabase-enterprise.advanced-config.file.settings]
    [metabase-enterprise.advanced-config.file.users]
    [metabase-enterprise.advanced-config.file.workspace :as advanced-config.file.workspace]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]
@@ -305,10 +304,7 @@
 
 (defenterprise boot-initialize!
   "Read the config file from disk and run [[initialize!]] on it with `{{env VAR}}` templates expanded.
-  Does nothing when there is no config file, except the startup step for the removed `instance-workspace` setting
-  ([[ws/translate-instance-workspace-setting!]]). That step runs first, so that a `workspace` section naming the
-  schemas the old setting held finds them stored, and keeps their remap rows."
+  Does nothing when there is no config file."
   :feature :none
   []
-  (ws/translate-instance-workspace-setting!)
   (initialize! (config-from-disk) {:expand-templates? true}))

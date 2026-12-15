@@ -5,8 +5,7 @@
    [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.metadata :as lib.metadata]
+   [metabase.driver.util :as driver.u]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -45,14 +44,21 @@
                                    {:db "" :schema "PUBLIC" :table table-name}
                                    {:db "" :schema "WS" :table (str "PUBLIC__" table-name)}))
 
+(defn test-data-schema
+  "The schema of the tables of the test data of the current driver, or its database on a driver whose tables have no
+  schema."
+  []
+  (or (t2/select-one-fn :schema :model/Table :id (mt/id :orders))
+      (:db (:details (mt/db)))))
+
 (defn sync-copy!
-  "What a run does after it wrote the copy of `PUBLIC.<table-name>` of `database`."
-  [database table-name]
-  (ws.table-copy/sync-copy! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
-                            {:schema "PUBLIC" :name table-name}
-                            (fn [link!]
-                              (link!)
-                              true)))
+  "What a run in the worktree of this thread does after it wrote the copy of `target` of `database`: of
+  `PUBLIC.<target>` for a table name, or of the table with the `:schema` and `:name` of a map."
+  [database target]
+  (ws.table-copy/sync-copy! (driver.u/lib-database (:id database))
+                            (if (string? target)
+                              {:schema "PUBLIC" :name target}
+                              (select-keys target [:schema :name]))))
 
 (defn copy-table-id
   "The id of the Table of the copy of `PUBLIC.<table-name>` of `database` that the worktree of this thread has, or nil."

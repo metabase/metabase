@@ -1378,8 +1378,9 @@
 (deftest refingerprint-of-a-copied-field-is-read-in-every-worktree-test
   (when config/ee-available?
     (testing "after a type change of a Field of a copied Table, the new fingerprint is that of the copy"
-      (testing "in the default worktree"
-        (is (= "1970-01-01T00:16:41Z" (earliest-after-coercion-of-copied-field!))))
+      (testing "in the default worktree, which follows the copy only in workspace mode"
+        (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
+          (is (= "1970-01-01T00:16:41Z" (earliest-after-coercion-of-copied-field!)))))
       (testing "in another worktree, which has the copy"
         (worktree.tu/with-worktree [worktree-id]
           (is (= "1970-01-01T00:16:41Z"

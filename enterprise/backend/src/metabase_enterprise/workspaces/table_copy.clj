@@ -27,10 +27,10 @@
 (defn- remapping-of-copy
   "The TableRemapping of the Database with `database-id` whose copy is at `place`, or nil."
   [database-id place]
-  (some (fn [{:keys [to_db to_schema to_table_name] :as remapping}]
-          (when (and (= to_table_name (:name place))
-                     (= (ws.table-remapping/denormalize-level to_schema) (:schema place))
-                     (= (ws.table-remapping/denormalize-level to_db) (:db place)))
+  (some (fn [{to-db :to_db, to-schema :to_schema, to-table-name :to_table_name, :as remapping}]
+          (when (and (= to-table-name (:name place))
+                     (= (ws.table-remapping/denormalize-level to-schema) (:schema place))
+                     (= (ws.table-remapping/denormalize-level to-db) (:db place)))
             remapping))
         (ws.db/table-remappings-of-database database-id)))
 
@@ -39,12 +39,12 @@
   ordered by position."
   [table]
   ;; of two Fields whose names differ only in case, the active one is matched first, and gets the column of the copy
-  (vec (for [{:keys [name database_type base_type database_position]}
+  (vec (for [{:keys [name], database-type :database_type, base-type :base_type, position :database_position}
              (sort-by (complement :active) (ws.db/stored-top-level-fields (:id table)))]
          {:name              name
-          :database-type     (not-empty database_type)
-          :base-type         base_type
-          :database-position (or database_position 0)})))
+          :database-type     (not-empty database-type)
+          :base-type         base-type
+          :database-position (or position 0)})))
 
 (defn- sync-copy-rows!
   "Sync the copy of `table`, a Table of `database`, in the worktree with `worktree-id` into a Table row and Field rows
@@ -63,12 +63,10 @@
   this thread works in, link the remapping of `target` to the Table of the copy, and return the Table row of `target`.
   That row is inserted inactive when `database` has none. `target` gets an inactive Field for each column of the copy
   that it has no Field of, and the copy an inactive Field for each top-level Field of `target` that it has no column
-  of. `call-saving` gets a thunk that links the remapping in the app DB, and returns whether it called the thunk. Links
-  nothing, and returns nil, when `target` has no remapping (for example, a schema change deleted it during the run),
-  when the copy has no columns, or when `call-saving` returns false."
-  [database    :- ::lib.schema.metadata/database
-   target      :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]
-   call-saving :- [:=> [:cat fn?] :boolean]]
+  of. Links nothing, and returns nil, when `target` has no remapping (for example, a schema change deleted it during
+  the run), or when the copy has no columns."
+  [database :- ::lib.schema.metadata/database
+   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
   (let [worktree-id (or (app-db/worktree-id) app-db/default-worktree-id)
         place       (copy-place (:id database) target)
         remapping   (when place
@@ -89,10 +87,10 @@
             (when-let [target-columns (not-empty (target-columns table))]
               (app-db/with-copy-rows-scope worktree-id
                 (sync/ensure-fields! copy target-columns)))
-            (when (call-saving #(table-remapping/link-table-remappings! [{:id            (:id remapping)
-                                                                          :from_table_id (:id table)
-                                                                          :to_table_id   (:id copy)}]))
-              table)))))))
+            (table-remapping/link-table-remappings! [{:id            (:id remapping)
+                                                      :from_table_id (:id table)
+                                                      :to_table_id   (:id copy)}])
+            table))))))
 
 (defn- copy-fields
   "A map from each of the Fields with `field-ids` that a reader in the worktree of this thread gets a Field of a copy
@@ -104,8 +102,8 @@
         (ws.db/copy-fields field-ids (app-db/copies-worktree-id))))
 
 (defenterprise call-refingerprinting-field
-  "Refingerprints the column of the copy that `field` shows when a linked remapping shows one, with the types of
-  `field` as this thread reads them, on the stored Field of that column, and calls `refingerprint!` otherwise. Not
+  "When this thread reads `field` from a linked copy of its Table, samples the copy's column with the types of `field`
+  as this thread reads them, and saves the fingerprint on the copy's Field. Otherwise calls `refingerprint!`. Not
   gated on premium features: a linked remapping must be respected whatever the current token."
   :feature :none
   [field refingerprint!]
@@ -119,8 +117,8 @@
   :feature :none
   [database-id]
   (if (app-db/worktree-copies?)
-    (mapv (fn [{:keys [id synced_at]}]
-            [id (some-> synced_at t/instant t/to-millis-from-epoch)])
+    (mapv (fn [{:keys [id], synced-at :synced_at}]
+            [id (some-> synced-at t/instant t/to-millis-from-epoch)])
           (app-db/with-worktree-scope (app-db/copies-worktree-id)
             (ws.db/linked-table-remappings-of-databases [database-id])))
     []))

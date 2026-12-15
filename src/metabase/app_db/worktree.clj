@@ -164,8 +164,8 @@
   {:arglists '([worktree-id])}
   (constantly ::copies))
 
-(defmethod read-copies? :default
-  [_worktree-id]
+(mu/defmethod read-copies? :default :- :boolean
+  [_worktree-id :- pos-int?]
   false)
 
 (mu/defn worktree-copies? :- :boolean

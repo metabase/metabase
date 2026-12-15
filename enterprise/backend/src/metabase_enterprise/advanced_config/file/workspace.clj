@@ -2,11 +2,11 @@
   "Loader for the `:workspace` section of `config.yml`, the form that the parent's
   `GET /api/ee/workspace-manager/:id/config` emits.
 
-  On boot, translates the section into the `workspaces-enabled` setting and each
-  database's `database-workspace-schema` setting (see
-  [[metabase-enterprise.workspaces.settings]]). The same settings can be set directly,
-  in the `settings` section and per-database `settings`. `:input_schemas` is accepted
-  and ignored. `:name` is logged and stored nowhere.
+  On boot, translates the section into each database's `database-workspace-schema` setting
+  (see [[metabase-enterprise.workspaces.settings]]), which can also be set directly in
+  per-database `settings`. Outside workspace mode (`MB_WORKSPACES_ENABLED=true` turns it
+  on) the section throws. `:input_schemas` is accepted and ignored. `:name` is logged and
+  stored nowhere.
 
   Every boot re-reads `config.yml` and overwrites the prior values."
   (:require
@@ -114,9 +114,9 @@
 
    Resolves each database name to a `:model/Database` (rows are populated by the
    `:databases` section, which runs earlier — see
-   [[metabase-enterprise.advanced-config.file/initialize!]]) and makes the instance a
-   workspace. A database the section does not list loses its
-   `database-workspace-schema` and its remap rows. Each database's schema is `:output`'s
+   [[metabase-enterprise.advanced-config.file/initialize!]]) and sets its schema. A
+   database the section does not list loses its `database-workspace-schema` and its remap
+   rows. Throws for an unknown database name, and outside workspace mode. Each database's schema is `:output`'s
    `:schema`, else its `:db` (the parent puts the namespace there on engines without
    schemas, such as MySQL). On
    engines with a catalog slot, an `:output` `:db` given with a `:schema` is ignored;

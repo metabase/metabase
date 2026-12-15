@@ -715,9 +715,9 @@
 (defn- isolated-drop-target
   "Resolve `target` to the physical warehouse table to drop.
 
-  A `table_remapping` row for the target decides the table whenever one exists, in workspace mode
-  or outside it: the drop names the copy the row records, the table reads of the target go to. The
-  hook is then not called.
+  In workspace mode, a `table_remapping` row for the target decides the table: the drop names the
+  copy the row records, the table reads of the target go to. The hook is then not called. Outside
+  workspace mode the default worktree follows no row.
 
   With no row, [[transforms-base.workspace-hooks/workspace-transform-target]] decides. For a
   database with a workspace schema it returns the copy the transform would write to (a transform
@@ -742,9 +742,9 @@
   "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
   deactivate its app-db Table row.
 
-  [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
-  `table_remapping` row for the target decides it whenever one exists, in workspace mode or
-  outside it. With no row, the drop names the workspace copy for a database with a workspace
+  [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. In workspace
+  mode, a `table_remapping` row for the target decides it; outside workspace mode the default
+  worktree follows no row. With no row, the drop names the workspace copy for a database with a workspace
   schema, and throws a 409 when another target's row already holds that copy name. For a database
   with no workspace schema (outside workspace mode, or not in the workspace config), it names the
   canonical table when workspace mode is off, and throws a 400 when workspace mode is on. A throw

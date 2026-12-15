@@ -48,37 +48,25 @@
 (api.macros/defendpoint :get "/current" :- [:map [:data [:maybe WorkspaceInstance]]]
   "The workspace this instance is, wrapped in a `{:data ...}` envelope: `{:databases
   [{:database_id :schema}]}`, each database that has a `database-workspace-schema`. `:data`
-  is `null` when the `workspaces-enabled` setting is off. The envelope avoids an empty
-  JSON body for the `nil` case."
+  is `null` outside workspace mode (`MB_WORKSPACES_ENABLED=true` turns it on). The envelope
+  avoids an empty JSON body for the `nil` case."
   []
   (api/check-superuser)
   {:data (some-> (ws/instance-workspace) present-workspace-instance)})
 
 (api.macros/defendpoint :post "/current" :- WorkspaceInstance
-  "Make this instance a workspace: turn `workspaces-enabled` on and set each listed
-  database's `database-workspace-schema`, clearing it on every other database. A database
-  whose schema changes or is cleared loses its `TableRemapping` rows. Returns 400 for an
-  unknown database id, when this instance manages workspaces, while
-  `MB_WORKSPACES_ENABLED=false`, or when the request would change or clear a database's
-  schema while `MB_WORKSPACES_ENABLED` is set. A request that names the schema each
-  database already has is not a change."
+  "Set each listed database's `database-workspace-schema`, clearing it on every other
+  database. A database whose schema changes or is cleared loses its `TableRemapping` rows.
+  Returns 400 outside workspace mode (only `MB_WORKSPACES_ENABLED=true` turns it on), when
+  this instance manages workspaces, or for an unknown database id. A request that names
+  the schema each database already has is not a change."
   [_route-params
    _query-params
    body :- WorkspaceInstance]
   (api/check-superuser)
   (let [schemas (into {} (map (juxt :database_id :schema)) (:databases body))]
-    (ws/check-instance-workspace-schemas-unlocked! schemas)
     (ws/set-instance-workspace! schemas))
   (present-workspace-instance (ws/instance-workspace)))
-
-(api.macros/defendpoint :delete "/current" :- :nil
-  "Turn `workspaces-enabled` off and delete every `TableRemapping` row: reads of a remapped
-  table follow its row whether or not the instance is a workspace. After this returns,
-  `GET /current` returns `{:data nil}`. Returns 400 while `MB_WORKSPACES_ENABLED=true`."
-  []
-  (api/check-superuser)
-  (ws/clear-instance-workspace!)
-  nil)
 
 (api.macros/defendpoint :get "/table-remappings" :- [:sequential TableRemapping]
   "Return all table remappings, ordered by id."

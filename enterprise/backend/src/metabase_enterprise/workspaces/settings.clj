@@ -1,7 +1,5 @@
 (ns metabase-enterprise.workspaces.settings
   (:require
-   [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]))
 
@@ -19,51 +17,47 @@
   :export?        false
   :database-local :only)
 
+(defn- env-workspaces-enabled []
+  (boolean (setting/string->boolean (setting/env-var-value :workspaces-enabled))))
+
 (defsetting workspaces-enabled
-  (deferred-tru "Whether this instance is a workspace. A transform on a database that has a `database-workspace-schema` writes to that schema instead of to its production table, and later reads of the production table read the workspace copy. A transform on a database that has no `database-workspace-schema` is refused. Not the per-database switch that a parent uses to offer workspaces (`database-enable-workspaces`). Turning this setting off through the settings API, `config.yml`, or `DELETE /api/ee/workspace-instance/current` deletes every table remapping (the record that sends reads to the workspace copy). Unsetting `MB_WORKSPACES_ENABLED` does not. While `MB_WORKSPACES_ENABLED` is set, a write of the other value is refused, a `config.yml` that sets the other value stops Metabase from starting, and `PUT /api/database/:id` and `POST /api/ee/workspace-instance/current` refuse to change a database''s `database-workspace-schema`.")
+  (deferred-tru "Whether this instance is a workspace. Set only by the `MB_WORKSPACES_ENABLED` env var, which can''t change after the application database is set up: the settings API and `config.yml` can''t change it. A transform on a database that has a `database-workspace-schema` writes to that schema instead of to its production table, and later reads of the production table read the workspace copy. A transform on a database that has no `database-workspace-schema` is refused. Not the per-database switch that a parent uses to offer workspaces (`database-enable-workspaces`).")
   :type       :boolean
   :default    false
   :visibility :admin
   :export?    false
-  :audit      :getter
-  :setter     (fn [new-value]
-                (let [new-value (cond-> new-value (string? new-value) setting/string->boolean)
-                      env-value (some-> (setting/env-var-value :workspaces-enabled) setting/string->boolean)]
-                  ;; The env var wins over the stored value, so a write of the other value would report success and
-                  ;; change nothing. A nil write resets the stored value, which the env var hides, so it's allowed.
-                  (when (and (some? env-value) (some? new-value) (not= new-value env-value))
-                    (throw (ex-info (tru "workspaces-enabled is set to {0} by the MB_WORKSPACES_ENABLED env var and can''t be changed at runtime."
-                                         env-value)
-                                    {:status-code 400})))
-                  (when (and (true? new-value) (ws.db/any-workspace-exists?))
-                    (throw (ex-info (tru "This instance manages workspaces, so it can''t run in workspace mode.")
-                                    {:status-code 400})))
-                  ;; Delete here, once, on the node that turns workspace mode off, and before the write: a delete that
-                  ;; failed after it would leave the rows with workspace mode off. Not in :on-change, which runs on
-                  ;; every node inside whatever transaction first reads the new value.
-                  (when (and (nil? env-value)
-                             (not (true? new-value))
-                             (setting/get-value-of-type :boolean :workspaces-enabled))
-                    (table-remapping/delete-all-table-remappings!))
-                  (setting/set-value-of-type! :boolean :workspaces-enabled new-value)))
-  ;; Outside workspace mode a node trusts its cache of the Databases with remappings, and rows may have changed
-  ;; while it was in workspace mode. Fires on every node when its settings cache picks up the change.
-  :on-change  (fn [_old-value _new-value]
-                (table-remapping/invalidate-database-ids!)))
+  :setter     :none
+  ;; the env var alone; [[lock-workspaces-enabled!]] keeps the stored value equal to it
+  :getter     env-workspaces-enabled)
+
+(defn- stored-workspaces-enabled []
+  (setting/string->boolean (setting/db-stored-value :workspaces-enabled)))
+
+(defn lock-workspaces-enabled!
+  "Startup step. Store the value of `MB_WORKSPACES_ENABLED` (unset is false) as `workspaces-enabled` in an application
+  database that has none, and throw when the stored value differs from it: the mode of an instance can't change after
+  its application database is set up. When another node stores the value at the same time, this node's write fails
+  and the value that node stored is compared."
+  []
+  (let [env (env-workspaces-enabled)]
+    (when (nil? (stored-workspaces-enabled))
+      (try
+        (setting/set! :workspaces-enabled env :bypass-read-only? true)
+        (catch Exception e
+          (setting/restore-cache!)
+          (when (nil? (stored-workspaces-enabled))
+            (throw e)))))
+    (let [stored (stored-workspaces-enabled)]
+      (when (not= stored env)
+        (throw (ex-info (tru "This application database was set up with MB_WORKSPACES_ENABLED={0}, but Metabase was started with MB_WORKSPACES_ENABLED={1}. The mode of an instance can''t change after its application database is set up: start Metabase with MB_WORKSPACES_ENABLED={2}, or on a new application database."
+                             (str stored) (str env) (str stored))
+                        {:stored stored, :env env}))))
+    nil))
 
 (defsetting database-workspace-schema
-  (deferred-tru "The schema this database''s transforms write to when `workspaces-enabled` is on. On engines without schemas (MySQL), a database name. While `MB_WORKSPACES_ENABLED` is set, this setting changes only through `config.yml` or a restart with new configuration: `PUT /api/database/:id` and `POST /api/ee/workspace-instance/current` refuse to change it.")
+  (deferred-tru "The schema this database''s transforms write to when `workspaces-enabled` is on. On engines without schemas (MySQL), a database name.")
   :type           :string
   :encryption     :no
   :visibility     :admin
   :export?        false
   :database-local :only)
-
-(defsetting instance-workspace
-  (deferred-tru "Removed: replaced by `workspaces-enabled` and each database''s `database-workspace-schema`. A value stored here, or set by `MB_INSTANCE_WORKSPACE`, is translated into those settings at startup.")
-  :type       :json
-  :encryption :no
-  :visibility :internal
-  :export?    false
-  :audit      :never
-  :doc        false)

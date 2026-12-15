@@ -103,7 +103,7 @@ describing the warehouse.
   and `to_db`, `to_schema` and `to_table_name` of the remapping alone say where the copy is, on every driver. Sync
   finds the warehouse table of a copy's row as it finds any remapped table (`sync/fetch_metadata`), and the query
   processor rewrites the queries that analysis runs. Never store the copy's own schema or name on its rows: a Table
-  row has two levels, and a copy on MySQL, SQL Server or BigQuery is in another database or project.
+  row has two levels, a remapping three, and a copy on MySQL is in another database.
 - The rows of a copy name their worktree and their target: `metabase_table.remapping_worktree_id` and
   `remapping_target_table_id`; `metabase_field.remapping_worktree_id` and `remapping_target_field_id`. The target's
   rows have none. A copy's rows get `remapping_worktree_id` at their insert, from the scope (below), and keep it for
@@ -170,9 +170,9 @@ describing the warehouse.
   `remapping_worktree_id is null`, which keeps every row of a copy out; the filter is always on, so a copy row of
   another worktree never reads as a Table of its own.
 - The workspace remapping store (`metabase-enterprise.workspaces.remapping.core`) reads the remappings of the worktree
-  that the thread follows, so the QP and the native SQL rewrite follow them; it writes in the thread's worktree.
-  Functions that read every worktree say so in their name and bind `mdb/with-all-worktrees-scope`, such as
-  `database-ids-with-remappings-in-any-worktree`.
+  that the thread follows, so the QP and the native SQL rewrite follow them; it writes in the thread's worktree. The
+  default worktree follows remappings only in workspace mode (`MB_WORKSPACES_ENABLED=true`), and outside it reads them
+  with no statement. Functions that read every worktree say so in their name and bind `mdb/with-all-worktrees-scope`.
 - `mdb/with-stored-rows-scope` reads and writes the stored rows that describe the warehouse, in the default worktree:
   no copy in the place of its target, and no row of a copy (a filter on
   `remapping_worktree_id is null`, which also keeps an update or delete by id off a copy's row). Sync, its jobs, the

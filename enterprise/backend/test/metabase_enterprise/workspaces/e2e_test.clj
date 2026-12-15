@@ -28,10 +28,12 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [environ.core :as env]
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
    [metabase-enterprise.workspaces.config :as ws.config]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
@@ -45,6 +47,7 @@
    [metabase.permissions.core :as perms]
    [metabase.query-processor :as qp]
    [metabase.server.instance :as server.instance]
+   [metabase.settings.core :as setting]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
@@ -279,30 +282,43 @@
                   (vec vs))))
          set)))
 
+(defn- set-workspace-mode!
+  "Put this process in workspace mode, as `MB_WORKSPACES_ENABLED=true` does, or take it out, until the next call. The
+  parent and the sidecar share this process: the parent part of a test runs outside workspace mode, and the sidecar
+  part in it."
+  [on?]
+  (alter-var-root #'env/env (if on?
+                              #(assoc % :mb-workspaces-enabled "true")
+                              #(dissoc % :mb-workspaces-enabled)))
+  (setting/restore-cache!))
+
 (defn- load-sidecar-config!
-  "Load `config` as the sidecar would at boot. The parent and the sidecar share this
-   JVM and app DB, so the parent's own workspace rows would trip the
-   `workspaces-enabled` guard against parents; pretend they aren't there."
+  "Load `config` as the sidecar would at boot, which `MB_WORKSPACES_ENABLED=true` starts in workspace mode, and leave
+   this process in workspace mode until [[leave-workspace-mode!]]. The parent and the sidecar share this JVM and app
+   DB, so the parent's own workspace rows would trip the guard against parents; pretend they aren't there."
   [config]
+  (set-workspace-mode! true)
   (mt/with-dynamic-fn-redefs [ws.db/any-workspace-exists? (constantly false)]
     (advanced-config.file/initialize! config)))
+
+(defn- leave-workspace-mode!
+  "Take this process out of the workspace mode that [[load-sidecar-config!]] put it in, and delete the remap rows of
+  the worktree of this thread."
+  []
+  (set-workspace-mode! false)
+  (table-remapping/delete-all-table-remappings!))
 
 (defmacro ^:private with-committed-app-db-rows
   "Run `body` with the test helpers committing what they write to the app DB, where a top-level `mt/with-temp` would
   hold it in a rollback-only transaction. A workspace teardown deletes the workspace's TableRemapping rows on a
   connection of its own (see [[provisioning/teardown-workspace-database!]]). On MySQL and MariaDB that delete waits
-  for a row that an open transaction inserted, and gives up only when the lock wait times out, after 50 seconds.
-
-  These tests turn workspace mode on and off, and a committed write outlives its test. So `body` starts with no
-  stored `workspaces-enabled`, and afterwards that row is put back as it was, or removed when there was none."
+  for a row that an open transaction inserted, and gives up only when the lock wait times out, after 50 seconds."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-temporary-raw-setting-values [:workspaces-enabled nil]
-       ~@body)))
+     ~@body))
 
-;; `^:synchronized` because the `workspaces-enabled` setting is process-wide state
-;; backed by the shared test app DB; running concurrently with other workspace-mode
-;; tests would cross-pollute.
+;; `^:synchronized` because workspace mode (the `MB_WORKSPACES_ENABLED` env var) is process-wide state, and the remap
+;; rows are in the shared test app DB; running concurrently with other workspace-mode tests would cross-pollute.
 ;; one end-to-end lifecycle per driver: create, provision, transform, remap, read, destroy share state step to step
 #_{:clj-kondo/ignore [:metabase/i-like-making-cams-eyes-bleed-with-horrifically-long-tests]}
 (deftest ^:synchronized workspace-full-e2e-test
@@ -427,12 +443,11 @@
                             ;; `init-from-config-file!` for the `:databases` section (updates the
                             ;; existing Database row with merged workspace creds + schema-filters)
                             ;; and `apply-workspace-section!` for the `:workspace` section (resolves
-                            ;; db names → ids and writes the `workspaces-enabled` and
-                            ;; `database-workspace-schema` settings).
+                            ;; db names → ids and writes the `database-workspace-schema` settings).
                             (load-sidecar-config! (yaml/parse-string yaml-str))
                             ;; Diagnostic: the loader should have turned on workspace mode and rewritten the Database row's :details to workspace-user creds.
                             (is (ws/workspace-mode?)
-                                "loader did not put the instance into workspace-mode (workspaces-enabled is off)")
+                                "loading the sidecar's config did not put the instance into workspace mode")
                             ;; The Database row's `:details` was just rewritten by the loader. Re-read
                             ;; it so `mt/with-db` and the connection pool see the workspace-user creds.
                             (let [ws-db (t2/select-one :model/Database :id (:id ws-db))
@@ -693,15 +708,15 @@
                                         (is (= ::ok outcome)
                                             (str "deleting the transform output table failed; outcome=" (pr-str outcome))))))))))
                           (finally
-                            ;; Turn workspace mode off (turned on by `apply-workspace-section!`
-                            ;; via `initialize!` above) and tear down the WorkspaceDatabase. The
+                            ;; Turn workspace mode off (turned on by `load-sidecar-config!`
+                            ;; above) and tear down the WorkspaceDatabase. The
                             ;; `:databases` initializer rewrote the `Database.details` to the workspace
                             ;; user's creds — but `destroy-workspace-isolation!` needs admin privileges
                             ;; (DROP DATABASE / DROP USER on MySQL, etc), so restore admin details first.
                             ;; `delete-workspace!` then tears down every database (any state, calls
                             ;; `destroy-workspace-isolation!`) before deleting the row, safe whether
                             ;; provision succeeded fully or partially.
-                            (ws/clear-instance-workspace!)
+                            (leave-workspace-mode!)
                             (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
                             ;; Cleanup tries [[ws/delete-workspace!]] first. A failed warehouse
                             ;; teardown throws and keeps the workspace + rows for retry. For test
@@ -850,7 +865,7 @@
                       (try (ws/delete-workspace! ws-id)
                            (catch Throwable t
                              (log/warn t "delete-workspace! failed during native-transform repro cleanup")))
-                      (ws/clear-instance-workspace!)))))
+                      (leave-workspace-mode!)))))
               (finally
                 (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema src-name tgt-a-name)
                      (catch Throwable _ nil))
@@ -927,7 +942,7 @@
                                   (is (= 3 (count (mt/rows (qp/process-query
                                                             (lib/query mp (lib.metadata/table mp (:id tgt-table)))))))))))))))
                     (finally
-                      (ws/clear-instance-workspace!)
+                      (leave-workspace-mode!)
                       (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
                       ;; If the teardown fails, force-clear the rows, as [[workspace-full-e2e-test]] does, so the
                       ;; `with-temp` Database cleanup is not refused for active workspace_database rows.
@@ -1087,7 +1102,7 @@
                 :src-name    src-name
                 :out-name    out-name})
             (finally
-              (ws/clear-instance-workspace!)
+              (leave-workspace-mode!)
               (t2/update! :model/Database :id (:id receiver-db) {:details admin-details})
               (try (ws/delete-workspace! ws-id)
                    (catch Throwable t
