@@ -1,10 +1,12 @@
 import userEvent from "@testing-library/user-event";
 
 import { act, screen, waitFor, within } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 
 import {
+  CLOSE_MODAL_TITLE,
   askAi,
   createQuery,
   getClauseNames,
@@ -214,6 +216,40 @@ describe("Notebook > rename a summary", () => {
       ...originalNames,
       aggregations: [...originalNames.aggregations.slice(0, 3), "Revenue"],
     });
+  });
+});
+
+describe("Notebook > new custom summary after the last grouping is removed", () => {
+  it("should remove the grouping at once and keep the step and the draft", async () => {
+    const { changeHostQuery, getUpdatedQuery } = setup();
+    changeHostQuery((query) =>
+      Lib.aggregations(query, 0).reduce(
+        (query, aggregation) => Lib.removeClause(query, 0, aggregation),
+        query,
+      ),
+    );
+    await userEvent.click(screen.getByText("Pick a function or metric"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "Sum([Total]) / Count()");
+
+    const groupingPill = screen
+      .getAllByTestId("notebook-cell-item")
+      .find((item) => item.textContent === "Created At: Month");
+    await userEvent.click(
+      within(checkNotNull(groupingPill)).getByLabelText("close icon"),
+    );
+
+    await waitFor(() =>
+      expect(Lib.breakouts(getUpdatedQuery(), 0)).toHaveLength(0),
+    );
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByTestId("custom-expression-query-editor")).toBe(input);
+    expect(input).toHaveValue("Sum([Total]) / Count()");
+
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(Lib.aggregations(getUpdatedQuery(), 0)).toHaveLength(1);
   });
 });
 

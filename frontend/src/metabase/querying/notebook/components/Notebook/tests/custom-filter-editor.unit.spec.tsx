@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { act, screen, waitFor, within } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 
@@ -284,6 +285,62 @@ describe("Notebook > new custom filter", () => {
       ...originalNames,
       filters: [...originalNames.filters, "Discount is greater than 0"],
     });
+  });
+});
+
+describe("Notebook > new custom filter after the last saved filter is removed", () => {
+  async function openDraftAndRemoveSavedFilter() {
+    const utils = setup();
+    utils.changeHostQuery((query) => {
+      const [, customFilter] = Lib.filters(query, 0);
+      return Lib.removeClause(query, 0, customFilter);
+    });
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "[Discount] > 0");
+
+    const savedPill = within(getFilterStep())
+      .getAllByTestId("notebook-cell-item")
+      .find((item) => item.textContent === "Quantity is greater than 2");
+    await userEvent.click(
+      within(checkNotNull(savedPill)).getByLabelText("close icon"),
+    );
+    return { ...utils, input };
+  }
+
+  it("should remove the saved filter at once and keep the step and the draft", async () => {
+    const { input, getUpdatedQuery } = await openDraftAndRemoveSavedFilter();
+
+    await waitFor(() =>
+      expect(getClauseNames(getUpdatedQuery()).filters).toEqual([]),
+    );
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(within(getFilterStep()).getByText("New filter")).toBeInTheDocument();
+    expect(screen.getByTestId("custom-expression-query-editor")).toBe(input);
+    expect(input).toHaveValue("[Discount] > 0");
+
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Discount is greater than 0",
+    ]);
+  });
+
+  it("should ask before the changed draft closes, and remove the empty step after a discard", async () => {
+    await openDraftAndRemoveSavedFilter();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove New filter" }),
+    );
+    expect(await screen.findByText(CLOSE_MODAL_TITLE)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("step-filter-0-0")).not.toBeInTheDocument(),
+    );
   });
 });
 
