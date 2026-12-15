@@ -260,7 +260,7 @@
         (let [semantic-result  (assoc (make-card-result 1 "semantic-card" :score 0.9)
                                       :all-scores [{:name :semantic-distance :score 0.95 :weight 10 :contribution 9.5}])
               fallback-results [(assoc (make-card-result 2 "fallback-card" :score 0.5)
-                                       :all-scores [{:name :text :score 1 :weight 5 :contribution 5}])]
+                                       :all-scores (list {:name :text :score 1 :weight 5 :contribution 5}))]
               search-ctx       (assoc search-context :weights {:semantic-distance 10})]
           (with-search-engine-mocks! [semantic-result] fallback-results
             (fn []

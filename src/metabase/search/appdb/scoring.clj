@@ -7,9 +7,11 @@
    [metabase.search.scoring :as search.scoring]))
 
 (defn all-scores
-  "Score stats for each scorer"
+  "Defer the score breakdown until the page is serialized. Ranking only needs the SQL total."
   [weights scorers index-row]
-  (search.scoring/all-scores weights scorers index-row))
+  ;; Avoid retaining the serialized document alongside the decoded result.
+  (let [scores (dissoc index-row :legacy_input)]
+    (lazy-seq (search.scoring/all-scores weights scorers scores))))
 
 (defn- view-count-expr [view-count-percentiles]
   (let [cases (for [[sm v] view-count-percentiles]

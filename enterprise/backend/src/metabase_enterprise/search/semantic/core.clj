@@ -90,7 +90,7 @@
            (cond-> result
              (and (contains? result :all-scores)
                   (not-any? (comp #{:semantic-distance} :name) (:all-scores result)))
-             (update :all-scores conj entry)))
+             (update :all-scores #(conj (vec %) entry))))
          results)))
 
 (defenterprise results

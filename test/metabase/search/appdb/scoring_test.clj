@@ -805,6 +805,14 @@
     (testing "Tables have no bookmark score or bookmark lookup"
       (is (= [:inline 0] (bookmark-score #{"table"}))))))
 
+(deftest ^:parallel score-breakdown-on-demand-test
+  (let [calls     (atom [])
+        weight    (fn [k] (swap! calls conj k) 5)
+        breakdown (scoring/all-scores weight [:text] {:text 2})]
+    (is (empty? @calls))
+    (is (= [{:name :text :score 2 :weight 5 :contribution 10}] breakdown))
+    (is (= [:text] @calls))))
+
 (deftest count-only-skips-ranking-lookups-test
   (with-index-contents [{:model "card", :id 1, :name "countonlybenchmark one", :collection_id nil}
                         {:model "card", :id 2, :name "countonlybenchmark two", :collection_id nil}]
