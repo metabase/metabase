@@ -10,6 +10,7 @@
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.redaction :as redaction]
    [metabase.models.interface :as mi]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -196,21 +197,38 @@
                  :where  [:= :id notification-id]}))
 
 (deftest dashboard-notification-recipient-lists-test
-  (testing "a migrated dashboard subscription carries no payload at all — no payload table stands
-            behind `:payload_id` and the `:payload` hydration has no branch for the type — so the
-            recipient lists survive only for a superuser, who can read every dashboard. Reading
-            the id off a `:payload` map hydration never populates stripped them for everybody."
-    (mt/with-temp [:model/Notification        {notif-id :id}   {:payload_type :notification/card
-                                                                :creator_id   (mt/user->id :rasta)}
-                   :model/NotificationHandler {handler-id :id} {:notification_id notif-id
-                                                                :channel_type    :channel/email}
-                   :model/NotificationRecipient _              {:notification_handler_id handler-id
-                                                                :type    :notification-recipient/user
-                                                                :user_id (mt/user->id :lucky)}]
-      (migrate-to-dashboard-notification! notif-id)
-      (mt/with-test-user :crowberto
-        (is (every? #(contains? % :recipients) (handlers-with-recipients notif-id))))
-      (testing "a non-superuser — here the creator, who can read the notification itself — is stripped"
+  (testing "a dashboard notification's recipient lists survive only for a caller who can read its dashboard.
+            Driven on a persisted row through `hydrate-and-redact-notification`."
+    (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+      (notification.tu/with-dashboard-notification
+        [notification {:dashboard    {:collection_id coll-id}
+                       :card         {:collection_id coll-id}
+                       :notification {:creator_id (mt/user->id :rasta)}
+                       :handlers     [{:channel_type :channel/email
+                                       :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :lucky)}]}]}]
+        (mt/with-test-user :crowberto
+          (is (every? #(contains? % :recipients) (handlers-with-recipients (:id notification)))))
+        (testing "a creator who cannot read the dashboard is stripped"
+          (mt/with-test-user :rasta
+            (is (not-any? #(contains? % :recipients) (handlers-with-recipients (:id notification))))))))
+    (testing "a reader of the dashboard keeps the lists"
+      (notification.tu/with-dashboard-notification
+        [notification {:notification {:creator_id (mt/user->id :rasta)}
+                       :handlers     [{:channel_type :channel/email
+                                       :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :lucky)}]}]}]
+        (mt/with-test-user :rasta
+          (is (every? #(contains? % :recipients) (handlers-with-recipients (:id notification)))))))
+    (testing "a dashboard notification with no notification_dashboard row is stripped for a non-superuser"
+      (mt/with-temp [:model/Notification        {notif-id :id}   {:payload_type :notification/card
+                                                                  :creator_id   (mt/user->id :rasta)}
+                     :model/NotificationHandler {handler-id :id} {:notification_id notif-id
+                                                                  :channel_type    :channel/email}
+                     :model/NotificationRecipient _              {:notification_handler_id handler-id
+                                                                  :type    :notification-recipient/user
+                                                                  :user_id (mt/user->id :lucky)}]
+        (migrate-to-dashboard-notification! notif-id)
+        (mt/with-test-user :crowberto
+          (is (every? #(contains? % :recipients) (handlers-with-recipients notif-id))))
         (mt/with-test-user :rasta
           (is (not-any? #(contains? % :recipients) (handlers-with-recipients notif-id))))))))
 

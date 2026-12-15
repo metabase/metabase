@@ -225,6 +225,26 @@
     (testing "a user who is neither creator nor recipient cannot fetch it"
       (mt/user-http-request :lucky :get 403 (str "notification/" (:id notification))))))
 
+(deftest recipient-without-dashboard-access-gets-a-stripped-notification-test
+  (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+    (notification.tu/with-dashboard-notification
+      [notification {:dashboard    {:collection_id coll-id}
+                     :card         {:collection_id coll-id}
+                     :notification {:creator_id (mt/user->id :crowberto)}
+                     :handlers     [{:channel_type :channel/email
+                                     :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                                    {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]}]}]
+      (testing "a recipient who cannot read the dashboard gets it without the dashcards and the recipients"
+        (doseq [fetched (fetched-by :rasta notification)]
+          (is (some? fetched))
+          (is (not (contains? (:payload fetched) :dashboard_subscription_dashcards)))
+          (is (seq (:handlers fetched)))
+          (is (every? #(not (contains? % :recipients)) (:handlers fetched)))))
+      (testing "a superuser keeps the dashcards and the recipients"
+        (doseq [fetched (fetched-by :crowberto notification)]
+          (is (seq (-> fetched :payload :dashboard_subscription_dashcards)))
+          (is (= 2 (count (mapcat :recipients (:handlers fetched))))))))))
+
 (deftest recipient-with-card-access-gets-the-full-notification-test
   (with-notification [notification _group-id]
     (testing "a recipient who can read the card keeps the card and the recipients"
