@@ -805,6 +805,13 @@
     (testing "Tables have no bookmark score or bookmark lookup"
       (is (= [:inline 0] (bookmark-score #{"table"}))))))
 
+(deftest ^:parallel score-contribution-test
+  (is (= [{:name         :text
+           :score        2
+           :weight       5
+           :contribution 10}]
+         (scoring/all-scores {:text 5} [:text] {:text 2}))))
+
 (deftest score-breakdown-on-demand-test
   (with-index-contents (for [id (range 1 4)]
                          {:model         "card"
