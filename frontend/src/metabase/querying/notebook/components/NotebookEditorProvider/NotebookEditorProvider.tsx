@@ -152,5 +152,7 @@ function isSameEditor(
   if (editor.target.type === "edit" && target.type === "edit") {
     return Lib.isSameClause(editor.target.clause, target.clause);
   }
-  return editor.target.type === target.type;
+  const isFunctionPick =
+    target.type === "new" && target.initialFunctionName !== undefined;
+  return !isFunctionPick && editor.target.type === target.type;
 }
