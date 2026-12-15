@@ -1,10 +1,14 @@
 import cx from "classnames";
 import type React from "react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePrevious } from "react-use";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
-import { useIsQueryFilterBarEnabled } from "metabase/querying/filters/components/QueryFilterBar";
+import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
+import {
+  type QueryFilterBarHandle,
+  useIsQueryFilterBarEnabled,
+} from "metabase/querying/filters/components/QueryFilterBar";
 import type {
   DatasetEditorTab,
   QueryBuilderMode,
@@ -113,17 +117,32 @@ export function ViewTitleHeader({
   style,
 }: ViewTitleHeaderProps): React.JSX.Element {
   const isFormulaBarOpen = useIsFormulaBarOpen();
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
   const [
     areFiltersExpanded,
     { turnOn: expandFilters, turnOff: collapseFilters },
-  ] = useToggle(!question?.isSaved());
+  ] = useToggle(!isFilterBarEnabled && !question?.isSaved());
 
-  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
   const previousQuestion = usePrevious(question);
 
   const query = question.query();
   const previousQuery = usePrevious(query);
   const { isNative } = Lib.queryDisplayInfo(query);
+
+  const filterBarRef = useRef<QueryFilterBarHandle>(null);
+  const [shouldFocusFilterBar, setShouldFocusFilterBar] = useState(false);
+
+  const handleExpandFilters = () => {
+    setShouldFocusFilterBar(getFilterItems(query).length === 0);
+    expandFilters();
+  };
+
+  const handleCollapseFilters = () => {
+    setShouldFocusFilterBar(false);
+    collapseFilters();
+  };
+
+  const handleFocusFilters = () => filterBarRef.current?.focus();
 
   useEffect(() => {
     const isPreviousQuestionNative =
@@ -210,8 +229,9 @@ export function ViewTitleHeader({
           isSaved={isSaved}
           isModelOrMetric={isModelOrMetric}
           areFiltersExpanded={areFiltersExpanded}
-          onExpandFilters={expandFilters}
-          onCollapseFilters={collapseFilters}
+          onExpandFilters={handleExpandFilters}
+          onCollapseFilters={handleCollapseFilters}
+          onFocusFilters={handleFocusFilters}
         />
       </ViewSection>
       <Box className={ViewTitleHeaderS.FormulaBarAndFilters}>
@@ -223,6 +243,8 @@ export function ViewTitleHeader({
           (isFilterBarEnabled ? (
             <QuestionFilterBarHeader
               expanded={areFiltersExpanded}
+              autoFocus={shouldFocusFilterBar}
+              filterBarRef={filterBarRef}
               question={question}
               updateQuestion={updateQuestion}
             />

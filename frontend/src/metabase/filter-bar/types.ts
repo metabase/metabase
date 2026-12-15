@@ -125,6 +125,7 @@ export type FilterBarAdapter<F> = {
 
 export type FilterBarHandle<F> = {
   setValue: (trees: FilterTrees<F>) => void;
+  focus: () => void;
 };
 
 export type FilterBarProps<F> = {

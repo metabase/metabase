@@ -86,6 +86,10 @@ export const useFilterBarEditor = <F>({
       setValue: (value) => {
         setValue(editor, value);
       },
+      focus: () => {
+        editor.view.focus();
+        editor.commands.setTextSelection(editor.state.doc.content.size);
+      },
     }),
     [editor, setValue],
   );

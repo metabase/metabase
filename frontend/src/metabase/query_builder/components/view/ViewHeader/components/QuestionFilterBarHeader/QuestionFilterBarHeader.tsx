@@ -1,6 +1,9 @@
-import { useMemo } from "react";
+import { type Ref, useMemo } from "react";
 
-import { QueryFilterBar } from "metabase/querying/filters/components/QueryFilterBar";
+import {
+  QueryFilterBar,
+  type QueryFilterBarHandle,
+} from "metabase/querying/filters/components/QueryFilterBar";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -12,12 +15,16 @@ import { useAutoRun } from "./use-auto-run";
 type QuestionFilterBarHeaderProps = {
   question: Question;
   expanded: boolean;
+  autoFocus?: boolean;
+  filterBarRef?: Ref<QueryFilterBarHandle>;
   updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
 };
 
 export const QuestionFilterBarHeader = ({
   question,
   expanded,
+  autoFocus,
+  filterBarRef,
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
   const { handleChange } = useAutoRun({ question, updateQuestion });
@@ -36,7 +43,12 @@ export const QuestionFilterBarHeader = ({
       bg="background_page-secondary"
       data-testid="qb-filters-panel"
     >
-      <QueryFilterBar query={query} onChange={handleChange} />
+      <QueryFilterBar
+        ref={filterBarRef}
+        query={query}
+        autoFocus={autoFocus}
+        onChange={handleChange}
+      />
     </Box>
   );
 };
