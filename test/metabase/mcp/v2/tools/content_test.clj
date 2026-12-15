@@ -1272,7 +1272,9 @@
             (is (= (without-clause-uuids (:dimension_mappings rest))
                    (without-clause-uuids (:dimension_mappings mcp)))))
           (testing "and neither read stored the dimensions"
-            (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+            (is (= {:curated_dimensions               nil
+                    :dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil}
                    (metrics.tu/stored-dimension-list metric-id)))))))
     (testing "a metric with a dimension whose column disappeared"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"

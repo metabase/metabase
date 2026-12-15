@@ -18,14 +18,15 @@
         (lib/aggregate (lib/count)))))
 
 (defn make-old-metric!
-  "Put the Card with `card-id` in the state of a metric created before v64 that never stored a dimension list: no
-  stored dimensions, and a `card_schema` from before curated dimensions."
+  "Put the Card with `card-id` in the state of a metric created before v64 that never stored a dimension list, after
+  an upgrade to a release with `curated_dimensions`: no curated list, and the `card_schema` from before curated
+  dimensions in the renamed column that only a downgrade reads."
   [card-id]
   (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema        23
-                          :curated_dimensions nil
-                          :dimensions         nil
-                          :dimension_mappings nil}
+                 :set    {:card_schema_for_downgrade        23
+                          :curated_dimensions               nil
+                          :dimensions_for_downgrade         nil
+                          :dimension_mappings_for_downgrade nil}
                  :where  [:= :id card-id]}))
 
 (defn metric-metadata
@@ -85,16 +86,17 @@
     (every-reachable-dimension-list entity-id query)))
 
 (defn store-earlier-format-list!
-  "Store `dimensions` and `mappings` in `report_card.dimensions` and `report_card.dimension_mappings` of the Card with
-  `card-id`, by table name, as the code before `curated_dimensions` wrote them, with `curated_dimensions` NULL and the
-  values of `more-columns`, a map from column to value."
+  "Store `dimensions` and `mappings` in `report_card.dimensions_for_downgrade` and
+  `report_card.dimension_mappings_for_downgrade` of the Card with `card-id`, by table name, as the code before
+  `curated_dimensions` wrote them under the names those columns had then, with `curated_dimensions` NULL and the values
+  of `more-columns`, a map from column to value."
   ([card-id dimensions mappings]
    (store-earlier-format-list! card-id dimensions mappings {}))
   ([card-id dimensions mappings more-columns]
    (t2/query-one {:update (t2/table-name :model/Card)
-                  :set    (merge {:dimensions         (json/encode dimensions)
-                                  :dimension_mappings (json/encode mappings)
-                                  :curated_dimensions nil}
+                  :set    (merge {:dimensions_for_downgrade         (json/encode dimensions)
+                                  :dimension_mappings_for_downgrade (json/encode mappings)
+                                  :curated_dimensions               nil}
                                  more-columns)
                   :where  [:= :id card-id]})))
 
@@ -120,10 +122,10 @@
   (first (metrics/with-dimensions [(t2/select-one :model/Card :id card-id)])))
 
 (defn stored-dimension-list
-  "The `curated_dimensions` column of the Card with `card-id` as the app DB holds it, and the `dimensions` and
-  `dimension_mappings` columns that held the list in the earlier format: all nil when the Card stores no dimension
-  list."
+  "The `curated_dimensions` column of the Card with `card-id` as the app DB holds it, and the
+  `dimensions_for_downgrade` and `dimension_mappings_for_downgrade` columns that hold a list in the earlier format
+  for a downgrade: all nil when the Card stores no dimension list."
   [card-id]
-  (t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings]
+  (t2/query-one {:select [:curated_dimensions :dimensions_for_downgrade :dimension_mappings_for_downgrade]
                  :from   [(t2/table-name :model/Card)]
                  :where  [:= :id card-id]}))

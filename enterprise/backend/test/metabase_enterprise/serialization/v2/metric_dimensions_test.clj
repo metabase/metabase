@@ -121,7 +121,7 @@
   [expected]
   (let [card (t2/select-one :model/Card :name "Total Amount")]
     (is (= expected (:curated_dimensions card)))
-    (is (=? {:dimensions nil, :dimension_mappings nil}
+    (is (=? {:dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
             (stored-dimension-columns "Total Amount")))
     (let [{:keys [dimensions], mappings :dimension_mappings} (first (metrics/with-dimensions [card]))]
       (is (= (mapv #(-> (select-keys % [:id :name :description :default :default-temporal-unit])
@@ -221,10 +221,7 @@
     (ts/create! :model/Field :name "product_id" :table_id (:id sales)
                 :base_type :type/Integer :semantic_type :type/FK :fk_target_field_id (:id product-pk))
     (ts/create! :model/Field :name "title" :table_id (:id products))
-    ;; A raw UPDATE, because before-insert stamps the current `card_schema`.
-    (t2/query-one {:update (t2/table-name :model/Card)
-                   :set    {:card_schema 23}
-                   :where  [:= :id (:id old-metric)]})
+    (metrics.tu/make-old-metric! (:id old-metric))
     {:old-metric old-metric, :new-metric new-metric}))
 
 (defn- dimension-names
@@ -241,7 +238,7 @@
   (doseq [metric-name ["Old Metric" "New Metric"]]
     (testing metric-name
       (testing "stores no dimensions"
-        (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+        (is (= {:curated_dimensions nil, :dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
                (stored-dimension-columns metric-name))))
       (testing "has the columns of its own table, and none that a foreign key reaches"
         (is (= #{"amount" "category" "product_id"}
@@ -293,7 +290,7 @@
           (metrics.tu/store-curated-dimensions! (t2/select-one-pk :model/Card :name "Total Amount") curated-dimensions)
           (is (some some? (vals (stored-dimension-columns "Total Amount"))))
           (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
-          (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+          (is (= {:curated_dimensions nil, :dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
                  (stored-dimension-columns "Total Amount"))))))))
 
 (deftest metric-without-dimensions-import-onto-converted-list-test
@@ -309,10 +306,12 @@
                 {:keys [dimensions], dimension-mappings :dimension_mappings}
                 (metrics.tu/store-every-reachable-dimension! metric-id)]
             (t2/query-one {:update (t2/table-name :model/Card)
-                           :set    {:dimensions         (json/encode dimensions)
-                                    :dimension_mappings (json/encode dimension-mappings)}
+                           :set    {:dimensions_for_downgrade         (json/encode dimensions)
+                                    :dimension_mappings_for_downgrade (json/encode dimension-mappings)}
                            :where  [:= :id metric-id]})
-            (is (=? {:curated_dimensions seq, :dimensions string?, :dimension_mappings string?}
+            (is (=? {:curated_dimensions               seq
+                     :dimensions_for_downgrade         string?
+                     :dimension_mappings_for_downgrade string?}
                     (stored-dimension-columns "Total Amount")))
             (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
             (testing "the import stores no curated list"

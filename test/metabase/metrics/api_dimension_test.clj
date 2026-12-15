@@ -578,10 +578,10 @@
             a        (:id (first added))
             b        (:id (second added))
             defaults (fn [resp] (into #{} (comp (filter :default) (map :id)) resp))]
-        (t2/update! :model/Card :id (:id metric)
-                    (-> (metrics.tu/metric-with-dimensions (:id metric))
-                        (select-keys [:dimensions :dimension_mappings])
-                        (update :dimensions (fn [dimensions] (mapv #(assoc % :default true) dimensions)))))
+        (metrics.tu/store-default-dimensions! (:id metric))
+        (metrics.tu/store-curated-dimensions! (:id metric)
+                                              (mapv #(assoc % :default true)
+                                                    (metrics.tu/curated-dimensions (:id metric))))
         (is (= #{a} (defaults (mt/user-http-request :crowberto :post 200
                                                     (str "metric/" (:id metric) "/dimension/set-default")
                                                     {:dimension_id a})))
@@ -678,7 +678,9 @@
           (with-blank-list-metric [metric]
             (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
               (is (>= (count ids) 2))
-              (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+              (is (= {:curated_dimensions               nil
+                      :dimensions_for_downgrade         nil
+                      :dimension_mappings_for_downgrade nil}
                      (metrics.tu/stored-dimension-list (:id metric)))
                   "nothing is stored before the edit")
               (let [edited (request! (:id metric) ids)
@@ -688,7 +690,7 @@
                     "the edit stores every dimension, with the ids the metric had before")
                 (is (every? #(and (string? (:column %)) (not-any? int? (vals %))) stored)
                     "each names its column, and holds no Field id")
-                (is (=? {:dimensions nil, :dimension_mappings nil}
+                (is (=? {:dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
                         (metrics.tu/stored-dimension-list (:id metric)))
                     "nothing is stored in the columns of the earlier format")
                 (is (= (expected ids) (mapv :id (:dimensions after))))
@@ -727,7 +729,9 @@
           (with-blank-list-metric [metric]
             (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
               (request! (:id metric) ids)
-              (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+              (is (= {:curated_dimensions               nil
+                      :dimensions_for_downgrade         nil
+                      :dimension_mappings_for_downgrade nil}
                      (metrics.tu/stored-dimension-list (:id metric)))))))))))
 
 (deftest reorder-dimensions-partial-list-test
@@ -779,8 +783,8 @@
                                                                           metric-id)
             removed-id (:id (first dimensions))]
         (t2/query-one {:update (t2/table-name :model/Card)
-                       :set    {:dimensions         (json/encode dimensions)
-                                :dimension_mappings (json/encode dimension-mappings)}
+                       :set    {:dimensions_for_downgrade         (json/encode dimensions)
+                                :dimension_mappings_for_downgrade (json/encode dimension-mappings)}
                        :where  [:= :id metric-id]})
         (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
                               {:dimension_ids [removed-id]})
@@ -801,8 +805,8 @@
                         :dashcards first :card)))))))))
 
 (deftest edit-leaves-columns-of-earlier-format-as-they-are-test
-  (testing "an edit of the dimensions leaves the `dimensions` and `dimension_mappings` columns as they were, so that a
-            downgrade finds the list that they hold"
+  (testing "an edit of the dimensions leaves the `dimensions_for_downgrade` and `dimension_mappings_for_downgrade`
+            columns as they were, so that a downgrade finds the list that they hold"
     (let [post! (fn [metric-id path body]
                   (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/" path) body))]
       (doseq [[edit request!] {"remove"      (fn [metric-id ids]
@@ -818,30 +822,29 @@
                   (metrics.tu/store-every-reachable-dimension! metric-id)
                   ids       (mapv :id dimensions)
                   _         (t2/query-one {:update (t2/table-name :model/Card)
-                                           :set    {:dimensions         (json/encode dimensions)
-                                                    :dimension_mappings (json/encode dimension-mappings)}
+                                           :set    {:dimensions_for_downgrade         (json/encode dimensions)
+                                                    :dimension_mappings_for_downgrade (json/encode dimension-mappings)}
                                            :where  [:= :id metric-id]})
                   before    (metrics.tu/stored-dimension-list metric-id)]
               (testing "premise: both columns and the curated list hold a list"
-                (is (string? (:dimensions before)))
-                (is (string? (:dimension_mappings before)))
+                (is (string? (:dimensions_for_downgrade before)))
+                (is (string? (:dimension_mappings_for_downgrade before)))
                 (is (seq (:curated_dimensions before))))
               (request! metric-id ids)
               (let [after (metrics.tu/stored-dimension-list metric-id)]
                 (testing "the edit is stored in the curated list"
                   (is (not= (:curated_dimensions before) (:curated_dimensions after))))
                 (testing "the columns of the earlier format hold what they held"
-                  (is (= (select-keys before [:dimensions :dimension_mappings])
-                         (select-keys after [:dimensions :dimension_mappings]))))))))))))
+                  (is (= (select-keys before [:dimensions_for_downgrade :dimension_mappings_for_downgrade])
+                         (select-keys after [:dimensions_for_downgrade :dimension_mappings_for_downgrade]))))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                     Curated dimensions: a metric created before curated dimensions                             |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- pre-curation-metric!
-  "Insert a metric on ORDERS and stamp it with the previous release's `card_schema` and no persisted
-   `:dimensions`, simulating a metric created before curated dimensions shipped. `f` receives the
-   metric id."
+  "Insert a metric on ORDERS with no stored dimension list, simulating a metric created before curated dimensions
+   shipped. `f` receives the metric id."
   [f]
   (let [mp       (mt/metadata-provider)
         orders-q (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
@@ -851,14 +854,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :orders)
                                        :dataset_query orders-q}]
-      ;; Force the previous release's card_schema (23) and no stored dimensions, so the row looks like a metric
-      ;; created before curated dimensions shipped that never stored a dimension list.
-      ;; Done with a raw UPDATE to bypass before-update, so nothing bumps the schema back up.
-      (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema        23
-                              :dimensions         nil
-                              :dimension_mappings nil}
-                     :where  [:= :id (:id metric)]})
+      (metrics.tu/make-old-metric! (:id metric))
       (f (:id metric)))))
 
 (deftest pre-curation-metric-has-default-dimension-set-test
@@ -891,7 +887,9 @@
                               (into #{} (map :field-id)))]
              (is (contains? addable cat-field))))
          (testing "reading the metric stores nothing"
-           (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+           (is (= {:curated_dimensions               nil
+                   :dimensions_for_downgrade         nil
+                   :dimension_mappings_for_downgrade nil}
                   (metrics.tu/stored-dimension-list metric-id)))))))))
 
 (deftest pre-curation-metric-dashboard-filter-on-joined-column-works-test

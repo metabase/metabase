@@ -73,11 +73,9 @@
   batch-fetch-dashboard-metadata
   batch-fetch-query-metadata]
  [metabase.queries.models.card
-  current-card-schema-version
   model?
   native-audit-db-query?
   sole-dashboard-id
-  starting-card-schema-version
   timeline-events-supported-display?
   visible-metric-cards-where-clause]
  [metabase.queries.models.card.metadata

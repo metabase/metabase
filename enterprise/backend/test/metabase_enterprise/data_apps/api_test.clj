@@ -495,7 +495,7 @@
                               (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))
                               contents))
                  stored?  (fn [metric-ids]
-                            (some #(some? (:dimensions (metrics.tu/stored-dimension-list %))) metric-ids))]
+                            (some #(some some? (vals (metrics.tu/stored-dimension-list %))) metric-ids))]
              (testing "the schema holds the default dimensions of the metric: the columns of its own table only"
                (let [contents (generate (metrics! 1))]
                  (is (str/includes? contents (str "venues: /* @__PURE__ */ pickFields(venues, [ "
