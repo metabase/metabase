@@ -25,7 +25,6 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self :as self]
-   [metabase.metabot.self.core :as self.core]
    [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tools :as tools]
@@ -296,8 +295,11 @@
     (when (and (seq inputs)
                (every? #(get-in % [:result :error]) outputs)
                (= (set (map :id inputs)) (set (map :id outputs))))
-      (let [calls (frequencies (for [{:keys [function arguments]} inputs]
-                                 [function (self.core/tool-call-arguments arguments)]))]
+      (let [results (u/index-by :id outputs)
+            calls   (frequencies
+                     (for [{:keys [id function arguments]} inputs
+                           :let [result (:result (get results id))]]
+                       [function (get (meta result) ::tools.runtime/retry-args arguments)]))]
         {:calls calls
          :count (if (= calls (:calls previous)) (inc (:count previous)) 1)}))))
 

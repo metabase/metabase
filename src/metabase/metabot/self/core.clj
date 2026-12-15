@@ -513,13 +513,6 @@
                args)
     args))
 
-(defn tool-call-arguments
-  "Return the arguments the tool receives, preserving malformed inputs for error reporting."
-  [arguments]
-  (if (unparsed-arguments arguments)
-    arguments
-    (perf/keywordize-keys (or (coerce-stringified-json arguments) {}))))
-
 (defn error-chunk
   "The AI SDK `:error` chunk for `error-text`, with the provider's `error` object when it sent one.
 
@@ -1184,7 +1177,8 @@
                            ;; garble the message.
                            (or
                             (unparsed-arguments-outcome arguments)
-                            (let [arguments (tool-call-arguments arguments)]
+                            (let [arguments (perf/keywordize-keys
+                                             (or (coerce-stringified-json arguments) {}))]
                               (log/debug "Executing tool" {:tool-name safe-name})
                               (when (ait/capture-active?)
                                 (ait/record! {:ai/tool-args arguments}))

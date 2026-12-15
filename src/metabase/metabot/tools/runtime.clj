@@ -567,11 +567,15 @@
   6. any exception is classified, logged in full, and rendered for its audience; a tool that writes
      has a failure no tool declared reported as an [[unconfirmed-write]]."
   [entries ctx tool-name args]
-  (let [tool-names (:tool-names ctx)]
+  ;; A failed call carries the arguments the handler saw in metadata. The agent can compare retries
+  ;; without changing what the model sees or what conversation history stores.
+  (let [tool-names (:tool-names ctx)
+        retry-args (volatile! args)]
     (try
       (let [{:keys [declaration tool]} (or (get entries tool-name)
                                            (throw (unknown-tool-ex tool-name entries)))
             checked                     (validated-args declaration args)]
+        (vreset! retry-args checked)
         (check-scope! declaration (:user-scope ctx))
         (-> (call-tool tool checked ctx)
             (->> (checked-result tool-name))
@@ -580,4 +584,4 @@
         (let [error (cond-> (tools.error/classify e)
                       (get-in entries [tool-name :declaration :metabot/writes?]) unconfirmed-write)]
           (log-failure! tool-name error e)
-          (render error tool-names))))))
+          (with-meta (render error tool-names) {::retry-args @retry-args}))))))

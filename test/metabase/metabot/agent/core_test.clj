@@ -552,6 +552,18 @@
       (is (=? {:llm-calls 3, :finish-reason :terminal-error}
               (turn-outcome (run-turn! :internal "Find a table" responses)))))))
 
+(deftest repeated-search-with-coerced-arguments-test
+  (mt/as-admin
+    (let [responses (mapv (fn [n limit]
+                            [{:type      :tool-input
+                              :id        (str "t" n)
+                              :function  "search"
+                              :arguments {:limit limit}}])
+                          (range) [15 "15" 15])
+          turn      (run-turn! :internal "Find a table" responses)]
+      (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
+      (is (= [15 "15" 15] (keep #(get-in % [:arguments :limit]) (:parts turn)))))))
+
 (deftest repeated-skill-failure-test
   (mt/as-admin
     (let [response (fn [n ids]
