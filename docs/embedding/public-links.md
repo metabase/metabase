@@ -12,7 +12,7 @@ redirect_from:
 
 Admins can create and share public links (URLs) for questions, dashboards, and documents. People can view them as standalone destinations (URLs) or as embedded iframes in another page or app. Public items display view-only results of your question, dashboard, or document, so visitors won't be able to drill down into the underlying data on their own.
 
-If a question, dashboard, or document uses data from a database with [database routing](../permissions/database-routing.md) (Pro and Enterprise plans) turned on, its public link works only if an admin [allows anonymous access](../permissions/database-routing.md#allow-anonymous-access-for-public-links-and-guest-embeds) on that database.
+By default, public links don't work for questions, dashboards, or documents that use data from a database with [database routing](../permissions/database-routing.md) turned on. To make the links work, an admin must [allow anonymous access](../permissions/database-routing.md#allow-anonymous-access-for-public-links-and-guest-embeds) on that database.
 
 ## Create a public link for a question
 

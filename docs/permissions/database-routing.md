@@ -69,21 +69,23 @@ With the router database set up with its destination databases, an admin can the
 
 ## Allow anonymous access for public links and guest embeds
 
-Public links and guest embeds don't know who's viewing them, so Metabase has no user attribute to route their queries on. By default, Metabase refuses their queries on a router database, and they show the error "This database does not allow anonymous access."
+People who view public links and guest embeds don't log in, so Metabase has no user attribute to match to a destination database. By default, Metabase refuses queries from public links and guest embeds on a router database, and shows the error "This database does not allow anonymous access."
 
 To let public links and guest embeds query a router database:
 
 1. Go to _Admin > Databases_, select the router database, and find its **Database routing** section.
-2. Choose a **User attribute to match destination database slug**, if you haven't already.
+2. If you haven't chosen a **User attribute to match destination database slug**, choose one.
 3. Turn on **Allow anonymous access**.
 
 With **Allow anonymous access** on, public links, guest embeds, and guest embed previews always query the router database, never a destination database.
 
-If you turn on routing for a database that public links or guest embeds already use, Metabase lists them and asks whether to keep serving them. **Keep serving them** turns on **Allow anonymous access**. **Stop serving them** leaves it off, and those public links and guest embeds stop returning data. If you turn off **Allow anonymous access**, Metabase lists the public links and guest embeds that will stop returning data, and asks you to confirm.
+If you turn on routing for a database that public links or guest embeds already use, Metabase lists them and asks whether to keep serving them. **Keep serving them** turns on **Allow anonymous access**. **Stop serving them** leaves it off, and those public links and guest embeds stop returning data.
 
-While **Allow anonymous access** is off, you can't create a public link for a question, dashboard, or document that uses data from the router database. In the sharing menu, **Create a public link** is grayed out, with a link to the **Allow anonymous access** setting.
+If you turn off **Allow anonymous access**, Metabase lists the public links and guest embeds that will stop returning data, and asks you to confirm.
 
-When you upgrade to a version of Metabase with this setting, Metabase turns on **Allow anonymous access** for each router database that has a question or dashboard with guest embedding enabled. Router databases that serve public links but no guest embeds keep the setting off, so their public links stop returning data until you turn it on.
+While **Allow anonymous access** is off, you can't create a public link for a question, dashboard, or document that uses data from the router database. In the sharing menu, Metabase grays out **Create a public link** and links to the **Allow anonymous access** setting.
+
+When you upgrade to Metabase 66, Metabase turns on **Allow anonymous access** for each router database that has a question or dashboard with guest embedding enabled. Router databases that serve public links but no guest embeds keep the setting off, so their public links stop returning data until you turn it on. To find the affected databases, check each router database's **Database routing** section. If the database has public links or guest embeds that stopped returning data, the section lists them in a warning.
 
 ## User attributes and database routing
 
