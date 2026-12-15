@@ -1,29 +1,22 @@
 (ns metabase-enterprise.data-apps.api
-  "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, serve
-  their bundles, and generate the files of their repository."
+  "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, and
+  serve their bundles."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
    [metabase-enterprise.data-apps.checks :as data-apps.checks]
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.db :as data-apps.db]
-   [metabase-enterprise.data-apps.generate.actions :as generate.actions]
-   [metabase-enterprise.data-apps.generate.queries :as generate.queries]
-   [metabase-enterprise.data-apps.generate.schema :as generate.schema]
-   [metabase-enterprise.data-apps.generate.util :as generate.util]
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.data-apps.schema :as data-apps.schema]
    [metabase.server.middleware.security :as mw.security]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
-   [metabase.util.malli.schema :as ms]
-   [metabase.util.match :as match])
+   [metabase.util.malli.schema :as ms])
   (:import
    (java.io ByteArrayInputStream)))
 
@@ -93,46 +86,6 @@
    [:configured :boolean]
    [:url [:maybe :string]]])
 
-(def ^:private GeneratedFiles
-  [:sequential [:map {:closed true}
-                [:path     ms/NonBlankString]
-                [:contents :string]]])
-
-(defn- kebab-case-keys
-  "`x` with the keys of every map in it kebab-cased, as the SDK's camelCase keys are in Lib's test query spec."
-  [x]
-  (match/replace-all x #'map? (update-keys &match (comp keyword u/->kebab-case-en name))))
-
-(defn- definitions-schema
-  "Request schema for definitions by export name."
-  [definition-schema]
-  [:and
-   {:decode/normalize (fn [definitions]
-                        (cond-> definitions
-                          (map? definitions)
-                          (update-vals #(api.macros/decode-and-validate-params :body definition-schema %))))}
-   (ms/string-keyed-map definition-schema)
-   [:fn {:error/message "export names whose files have distinct paths"}
-    (fn [definitions]
-      (apply distinct? nil (map generate.util/resource-path (keys definitions))))]])
-
-(def ^:private QueryDefinitions
-  "The `defineQuery` exports of a data app's `metabase.queries.ts`, by export name: each one's entity ID, and its
-  definition as a one-stage test query."
-  (definitions-schema
-    [:map {:closed true}
-     [:entityId ms/NanoIdString]
-     [:query    [:and {:decode/api kebab-case-keys} ::data-apps.schema/query-spec]]]))
-
-(def ^:private ActionDefinitions
-  "The `defineAction` exports of a data app's `metabase.actions.ts`, by export name: implicit actions of `kind` on a
-  table."
-  (definitions-schema
-    [:merge
-     [:map {:closed true}
-      [:entityId ms/NanoIdString]]
-     ::data-apps.schema/action-spec]))
-
 (def ^:private AddGroupsRequest
   [:map {:closed true}
    [:group_ids [:sequential {:min 1 :max 100} ms/PositiveInt]]])
@@ -189,39 +142,6 @@
     (api/update-check app {:enabled enabled})
     (data-app/update-data-apps! [{:id id :enabled enabled}])
     (data-app-response (data-apps.db/data-app id))))
-
-(api.macros/defendpoint :get "/generate/schema" :- GeneratedFiles
-  "The `src/metabase.schema.ts` file of a data app: the Library's published tables, with their fields, segments and
-  measures, and its metrics, narrowed to the ones with `table-ids` and `metric-ids` when given. Superusers only."
-  [_route-params
-   {:keys [table-ids metric-ids]} :- [:map {:closed true}
-                                      [:table-ids  {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
-                                      [:metric-ids {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]]]
-  (api/check-superuser)
-  (generate.schema/generate {:table-ids  (some-> table-ids set)
-                             :metric-ids (some-> metric-ids set)}))
-
-(api.macros/defendpoint :post "/generate/queries" :- GeneratedFiles
-  "The YAML files of the questions a data app defines, one per `defineQuery` export in `queries`, in its collection with
-  the entity ID `collection`. Nothing is saved. Superusers only."
-  [_route-params
-   _query-params
-   {:keys [collection queries]} :- [:map {:closed true}
-                                    [:collection ms/NanoIdString]
-                                    [:queries QueryDefinitions]]]
-  (api/check-superuser)
-  (generate.queries/generate collection queries))
-
-(api.macros/defendpoint :post "/generate/actions" :- GeneratedFiles
-  "The YAML files of the implicit actions a data app defines, one per `defineAction` export in `actions`, in its
-  collection with the entity ID `collection`. Nothing is saved. Superusers only."
-  [_route-params
-   _query-params
-   {:keys [collection actions]} :- [:map {:closed true}
-                                    [:collection ms/NanoIdString]
-                                    [:actions ActionDefinitions]]]
-  (api/check-superuser)
-  (generate.actions/generate collection actions))
 
 (def ^:private GroupPermissionWarning
   [:map
