@@ -86,7 +86,6 @@ export function CustomColumnEditor({
       draftPreview={draftPreview}
       previewClauseType="expressions"
       hasExpressionList
-      hasAskAi
       hasUnappliedName={customName !== undefined}
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}

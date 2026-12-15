@@ -31,7 +31,6 @@ export type InlineExpressionEditorProps = {
   draftPreview: NotebookStepDraftPreview | undefined;
   previewClauseType: Lib.ClauseType;
   hasExpressionList?: boolean;
-  hasAskAi?: boolean;
   hasUnappliedName?: boolean;
   getDraftQuery: FormulaDraftOptions["getDraftQuery"];
   updateQuery: (query: Lib.Query) => Promise<void>;
@@ -53,7 +52,6 @@ export function InlineExpressionEditor({
   draftPreview,
   previewClauseType,
   hasExpressionList = false,
-  hasAskAi = false,
   hasUnappliedName = false,
   getDraftQuery,
   updateQuery,
@@ -125,14 +123,10 @@ export function InlineExpressionEditor({
       database={database}
       reportTimezone={reportTimezone}
       initialExpressionClause={initialExpressionClause}
-      askAi={
-        hasAskAi
-          ? {
-              generation: aiGeneration,
-              isNewClause: clause === undefined && !isClauseRemoved,
-            }
-          : undefined
-      }
+      askAi={{
+        generation: aiGeneration,
+        isNewClause: clause === undefined && !isClauseRemoved,
+      }}
       expressionListContainer={hasExpressionList ? sidePanelContainer : null}
       onCancel={closeEditor}
       onUnhandledEscape={() => runAfterDiscard(closeEditor)}
