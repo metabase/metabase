@@ -2,7 +2,9 @@
   "Which setting values the doctor's `settings` tool shows.
 
   A value of a type that cannot hold a secret (boolean, number, keyword, timestamp) always shows. A `:sensitive?`
-  setting never shows its value. Every other setting holds text or JSON, and [[text-settings]] decides for each one.
+  setting never shows its value: it is `:secret`, or `:sign-in-status` when its decision in [[text-settings]] is
+  `:sign-in-status`, because `sign_in_status` reads its fields that are not secret. Every other setting holds text or
+  JSON, and [[text-settings]] decides for each one.
   `metabase-enterprise.metabot.doctor.tools.settings-test` fails when a registered setting of this kind has no
   decision, so the person who adds a setting decides whether the doctor shows its value.
 
@@ -26,11 +28,13 @@
     diagnosis and can be large or written by a person: file or image data, free text for a model or for people,
     caches, and identifiers of the instance.
   - `:sign-in-status`: it shows only whether the setting is set, and points to `sign_in_status`, which reads the
-    value: a certificate, group mappings with group names, OIDC providers, and the session timeout."
+    value: a certificate, group mappings with group names, OIDC providers, and the session timeout. Of a
+    `:sensitive?` setting, `sign_in_status` reads only the fields that are not secret."
   #{:show :secret :withheld :sign-in-status})
 
 (def text-settings
-  "The [[disclosures]] decision of each registered setting that holds text or JSON and is not `:sensitive?`."
+  "The [[disclosures]] decision of each registered setting that holds text or JSON and is not `:sensitive?`, and the
+  `:sign-in-status` decision of each `:sensitive?` setting that `sign_in_status` reads."
   {:additional-search-engines                          :show
    :admin-email                                        :show
    :ai-service-base-url                                :show
@@ -160,6 +164,8 @@
    :no-object-illustration-custom                      :withheld
    :notification-link-base-url                         :show
    :oidc-login-providers                               :sign-in-status
+   ;; It is `:sensitive?`. `sign_in_status` shows only its fields that are not secret.
+   :oidc-providers                                     :sign-in-status
    :other-sso-enabled?                                 :show
    :password-complexity                                :show
    :persisted-model-refresh-cron-schedule              :show
@@ -242,9 +248,12 @@
 
 (mu/defn disclosure :- (into [:enum] disclosures)
   "What the `settings` tool shows of the value of `setting`, one of [[disclosures]]. A text setting with no decision in
-  [[text-settings]] does not show its value."
+  [[text-settings]] does not show its value. A `:sensitive?` setting is `:secret`, unless its decision is
+  `:sign-in-status`."
   [{setting-name :name :keys [sensitive?] :as setting} :- [:map [:name :keyword] [:type :keyword]]]
-  (cond
-    sensitive?              :secret
-    (plain-type? setting)   :show
-    :else                   (get text-settings setting-name :withheld)))
+  (let [decision (get text-settings setting-name)]
+    (cond
+      (= :sign-in-status decision) :sign-in-status
+      sensitive?                   :secret
+      (plain-type? setting)        :show
+      :else                        (or decision :withheld))))
