@@ -938,6 +938,25 @@
                                 (default-results-with-collection))
                (search-request-data :crowberto :q "test")))))))
 
+(deftest in-place-document-and-exploration-bookmarks-test
+  (testing "The in-place engine flags and ranks bookmarked documents and explorations, as appdb does"
+    (doseq [[search-model  model             bookmark-model             fk]
+            [["document"    :model/Document    :model/DocumentBookmark    :document_id]
+             ["exploration" :model/Exploration :model/ExplorationBookmark :exploration_id]]]
+      (testing search-model
+        (let [search-name (str "in-place bookmarked " search-model)]
+          ;; Same name, so the text scores tie, and a tie keeps the older one first. Crowberto bookmarks the newer one.
+          (mt/with-temp [model          {older :id} {:name search-name}
+                         model          {newer :id} {:name search-name}
+                         bookmark-model _           {fk newer, :user_id (mt/user->id :crowberto)}
+                         bookmark-model _           {fk older, :user_id (mt/user->id :rasta)}]
+            (is (= [[newer true] [older false]]
+                   (->> (mt/user-http-request :crowberto :get 200 "search"
+                                              :q search-name :models search-model :search_engine "in-place")
+                        :data
+                        (filter (comp #{older newer} :id))
+                        (map (juxt :id :bookmark)))))))))))
+
 (defn- archived [m]
   (assoc m :archived true))
 
