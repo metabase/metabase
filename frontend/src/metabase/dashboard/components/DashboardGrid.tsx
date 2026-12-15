@@ -3,6 +3,7 @@ import cx from "classnames";
 import type { ComponentType, ForwardedRef } from "react";
 import { Component, forwardRef } from "react";
 import type { ConnectedProps } from "react-redux";
+import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -18,6 +19,7 @@ import {
 } from "metabase/common/components/Pickers/QuestionPicker";
 import { ContentViewportContext } from "metabase/common/context/ContentViewportContext";
 import DashboardS from "metabase/css/dashboard.module.css";
+import { DASHBOARD_CARD_MODELS } from "metabase/dashboard/constants";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { connect } from "metabase/redux";
@@ -420,7 +422,7 @@ class DashboardGridInner extends Component<
             ? getQuestionPickerValue(replaceCardModalDashCard.card)
             : undefined
         }
-        models={["card", "dataset", "metric", "dashboard"]}
+        models={[...DASHBOARD_CARD_MODELS, "dashboard"]}
         options={{ hasConfirmButtons: false }}
         onChange={handleSelect}
         onClose={handleClose}
@@ -677,21 +679,13 @@ function isEditingTextOrHeadingCard(display: string, isEditing: boolean) {
   return isEditing && isTextOrHeadingCard;
 }
 
-const getUndoReplaceCardMessage = ({ type }: Card) => {
-  if (type === "model") {
-    return t`Model replaced`;
-  }
-
-  if (type === "metric") {
-    return t`Metric replaced`;
-  }
-
-  if (type === "question") {
-    return t`Question replaced`;
-  }
-
-  throw new Error(`Unknown card.type: ${type}`);
-};
+const getUndoReplaceCardMessage = ({ type }: Card) =>
+  match(type)
+    .with("question", () => t`Question replaced`)
+    .with("model", () => t`Model replaced`)
+    .with("metric", () => t`Metric replaced`)
+    .with("product-analysis", () => t`Product analysis replaced`)
+    .exhaustive();
 
 const DashboardGrid = forwardRef<
   HTMLDivElement,

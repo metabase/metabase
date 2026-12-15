@@ -1,6 +1,8 @@
 import MetabaseSettings from "metabase/utils/settings";
 import type { CardId, ProductAnalyticsKind, TableId } from "metabase-types/api";
 
+export const PRODUCT_ANALYSIS_ROOT_URL = "/product-analysis";
+
 export function newProductAnalysis(
   kind: ProductAnalyticsKind,
   tableId?: TableId,
@@ -9,7 +11,7 @@ export function newProductAnalysis(
   if (tableId !== undefined) {
     params.set("table", String(tableId));
   }
-  return `/product-analysis/new?${params.toString()}`;
+  return `${PRODUCT_ANALYSIS_ROOT_URL}/new?${params.toString()}`;
 }
 
 export function productAnalysis(
@@ -17,5 +19,5 @@ export function productAnalysis(
   { includeSiteUrl = false }: { includeSiteUrl?: boolean } = {},
 ): string {
   const siteUrl = includeSiteUrl ? MetabaseSettings.get("site-url") : "";
-  return `${siteUrl}/product-analysis/${cardId}`;
+  return `${siteUrl}${PRODUCT_ANALYSIS_ROOT_URL}/${cardId}`;
 }

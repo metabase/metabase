@@ -22,6 +22,7 @@ import { document } from "./documents";
 import { indexedEntity } from "./indexed-entities";
 import { metric } from "./metrics";
 import { model } from "./models";
+import { productAnalysis } from "./product-analytics";
 import { tableRowsQuery } from "./questions";
 import { timeline } from "./timelines";
 import { transform } from "./transforms";
@@ -61,6 +62,8 @@ export function modelToUrl(item: UrlableModel): string {
       return model(item);
     case "metric":
       return metric(item);
+    case "product-analysis":
+      return productAnalysis(item.id);
     case "dashboard":
       return dashboard(item);
     case "table":
