@@ -1,0 +1,24 @@
+## The curated dimension list of a Metric: the dimensions that a user or an import chose, in order. Each entry names
+## its column by name (`column`, with `fk` for a column reached through a foreign key and `join-alias` for a join in
+## the Metric's query) and holds what was chosen for it: its id and name, and optionally a display name, a
+## description, a default temporal unit and the default flag. Everything else about a dimension is computed from table
+## metadata when the Metric is read. NULL means that the Metric stores no list here: it shows a list it still stores
+## in report_card.dimensions and report_card.dimension_mappings, or else its default list.
+##
+## It replaces report_card.dimensions and report_card.dimension_mappings, which copy table metadata and hold field ids.
+
+databaseChangeLog:
+  - changeSet:
+      id: fl68oq
+      author: camsaul
+      comment: Add report_card.curated_dimensions
+      changes:
+        - addColumn:
+            tableName: report_card
+            columns:
+              - column:
+                  name: curated_dimensions
+                  type: ${text.type}
+                  remarks: JSON array of the dimensions curated for a Metric, each naming its column; NULL when not curated
+                  constraints:
+                    nullable: true

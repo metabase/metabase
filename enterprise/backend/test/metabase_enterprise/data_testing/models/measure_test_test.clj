@@ -95,7 +95,7 @@
   "What lucky may do with a test of a measure on the people table when all users have `view-data` and
   `create-queries` on the database, and lucky is a data analyst iff `analyst?`."
   [view-data create-queries analyst?]
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      view-data
                                                                     :perms/create-queries create-queries}
@@ -127,7 +127,7 @@
     (is (= (data-testing.test-util/allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-measure-test-to-a-missing-measure-is-refused-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
@@ -141,7 +141,7 @@
                 (is (false? (boolean (mi/can-update? (t2/hydrate measure-test :can_write) {:measure_id Integer/MAX_VALUE}))))))))))))
 
 (deftest moving-measure-test-needs-native-queries-on-new-measure-database-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
@@ -210,7 +210,7 @@
         (is (= (conj (measure-path) {:label "A test" :key test-eid}) (test-path)))))))
 
 (deftest can-write-statements-do-not-grow-with-tests-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
@@ -258,7 +258,7 @@
      (f measure-ids))))
 
 (deftest can-write-and-can-query-statements-do-not-grow-with-databases-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-temp [:model/Database {d1 :id} {:engine :h2 :details {:db "mem:measure-db-1"}}
                      :model/Database {d2 :id} {:engine :h2 :details {:db "mem:measure-db-2"}}
@@ -300,7 +300,7 @@
                             (:values (hydrate :can_write 6)))))))))))))))
 
 (deftest measure-tests-belong-to-the-worktree-they-are-created-in-test
-  (mt/with-premium-features #{:transforms-testing :remote-sync}
+  (data-testing.test-util/with-test-features #{:transforms-testing :remote-sync}
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "measure-test-branch"}
                    :model/Measure            {main-measure :id} (data-testing.test-util/from-google-measure)]
       (let [entity-id (u/generate-nano-id)

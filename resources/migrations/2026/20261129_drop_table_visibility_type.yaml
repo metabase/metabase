@@ -38,11 +38,11 @@ databaseChangeLog:
 
   - changeSet:
       id: n8r4wd
+      validCheckSum: ANY
       author: ranquild
-      comment: Drop v_worktree_table, which reads visibility_type
+      comment: Retired intermediate view drop; o134qi creates the final view without visibility_type
       changes:
-        - sql:
-            sql: DROP VIEW v_worktree_table
+        - empty: {}
       rollback:
         - sqlFile:
             path: ../worktree_views/table/v1/worktree_table.sql
@@ -125,12 +125,11 @@ databaseChangeLog:
 
   - changeSet:
       id: e7g5ua
+      validCheckSum: ANY
       author: ranquild
-      comment: Add v_worktree_table without visibility_type
+      comment: Retired intermediate view creation; o134qi creates the final view without visibility_type
       changes:
-        - sqlFile:
-            path: ../worktree_views/table/v2/worktree_table.sql
-            relativeToChangelogFile: true
+        - empty: {}
       rollback:
         - sql:
             sql: DROP VIEW v_worktree_table

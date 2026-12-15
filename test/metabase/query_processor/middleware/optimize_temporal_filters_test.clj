@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.optimize-temporal-filters-test
+(ns metabase.query-processor.middleware.optimize-temporal-filters-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -256,7 +256,7 @@
                                          [:absolute-datetime t :day]]}}]
     (lib/filters (optimize-query query))))
 
-(deftest timezones-test
+(deftest ^:mb/driver-tests timezones-test
   (driver/with-driver ::timezone-driver
     (doseq [timezone-id ["UTC" "US/Pacific"]]
       (testing (format "%s timezone" timezone-id)
@@ -819,7 +819,7 @@
 (defn- temporal? [x]
   (instance? java.time.temporal.Temporal x))
 
-(deftest ^:parallel optimize-temporal-between-clauses-test
+(deftest ^:parallel ^:mb/driver-tests optimize-temporal-between-clauses-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:test/date-type :test/timestamptz-type]})
     (mt/dataset attempted-murders-no-time
       (are [start-date end-date expect-expressions expect-rows]

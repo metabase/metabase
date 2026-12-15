@@ -54,6 +54,7 @@
                         :snippets (tru "SQL snippets")
                         :transforms (tru "Transforms")
                         :data-actions (tru "Data actions")
+                        :data-apps (tru "Data apps")
                         (tru "Our analytics"))
                 :namespace collection-namespace
                 :is_personal false

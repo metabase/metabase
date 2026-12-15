@@ -27,9 +27,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.o11y :refer [with-span]])
-  (:import
-   (java.time OffsetDateTime)))
+   [metabase.util.o11y :refer [with-span]]))
 
 (set! *warn-on-reflection* true)
 
@@ -378,7 +376,7 @@
   (fn [rf]
     (fn
       ([] (rf))
-      ([acc] (vswap! observed assoc :finished-at (OffsetDateTime/now)) (rf acc))
+      ([acc] (vswap! observed assoc :finished-at (call-records/now)) (rf acc))
       ([acc x] (rf acc x)))))
 
 (defn- llm-call-outcome

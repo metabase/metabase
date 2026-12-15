@@ -757,7 +757,7 @@ describe("QueryBuilder > structured models", () => {
       expect(await screen.findByLabelText("Display name")).toHaveValue(
         "Product ID",
       );
-      const targetInput = await screen.findByRole("textbox", {
+      const targetInput = await screen.findByRole("combobox", {
         name: "Foreign key target",
       });
       expect(targetInput).toBeDisabled();

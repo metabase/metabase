@@ -54,6 +54,8 @@
 
 (defmethod driver/disallowed-connection-parameters :mongo
   [_driver]
+  ;; in a `:conn-uri` these are refused when a client is built, not when a Database is saved: see
+  ;; `metabase.driver.mongo.connection/check-connection-parameters`
   [;; Sends every connection through a chosen SOCKS5 proxy, which skips the checks on the addresses connected to
    "proxyHost"
    ;; The `authMechanism` that sends the host's own service-account token to the server. A value rather than a

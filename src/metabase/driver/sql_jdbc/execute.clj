@@ -846,7 +846,7 @@
     (boolean (download-contexts context))))
 
 (def ^:private drivers-exempt-from-cancelation
-  "Drivers whose statements [[execute-reducible-query]] never cancels.
+  "Drivers whose statements [[execute-reducible-query]] and [[reducible-query]] never cancel.
   TODO: vertica is here only to find out whether it flakes because of cancelations. It should be removed afterwards!"
   #{:vertica})
 
@@ -879,6 +879,40 @@
     (catch Throwable e
       (log/infof "Statement cancelation failed: %s" (ex-message e))
       false)))
+
+(defn- do-with-statement-canceled-on-early-stop
+  "Open a Statement on `conn` with `(open-statement)` and its ResultSet with `(execute! stmt)`, then return
+  `(f rs exhausted?)`. `f` must set the volatile `exhausted?` to true once the ResultSet runs out of rows.
+
+  When `f` returns or throws before that, the Statement is canceled, unless `driver` is exempt from cancelation or
+  `owns-connection?` is false. After the Statement and ResultSet close, a Connection that the cancelation poisons is
+  discarded."
+  [driver ^Connection conn owns-connection? open-statement execute! f]
+  ;; whether a cancelation was issued is only knowable inside the Statement's scope, but the Connection can only be
+  ;; dealt with once the Statement and ResultSet are closed, so it is carried out past both
+  (let [canceled? (volatile! false)]
+    (try
+      (with-open [^Statement stmt (open-statement)
+                  ^ResultSet rs (execute! stmt)]
+        (let [exhausted? (volatile! false)]
+          (try
+            (f rs exhausted?)
+            ;; Canceling avoids a blocking `.close` while the statement is still in progress, for example after
+            ;; [[metabase.query-processor.middleware.limit/limit-xform]] took a subset of the rows. This problem was
+            ;; encountered on Redshift (#39018). It also handles a query canceled through
+            ;; [[driver-api/canceled-chan]] (#41448). An exhausted ResultSet has nothing left to cancel.
+            (finally
+              (when (and owns-connection?
+                         (not @exhausted?)
+                         (not (drivers-exempt-from-cancelation driver)))
+                (vreset! canceled? (boolean (cancel-statement! driver stmt))))))))
+      ;; `with-open` has closed the ResultSet and Statement by the time this runs, which is required: on ClickHouse and
+      ;; Presto their `.close` round-trips to the server and throws once the Connection is gone. Discarding is safe
+      ;; because a Connection is only canceled when it was acquired for this query alone -- see
+      ;; [[do-with-resolved-connection]] for the cases where a Connection instead belongs to the caller.
+      (finally
+        (when (and @canceled? (cancelation-poisons-connection? driver))
+          (sql-jdbc.conn/discard-pooled-connection! conn))))))
 
 (defn- query-error
   "An `:invalid-query` error for `e`, which the database raised while running `sql`."
@@ -933,59 +967,46 @@
         :stream?   (or (download? (-> query :info :context))
                        (= :table-rows-sample (-> query :info :context)))}
        (fn [^Connection conn]
-         ;; whether a cancelation was issued is only knowable inside the Statement's scope, but the Connection can
-         ;; only be dealt with once the Statement and ResultSet are closed, so it is carried out past both
-         (let [canceled? (volatile! false)]
-           (try
-             (with-open [stmt          (statement-or-prepared-statement driver conn sql params (driver-api/canceled-chan))
-                         ^ResultSet rs (try
-                                         (execute-statement-or-prepared-statement! driver stmt max-rows params sql)
-                                         (catch Throwable e
-                                           (throw (query-error driver sql params e))))]
-               (let [rsmeta           (.getMetaData rs)
-                     results-metadata {:cols (column-metadata driver rsmeta)}
-                     ;; whether the ResultSet ran out of rows is only observable while reducing, but it is needed after
-                     ;; reduction has finished, so the row thunk records it on the way past
-                     exhausted?       (volatile! false)
-                     next-row         (row-thunk driver rs rsmeta)
-                     rows             (driver-api/reducible-rows
-                                       (fn []
-                                         ;; some databases report an error in the query only when they read the row
-                                         ;; that causes it
-                                         (let [row (try
-                                                     (next-row)
-                                                     (catch SQLException e
-                                                       (throw (if (error-in-query? driver e)
-                                                                (query-error driver sql params e)
-                                                                e))))]
-                                           (when-not row
-                                             (vreset! exhausted? true))
-                                           row))
-                                       (driver-api/canceled-chan))]
-                 (try (respond results-metadata rows)
-                      ;; Following cancels the statement on the dbms side.
-                      ;; It avoids blocking `.close` call, in case we reduced the results subset eg. by means of
-                      ;; [[metabase.query-processor.middleware.limit/limit-xform]] middleware, while statement is still
-                      ;; in progress. This problem was encountered on Redshift. For details see the issue #39018.
-                      ;; It also handles situation where query is canceled through [[driver-api/canceled-chan]] (#41448).
-                      ;; An exhausted ResultSet has nothing left to cancel.
-                      (finally
-                        (when-not (or @exhausted? (drivers-exempt-from-cancelation driver))
-                          (vreset! canceled? (cancel-statement! driver stmt)))))))
-             (catch SQLException e
-               (throw (ex-info (ex-message e) {:type driver-api/qp.error-type.qp} e)))
-             ;; `with-open` has closed the ResultSet and Statement by the time this runs, which is required: on
-             ;; ClickHouse and Presto their `.close` round-trips to the server and throws once the Connection is gone.
-             ;; Discarding is safe here because this Connection was acquired for this query alone -- see
-             ;; [[do-with-resolved-connection]] for the cases where a Connection instead belongs to the caller.
-             (finally
-               (when (and @canceled? (cancelation-poisons-connection? driver))
-                 (sql-jdbc.conn/discard-pooled-connection! conn))))))))))
+         (try
+           (do-with-statement-canceled-on-early-stop
+            driver conn true
+            #(statement-or-prepared-statement driver conn sql params (driver-api/canceled-chan))
+            (fn [stmt]
+              (try
+                (execute-statement-or-prepared-statement! driver stmt max-rows params sql)
+                (catch Throwable e
+                  (throw (query-error driver sql params e)))))
+            (fn [^ResultSet rs exhausted?]
+              (let [rsmeta           (.getMetaData rs)
+                    results-metadata {:cols (column-metadata driver rsmeta)}
+                    next-row         (row-thunk driver rs rsmeta)
+                    rows             (driver-api/reducible-rows
+                                      (fn []
+                                        ;; some databases report an error in the query only when they read the row
+                                        ;; that causes it
+                                        (let [row (try
+                                                    (next-row)
+                                                    (catch SQLException e
+                                                      (throw (if (error-in-query? driver e)
+                                                               (query-error driver sql params e)
+                                                               e))))]
+                                          (when-not row
+                                            (vreset! exhausted? true))
+                                          row))
+                                      (driver-api/canceled-chan))]
+                (respond results-metadata rows))))
+           (catch SQLException e
+             (throw (ex-info (ex-message e) {:type driver-api/qp.error-type.qp} e)))))))))
 
 (defn reducible-query
   "Returns a reducible collection of rows as maps from `db` and a given SQL query. This is similar to [[jdbc/reducible-query]] but reuses the
   driver-specific configuration for the Connection and Statement/PreparedStatement. This is slightly different from [[execute-reducible-query]]
-  in that it is not intended to be used as part of middleware. Keywordizes column names. "
+  in that it is not intended to be used as part of middleware. Keywordizes column names.
+
+  A reduction that stops with `reduced` or an exception cancels the Statement, as [[execute-reducible-query]] does,
+  also when it stopped on the last row. On a driver whose [[cancelation-poisons-connection?]] is true, the pooled
+  Connection is then discarded. A Statement on a Connection that the caller passes in as `(:connection db)` is never
+  canceled."
   {:added "0.49.0", :arglists '([db [sql & params]])}
   [db [sql & params]]
   (let [driver (:engine db)]
@@ -996,18 +1017,28 @@
          db
          {:stream? true}
          (fn [^Connection conn]
-           (with-open [stmt          (statement-or-prepared-statement driver conn sql params nil)
-                       ^ResultSet rs (try
-                                       (let [max-rows 0] ; 0 means no limit
-                                         (execute-statement-or-prepared-statement! driver stmt max-rows params sql))
-                                       (catch Throwable e
-                                         (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
-                                                         {:driver driver
-                                                          :sql    (str/split-lines sql)
-                                                          :params params}
-                                                         e))))]
-             ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
-             (reduce rf init (jdbc/reducible-result-set rs {})))))))))
+           (do-with-statement-canceled-on-early-stop
+            driver conn
+            ;; a Connection that the caller owns may be in the caller's transaction, and must not be discarded
+            (nil? (:connection db))
+            #(statement-or-prepared-statement driver conn sql params nil)
+            (fn [stmt]
+              (try
+                (let [max-rows 0] ; 0 means no limit
+                  (execute-statement-or-prepared-statement! driver stmt max-rows params sql))
+                (catch Throwable e
+                  (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
+                                  {:driver driver
+                                   :sql    (str/split-lines sql)
+                                   :params params}
+                                  e)))))
+            (fn [rs exhausted?]
+              ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
+              (let [result (u/reduce-preserving-reduced rf init (jdbc/reducible-result-set rs {}))]
+                (if (reduced? result)
+                  @result
+                  (do (vreset! exhausted? true)
+                      result)))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 Actions Stuff                                                  |

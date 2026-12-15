@@ -583,6 +583,20 @@
     {:transforms               (analytics.db/transform-count)
      :transform_runs_last_24h  (analytics.db/transform-run-count-since one-day-ago)}))
 
+(defenterprise data-test-counts
+  "Returns `{:tests n :runs m}`: `n` saved data tests, and `m` data test runs started at or after `since`. Zeros in
+  OSS."
+  metabase-enterprise.data-testing.stats
+  [_since]
+  {:tests 0 :runs 0})
+
+(defn- data-test-metrics
+  "Returns data test usage metrics for the Snowplow stats ping."
+  []
+  (let [{:keys [tests runs]} (data-test-counts (->one-day-ago))]
+    {:data_tests              tests
+     :data_test_runs_last_24h runs}))
+
 (defenterprise remote-sync-stats
   "Counts of the content a full Git sync export serializes, by model and in total, empty without Git sync."
   metabase-enterprise.remote-sync.stats
@@ -607,6 +621,7 @@
       :query_executions_last_24h       (analytics.db/query-execution-count-since one-day-ago)
       :entity_id_translations_last_24h total-translation-count}
      (transform-metrics)
+     (data-test-metrics)
      (remote-sync-metrics))))
 
 (def ^:private string-keyed-int-histogram
@@ -763,6 +778,8 @@
                    [:entity_id_translations_last_24h :int]
                    [:transforms :int]
                    [:transform_runs_last_24h :int]
+                   [:data_tests :int]
+                   [:data_test_runs_last_24h :int]
                    [:remote_sync_action_count {:optional true} :int]
                    [:remote_sync_card_count {:optional true} :int]
                    [:remote_sync_content_count {:optional true} :int]
@@ -798,6 +815,8 @@
     [:collections                     (get-in stats [:stats :collection :collections] 0)              #{"collections"}]
     [:connected_databases             (get-in stats [:stats :database :databases :total] 0)           #{"databases"}]
     [:dashboards_with_params          (get-in stats [:stats :dashboard :with_params] 0)               #{"dashboards"}]
+    [:data_test_runs_last_24h         (:data_test_runs_last_24h metric-info 0)                        #{"data_tests"}]
+    [:data_tests                      (:data_tests metric-info 0)                                     #{"data_tests"}]
     [:embedded_dashboards             (get-in stats [:stats :dashboard :embedded :total] 0)           #{"dashboards" "embedding"}]
     [:embedded_questions              (get-in stats [:stats :question :embedded :total] 0)            #{"questions" "embedding"}]
     [:entity_id_translations_last_24h (:entity_id_translations_last_24h metric-info 0)                #{"embedding"}]
@@ -1041,7 +1060,10 @@
     :enabled   (premium-features/enable-writable-connection?)}
    {:name      :ai-controls
     :available (premium-features/enable-ai-controls?)
-    :enabled   (premium-features/enable-ai-controls?)}])
+    :enabled   (premium-features/enable-ai-controls?)}
+   {:name      :metabot-doctor
+    :available (premium-features/enable-metabot-doctor?)
+    :enabled   (premium-features/enable-metabot-doctor?)}])
 
 (defn- snowplow-features
   []

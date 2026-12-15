@@ -2,14 +2,20 @@ import fetchMock from "fetch-mock";
 
 import type { Revision, RevisionEntityType } from "metabase-types/api";
 
+import type { MockResponse } from "./types";
+
 export function setupRevisionsEndpoints(revisions: Revision[]) {
   fetchMock.get("path:/api/revision", revisions);
 }
 
+/**
+ * Answers `GET /api/revision` for one entity with `revisions`. A function
+ * builds the answer for each request.
+ */
 export function setupEntityRevisionsEndpoint(
   entity: RevisionEntityType,
   id: number | string,
-  revisions: Revision[],
+  revisions: MockResponse<Revision[]>,
 ) {
   // `path:` ignores the query string, so the entity and id are matched as query
   // parameters. A request for another entity or id stays unmatched.

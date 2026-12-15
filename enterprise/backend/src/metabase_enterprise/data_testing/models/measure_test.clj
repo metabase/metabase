@@ -69,8 +69,11 @@
 (mu/defn create-measure-tests! :- [:sequential ::data-testing.schema/measure-test]
   "Insert the MeasureTests `rows` in one transaction, publishing their create event, and return the inserted tests,
   each row normalized and validated by the column transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/measure-test.create]]
-  (data-testing.models/create-saved-tests! :model/MeasureTest rows))
+  ([rows :- [:sequential ::data-testing.schema/measure-test.create]]
+   (create-measure-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/measure-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/MeasureTest rows opts)))
 
 (mu/defn update-measure-tests! :- :nil
   "Apply the changes in each of `rows`, the id of a MeasureTest and the columns to change, which the column transforms of
@@ -124,7 +127,7 @@
 
 (defmethod serialization/spec :model/MeasureTest [_]
   {:schema              ::data-testing.schema/external-measure-test
-   :insert!             create-measure-tests!
+   :insert!             #(create-measure-tests! % {:writer :import})
    :update!             #(do (update-measure-tests! % {:writer :import}) %)
    :delete!             delete-measure-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
