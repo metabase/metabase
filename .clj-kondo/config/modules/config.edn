@@ -512,6 +512,7 @@
            app-db
            collections
            lib.schema
+           models
            permissions
            queries
            util}
@@ -801,7 +802,10 @@
   content-translation
   {:team "UX West"
    :api  #{metabase.content-translation.init metabase.content-translation.models}
-   :uses #{app-db premium-features util}}
+   :uses #{app-db
+           models
+           premium-features
+           util}}
 
   content-verification
   {:team "UX West"
@@ -1287,6 +1291,7 @@
    :uses #{interestingness
            lib.schema
            metrics
+           models
            query-permissions
            util}}
 
@@ -1854,6 +1859,7 @@
               lib.schema
               metabot
               metabot.llm
+              models
               queries
               query-permissions
               query-processor
@@ -2258,6 +2264,7 @@
            app-db
            events
            global-system
+           models
            settings
            task
            tracing
@@ -2761,7 +2768,7 @@
   revisions.schema
   {:team "UX West"
    :api  #{metabase.revisions.schema}
-   :uses #{lib.schema util}}
+   :uses #{lib.schema models util}}
 
   run-tracking
   {:team "Gadget"
@@ -2874,7 +2881,7 @@
   security-center
   {:team "Gadget"
    :api  #{metabase.security-center.schema}
-   :uses #{util}}
+   :uses #{models util}}
 
   segments
   {:team "UX West"
@@ -3019,6 +3026,7 @@
            events
            funnysql
            lib.schema
+           models
            premium-features
            request
            settings
@@ -3044,6 +3052,7 @@
            app-db
            channel
            lib.schema
+           models
            request
            session
            settings
@@ -3614,6 +3623,7 @@
            api-scope
            app-db
            lib.schema
+           models
            util
            util.config}}
 
@@ -3692,7 +3702,7 @@
   users.schema
   {:team "UX West"
    :api  #{metabase.users.schema}
-   :uses #{lib.schema util}}
+   :uses #{lib.schema models util}}
 
   users.tenants
   {:team "Embedding"
@@ -5057,9 +5067,9 @@
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.serialization.api
-           metabase-enterprise.serialization.cmd
-           metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.init}
+          metabase-enterprise.serialization.cmd
+          metabase-enterprise.serialization.core
+          metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db
@@ -5101,6 +5111,7 @@
            app-db
            appearance
            embedding
+           models
            premium-features
            request
            server
