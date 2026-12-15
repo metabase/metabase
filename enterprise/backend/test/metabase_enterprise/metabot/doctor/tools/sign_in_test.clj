@@ -172,6 +172,20 @@
         (is (str/includes? (status-out) (str "- Password: on (saved in Metabase; the stored value is false, but "
                                              "Metabase computes the value in effect from it and from other settings)\n")))))))
 
+(deftest sign-in-status-session-age-test
+  (testing "with no session timeout, the max session age still ends a session"
+    (mt/with-temporary-setting-values [session-timeout nil]
+      (let [out (status-out)]
+        (is (str/includes? out "Session timeout: none, so no time without activity signs a person out\n"))
+        (is (str/includes? out "Max session age: 20160 minutes (14 days). A session ends this long after sign-in"))
+        (is (not (str/includes? out "until the person signs out"))))))
+  (testing "the environment variable MAX_SESSION_AGE sets the max session age"
+    (mt/with-temp-env-var-value! [max-session-age "1440"]
+      (is (str/includes? (status-out) "Max session age: 1440 minutes (1 day). "))))
+  (testing "a max session age of whole hours, or of neither days nor hours"
+    (is (= "120 minutes (2 hours)" (#'doctor.sign-in/duration-text 120)))
+    (is (= "90 minutes" (#'doctor.sign-in/duration-text 90)))))
+
 (deftest sign-in-status-slack-test
   (mt/with-temporary-setting-values [slack-connect-client-id     "123.456"
                                      slack-connect-client-secret "slack-secret-heron"
