@@ -1,5 +1,6 @@
 import { t } from "ttag";
 
+import { skipToken, useGetCollectionQuery } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
@@ -13,6 +14,7 @@ import {
   isV6OrLater,
   isV7OrLater,
   measureCreateStyleOf,
+  setDefinitionVariant,
   setNewMetricVariant,
   useNewMetricVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -20,7 +22,7 @@ import { NewMetricPage } from "metabase/metrics/pages/NewMetricPage";
 import { DefinitionVariantBar } from "metabase/prototypes/metrics/definition_variants/DefinitionVariantBar";
 import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
 import { FiltersInPillNewMetric } from "metabase/prototypes/metrics/pill_filters_v3/MetricEditorPrototype";
-import { useNavigate } from "metabase/router";
+import { useLocation, useNavigate } from "metabase/router";
 import * as Urls from "metabase/urls";
 
 import { dataStudioMetricUrls } from "../../urls";
@@ -30,6 +32,13 @@ const EXAMPLE_SCOPE = "new";
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const collectionId = Urls.extractCollectionId(
+    new URLSearchParams(search).get("collectionId") ?? undefined,
+  );
+  const { data: collection } = useGetCollectionQuery(
+    collectionId ? { id: collectionId } : skipToken,
+  );
   const [exampleId] = useChosenExample(
     variant === "current" ? "filters-in-pill" : variant,
     EXAMPLE_SCOPE,
@@ -63,7 +72,15 @@ export function DataStudioNewMetricPage() {
                   exampleId={exampleId}
                   sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
                   hasDimensionsStep={variant === "v7"}
+                  collection={{
+                    id: collectionId ?? null,
+                    name: collection?.name ?? t`Our analytics`,
+                  }}
                   onCancel={() => navigate(-1)}
+                  onCreated={(cardId) => {
+                    setDefinitionVariant("v7");
+                    navigate(dataStudioMetricUrls.query(cardId));
+                  }}
                   renderHeader={(actions, nameInput) => (
                     <PaneHeader
                       showAppSwitcher

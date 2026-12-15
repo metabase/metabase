@@ -74,7 +74,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | `/data-studio/library/metrics/:id/query` (Definition) | `EE/pages/DataStudioMetricQueryPage` | `current`: the real `MetricQueryPage`. Otherwise `EE/components/PrototypeMetricDefinition`: `FiltersInPillDefinition` (V4–V7) or `ExtendedMappingDefinition` (Columns stitching) |
 | `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
 | `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
-| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. V7 (`hasDimensionsStep`) has two steps: Definition, then Dimensions |
+| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. V7 (`hasDimensionsStep`) has two steps: Definition, then Dimensions. Save creates a metric and opens its Definition |
 | `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 editor, V5SideBySide and the tree in `ReadOnlyContext` |
 | Library page | `EE/../pages/LibraryPage/SeedPrototypeMetrics.tsx` | Seeds a Library, the example measures and one metric card per example on a fresh instance |
 | `/prototypes/…` (canvas) | `P/index.ts` | Older standalone iterations (`explorer`, `explorer_v2`, `investigation`, …). V5+ is only in Data Studio |
@@ -129,15 +129,17 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 | Real | Faked |
 |---|---|
 | Measure and metric lists (`useListMeasuresQuery`) | Measure → table map, columns, segment catalog (`catalog.ts`) |
-| Chart: the real Metrics Viewer with real queries | Metric drafts and created segments: `SessionStore`, lost on reload; Save never calls the backend |
+| Chart: the real Metrics Viewer with real queries | Metric drafts and created segments: `SessionStore`, lost on reload; Save never calls the backend, except on V7's New metric |
 | New measure, both the modal and the V7 inline draft (`useCreateMeasureMutation`) | AI: keyword matching after `FAKE_AI_DELAY_MS` |
 | New metric's second step (V7): each measure's `dimensions` from the API | What the author maps there: `SessionStore`, like the drafts |
 | V7 column stats: queries through `/api/dataset` (`stats/api.ts`) | Dimensions tab: scripted examples, local state |
+| V7's New metric creates a metric card (`handleCreate` in `FiltersInPillNewMetric`) | Its formula and dimensions: the card only queries the first measure, the rest is in `DRAFTS` and `dimension_side_by_side/savedMappings.ts` |
 | `MissingMeasures` and Library seeding create real measures and cards | Metric tree: mock numbers, fake query timers |
 
 ## Gotchas
 
-- A saved metric's Dimensions tab ignores the Definition draft (New metric's second step doesn't). "This metric" on the Dimensions tab picks a scripted
+- A saved metric's Dimensions tab ignores the Definition draft. Only a metric created in this session shows
+  its own dimensions, as they were when it was created or last mapped in the tab. "This metric" on the Dimensions tab picks a scripted
   example, so a real metric shows other terms and columns. That is expected, not a bug.
 - `useIsV7()` alone isn't enough in `DefinitionEditor.tsx`: V7 behaviour also needs `inlineSegments`
   passed in. Popover steps and Bar below also need a create style other than `inline`.

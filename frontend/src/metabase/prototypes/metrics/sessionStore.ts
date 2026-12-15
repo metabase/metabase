@@ -12,6 +12,11 @@ export class SessionStore<T> {
     this.listeners.forEach((listener) => listener());
   };
 
+  delete = (key: string) => {
+    this.values.delete(key);
+    this.listeners.forEach((listener) => listener());
+  };
+
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {

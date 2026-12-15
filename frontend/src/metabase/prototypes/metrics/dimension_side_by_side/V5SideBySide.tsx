@@ -65,6 +65,7 @@ const NAME_PLACEHOLDER = "Name this dimension";
 export function V5SideBySide({
   example,
   mapping,
+  saved,
 }: {
   example: Pick<SideBySideExample, "terms">;
   /** A new metric's dimensions, kept by its page, which also guards Save. */
@@ -72,12 +73,26 @@ export function V5SideBySide({
     dimensions: MetricDimension[];
     onChange: (dimensions: MetricDimension[]) => void;
   };
+  /** A saved metric's dimensions to start from, told of every change. */
+  saved?: {
+    dimensions: MetricDimension[];
+    onChange: (dimensions: MetricDimension[]) => void;
+  };
 }) {
   const terms = example.terms;
   const isReadOnly = useIsReadOnly();
-  const [ownDimensions, setOwnDimensions] = useState(() => autoMatches(terms));
+  const [ownDimensions, setOwnDimensions] = useState(
+    () => saved?.dimensions ?? autoMatches(terms),
+  );
   const allDimensions = mapping?.dimensions ?? ownDimensions;
-  const setDimensions = mapping?.onChange ?? setOwnDimensions;
+  const setDimensions = (dimensions: MetricDimension[]) => {
+    if (mapping) {
+      mapping.onChange(dimensions);
+      return;
+    }
+    setOwnDimensions(dimensions);
+    saved?.onChange(dimensions);
+  };
   // A non-admin sees the metric's dimensions only, without the empty rows.
   const dimensions = isReadOnly
     ? allDimensions.filter((dimension) => !isEmpty(dimension))
@@ -285,7 +300,7 @@ export function V5SideBySide({
       dimension={dimension}
       terms={terms}
       taken={taken}
-      mustBeFullyMapped={mapping != null}
+      mustBeFullyMapped={mapping != null || saved != null}
       isEditing={editingId === dimension.id}
       onEdit={() => setEditingId(dimension.id)}
       onRename={(name) => {
