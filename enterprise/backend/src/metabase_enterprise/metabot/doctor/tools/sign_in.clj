@@ -3,8 +3,8 @@
   `sign_in_status` for how this instance signs people in.
 
   Of an account, an output holds the name, the email address, whether it is active or an admin, its groups, its
-  sign-in methods with the time each was last used, whether an admin forced a password reset, and whether two-factor
-  authentication is set up. It never holds a password, a token, a two-factor secret or a recovery code.
+  tenant, its sign-in methods with the time each was last used, whether an admin forced a password reset, and whether
+  two-factor authentication is set up. It never holds a password, a token, a two-factor secret or a recovery code.
 
   Of the settings, `sign_in_status` holds which methods are on or set up, and what the `settings` tool does not show:
   whether the license lets Metabase apply the session timeout, the max session age, the expiry of the SAML certificate,
@@ -24,6 +24,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.sso.settings :as sso.settings]
+   [metabase.tenants.core :as tenants]
    [metabase.users.core :as users]
    [metabase.util :as u]
    [saml20-clj.core :as saml]))
@@ -50,7 +51,8 @@
   10)
 
 (def ^:private user-columns
-  [:id :first_name :last_name :email :is_active :is_superuser :date_joined :last_login :deactivated_at :sso_source])
+  [:id :first_name :last_name :email :is_active :is_superuser :date_joined :last_login :deactivated_at :sso_source
+   :tenant_id :deactivated_with_tenant])
 
 (defn- search-texts
   "The texts that an account matches: `query`, and when it is an email address, also the part before `@`, so an
@@ -128,11 +130,33 @@
        (sso.settings/sso-source-enabled? sso_source)
        (not (some #(and (= "password" (:provider %)) (:last_used_at %)) identities))))
 
+(defn- tenant-line
+  "The tenant of a tenant account, and whether it is active. `tenant` is the `:name` and `:is_active` of the tenant,
+  nil when the license has no `tenants` feature."
+  [{:keys [tenant_id is_active deactivated_with_tenant]} tenant]
+  (if-not tenant
+    (str "  - Tenant: tenant id " tenant_id ", but the license has no `tenants` feature, so this account cannot sign "
+         "in, and an admin cannot reactivate it")
+    (str "  - Tenant: " (doctor.common/quoted-name (:name tenant)) " (tenant id " tenant_id "), "
+         (if (:is_active tenant)
+           "active"
+           (str "deactivated, so no account of it can sign in, and an admin cannot reactivate one. Reactivating the "
+                "tenant reactivates the accounts that were deactivated with it"
+                (cond
+                  is_active               ""
+                  deactivated_with_tenant ", this one too"
+                  :else                   (str ", but not this one: it was deactivated before the tenant, so an "
+                                               "admin reactivates it after the tenant"))))
+         (when-not (perms/use-tenants)
+           (str ". Tenants are off (`use-tenants`), so no tenant account can sign in. Turning them off deactivated "
+                "every tenant and its accounts, and turning them on again does not reactivate them")))))
+
 (defn- account-lines
-  "The lines of one account. `groups` maps the id of each group to its name."
-  [{:keys [id common_name email is_active is_superuser date_joined last_login deactivated_at sso_source]
+  "The lines of one account. `groups` maps the id of each group to its name. `tenant` is the `:name` and `:is_active`
+  of the tenant of a tenant account."
+  [{:keys [id common_name email is_active is_superuser date_joined last_login deactivated_at sso_source tenant_id]
     :as user}
-   group-ids groups identities]
+   group-ids groups identities tenant]
   (concat
    [(str "- " (doctor.common/quoted-name common_name) ", " email " (user id " id ")")
     (str "  - Active: " (if is_active "yes" (str "no, deactivated " (doctor.common/format-time deactivated_at)
@@ -147,6 +171,8 @@
                                       "scim" (str "SCIM. The identity provider deactivates, reactivates and changes "
                                                   "this account through SCIM, also after an admin changes it")
                                       (str (get sso-sources (name sso_source) (name sso_source)) " SSO")))]
+   (when tenant_id
+     [(tenant-line user tenant)])
    [(sign-in-method-line identities)]
    (when (sso-only? user identities)
      [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
@@ -165,13 +191,15 @@
         group-ids     (u/group-by :user_id :group_id (users/user-group-ids-for-users user-ids))
         groups        (group-names (mapcat val group-ids))
         identities    (group-by :user_id (auth-identity/auth-identity-times-of-users user-ids))
+        tenants       (tenants/tenants-by-ids (into #{} (keep :tenant_id) users))
         texts         (str/join " or " (map doctor.common/quoted-name (search-texts query)))]
     (str/join
      "\n"
      (concat
       [(str "Accounts whose email or name contains " texts " (" (count users) (when more? " shown") "):")]
       (if (seq users)
-        (mapcat #(account-lines % (get group-ids (:id %)) groups (get identities (:id %))) users)
+        (mapcat #(account-lines % (get group-ids (:id %)) groups (get identities (:id %)) (get tenants (:tenant_id %)))
+                users)
         [(str "- none. Call again with a part of the name or of the email address, to find an account under another "
               "or a mistyped address.")])
       (when more?
@@ -188,9 +216,10 @@
     {:name        "user_status"
      :description (str "Read the accounts whose email address or name contains `query`: whether each is active or "
                        "an admin, its groups, when it joined and last signed in, which SSO method or SCIM manages "
-                       "it, its sign-in methods with when each was last used, whether an admin forced a password "
-                       "reset, and whether two-factor authentication is set up. An email address also matches the "
-                       "accounts that have the same part before `@`. Call this when a person cannot sign in.")
+                       "it, its tenant and whether that is active, its sign-in methods with when each was last used, "
+                       "whether an admin forced a password reset, and whether two-factor authentication is set up. An "
+                       "email address also matches the accounts that have the same part before `@`. Call this when a "
+                       "person cannot sign in.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:query [:string {:min 1 :description "An email address, a part of one, or a part of a name."}]]]})
