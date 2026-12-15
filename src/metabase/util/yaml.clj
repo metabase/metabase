@@ -76,6 +76,14 @@
   [s & {:as opts}]
   (vectorized (yaml/parse-string s (with-parse-defaults opts))))
 
+(defn split-frontmatter
+  "`[frontmatter body]` of a Markdown text with YAML frontmatter: a first line `---`, the YAML, then a line `---`. The
+  frontmatter is nil when `text` does not start with such a block, and the body is then all of `text`."
+  [text]
+  (if-let [[_ frontmatter body] (re-matches #"(?s)\A---\n(.*?)\n---(?:\n|\z)(.*)" text)]
+    [frontmatter body]
+    [nil text]))
+
 ;; Legacy API:
 
 (defn load
