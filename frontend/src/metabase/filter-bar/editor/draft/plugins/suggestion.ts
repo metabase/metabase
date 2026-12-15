@@ -3,8 +3,8 @@ import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
 import { match } from "ts-pattern";
 
 import { insertBoolOp } from "../../commands";
+import { getContext } from "../../context";
 import { getTreeIndexAt } from "../../document";
-import type { ExtensionContext } from "../../extensions";
 import {
   commitFilter,
   pickColumn,
@@ -21,27 +21,27 @@ export type DraftSuggestion<F> = {
   pick: (item: DraftPick<F>) => void;
 };
 
-export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
+export const createDraftSuggestion = <F>() => {
   const pick = (editor: Editor, range: Range, item: DraftPick<F>) => {
     const { doc } = editor.state;
     const treeIndex = getTreeIndexAt(doc, range.from);
     match(item)
       .with({ type: "column" }, ({ column, targetTree }) =>
-        pickColumn(context, editor, range, column, targetTree ?? treeIndex),
+        pickColumn(editor, range, column, targetTree ?? treeIndex),
       )
       .with({ type: "filter" }, ({ filter }) =>
-        commitFilter(context, editor, range, filter, treeIndex),
+        commitFilter(editor, range, filter, treeIndex),
       )
       .with(
         { type: "externalEditor" },
         ({ editor: externalEditor, targetTree }) =>
-          pickExternalEditor(context, editor, range, {
+          pickExternalEditor(editor, range, {
             editor: externalEditor,
             targetTree: targetTree ?? treeIndex,
           }),
       )
       .with({ type: "operator" }, ({ operator }) =>
-        pickOperator(context, editor, range, operator),
+        pickOperator(editor, range, operator),
       )
       .with({ type: "boolOp" }, ({ boolOp }) =>
         insertBoolOp(
@@ -58,7 +58,7 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
     query,
     command,
   }: SuggestionProps<DraftPick<F>, DraftPick<F>>) =>
-    context.onSuggestionChange({
+    getContext<F>(editor).onSuggestionChange({
       editor,
       range,
       query,
@@ -69,9 +69,11 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
     name: "draftSuggestion",
     priority: 1150,
     addProseMirrorPlugins() {
+      const { editor } = this;
+      const context = () => getContext<F>(editor);
       return [
         Suggestion<DraftPick<F>, DraftPick<F>>({
-          editor: this.editor,
+          editor,
           findSuggestionMatch: ({ $position }) => findPartStep($position),
           shouldShow: ({ editor }) => editor.isFocused,
           shouldResetDismissed: ({ transaction }) => transaction.docChanged,
@@ -79,8 +81,8 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
           render: () => ({
             onStart: report,
             onUpdate: report,
-            onKeyDown: ({ event }) => context.onPopoverKeyDown(event),
-            onExit: () => context.onSuggestionChange(null),
+            onKeyDown: ({ event }) => context().onPopoverKeyDown(event),
+            onExit: () => context().onSuggestionChange(null),
           }),
         }),
       ];

@@ -1,6 +1,6 @@
 import { ReactNodeViewRenderer } from "@tiptap/react";
 
-import { type ExtensionContext, createEditorExtensions } from "../../editor";
+import { type EditorContext, createEditorExtensions } from "../../editor";
 import {
   ConnectorNodeView,
   PartNodeView,
@@ -19,7 +19,7 @@ const withDecorations = {
   },
 };
 
-export const createExtensions = <F,>(context: ExtensionContext<F>) =>
+export const createExtensions = <F,>(context: EditorContext<F>) =>
   createEditorExtensions({
     caretClassName: S.caret,
     inputClassName: PartsS.input,

@@ -32,4 +32,5 @@ export {
 } from "./plugins/error-highlight";
 export type { DraftSuggestion } from "./draft/plugins/suggestion";
 export type { DraftPick } from "./draft/types";
-export { type ExtensionContext, createEditorExtensions } from "./extensions";
+export { createEditorExtensions } from "./extensions";
+export { type EditorContext, getContext } from "./context";

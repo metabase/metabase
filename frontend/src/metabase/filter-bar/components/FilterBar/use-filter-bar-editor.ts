@@ -1,14 +1,12 @@
 import type { Editor } from "@tiptap/core";
-import type { Node as PmNode } from "@tiptap/pm/model";
 import { useEditor, useEditorState } from "@tiptap/react";
 import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
 
 import {
   type DraftSuggestion,
-  type ExtensionContext,
+  type EditorContext,
   abandonPickerDraft,
-  handleNodeClick,
   hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
@@ -44,8 +42,8 @@ export const useFilterBarEditor = <F>({
   const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
 
   const adapterRef = useLatest(adapter);
-  const extensionContext = useMemo(
-    (): ExtensionContext<F> => ({
+  const editorContext = useMemo(
+    (): EditorContext<F> => ({
       getAdapter: () => adapterRef.current,
       openExternalEditor: externalEditor.open,
       onSuggestionChange: setSuggestion,
@@ -56,8 +54,8 @@ export const useFilterBarEditor = <F>({
     [adapterRef, externalEditor.open, valuePicker.update],
   );
   const extensions = useMemo(
-    () => createExtensions(extensionContext),
-    [extensionContext],
+    () => createExtensions(editorContext),
+    [editorContext],
   );
 
   const settleDocument = (editor: Editor) => {
@@ -100,14 +98,8 @@ export const useFilterBarEditor = <F>({
     () => ({
       formatValues: (treeIndex: number, parts: FilterParts) =>
         adapter.tree(treeIndex).formatValues(parts),
-      onNodeClick: (
-        editor: Editor,
-        node: PmNode,
-        pos: number,
-        event: MouseEvent,
-      ) => handleNodeClick(extensionContext, editor, node, pos, event),
     }),
-    [adapter, extensionContext],
+    [adapter],
   );
 
   return {
@@ -135,7 +127,7 @@ export const useFilterBarEditor = <F>({
       }
     },
     externalEditor: externalEditor.render(editor),
-    valuePicker: valuePicker.render(editor, extensionContext),
+    valuePicker: valuePicker.render(editor),
     context,
   };
 };

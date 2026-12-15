@@ -1,17 +1,9 @@
-import type { Editor } from "@tiptap/core";
-import type { Node as PmNode } from "@tiptap/pm/model";
 import { createContext, useContext } from "react";
 
 import type { FilterParts } from "../../types";
 
 type FilterBarContextValue = {
   formatValues: (treeIndex: number, parts: FilterParts) => string;
-  onNodeClick: (
-    editor: Editor,
-    node: PmNode,
-    pos: number,
-    event: MouseEvent,
-  ) => void;
 };
 
 /*
