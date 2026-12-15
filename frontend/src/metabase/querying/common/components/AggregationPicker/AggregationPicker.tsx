@@ -47,7 +47,7 @@ export interface AggregationPickerProps {
   clauseIndex?: number;
   operators: Lib.AggregationOperator[];
   allowCustomExpressions?: boolean;
-  // replaces the picker's own expression editor
+  // called instead of the picker's editor on a Custom Expression or function pick
   onOpenExpressionEditor?: (clauseName?: Lib.DefinedClauseName) => void;
   allowMetrics?: boolean;
   onClose?: () => void;

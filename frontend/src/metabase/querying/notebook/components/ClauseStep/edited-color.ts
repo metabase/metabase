@@ -2,7 +2,7 @@ import type { ColorName } from "metabase/ui/colors/types";
 
 const EDITED_COLORS: Partial<Record<ColorName, ColorName>> = {
   "core-filter": "button-filled-filter-default",
-  // no summarize token is darker; this green is the next shade of the summarize color
+  // no darker summarize token exists; this green matches only the default summarize color
   "core-summarize": "button-filled-positive-default",
 };
 

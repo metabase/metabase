@@ -21,7 +21,8 @@
   color: inherit;
   opacity: 0.6;
 
-  &:focus-visible {
+  .pill &:focus-visible {
+    /* `.pill &` outranks the theme's `.focus` rule */
     outline: 2px solid var(--mb-color-text-primary-inverse);
     opacity: 1;
   }
