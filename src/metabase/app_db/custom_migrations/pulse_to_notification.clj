@@ -158,8 +158,6 @@
 (defn migrate-alerts!
   "Migrate alerts from `pulse` to `notification`."
   []
-  ;; kondo can't see that with-temp-schedule! binds scheduler
-  #_{:clj-kondo/ignore [:unresolved-symbol]}
   (custom-migrations.util/with-temp-schedule! [scheduler]
     (run! #(alert->notification! scheduler %)
           (t2/reducible-query {:select [:*]
@@ -461,8 +459,6 @@
   deleted again."
   []
   (let [{:keys [counts trigger-keys]} (migrate-subscriptions!)]
-    ;; kondo can't see that with-temp-schedule! binds scheduler
-    #_{:clj-kondo/ignore [:unresolved-symbol]}
     (when (seq trigger-keys)
       (custom-migrations.util/with-temp-schedule! [scheduler]
         (run! #(qs/delete-trigger scheduler %) trigger-keys)))
