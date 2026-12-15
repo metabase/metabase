@@ -527,29 +527,8 @@
   (mt/test-driver :mongo
     (mt/dataset qp.datetime-test/times-mixed
       (mt/with-metadata-provider (mt/id)
-        ;; date arithmetic doesn't supports until mongo 5+
         (when (driver/database-supports? :mongo :date-arithmetics (mt/db))
-          (testing "date arithmetic with date columns"
-            (let [[col-type field-id] [:date (mt/id :times :d)]]
-              (doseq [op               [:datetime-add :datetime-subtract]
-                      unit             [:year :quarter :month :day]
-                      {:keys [expected query]}
-                      [{:expected [(qp.datetime-test/datetime-math op #t "2004-03-19 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2008-06-20 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)]
-                        :query   {:expressions {"expr" [op [:field field-id nil] 2 unit]}
-                                  :fields      [[:expression "expr"]]}}
-                       {:expected (into [] (frequencies
-                                            [(qp.datetime-test/datetime-math op #t "2004-03-19 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2008-06-20 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)]))
-                        :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
-                                   :aggregation [[:count]]
-                                   :breakout    [[:expression "expr"]]}}]]
-                (testing (format "%s %s function works as expected on %s column for driver %s" op unit col-type driver/*driver*)
-                  (is (= (set expected) (set (qp.datetime-test/test-datetime-math query)))))))))))))
+          (qp.datetime-test/check-date-arithmetic [:d]))))))
 
 (deftest ^:parallel expr-test
   (mt/test-driver

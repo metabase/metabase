@@ -21,11 +21,13 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sqlserver :as sqlserver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -47,7 +49,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :sqlserver
     (is (= "dbo"
            (driver.sql/default-schema :sqlserver (lib.metadata/database (mt/metadata-provider)))))))
@@ -310,7 +312,7 @@
           (is (= "ActiveDirectoryManagedIdentity" (:authentication spec)))
           (is (not (contains? spec :user))))))))
 
-(deftest connection-spec-ad-managed-identity-hosted-rejected-test
+(deftest ^:parallel connection-spec-ad-managed-identity-hosted-rejected-test
   (testing "auth-mode 'ad-managed-identity' is rejected on Metabase Cloud (ambient Azure identity, not available on AWS hosts)"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (doseq [[label details] [["default identity"       {:auth-mode "ad-managed-identity"
@@ -333,7 +335,7 @@
                                                           :db        "metabase_test"})]
         (is (= "ActiveDirectoryManagedIdentity" (:authentication spec)))))))
 
-(deftest auth-mode-options-hidden-when-hosted-test
+(deftest ^:parallel auth-mode-options-hidden-when-hosted-test
   (let [auth-mode-values
         (fn [] (->> (:details-fields (:sqlserver (driver.u/available-drivers-info)))
                     (m/find-first #(= "auth-mode" (:name %)))
@@ -1189,7 +1191,7 @@
      {:field-name "name", :base-type :type/Text}]
     []]])
 
-(deftest bigint-identity-base-type-test
+(deftest ^:parallel bigint-identity-base-type-test
   (testing "BIGINT IDENTITY columns should sync as :type/BigInteger, not :type/* (#68631)"
     (mt/test-driver :sqlserver
       (mt/dataset bigint-identity-data
@@ -1312,7 +1314,7 @@
              (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [dbo].[orders]"}
                                                    :output-table "out_t"}))))))
 
-(deftest sql-server-expectation-with-leading-semicolon-materializes-test
+(deftest ^:parallel sql-server-expectation-with-leading-semicolon-materializes-test
   ;; Compiles text only; needs no SQL Server. The run swaps the tables of an expectation's SQL, then the driver
   ;; compiles that SQL into the `SELECT ... INTO` that materializes it.
   (let [replacements {{:schema "dbo" :table "orders"} {:db nil :schema nil :table "#mb_orders"}}
@@ -1426,7 +1428,7 @@
               {:query        {:query "SELECT * FROM products"}
                :output-table "PRODUCTS_COPY"}))))))
 
-(deftest table-privileges-test
+(deftest ^:parallel table-privileges-test
   (mt/test-driver :sqlserver
     (testing "`current-user-table-privileges` returns correct structure and privileges"
       (sql-jdbc.execute/do-with-connection-with-options
@@ -1524,7 +1526,7 @@
       (is (contains? (hosts (assoc details :additional-options "serverName=10.0.0.1")) "10.0.0.1"))
       (is (not (contains? (hosts details) "10.0.0.1"))))))
 
-(deftest cancelation-poisons-connection-test
+(deftest ^:parallel cancelation-poisons-connection-test
   (testing "discarding the Connection a query canceled on leaves the pool able to serve later queries (#39018)"
     (mt/test-driver :sqlserver
       (is (true? (sql-jdbc.execute/cancelation-poisons-connection? :sqlserver))
@@ -1582,6 +1584,61 @@
              (is (= "scopeTempTablesToConnection"
                     (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection sqlserver-conn))))))
         (is (= "prepexec" (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection @physical)))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (fn [major-version price-database-type aggregation]
+                              (sql.qp-test-util/compile-venues-aggregation
+                               {:engine :sqlserver, :dbms-version {:semantic-version [major-version 0]}}
+                               [{:id (meta/id :venues :price), :database-type price-database-type}]
+                               aggregation))
+        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
+    (testing "SQL Server 2022 (major version 16) and newer"
+      (sql.qp-test-util/test-percentile-sql
+       {:engine :sqlserver, :dbms-version {:semantic-version [16 0]}}
+       [{:id (meta/id :venues :price), :database-type "int"}]
+       (update-vals sql.qp-test-util/standard-percentile-sql #(str "APPROX_" %))))
+    (testing "APPROX_PERCENTILE_DISC cannot order by a decimal or numeric value, so those are cast to float"
+      (are [database-type] (str/includes?
+                            (compile-aggregation 16 database-type (discrete (lib/median price)))
+                            "APPROX_PERCENTILE_DISC(0.5) within group (order by CAST(\"PUBLIC\".\"VENUES\".\"PRICE\" AS float))")
+        "decimal"
+        "numeric"
+        "numeric identity")
+      (testing "and so is an expression, whose type is not known"
+        (is (str/includes?
+             (compile-aggregation 16 "int" (discrete (lib/median (lib/* price 1.5))))
+             "APPROX_PERCENTILE_DISC(0.5) within group (order by CAST(\"PUBLIC\".\"VENUES\".\"PRICE\" * 1.5 AS float))")))
+      (testing "APPROX_PERCENTILE_CONT takes a decimal as it is"
+        (is (str/includes?
+             (compile-aggregation 16 "decimal" (lib/median price))
+             "APPROX_PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+    (testing "older versions have no APPROX_PERCENTILE_DISC, so the QP rejects discrete percentiles"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not supported by sqlserver driver"
+                            (compile-aggregation 15 "int" (discrete (lib/median price))))))))
+
+(mt/defdataset ^:private decimal-prices
+  [["prices"
+    [{:field-name "price", :base-type {:native "DECIMAL(10, 2)"}}]
+    [[1.10M] [2.20M] [3.30M] [10.99M]]]])
+
+(deftest discrete-percentile-of-decimal-column-test
+  (testing "a discrete percentile of a DECIMAL column runs, and returns a value of the column"
+    (mt/test-driver :sqlserver
+      (when (driver.u/supports? :sqlserver :percentile-aggregations/discrete (mt/db))
+        (mt/dataset decimal-prices
+          (let [mp        (mt/metadata-provider)
+                price     (lib.metadata/field mp (mt/id :prices :price))
+                aggregate (fn [aggregation]
+                            (-> (lib/query mp (lib.metadata/table mp (mt/id :prices)))
+                                (lib/aggregate (lib/update-options aggregation assoc :percentile-type :discrete))
+                                qp/process-query
+                                mt/rows
+                                ffirst
+                                double))]
+            (is (= "decimal" (u/lower-case-en (:database-type price))))
+            (is (= 2.2 (aggregate (lib/median price))))
+            (is (= 3.3 (aggregate (lib/percentile price 0.75))))))))))
 
 (defn- run-teardown-statements!
   "Runs teardown for workspace user `ws_user` and schema `ws_schema` on a stub connection. `failures` maps a substring
@@ -1698,7 +1755,7 @@
   (testing "a teardown that succeeds keeps the connection"
     (is (false? (:discarded? (run-teardown-statements! {}))))))
 
-(deftest workspace-init-sqls-test
+(deftest ^:parallel workspace-init-sqls-test
   (testing "init creates the login, user and schema outright: it neither adopts an existing one nor resets a login's password"
     (is (= ["CREATE LOGIN \"ws_user\" WITH PASSWORD = N'pa''ss'"
             "CREATE USER \"ws_user\" FOR LOGIN \"ws_user\""
@@ -1973,10 +2030,11 @@
                 (sql-jdbc.conn/invalidate-pool-for-db! (:id low-db)))))
           (finally
             (jdbc/execute! admin-spec [(format (str "DECLARE @kill NVARCHAR(MAX) = ''; "
-                                                    "SELECT @kill += 'KILL ' + CAST(session_id AS VARCHAR(10)) + '; ' "
+                                                    "SELECT @kill += 'BEGIN TRY KILL ' + CAST(session_id AS VARCHAR(10)) + '; END TRY BEGIN CATCH IF ERROR_NUMBER() <> 6106 THROW; END CATCH; ' "
                                                     "FROM sys.dm_exec_sessions WHERE login_name = '%s'; "
                                                     "EXEC sp_executesql @kill")
-                                               admin)])
+                                               admin)]
+                           {:transaction? false})
             (jdbc/execute! admin-spec [(format "IF USER_ID(N'%s') IS NOT NULL DROP USER [%s]" admin admin)])
             (jdbc/execute! admin-spec [(format "IF SUSER_ID(N'%s') IS NOT NULL DROP LOGIN [%s]" admin admin)])))))))
 

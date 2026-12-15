@@ -132,7 +132,11 @@
    (when-let [;; TODO: This is clumsy and expensive; there is likely a neater way to find the full FK column.
               ;; Note that using `lib.metadata/field` is out - we need to respect metadata overrides etc. in models, and
               ;; `lib.metadata/field` uses the field's original status.
-              fk-column (->> (lib.metadata.calculation/visible-columns query stage-number)
+              ;; The FK column is never itself implicitly joinable, so the tables behind the FKs need not be read.
+              fk-column (->> (lib.metadata.calculation/visible-columns
+                              query stage-number
+                              {:include-implicitly-joinable?                 false
+                               :include-implicitly-joinable-for-source-card? false})
                              (m/find-first #(and (= (:id %) fk-field-id)
                                                  (= (lib.field.util/inherited-column-name %) fk-field-name)
                                                  (= (lib.join.util/current-join-alias %) fk-join-alias)
