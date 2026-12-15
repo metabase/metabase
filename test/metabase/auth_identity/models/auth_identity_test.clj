@@ -189,6 +189,33 @@
       (is (false? (auth-identity/password-reset-required? user-id))
           "setting a new password clears it"))))
 
+(deftest user-ids-with-password-reset-required-test
+  (mt/with-temp [:model/User         {forced :id}   {}
+                 :model/User         {live :id}     {}
+                 :model/User         {sso-only :id} {:sso_source :google}
+                 :model/User         {granted :id}  {}
+                 :model/AuthIdentity _              {:user_id granted :provider "support-access-grant"}]
+    (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      (doseq [user-id [forced live granted]]
+        (auth-identity/set-password! user-id "old-pw-1!Abc"))
+      (auth-identity/force-password-resets! [forced granted] nil)
+      (let [user-ids #{forced live sso-only granted}]
+        (testing "only the user whose password a forced reset expired, and who has no support access grant"
+          (is (= #{forced} (auth-identity/user-ids-with-password-reset-required user-ids))))
+        (testing "the same users as password-reset-required? for each user"
+          (is (= (into #{} (filter auth-identity/password-reset-required?) user-ids)
+                 (auth-identity/user-ids-with-password-reset-required user-ids))))
+        (testing "the same users when the ids are read in partitions"
+          (is (= #{forced} (mt/with-partition-size 2
+                             (auth-identity/user-ids-with-password-reset-required user-ids)))))
+        (testing "no users for no ids"
+          (is (= #{} (auth-identity/user-ids-with-password-reset-required #{}))))
+        (testing "the number of statements does not grow with the users"
+          (let [counted (fn [ids] (events.tu/statement-count! #(auth-identity/user-ids-with-password-reset-required ids)))]
+            (counted #{forced})
+            (is (= (counted #{forced live})
+                   (counted user-ids)))))))))
+
 (deftest force-password-resets!-test
   (mt/with-temp [:model/User {with-pw :id}    {}
                  :model/User {sso-only :id}   {:sso_source :google}

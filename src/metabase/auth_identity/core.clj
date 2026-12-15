@@ -64,7 +64,8 @@
   password-reset-required?
   login!
   provider-string->keyword
-  provider-keyword->string]
+  provider-keyword->string
+  user-ids-with-password-reset-required]
  [validation
   validate])
 
