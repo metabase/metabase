@@ -352,6 +352,25 @@
             (is (= 1 (count rows)))
             (is (= 3 total))))))))
 
+(deftest matching-rows-entity-type-and-id-test
+  (testing "the entity filters match the type and the id of the entity of the run, each on its own"
+    (let [now (t/offset-date-time)
+          run (fn [entity-type entity-id]
+                {:run_type :alert :entity_type entity-type :entity_id entity-id :status :success :started_at now})
+          row (fn [run-id] {:task "notification-send" :status :success :run_id run-id :started_at now :ended_at now})]
+      (mt/with-temp [:model/TaskRun     {card-run :id}  (run :card 7)
+                     :model/TaskRun     {dash-run :id}  (run :dashboard 7)
+                     :model/TaskRun     {other-run :id} (run :card 8)
+                     :model/TaskHistory {card-row :id}  (row card-run)
+                     :model/TaskHistory {dash-row :id}  (row dash-run)
+                     :model/TaskHistory {other-row :id} (row other-run)]
+        (let [ours #{card-row dash-row other-row}
+              ids  (fn [filters] (into #{} (comp (map :id) (filter ours)) (:rows (task-history/matching-rows filters 1000))))]
+          (is (= #{card-row} (ids {:entity-type :card :entity-id 7})))
+          (is (= #{dash-row} (ids {:entity-type :dashboard :entity-id 7})))
+          (is (= #{card-row other-row} (ids {:entity-type :card})))
+          (is (= #{card-row dash-row} (ids {:entity-id 7}))))))))
+
 (deftest matching-rows-statements-do-not-grow-with-rows-test
   (testing "`with-entity-names` and `matching-rows` run the same statements for 2 and 6 rows"
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun :model/Card :model/Dashboard]

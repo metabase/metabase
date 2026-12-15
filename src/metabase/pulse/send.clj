@@ -159,12 +159,12 @@
    - Returns nil if neither dashboard_id nor cards are present.
    The pulse id is the notification_id of the run, as in the run that [[metabase.notification.core/send-notification!]]
    opens for a test send, so that a reader can find the runs of one subscription."
-  [{:keys [id dashboard_id cards]}]
+  [{dashboard-id :dashboard_id, :keys [id cards]}]
   (cond
-    dashboard_id
+    dashboard-id
     {:run_type        :subscription
      :entity_type     :dashboard
-     :entity_id       dashboard_id
+     :entity_id       dashboard-id
      :notification_id id}
 
     (seq cards)
