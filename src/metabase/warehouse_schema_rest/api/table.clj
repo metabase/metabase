@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.collections.core :as collections]
    [metabase.database-routing.core :as database-routing]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -110,7 +111,9 @@
             :owner-email                owner-email
             :orphan-only?               orphan-only
             :published-only?            published-only
-            :check-unused?              (and unused-only (premium-features/has-feature? :dependencies))
+            ;; an edge from a saved test does not make a Table used
+            :use-types                  (when (and unused-only (premium-features/has-feature? :dependencies))
+                                          (vec (sort (dependencies/use-types :table))))
             :include-transform-targets? include-transform-targets})
           tables
       (apply t2/hydrate tables hydrations)
