@@ -177,28 +177,38 @@
                      :schema-errors (mu.humanize/humanize (mr/explain ::lib.schema/product-analysis analysis))})))
   analysis)
 
+(defn- walk-export-product-analysis
+  "`analysis`, a product analysis, with each id replaced by what `visit` returns for its reference."
+  [visit analysis]
+  (when analysis
+    (let [settings (:display.settings analysis)]
+      (cond-> (serialization/walk-export visit (dissoc analysis :display.settings))
+        settings (assoc :display.settings (serialization/walk-export-visualization-settings visit settings))))))
+
 (defn- walk-import-product-analysis
   "`analysis`, an exported product analysis, with each reference replaced by what `visit` returns for it. Throws when
   this instance's product analysis schema rejects the result, unless the options of `visit` have
   `:skip-schema-validation?`."
   [visit analysis]
-  (cond
-    (nil? analysis)                   nil
-    (serialization/collecting? visit) (serialization/walk-import-refs visit analysis)
-    :else
-    ;; The base query is imported as a query, which also renames its card template tags and converts legacy MBQL.
-    (let [base-query (some->> (:base-query analysis) (serialization/walk-import visit))
-          validate?  (not (:skip-schema-validation? (serialization/options visit)))]
-      (cond-> (->> (dissoc analysis :base-query)
-                   (serialization/walk-import-refs visit)
-                   (lib/normalize ::lib.schema/product-analysis))
-        base-query (assoc :base-query base-query)
-        validate?  validate-imported-product-analysis))))
+  (when analysis
+    (let [settings (some->> (:display.settings analysis) (serialization/walk-import-visualization-settings visit))
+          analysis (dissoc analysis :display.settings)]
+      (if (serialization/collecting? visit)
+        (serialization/walk-import-refs visit analysis)
+        ;; The base query is imported as a query, which also renames its card template tags and converts legacy MBQL.
+        (let [base-query (some->> (:base-query analysis) (serialization/walk-import visit))
+              validate?  (not (:skip-schema-validation? (serialization/options visit)))]
+          (cond-> (->> (dissoc analysis :base-query)
+                       (serialization/walk-import-refs visit)
+                       (lib/normalize ::lib.schema/product-analysis))
+            base-query (assoc :base-query base-query)
+            settings   (assoc :display.settings settings)
+            validate?  validate-imported-product-analysis))))))
 
 (defn- export-product-analyses
   "Exports the `product_analysis` values `xs` of cards with references in place of ids."
   [store _cards xs _opts]
-  (serialization/export-in-bulk store xs serialization/walk-export))
+  (serialization/export-in-bulk store xs walk-export-product-analysis))
 
 (defn- import-product-analyses
   "Imports the exported `product_analysis` values `xs` with ids in place of references."
@@ -233,7 +243,8 @@
     (when document_id #{[:model/Document document_id]})
     (result-metadata-dependencies result_metadata walkers)
     (mbql dataset_query)
-    (mbql product_analysis)
+    (mbql (dissoc product_analysis :display.settings))
+    (visualization-settings (:display.settings product_analysis))
     (visualization-settings (:visualization_settings card)))))
 
 (defn- export-card-dependencies

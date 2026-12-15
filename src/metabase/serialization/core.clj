@@ -156,7 +156,9 @@
   import-visualization-settings
   import-visualizer-settings
   link-card-model->toucan-model
-  visualization-settings-transform]
+  visualization-settings-transform
+  walk-export-visualization-settings
+  walk-import-visualization-settings]
  [serialization.spec
   children
   columns

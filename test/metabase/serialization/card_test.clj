@@ -256,3 +256,41 @@
                                                 :database "db"
                                                 :stages   [{:lib/type    :mbql.stage/mbql
                                                             :source-card card-eid}]}}}]))))))
+
+(defn- habit-analysis-with-display-settings
+  "[[orders-habit-analysis]] whose display settings title the `TOTAL` column and link it to the Card with `card-id`."
+  [card-id]
+  (assoc (orders-habit-analysis)
+         :display.settings
+         {:column_settings {(str "[\"ref\",[\"field\"," (mt/id :orders :total) ",null]]")
+                            {:column_title   "Total"
+                             :click_behavior {:type "link" :linkType "question" :targetId card-id}}}}))
+
+(deftest product-analysis-display-settings-round-trip-test
+  (testing "the display settings of a product analysis export with references and import back with ids"
+    (mt/with-temp [:model/Card       {target-id :id target-eid :entity_id} {}
+                   :model/Collection {coll-id :id}                          {}
+                   :model/Card       card                                   {:collection_id    coll-id
+                                                                             :type             :product-analysis
+                                                                             :product_analysis (habit-analysis-with-display-settings target-id)}]
+      (let [db-name  (t2/select-one-fn :name :model/Database :id (mt/id))
+            exported (extract-one :model/Card card)
+            [row]    (serialization/import :model/Card [exported])]
+        (is (= {:column_settings {(str "[\"ref\",[\"field\",[\"" db-name "\",\"PUBLIC\",\"ORDERS\",\"TOTAL\"],null]]")
+                                  {:column_title   "Total"
+                                   :click_behavior {:type "link" :linkType "question" :targetId target-eid}}}}
+               (get-in exported [:product_analysis :display.settings])))
+        (is (= {:column_settings {(str "[\"ref\",[\"field\"," (mt/id :orders :total) ",null]]")
+                                  {:column_title   "Total"
+                                   :click_behavior {:type "link" :linkType "question" :targetId target-id}}}}
+               (get-in row [:product_analysis :display.settings])))))))
+
+(deftest product-analysis-display-settings-dependencies-test
+  (testing "a Card depends on the Card the display settings of its product analysis link to"
+    (mt/with-temp [:model/Card {target-id :id target-eid :entity_id} {}]
+      (let [analysis (habit-analysis-with-display-settings target-id)]
+        (is (contains? (first (queries.serialization/export-dependencies [{:product_analysis analysis}]))
+                       [:model/Card target-id]))
+        (is (contains? (first (queries.serialization/import-dependencies
+                               [{:product_analysis (export-analysis analysis)}]))
+                       [:model/Card target-eid]))))))
