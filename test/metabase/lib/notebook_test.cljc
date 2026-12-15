@@ -56,6 +56,19 @@
         (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}]
                (diagnostics (assoc stage :joins [(assoc join :fields fields)]))))))))
 
+(deftest ^:parallel first-stage-transformed-join-fields-test
+  (let [join  {:alias "People", :stages [table]}
+        field [:field {:join-alias "People", :temporal-unit :default} 4]]
+    (doseq [[label option] [["Temporal bucketing" {:temporal-unit :month}]
+                            ["Binning" {:binning {:strategy :num-bins, :num-bins 10}}]]]
+      (testing label
+        (let [projected (update field 1 merge option)
+              stage     (assoc table :fields [projected])]
+          (doseq [fields [:all [field]]]
+            (is (= [{:path [:stages 0 :fields 0], :reason :explicit-join-field}]
+                   (diagnostics (assoc stage :joins [(assoc join :fields fields)])))))
+          (is (empty? (diagnostics (assoc stage :joins [(assoc join :fields [projected])])))))))))
+
 (deftest ^:parallel after-ungrouped-summary-test
   (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}
         empty-stage {:lib/type :mbql.stage/mbql}]

@@ -2072,6 +2072,12 @@ function(bin) {
   limit even for wide-breakout pivots. Above this threshold, we fall back to `$unionWith`."
   10000)
 
+(defn- limit-stage [limit]
+  ;; MongoDB requires a positive $limit. An always-false match preserves the pipeline projections.
+  (if (zero? limit)
+    {$match {$expr {$eq [1 0]}}}
+    {$limit limit}))
+
 (defn- effective-pivot-limit
   "Smallest row-count ceiling we can confirm for `query`'s pivot output: the MBQL stage `:limit` and/or
   `:constraints :max-results`, whichever is tighter. Returns `nil` when neither is set."
@@ -2192,7 +2198,7 @@ function(bin) {
                                                            (:query pipeline-ctx))
                                                      (find-source-collection query query)))
         tail-stages       (cond-> [{$sort outer-sort}]
-                            effective-limit (conj {$limit effective-limit}))
+                            effective-limit (conj (limit-stage effective-limit)))
         pivot-stages      (into shape-stages tail-stages)
         projections       (into breakout-aliases
                                 cat
@@ -2383,7 +2389,7 @@ function(bin) {
   (let [limit (lib/current-limit query stage-number)]
     (if-not limit
       pipeline-ctx
-      (update pipeline-ctx :query conj {$limit limit}))))
+      (update pipeline-ctx :query conj (limit-stage limit)))))
 
 ;;; ------------------------------------------------------ page ------------------------------------------------------
 

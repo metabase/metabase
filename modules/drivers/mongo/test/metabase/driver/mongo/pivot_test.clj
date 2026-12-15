@@ -148,6 +148,9 @@
       (let [pipeline (compile-pivot q :max-results 10000)]
         (is (= "$limit" (first (keys (last pipeline)))))
         (is (= 10000    (get (last pipeline) "$limit")))))
+    (testing "a zero limit matches no rows"
+      (is (= {"$match" {"$expr" {"$eq" [1 0]}}}
+             (last (compile-pivot (assoc-in q [:stages 0 :limit] 0))))))
     (testing "no effective limit means no tail $limit"
       (let [pipeline (compile-pivot q :max-results nil)]
         (is (not= "$limit" (first (keys (last pipeline)))))))))
