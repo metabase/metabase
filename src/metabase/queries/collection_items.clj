@@ -14,7 +14,7 @@
 
 (mu/defn fully-parameterized?
   "Given a Card, returns `true` if its query is fully parameterized."
-  [{query :dataset_query, :as _card} :- ::queries.schema/card]
+  [{query :dataset_query, :as _card} :- ::queries.schema/card.partial]
   (if (empty? query)
     true
     (lib/fully-parameterized-query? query)))
@@ -34,7 +34,7 @@
   (-> (dissoc row :authority_level :icon :personal_owner_id :dataset_query :table_id :query_type :is_upload :namespace
               :document_id)
       (update :dashboard #(when % (select-keys % [:id :name :moderation_status])))
-      (assoc :fully_parameterized (fully-parameterized? (select-keys row [:dataset_query])))))
+      (assoc :fully_parameterized (fully-parameterized? (select-keys row [:id :collection_id :dataset_query])))))
 
 (defn- assoc-based-on-upload
   "Assoc `:based_on_upload` onto each of the model `rows` that is based on an upload."

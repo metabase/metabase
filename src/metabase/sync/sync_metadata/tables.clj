@@ -347,7 +347,7 @@
   (let [names (into [] (comp (map :name) (distinct)) tables)]
     (if (seq names)
       (m/index-by table-name+schema
-                  (sync.db/tables-by-name (into [:model/Table :id :name :schema :data_authority :active] keys-to-update)
+                  (sync.db/tables-by-name (into [:model/Table :id :db_id :name :schema :data_authority :active] keys-to-update)
                                           (u/the-id database)
                                           names))
       {})))

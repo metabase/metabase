@@ -745,7 +745,9 @@
                         (map :name))))))))))
 
 (def ^:private millisecond-card
-  {:name                   "Card with dimension is unixtimestmap"
+  {:id                     1
+   :collection_id          nil
+   :name                   "Card with dimension is unixtimestmap"
    :visualization_settings {:graph.dimensions ["timestamp"]
                             :graph.metrics ["severity"]}
    :display                :line

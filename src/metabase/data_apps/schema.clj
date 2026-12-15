@@ -83,23 +83,28 @@
    bytes?
    [:fn {:error/message "must be less than 10 MiB"} #(<= (alength ^bytes %) max-bundle-bytes)]])
 
+(mr/def ::data-app.row
+  "Every column of a DataApp, with its default if it has one. The schemas of a DataApp select theirs from it and say
+  which they require."
+  [:map {:closed true}
+   [:id                     ms/PositiveInt]
+   [:entity_id              ms/NanoIdString]
+   [:slug                   ::slug]
+   [:name                   ::name]
+   [:allowed_hosts          ::allowed-hosts]
+   [:bundle_path            ::bundle-path]
+   [:bundle                 [:maybe ::bundle]]
+   [:enabled                [:maybe :boolean]]
+   [:created_at             [:maybe ms/TemporalInstant]]
+   [:updated_at             [:maybe ms/TemporalInstant]]
+   [:description            ::description]
+   [:version                [:and {:default 1} ::version]]
+   [:resource_collection_id [:maybe ms/PositiveInt]]
+   [:bundle_hash            [:maybe :string]]])
+
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
-  [:map {:closed true}
-   [:id              ms/PositiveInt]
-   [:entity_id       {:optional true} [:maybe ms/NanoIdString]]
-   [:slug            {:optional true} ::slug]
-   [:name            {:optional true} ::name]
-   [:allowed_hosts   {:optional true} ::allowed-hosts]
-   [:bundle_path     {:optional true} ::bundle-path]
-   [:bundle          {:optional true} [:maybe ::bundle]]
-   [:bundle_hash     {:optional true} [:maybe :string]]
-   [:enabled         {:optional true} [:maybe :boolean]]
-   [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:description     {:optional true} ::description]
-   [:version         {:optional true} ::version]
-   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
+  [:require-only ::data-app.row [:id]])
 
 (mr/def ::data-app-preview
   "A data app's dev preview: the slug its manifest declares, whether or not the app exists on the instance."
@@ -114,30 +119,21 @@
 
 (mr/def ::data-app.update
   "What an update of a data app takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id ms/PositiveInt]
-   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
-   [:slug                   {:optional true} :string]
-   [:name                   {:optional true} :string]
-   [:allowed_hosts          {:optional true} [:maybe [:sequential :string]]]
-   [:bundle_path            {:optional true} :string]
-   [:bundle                 {:optional true} [:maybe [:or bytes? :string]]]
-   [:enabled                {:optional true} [:maybe :boolean]]
-   [:created_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:description            {:optional true} [:maybe :string]]
-   [:version                {:optional true} [:maybe :int]]
-   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
+  [:partial
+   [:select-keys ::data-app.row
+    [:id :entity_id :slug :name :allowed_hosts :bundle_path :bundle :enabled :created_at :updated_at :description
+     :version :resource_collection_id]]
+   [:id]
+   [:slug :name :bundle_path]])
 
 (mr/def ::data-app.create
   "What creating a DataApp takes, as a caller gives it, before the hooks of the model normalize it: the columns of an
   update without the `:id`, and the slug, name and bundle path."
-  [:merge
-   (mut/dissoc ::data-app.update :id)
-   [:map
-    [:slug        :string]
-    [:name        :string]
-    [:bundle_path :string]]])
+  [:partial
+   [:select-keys ::data-app.row
+    [:entity_id :slug :name :allowed_hosts :bundle_path :bundle :enabled :created_at :updated_at :description
+     :version :resource_collection_id]]
+   [:slug :name :bundle_path]])
 
 (mr/def ::query-stage-spec
   "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table
@@ -164,9 +160,11 @@
   manifest, and its bundle as a resource file."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::data-app [:entity_id :slug :name :description :version :allowed_hosts]]
+    [:require-only
+     [:select-keys ::data-app.row [:entity_id :slug :name :description :version :allowed_hosts]]
+     [:entity_id :slug :name :version]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:collection       {:optional true} [:maybe ::lib.schema.id/collection]]
-     [:path             {:optional true} ::bundle-path]
+     [:path             ::bundle-path]
      [:serdes/resources {:optional true} [:map-of :string :string]]]]])

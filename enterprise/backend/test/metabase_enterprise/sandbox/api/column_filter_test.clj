@@ -19,7 +19,7 @@
   (testing "filter-fields-by-card returns fields unchanged when card has no dataset_query"
     (let [fields [{:id 1 :name "A"}]]
       (is (= fields (col-filter/filter-fields-by-card
-                     {:id 1 :dataset_query nil :result_metadata []}
+                     {:id 1 :collection_id nil :result_metadata []}
                      fields))))))
 
 (deftest empty-result-metadata-fails-closed-test
@@ -37,10 +37,10 @@
            for the full rationale."
     (let [mbql-query          (lib/query meta/metadata-provider (meta/table-metadata :venues))
           native-query        (lib/native-query meta/metadata-provider "SELECT 1")
-          mbql-card-empty-md  {:id 1 :dataset_query mbql-query :result_metadata []}
-          mbql-card-nil-md    {:id 2 :dataset_query mbql-query :result_metadata nil}
-          native-card-empty   {:id 3 :dataset_query native-query :result_metadata []}
-          native-card-nil     {:id 4 :dataset_query native-query :result_metadata nil}
+          mbql-card-empty-md  {:id 1 :collection_id nil :dataset_query mbql-query :result_metadata []}
+          mbql-card-nil-md    {:id 2 :collection_id nil :dataset_query mbql-query :result_metadata nil}
+          native-card-empty   {:id 3 :collection_id nil :dataset_query native-query :result_metadata []}
+          native-card-nil     {:id 4 :collection_id nil :dataset_query native-query :result_metadata nil}
           fields              [{:id 1 :name "A"} {:id 2 :name "B"} {:id 3 :name "C"}]]
       (testing "MBQL card with empty result_metadata filters everything out"
         (is (= [] (col-filter/filter-fields-by-card mbql-card-empty-md fields))))

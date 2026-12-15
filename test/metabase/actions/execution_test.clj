@@ -323,6 +323,8 @@
   (let [action {:id                     1
                 :name                   "Refund"
                 :type                   :query
+                :model_id               nil
+                :collection_id          nil
                 :parameters             [{:id "p-order" :slug "order_id" :name "Order ID" :type :number}
                                          {:id "p-status" :slug "status" :name "Status" :type :text}
                                          {:id "p-note" :slug "note" :name "Note" :type :text}]

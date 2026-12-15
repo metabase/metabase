@@ -3,6 +3,7 @@
    from the REST card endpoints so the REST API and the MCP `question_write` tool run the exact
    same checks and can't drift apart."
   (:require
+   [malli.util :as mut]
    [metabase.api.common :as api]
    [metabase.embedding.validation :as embedding.validation]
    [metabase.events.core :as events]
@@ -13,9 +14,19 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
+
+(mr/def ::card-updates
+  "The changes a request makes to a Card: what an update takes without its `:id`, and the tab of the Dashboard the Card
+  moves to."
+  [:merge
+   (mut/dissoc ::queries.schema/card.update :id)
+   [:map {:closed true}
+    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]]])
 
 (mu/defn check-card-can-be-saved!
   "Throw a 400 when a `:metric` card's `dataset-query` can't be saved. No-op for other card types."
@@ -62,7 +73,7 @@
 (mu/defn- check-allowed-to-modify-query
   "If the query is being modified, check that we have data permissions to run the query."
   [card-before-updates :- ::queries.schema/card
-   card-updates        :- ::queries.schema/card]
+   card-updates        :- ::card-updates]
   (when (api/column-will-change? (:dataset_query card-before-updates) (get card-updates :dataset_query ::api/not-provided))
     (query-perms/check-run-permissions-for-queries [(dissoc (:dataset_query card-updates) :query-permissions/perms)])))
 
@@ -76,7 +87,7 @@
 
 (mu/defn- check-update-result-metadata-data-perms
   [card-before-updates :- ::queries.schema/card
-   card-updates        :- ::queries.schema/card]
+   card-updates        :- ::card-updates]
   (when (api/column-will-change? (:result_metadata card-before-updates) (get card-updates :result_metadata ::api/not-provided))
     (let [database-id (some :database_id [card-before-updates card-updates])
           result-metadata (:result_metadata card-updates)]
@@ -110,7 +121,7 @@
 (mu/defn check-allowed-to-update-card!
   "Throws unless the current user may apply `card-updates` to `card-before-update`."
   [card-before-update :- ::queries.schema/card
-   card-updates       :- ::queries.schema/card]
+   card-updates       :- ::card-updates]
   (check-embedding-enabled-to-change-embedding card-before-update card-updates)
   (api/update-check card-before-update card-updates)
   (queries.card/check-updated-goal-references [[card-before-update card-updates]])

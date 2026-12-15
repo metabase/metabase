@@ -45,6 +45,7 @@
 
 (def test-card
   {:id 1
+   :collection_id nil
    :visualization_settings
    {:graph.metrics ["NumPurchased"]
     :graph.dimensions ["Price"]

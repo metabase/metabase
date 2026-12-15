@@ -905,11 +905,6 @@
                          :parameters        serialization/parameters-transform}
    :children            {:tabs      :model/DashboardTab
                          :dashcards :model/DashboardCard}
-   :defaults            {:archived                false
-                         :archived_directly       false
-                         :auto_apply_filters      true
-                         :enable_embedding        false
-                         :show_in_getting_started false}
    :import-dependencies dashboards.serialization/import-dependencies
    :export-dependencies dashboards.serialization/export-dependencies
    :before-load         dashboards.serialization/before-load

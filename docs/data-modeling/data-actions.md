@@ -23,7 +23,7 @@ You can run data actions in two ways:
 
 Unlike [model actions](./models/actions/introduction.md), data actions don't belong to a [model](./models/models.md), and you can't add data actions as buttons to dashboards. For a [dashboard button](../dashboards/actions.md), use a model action.
 
-If you [sync the Library](./semantic-layer/library.md#versioning-the-library) with [Remote Sync](semantic-layer/remote-sync.md), your data actions sync with it.
+If you [sync the Library](./semantic-layer/library.md#versioning-the-library) with [Git integration](semantic-layer/git-integration.md), your data actions sync with it.
 
 ## Databases that support data actions
 

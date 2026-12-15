@@ -93,7 +93,6 @@
    :copy                [:name :description :entity_id :use_verified_content]
    :transform           {:collection_id (serialization/fk-transform :model/Collection)}
    :children            {:prompts :model/MetabotPrompt}
-   :defaults            {:use_verified_content false}
    :storage-paths       storage-paths
    :import-dependencies import-dependencies
    :insert!             create-metabots!

@@ -47,14 +47,6 @@
    ::channel.schema/channel.type
    (deferred-tru "Must be a namespaced channel. E.g: channel/http")))
 
-(defn- channel-body-schema
-  [common-entries & {:keys [details-optional?]}]
-  [:merge
-   (into [:map {:closed true}] common-entries)
-   (conj (channel.schema/details-by-type :details-optional? details-optional?)
-         [nil [:map {:closed true}
-               [:details {:optional true} [:maybe ::channel.schema/channel.details]]]])])
-
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -63,11 +55,13 @@
   "Create a channel"
   [_route-params
    _query-params
-   {channel-name :name, :as body} :- (channel-body-schema
-                                      [[:name        ms/NonBlankString]
+   {channel-name :name, :as body} :- [:merge
+                                      [:map {:closed true}
+                                       [:name        ms/NonBlankString]
                                        [:description {:optional true} [:maybe ms/NonBlankString]]
                                        [:type        ChannelType]
-                                       [:active      {:optional true} [:maybe {:default true} :boolean]]])]
+                                       [:active      {:optional true} [:maybe {:default true} :boolean]]]
+                                      ::channel.schema/channel.details-by-type]]
   (api/create-check :model/Channel body)
   (when (channel.db/channel-name-exists? channel-name)
     (throw (ex-info "Channel with that name already exists" {:status-code 409
@@ -93,12 +87,13 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   body :- (channel-body-schema
-            [[:name        {:optional true} [:maybe ms/NonBlankString]]
+   body :- [:merge
+            [:map {:closed true}
+             [:name        {:optional true} [:maybe ms/NonBlankString]]
              [:description {:optional true} [:maybe ms/NonBlankString]]
              [:type        {:optional true} [:maybe ChannelType]]
              [:active      {:optional true} [:maybe :boolean]]]
-            :details-optional? true)]
+            ::channel.schema/channel.changed-details-by-type]]
   (api/write-check (channel.db/channel id))
   (models.channel/update-channels! [(assoc body :id id)])
   (channel.db/channel id))
@@ -140,7 +135,9 @@
   "Test a channel connection"
   [_route-params
    _query-params
-   {:keys [type details]} :- (channel-body-schema
-                              [[:type ChannelType]])]
+   {:keys [type details]} :- [:merge
+                              [:map {:closed true}
+                               [:type ChannelType]]
+                              ::channel.schema/channel.details-by-type]]
   (api/create-check :model/Channel {:type type, :details details})
   (test-channel-connection! type details))

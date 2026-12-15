@@ -829,8 +829,6 @@
    :transform           {:document      documents.serialization/document-transform
                          :collection_id (serialization/fk-transform :model/Collection)
                          :creator_id    serialization/user-transform}
-   :defaults            {:archived          false
-                         :archived_directly false}
    :import-dependencies documents.serialization/import-dependencies
    :export-dependencies documents.serialization/export-dependencies
    :insert!             create-documents!

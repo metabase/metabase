@@ -40,7 +40,10 @@
                      (actions/select-actions-for-ids action-ids))]
     (t2/hydrate (mi/readable actions) :creator :can_write)))
 
-(api.macros/defendpoint :get "/public" :- [:sequential ::actions.schema/action]
+(api.macros/defendpoint :get "/public"
+  :- [:sequential [:require-only
+                   [:select-keys ::actions.schema/action [:name :id :public_uuid :model_id]]
+                   [:name :id :public_uuid :model_id]]]
   "Fetch a list of Actions with public UUIDs. These actions are publicly-accessible *if* public sharing is enabled."
   []
   (perms/check-has-application-permission :setting)

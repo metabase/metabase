@@ -311,7 +311,7 @@
                                                 :data_authority :unconfigured
                                                 :is_writable    false}]
       ;; Simulate what happens during sync: the driver reports both tables as writable
-      (let [select-cols (into [:model/Table :id :name :schema :data_authority] @#'sync-tables/keys-to-update)]
+      (let [select-cols (into [:model/Table :id :db_id :name :schema :data_authority] @#'sync-tables/keys-to-update)]
         (#'sync-tables/update-tables-metadata-if-needed!
          #{{:name "computed_table" :schema nil :is_writable true}}
          #{(t2/select-one select-cols :id (:id computed-table))}
@@ -338,7 +338,7 @@
                                         :initial_sync_status     "complete"
                                         :is_writable             false
                                         :data_authority          :unconfigured}]
-      (let [select-cols        (into [:model/Table :id :name :schema :data_authority]
+      (let [select-cols        (into [:model/Table :id :db_id :name :schema :data_authority]
                                      @#'sync-tables/keys-to-update)
             matching-metadata  {:name                    "stable_table"
                                 :schema                  nil
