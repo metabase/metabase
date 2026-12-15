@@ -266,3 +266,25 @@
       (testing "the unsubscribe email is built from the notification with every recipient"
         (is (= {:users #{(mt/user->id :crowberto)} :groups #{group-id} :raw #{"outside@example.com"}}
                (handler-recipients @emailed)))))))
+
+(deftest sandboxed-caller-of-a-dashboard-notification-test
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "recipients-test dashboard group"}]
+    (notification.tu/with-dashboard-notification
+      [notification {:notification {:creator_id (mt/user->id :rasta)}
+                     :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ?"}]
+                     :handlers     [{:channel_type :channel/email
+                                     :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                                    {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}
+                                                    {:type :notification-recipient/group :permissions_group_id group-id}
+                                                    {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]}]}]
+      (let [id       (:id notification)
+            url      (str "notification/" id)
+            original (stored-recipients id)]
+        (testing "a sandboxed caller sees only themselves, no group they are not in, and the raw values"
+          (sandboxed
+           (is (= {:users #{(mt/user->id :rasta)} :groups #{} :raw #{"outside@example.com"}}
+                  (handler-recipients (mt/user-http-request :rasta :get 200 url))))))
+        (testing "an unchanged read-then-update keeps the recipients hidden from the caller"
+          (sandboxed
+           (mt/user-http-request :rasta :put 200 url (dissoc (mt/user-http-request :rasta :get 200 url) :creator_id)))
+          (is (= original (stored-recipients id))))))))

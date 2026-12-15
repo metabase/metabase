@@ -18,6 +18,7 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.schema :as notification.schema]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -96,6 +97,45 @@
              (some handler-touches-template? existing-handlers))
      (api/check-403 (mi/can-write? (t2/hydrate (t2/instance :model/ChannelTemplate {}) :can_write))))))
 
+;; Dashboard notifications keep the options of the dashboard subscriptions they replace: user and raw-email
+;; recipients, and the hourly, daily, weekly and monthly schedules. Card notifications and system events are unaffected.
+
+(defn- dashboard-notification?
+  [notification]
+  (= :notification/dashboard (some-> (:payload_type notification) keyword)))
+
+(defn- check-dashboard-recipients!
+  "Throw a 400 if a handler of the dashboard notification `body` has a group recipient."
+  [body]
+  (when (and (dashboard-notification? body)
+             (some #(= :notification-recipient/group (some-> (:type %) keyword))
+                   (mapcat :recipients (:handlers body))))
+    (throw (ex-info (tru "Dashboard notifications cannot have group recipients.") {:status-code 400}))))
+
+(defn- check-dashboard-schedule!
+  "Throw a 400 unless the dashboard notification `body` has exactly one cron subscription, and it is an hourly, daily,
+  weekly or monthly schedule at minute 0."
+  [body]
+  (when (dashboard-notification? body)
+    (let [crons (filter #(= :notification-subscription/cron (some-> (:type %) keyword)) (:subscriptions body))]
+      (when-not (and (= 1 (count crons))
+                     (u.cron/representable-schedule? (:cron_schedule (first crons))))
+        (throw (ex-info (tru "Dashboard notifications need exactly one hourly, daily, weekly or monthly schedule.")
+                        {:status-code 400}))))))
+
+(defn- check-dashboard-id-unchanged!
+  "Throw a 400 if `body` moves the dashboard notification `existing` to another dashboard."
+  [body existing]
+  (when (and (dashboard-notification? body)
+             (not= (get-in body [:payload :dashboard_id]) (get-in existing [:payload :dashboard_id])))
+    (throw (ex-info (tru "The dashboard of a dashboard notification cannot be changed.") {:status-code 400}))))
+
+(defn- check-dashboard-notification!
+  "The checks of a dashboard notification request `body` that the shared schemas do not make."
+  [body]
+  (check-dashboard-recipients! body)
+  (check-dashboard-schedule! body))
+
 (defn- check-request-shape
   "Throws a 400 unless `value` is valid for `schema`, the request schema of the endpoint that shares the entry function
   with the tools that call it directly."
@@ -124,12 +164,13 @@
 
 (defn list-notifications
   "List notifications. See `GET /` for parameters."
-  [{:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive]}]
+  [{:keys [creator_id creator_or_recipient_id recipient_id card_id dashboard_id payload_type include_inactive]}]
   (->> (notification.db/notifications-matching
         {:creator-id               creator_id
          :creator-or-recipient-id  creator_or_recipient_id
          :recipient-id             recipient_id
          :card-id                  card_id
+         :dashboard-id             dashboard_id
          :payload-type             payload_type
          :include-inactive?        include_inactive})
        (into [] (map t2.realize/realize))
@@ -150,20 +191,23 @@
   - `creator_id`: if provided returns only notifications created by this user
   - `recipient_id`: if provided returns only notification that has recipient_id as a recipient
   - `creator_or_recipient_id`: if provided returns only notification that has user_id as creator or recipient
-  - `card_id`: if provided returns only notification that has card_id as payload"
+  - `card_id`: if provided returns only notification that has card_id as payload
+  - `dashboard_id`: if provided returns only notification that has dashboard_id as payload"
   [_route-params
-   {:keys [creator_id creator_or_recipient_id recipient_id card_id include_inactive payload_type]} :-
+   {:keys [creator_id creator_or_recipient_id recipient_id card_id dashboard_id include_inactive payload_type]} :-
    [:map {:closed true}
     [:creator_id              {:optional true} ms/PositiveInt]
     [:recipient_id            {:optional true} ms/PositiveInt]
     [:creator_or_recipient_id {:optional true} ms/PositiveInt]
     [:card_id                 {:optional true} ms/PositiveInt]
+    [:dashboard_id            {:optional true} ms/PositiveInt]
     [:include_inactive        {:optional true} ms/BooleanValue]
     [:payload_type            {:optional true} [:maybe (into [:enum] models.notification/notification-types)]]]]
   (list-notifications {:creator_id              creator_id
                        :recipient_id            recipient_id
                        :creator_or_recipient_id creator_or_recipient_id
                        :card_id                 card_id
+                       :dashboard_id            dashboard_id
                        :include_inactive        include_inactive
                        :payload_type            payload_type}))
 
@@ -231,6 +275,7 @@
   [notification-info :- ::CreateNotificationParams]
   (check-request-shape ::CreateNotificationParams notification-info)
   (check-handler-templates! (:handlers notification-info))
+  (check-dashboard-notification! notification-info)
   (api/create-check :model/Notification notification-info)
   (let [notification (models.notification/hydrate-notification
                       (first (models.notification/create-notifications! [notification-info])))]
@@ -311,6 +356,8 @@
   (let [existing-notification (fetch-notification id)]
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))
+    (check-dashboard-notification! body)
+    (check-dashboard-id-unchanged! body existing-notification)
     (let [body (-> body
                    (body-with-authoritative-ids existing-notification)
                    (recipients/restore-hidden-recipients existing-notification))]
@@ -363,6 +410,7 @@
   [_route _query body :- ::CreateNotificationParams request]
   (check-no-resource-templates! (:handlers body))
   (check-inline-channels! (:handlers body))
+  (check-dashboard-notification! body)
   (api/create-check :model/Notification body)
   (models.notification/validate-email-handlers! (:handlers body))
   (let [notification (-> body

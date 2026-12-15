@@ -132,14 +132,15 @@
 
 (mu/defn notifications-matching
   "Reducible Notifications, optionally narrowed to `creator-id`, `creator-or-recipient-id` (a User who is either the
-  creator or a recipient), `recipient-id`, `card-id`, and `payload-type`; active Notifications only unless
+  creator or a recipient), `recipient-id`, `card-id`, `dashboard-id`, and `payload-type`; active Notifications only unless
   `include-inactive?` is given."
-  [{:keys [creator-id creator-or-recipient-id recipient-id card-id payload-type include-inactive?]}
+  [{:keys [creator-id creator-or-recipient-id recipient-id card-id dashboard-id payload-type include-inactive?]}
    :- [:map {:closed true}
        [:creator-id               {:optional true} [:maybe ::lib.schema.id/user]]
        [:creator-or-recipient-id  {:optional true} [:maybe ms/PositiveInt]]
        [:recipient-id             {:optional true} [:maybe ms/PositiveInt]]
        [:card-id                  {:optional true} [:maybe ::lib.schema.id/card]]
+       [:dashboard-id             {:optional true} [:maybe ms/PositiveInt]]
        [:payload-type             {:optional true} [:maybe [:or :keyword :string]]]
        [:include-inactive?        {:optional true} [:maybe :boolean]]]]
   (t2/reducible-select
@@ -171,6 +172,14 @@
            [:= :nc.id :notification.payload_id]
            [:= :notification.payload_type "notification/card"]])
          (sql.helpers/where [:= :nc.card_id card-id]))
+
+     dashboard-id
+     (-> (sql.helpers/left-join
+          [(t2/table-name :model/NotificationDashboard) :nd]
+          [:and
+           [:= :nd.id :notification.payload_id]
+           [:= :notification.payload_type "notification/dashboard"]])
+         (sql.helpers/where [:= :nd.dashboard_id dashboard-id]))
 
      (not (true? include-inactive?))
      (sql.helpers/where [:= :notification.active true])
