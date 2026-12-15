@@ -114,8 +114,8 @@
     (str "  - Two-factor authentication (authenticator app): "
          (cond
            (:confirmed_at totp) (str "set up " (doctor.common/format-time (:confirmed_at totp)) ". Unless two-factor enforcement "
-                                     "is off, each password or LDAP sign-in asks for a code from the app or a "
-                                     "recovery code")
+                                     "is off, each password or LDAP sign-in asks for a code from the app, a "
+                                     "recovery code, or a code by email when Metabase can send email")
            totp                 "setup started, not finished"
            :else                "not set up"))))
 

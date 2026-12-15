@@ -81,6 +81,7 @@
     (let [out (user-status "kite.red@example.com")]
       (is (str/includes? out "  - Password reset forced by an admin: yes."))
       (is (re-find #"  - Two-factor authentication \(authenticator app\): set up \S+\. Unless two-factor" out))
+      (is (str/includes? out "a recovery code, or a code by email when Metabase can send email"))
       (testing "it never shows the two-factor secret or the recovery codes"
         (is (not (str/includes? out "JBSWY3DPEHPK3PXP")))
         (is (not (str/includes? out "code-1")))))))
