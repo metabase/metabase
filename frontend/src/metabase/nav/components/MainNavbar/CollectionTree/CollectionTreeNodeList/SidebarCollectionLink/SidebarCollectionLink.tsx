@@ -1,5 +1,5 @@
 import cx from "classnames";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import { forwardRef } from "react";
 import { t } from "ttag";
 
@@ -134,6 +134,11 @@ const SidebarCollectionLinkContent = forwardRef<
 
   useExpandOnHover({ isHovered, isExpanded, onToggleExpand });
 
+  const handleToggleClick = (event: MouseEvent) => {
+    event.stopPropagation();
+    onToggleExpand();
+  };
+
   const handleKeyDown = (event: KeyboardEvent) => {
     const shouldToggle =
       hasChildren &&
@@ -180,7 +185,7 @@ const SidebarCollectionLinkContent = forwardRef<
         pr={0}
         hidden={!hasChildren}
         aria-label={isExpanded ? t`Collapse` : t`Expand`}
-        onClick={onToggleExpand}
+        onClick={handleToggleClick}
       >
         <TreeNode.ExpandToggleIcon
           isExpanded={isExpanded}

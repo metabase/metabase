@@ -301,11 +301,18 @@
   (t2/delete! table))
 
 (mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
+  "Delete the rows of the search index `table` for `model` and `model-ids`.
+  Rows are found first and deleted by primary key. On MySQL and MariaDB, a delete by `(model, model_id)` that matches
+  no row locks the gap where the row would be until the transaction ends, so concurrent index writers deadlock."
   [table      :- [:or :keyword :string]
    model      :- [:or :keyword :string]
    model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [batch]
+                     (if-let [row-ids (seq (t2/select-fn-vec :id table :model model :model_id [:in batch]))]
+                       (t2/delete! table :id [:in row-ids])
+                       0))
+                   model-ids))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
