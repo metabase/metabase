@@ -40,11 +40,8 @@
             sandboxes)))
 
 (defenterprise enforced-sandboxes-for-user
-  "Given a user-id, returns the set of sandboxes that should be enforced for the provided user ID. This result is cached
-  for the duration of a request in [[metabase.permissions.data-permissions/*sandboxes-for-user*]].
-
-  WARNING: This should NOT be used directly for sandboxing enforcement. Use `*sandboxes-for-user*` or
-  `enforced-sandboxes-for-tables` below, so that the cache is used."
+  "The sandboxes enforced for `user-id`, or nil when no user ID is supplied.
+  For request-scoped caching, call `perms/sandboxes-for-user` or [[enforced-sandboxes-for-tables]]."
   ;; This needs to be `:none` because we need to be able to decide whether sandboxing is *configured* for a user, even
   ;; if the feature isn't actually available to be enforced. (This way, we can block all requests that *would
   ;; otherwise be* sandboxed when sandboxing is turned off.)
@@ -52,10 +49,11 @@
   [user-id]
   (when user-id
     (let [memberships (sandbox.db/user-sandboxes-with-group-ids user-id)
-          sandboxes   (into [] (comp (filter :table_id) (map #(dissoc % :membership_group_id))) memberships)]
-      (if (seq sandboxes)
+          rows        (for [row memberships :when (:table_id row)]
+                        (dissoc row :membership_group_id))]
+      (if (seq rows)
         (let [user-group-ids           (into #{} (map :membership_group_id) memberships)
-              sandboxes                (set (t2/hydrate sandboxes :table))
+              sandboxes                (set (t2/hydrate rows :table))
               group-id->sandboxes      (group-by :group_id sandboxes)
               group-id->impersonations (group-by :group_id (sandbox.db/impersonations-for-groups user-group-ids))]
           (enforced-sandboxes sandboxes user-group-ids group-id->sandboxes group-id->impersonations))

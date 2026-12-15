@@ -134,40 +134,30 @@
       (premium-features/assert-has-feature :database-routing (tru "Database Routing"))
       (driver.u/lib-database destination-id))))
 
+(defn- routes-on-value? [value]
+  (if (nil? value)
+    (not api/*is-superuser?*)
+    (not= "__METABASE_ROUTER__" value)))
+
 (defenterprise routed-user?
-  "Whether the current user's queries against ANY router database they can view data from resolve to a destination
-  database rather than the router itself, mirroring [[router-db->destination-db-id*]]. Routers whose
-  `:perms/view-data` is `:blocked` for the user are ignored: they cannot run anything against them, so routing there
-  doesn't change what they see. A user whose attribute is the `__METABASE_ROUTER__` sentinel is not routed. A superuser
-  missing the attribute defaults to the router, so is not routed, but a superuser whose attribute names a destination
-  database is routed like anyone else. A non-admin missing the attribute would be refused at query time, so counts as
-  routed here (fail closed). Uses `:feature :none` so a routed user is recognized even when the `:database-routing`
-  feature is momentarily unavailable. Throws if no current user is bound."
+  "Whether any router the current user can access would route them away from the router or refuse their query.
+  A missing attribute counts as routed for non-admins only.
+  The `__METABASE_ROUTER__` sentinel always selects the router itself.
+  Throws if no current user is bound."
+  ;; Recognize routed users even when the database routing feature is temporarily unavailable.
   :feature :none
   []
-  (boolean
-   (if api/*current-user-id*
-     (let [attributes        (api/current-user-attributes)
-           routes-on-value?  (fn [value]
-                               (if (nil? value)
-                                 (not api/*is-superuser?*)
-                                 (not= "__METABASE_ROUTER__" value)))]
-       ;; An admin needs an explicit routing value. If none of their attributes can route them,
-       ;; no configured router can change the answer.
-       (when (or (not api/*is-superuser?*) (some routes-on-value? (vals attributes)))
-         (let [routing-db-ids (into []
-                                    (keep (fn [[db-id attribute-name]]
-                                            (when (routes-on-value? (get attributes attribute-name))
-                                              db-id)))
-                                    (database-routing.db/all-router-user-attributes))]
-           (some #(not= :blocked %)
-                 (vals (perms/some-table-in-database-permissions-for-user (perms/user-info api/*current-user-id*)
-                                                                          :perms/view-data
-                                                                          routing-db-ids))))))
-     ;; If no *current-user-id* is bound we can't check for routing, so we should throw in this case to avoid
-     ;; returning `false` for users who should actually be routed.
-     (throw (ex-info (str (tru "No current user found"))
-                     {:status-code 403})))))
+  (when-not api/*current-user-id*
+    (throw (ex-info (str (tru "No current user found")) {:status-code 403})))
+  (let [attributes (api/current-user-attributes)]
+    (boolean
+     (when (or (not api/*is-superuser?*) (some routes-on-value? (vals attributes)))
+       (let [router-ids (for [[db-id attribute] (database-routing.db/all-router-user-attributes)
+                              :when (routes-on-value? (get attributes attribute))]
+                          db-id)
+             access     (perms/some-table-in-database-permissions-for-user
+                         (perms/user-info api/*current-user-id*) :perms/view-data router-ids)]
+         (some #(not= :blocked %) (vals access)))))))
 
 (defenterprise routing-token-for-db
   "Database-routing fingerprint for the current user on router `db-id` (the resolved destination

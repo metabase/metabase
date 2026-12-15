@@ -64,8 +64,8 @@
 
 (deftest impersonated-user-test
   (mt/with-premium-features #{:advanced-permissions}
-    (testing "Returns true when a user has an active connection impersonation policy"
-      (with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+    (testing "Only members of the group with the impersonation policy count as impersonated"
+      (with-impersonations! {:impersonations [{:db-id (mt/id), :attribute "KEY"}]
                              :attributes     {"KEY" "VAL"}}
         (t2/with-call-count [call-count]
           (is (impersonation.util/impersonated-user?))
@@ -74,8 +74,8 @@
           (t2/with-call-count [call-count]
             (is (false? (impersonation.util/impersonated-user?)))
             (is (= 1 (call-count)))))))
-    (testing "Returns false if current user is a superuser, even if they are in a group with an impersonation policy in place"
-      (with-impersonations-for-user! :crowberto {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+    (testing "Superusers are exempt even when their group has an impersonation policy"
+      (with-impersonations-for-user! :crowberto {:impersonations [{:db-id (mt/id), :attribute "KEY"}]
                                                  :attributes     {"KEY" "VAL"}}
         (is (not (impersonation.util/impersonated-user?)))))
     (testing "An exception is thrown if no user is bound"
@@ -86,7 +86,7 @@
 
 (deftest impersonated-user-without-advanced-permissions-feature-test
   (testing "A configured impersonation policy is still reported when the `:advanced-permissions` feature is unavailable (e.g. token check failing)"
-    (with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+    (with-impersonations! {:impersonations [{:db-id (mt/id), :attribute "KEY"}]
                            :attributes     {"KEY" "VAL"}}
       (mt/with-premium-features #{}
         (is (impersonation.util/impersonated-user?))))))
