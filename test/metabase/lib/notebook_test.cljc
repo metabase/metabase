@@ -1,7 +1,9 @@
 (ns metabase.lib.notebook-test
   (:require
    [clojure.test :refer [deftest is testing]]
-   [metabase.lib.notebook :as notebook]))
+   [metabase.lib.core :as lib]
+   [metabase.lib.notebook :as notebook]
+   [metabase.lib.test-metadata :as meta]))
 
 ;;; The fixtures are hand-written stages, not queries built with Lib, because Lib cannot build several of these
 ;;; shapes (a summary inside a join source, an empty intervening stage), and the diagnostics read only which clause
@@ -58,6 +60,22 @@
               {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
              (diagnostics (merge stage clauses {:limit 0})))))
     (is (empty? (diagnostics (merge stage clauses {:breakout breakout}))))))
+
+(deftest ^:parallel keep-window-aggregation-sort-and-limit-test
+  (let [created-at (meta/field-metadata :orders :created-at)
+        total      (meta/field-metadata :orders :total)
+        offset     (lib/offset total -1)
+        base-query (lib/query meta/metadata-provider (meta/table-metadata :orders))]
+    (doseq [[description aggregation] [["Offset" offset]
+                                       ["Offset in an arithmetic expression" (lib/+ offset 1)]]]
+      (testing description
+        (is (= [{:path [:stages 0 :limit], :reason :ungrouped-summary}
+                {:path [:stages 0 :order-by], :reason :ungrouped-summary}]
+               (-> base-query
+                   (lib/aggregate aggregation)
+                   (lib/order-by created-at :asc)
+                   (lib/limit 2)
+                   notebook/hidden-clauses)))))))
 
 (deftest ^:parallel later-stage-summary-fields-rewrite-test
   (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields, :rewrite :remove-clause}]

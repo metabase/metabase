@@ -2,10 +2,12 @@
   "Diagnostics for operations the notebook cannot expose for editing."
   (:refer-clojure :exclude [empty? some])
   (:require
+   [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.stage.util :as lib.stage.util]
    [metabase.lib.util :as lib.util]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match]
    [metabase.util.performance :refer [empty? some]]))
 
 (mr/def ::query
@@ -58,14 +60,21 @@
     {:path   (conj path :joins j :stages i clause)
      :reason :join-source}))
 
+(defn- window-or-saved-aggregation? [expression]
+  (or (lib.schema.aggregation/window-aggregation-expression? expression)
+      (match/match-one expression [#{:metric :measure} _ _] true)))
+
 (defn- redundant-clause? [stage clause reason]
   (case reason
     ;; The query processor drops field selections in summarizing stages.
     :later-stage-fields (or (seq (:aggregation stage)) (seq (:breakout stage)))
-    :ungrouped-summary  (case clause
-                          :order-by true
-                          :limit    (pos-int? (:limit stage))
-                          false)
+    ;; A window can depend on sort order and return more than one row. Saved aggregations can expand into windows.
+    :ungrouped-summary  (and (case clause
+                               :order-by true
+                               :limit    (pos-int? (:limit stage))
+                               false)
+                             (not (some window-or-saved-aggregation?
+                                        (concat (:aggregation stage) (:expressions stage)))))
     false))
 
 (mu/defn hidden-clauses :- [:sequential [:map
