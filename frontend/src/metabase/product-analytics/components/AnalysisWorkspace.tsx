@@ -32,9 +32,9 @@ import { getDrillValues } from "../drills/drill";
 import { getDrillMode } from "../drills/drill-mode";
 import { createNewAnalysis } from "../new-analysis";
 import {
-  getAnalysisRoleColumnSettings,
+  getAnalysisRoleColumns,
   getRoleColumnChanges,
-  getTableRoleColumnSettings,
+  getTableRoleColumns,
 } from "../role-column-changes";
 import { SegmentDragProvider } from "../segment-drag";
 import { addSegmentFilter } from "../segments";
@@ -199,7 +199,7 @@ export const AnalysisWorkspace = ({
         ? getRoleColumnChanges({
             query: eventQuery,
             table: eventTable,
-            settings: analysisInfo,
+            analysisColumns: analysisInfo,
           })
         : [],
     [eventTable, eventQuery, analysisInfo],
@@ -216,13 +216,12 @@ export const AnalysisWorkspace = ({
   // The toast's undo runs later, after other changes may have been made.
   const onChangeAnalysisRef = useLatest(onChangeAnalysis);
   const handleUpdateRoleColumns = () => {
-    const analysisRoleColumnSettings =
-      getAnalysisRoleColumnSettings(roleColumnChanges);
-    onChangeAnalysis(getTableRoleColumnSettings(roleColumnChanges));
+    const analysisRoleColumns = getAnalysisRoleColumns(roleColumnChanges);
+    onChangeAnalysis(getTableRoleColumns(roleColumnChanges));
     sendToast({
       message: t`Updated to the new event settings`,
       actionLabel: t`Undo`,
-      action: () => onChangeAnalysisRef.current(analysisRoleColumnSettings),
+      action: () => onChangeAnalysisRef.current(analysisRoleColumns),
     });
   };
 

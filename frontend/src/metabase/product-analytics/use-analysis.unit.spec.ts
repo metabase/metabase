@@ -30,7 +30,6 @@ import {
 
 import {
   createHabitAnalysis,
-  createJsHabitAnalysis,
   getColumnUniqueKey,
   getHabitDrill,
   getTableQuery,
@@ -56,7 +55,7 @@ const CARD_DATASET: Dataset = createMockDataset({
 });
 
 type SetupOpts = {
-  isTableLoaded?: boolean;
+  hasAnalysis?: boolean;
   dataset?: Parameters<typeof setupAdhocQueryEndpoint>[0];
   cardDataset?: Dataset | Promise<Dataset>;
   changes?: LibAnalysis.AnalysisChanges;
@@ -70,7 +69,7 @@ type HookProps = {
 };
 
 const setup = ({
-  isTableLoaded = true,
+  hasAnalysis = true,
   dataset = HABIT_DATASET,
   cardDataset = CARD_DATASET,
   changes = {},
@@ -79,7 +78,7 @@ const setup = ({
   setupAdhocQueryEndpoint(dataset);
   setupCardQueryEndpoints(createMockCard({ id: CARD_ID }), cardDataset);
   const initialProps: HookProps = {
-    changes: isTableLoaded ? changes : undefined,
+    changes: hasAnalysis ? changes : undefined,
     cardId,
   };
   // Every render's result, including the ones `rerender` doesn't return.
@@ -144,14 +143,23 @@ describe("useAnalysis", () => {
     });
   });
 
-  it("gives the analysis to save", () => {
+  it("gives the analysis to save, with the table's role columns", () => {
     const { result } = setup({ changes: { granularity: "week" } });
+    const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
-    expect(result.current.productAnalysis).toEqual(
-      createJsHabitAnalysis(EVENT_TABLE, SAMPLE_PROVIDER, {
-        granularity: "week",
-      }),
-    );
+    expect(
+      LibAnalysis.displayInfo(
+        LibAnalysis.fromJsAnalysis(
+          SAMPLE_PROVIDER,
+          checkNotNull(result.current.productAnalysis),
+        ),
+      ),
+    ).toMatchObject({
+      kind: "habit",
+      granularity: "week",
+      "columns.person": getColumnUniqueKey(tableQuery, "USER_ID"),
+      "columns.timestamp": getColumnUniqueKey(tableQuery, "CREATED_AT"),
+    });
   });
 
   it("runs the card it's given instead, and shows its result as the card", async () => {
@@ -166,10 +174,10 @@ describe("useAnalysis", () => {
     expect(getRunRequests()).toHaveLength(0);
   });
 
-  it("runs the card it's given before the table loads, and not again once it has", async () => {
+  it("runs the card it's given before there's an analysis, and not again once there is", async () => {
     const { result, rerender } = setup({
       cardId: CARD_ID,
-      isTableLoaded: false,
+      hasAnalysis: false,
     });
 
     await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));

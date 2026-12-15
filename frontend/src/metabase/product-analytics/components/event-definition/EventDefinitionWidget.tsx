@@ -8,6 +8,7 @@ import type { SegmentId } from "metabase-types/api";
 
 import {
   addSegmentToEvent,
+  areEventsEqual,
   getConditionsName,
   getEventQuery,
 } from "../../event-definition";
@@ -48,7 +49,8 @@ export const EventDefinitionWidget = ({
   const [editing, setEditing] = useState<{
     value: AnalysisEvent | null;
   } | null>(null);
-  const isEditing = editing !== null && editing.value === value;
+  const isEditing =
+    editing !== null && areEventsEqual(tableQuery, editing.value, value);
 
   const handleSubmit = (newEvent: AnalysisEvent) => {
     onChange(newEvent);

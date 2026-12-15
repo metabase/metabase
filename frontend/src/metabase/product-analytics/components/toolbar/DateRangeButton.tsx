@@ -7,8 +7,7 @@ import {
 } from "metabase/date-filters";
 import { DatePicker } from "metabase/querying/common/components/DatePicker";
 import { Button, Icon, Popover } from "metabase/ui";
-
-import { parseDateRange } from "../../date-range";
+import * as LibAnalysis from "metabase-lib/analysis";
 
 /**
  * The operators dashboard date filters offer. "Is empty" and "Not empty" have
@@ -30,7 +29,7 @@ type DateRangeButtonProps = {
 
 export const DateRangeButton = ({ value, onChange }: DateRangeButtonProps) => {
   const [isOpened, setIsOpened] = useState(false);
-  const dateRange = parseDateRange(value);
+  const dateRange = LibAnalysis.parseDateRange(value);
 
   return (
     <Popover opened={isOpened} position="bottom-end" onChange={setIsOpened}>

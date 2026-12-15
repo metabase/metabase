@@ -2,15 +2,18 @@ import { act } from "@testing-library/react";
 
 import { renderHookWithProviders } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { JsProductAnalysis } from "metabase-types/api";
 
+import { findReturnedColumn } from "./columns";
 import {
   ORDERS_EVENT_TABLE,
   createJsHabitAnalysis,
   getHabitDrill,
   getHabitQuery,
+  getTableQuery,
 } from "./test-utils";
 import { decodeAnalysis, encodeAnalysis } from "./url-state";
 import { useStoredAnalysis } from "./use-stored-analysis";
@@ -46,22 +49,31 @@ const setup = ({ hash = "", savedAnalysis = SAVED }: SetupOpts = {}) => {
 };
 
 describe("useStoredAnalysis", () => {
-  it("has no analysis until the saved one is known", () => {
-    const { result } = renderHookWithProviders(
-      () =>
-        useStoredAnalysis({
-          savedAnalysis: undefined,
-          metadataProvider: SAMPLE_PROVIDER,
-        }),
-      {
-        withRouter: true,
-        initialRoute: `${PATH}${SEARCH}#${encodeAnalysis(SAVED)}`,
-      },
-    );
+  describe("before the saved analysis is known", () => {
+    const setupUnknown = (hash: string) =>
+      renderHookWithProviders(
+        () =>
+          useStoredAnalysis({
+            savedAnalysis: undefined,
+            metadataProvider: SAMPLE_PROVIDER,
+          }),
+        { withRouter: true, initialRoute: `${PATH}${SEARCH}${hash}` },
+      );
 
-    expect(result.current.analysis).toBeUndefined();
-    expect(result.current.analysisInfo).toBeUndefined();
-    expect(result.current.hasUnsavedChanges).toBe(false);
+    it("has no analysis, and counts a hash as a query change", () => {
+      const { result } = setupUnknown(`#${encodeAnalysis(SAVED)}`);
+
+      expect(result.current.analysis).toBeUndefined();
+      expect(result.current.analysisInfo).toBeUndefined();
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(result.current.hasUnsavedQueryChanges).toBe(true);
+    });
+
+    it("counts no query change without a hash", () => {
+      const { result } = setupUnknown("");
+
+      expect(result.current.hasUnsavedQueryChanges).toBe(false);
+    });
   });
 
   it("starts from the saved analysis, with no unsaved changes", () => {
@@ -171,6 +183,41 @@ describe("useStoredAnalysis", () => {
       expect(result.current.hasUnsavedQueryChanges).toBe(false);
     },
   );
+
+  it("counts an event's new name as unsaved, but not as a query change", () => {
+    const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_EVENT_TABLE.id);
+    const total = checkNotNull(findReturnedColumn(tableQuery, "TOTAL"));
+    const conditions = Lib.filters(
+      Lib.filter(
+        tableQuery,
+        -1,
+        Lib.numberFilterClause({ operator: ">", column: total, values: [100] }),
+      ),
+      -1,
+    );
+    const { result } = setup({
+      savedAnalysis: getJsAnalysis({
+        "habit.active": { name: null, conditions },
+      }),
+    });
+
+    act(() =>
+      result.current.onChangeAnalysis({
+        "habit.active": { name: "Big orders", conditions },
+      }),
+    );
+
+    expect(result.current.hasUnsavedChanges).toBe(true);
+    expect(result.current.hasUnsavedQueryChanges).toBe(false);
+  });
+
+  it("counts a change the query can't be built with as a query change", () => {
+    const { result } = setup();
+
+    act(() => result.current.onChangeAnalysis({ date_range: "2026-04" }));
+
+    expect(result.current.hasUnsavedQueryChanges).toBe(true);
+  });
 
   it("counts a query change made alongside a display change", () => {
     const { result } = setup();

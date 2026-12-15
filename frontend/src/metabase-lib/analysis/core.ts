@@ -3,11 +3,7 @@ import { t } from "ttag";
 import * as ML from "cljs/metabase.lib.js";
 // The date range is a stopgap that crosses the module tiers: the backend's
 // date parser doesn't run in cljs, so the frontend's parser builds the filter.
-import {
-  type DatePickerValue,
-  deserializeDateParameterValue,
-  getDateFilterClause,
-} from "metabase/date-filters";
+import { getDateFilterClause } from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import type {
   DatasetQuery,
@@ -22,6 +18,7 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import { parseDateRange } from "./date-range";
 import type {
   Analysis,
   AnalysisChanges,
@@ -259,14 +256,6 @@ export function eventQuery(analysis: Analysis): Lib.Query {
   );
 }
 
-function parseDateRange(dateRange: string): DatePickerValue {
-  const value = deserializeDateParameterValue(dateRange);
-  if (value === null || value.type === "month" || value.type === "quarter") {
-    throw new Error(`Invalid date range ${dateRange}`);
-  }
-  return value;
-}
-
 function getDateRangeFilter(
   query: Lib.Query,
   timestampColumnKey: Lib.ColumnUniqueKey,
@@ -278,19 +267,24 @@ function getDateRangeFilter(
   if (timestampColumn === undefined) {
     throw new Error(t`Couldn't find the Event time column`);
   }
-  return getDateFilterClause(timestampColumn, parseDateRange(dateRange));
+  const value = parseDateRange(dateRange);
+  if (value === undefined) {
+    throw new Error(`Invalid date range ${dateRange}`);
+  }
+  return getDateFilterClause(timestampColumn, value);
 }
 
-// The cljs planner, which takes the analysis as it's stored, with
-// `base_query` as a query. Lib's own planner takes an `Analysis`.
+// Lib's planner, which takes Lib's own analysis.
 function planQuery(analysis: Analysis): Lib.Query {
   const { metadataProvider, json } = unwrap(analysis);
-  const analysisState = {
-    ...json,
-    base_query: Lib.fromJsQuery(metadataProvider, json.base_query),
-  };
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
-  return ML.analysis_state_to_mbql(analysisState) as Lib.Query;
+  const libAnalysis: unknown = ML.analysis_from_js_analysis(
+    metadataProvider,
+    json,
+  );
+  // It's exported as a multimethod, which JS can only call with `call`.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- the cljs module has no types
+  return ML.analysis_compile_to_query.call(null, libAnalysis) as Lib.Query;
 }
 
 /**

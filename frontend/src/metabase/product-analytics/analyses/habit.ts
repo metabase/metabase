@@ -12,15 +12,14 @@ import {
   getSeriesColorSlot,
   getSeriesSettings,
 } from "./series-settings";
-import type { AnalysisConfig, CommonSettingsOptions } from "./types";
+import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
 const PERIODS_COLUMN = "periods";
 const PEOPLE_COLUMN = "people";
 const BREAKOUT_COLUMN = "breakout";
 
-const HABIT_OPTIONS: CommonSettingsOptions = {
-  counting: ["person"],
+const HABIT_OPTIONS: ToolbarOptions = {
   granularity: ["day", "week"],
 };
 

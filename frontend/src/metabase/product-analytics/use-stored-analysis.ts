@@ -58,7 +58,8 @@ type UseStoredAnalysisResult = {
   hasUnsavedChanges: boolean;
   /**
    * Whether an unsaved change is to more than the chart's display, so the
-   * analysis no longer runs what was saved.
+   * analysis no longer runs what was saved. Until `analysis` is known, any
+   * hash counts, so that the saved card doesn't run only to be replaced.
    */
   hasUnsavedQueryChanges: boolean;
   onChangeAnalysis: (changes: LibAnalysis.AnalysisChanges) => void;
@@ -114,11 +115,10 @@ export const useStoredAnalysis = ({
   );
   const hasUnsavedQueryChanges = useMemo(
     () =>
-      hasUnsavedChanges &&
-      analysis !== undefined &&
-      savedAnalysis !== undefined &&
-      !areQueriesEqual(analysis, savedAnalysis),
-    [hasUnsavedChanges, analysis, savedAnalysis],
+      analysis !== undefined && savedAnalysis !== undefined
+        ? hasUnsavedChanges && !areQueriesEqual(analysis, savedAnalysis)
+        : hash !== "",
+    [hasUnsavedChanges, analysis, savedAnalysis, hash],
   );
   // Whether the hash can be empty for `newAnalysis`: it's the saved one,
   // without a drill.

@@ -11,7 +11,7 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
-import type { CommonSettingsOptions } from "../analyses/types";
+import type { ToolbarOptions } from "../analyses/types";
 import type { RoleColumnChange } from "../role-column-changes";
 
 import { EventTablePicker } from "./EventTablePicker";
@@ -28,7 +28,7 @@ type AnalysisToolbarProps = {
   isTableLoading: boolean;
   isTablePickerInitiallyOpened: boolean;
   analysisInfo: LibAnalysis.AnalysisDisplayInfo | undefined;
-  options: CommonSettingsOptions;
+  options: ToolbarOptions;
   display: CardDisplayType | undefined;
   vizSettings: VisualizationSettings | undefined;
   query: Lib.Query | undefined;

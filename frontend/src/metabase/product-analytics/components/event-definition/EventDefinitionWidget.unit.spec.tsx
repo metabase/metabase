@@ -152,6 +152,19 @@ describe("EventDefinitionWidget", () => {
     expect(screen.getByText("Any event")).toBeInTheDocument();
   });
 
+  it("keeps the editor open, with its draft, when it's given the same event again", async () => {
+    const { onChange, setValue } = setup({ value: createEvent("Big orders") });
+    await userEvent.click(screen.getByText("Big orders"));
+    const nameInput = screen.getByTestId("event-definition-name");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Huge orders");
+
+    setValue(createEvent("Big orders"));
+
+    expect(screen.getByDisplayValue("Huge orders")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("closes the editor, dropping its draft, when the value changes some other way", async () => {
     const { onChange, setValue } = setup({ value: createEvent(null) });
     await userEvent.click(screen.getByText("Total is greater than 100"));

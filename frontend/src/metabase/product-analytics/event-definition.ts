@@ -16,6 +16,23 @@ export const getEventQuery = (
     tableQuery,
   );
 
+/**
+ * Whether two events have the same name and conditions. An analysis gives a new
+ * object for its event whenever the table's metadata changes.
+ */
+export const areEventsEqual = (
+  tableQuery: Lib.Query,
+  event1: AnalysisEvent | null,
+  event2: AnalysisEvent | null,
+): boolean =>
+  event1 === null || event2 === null
+    ? event1 === event2
+    : event1.name === event2.name &&
+      Lib.areQueriesEqual(
+        Lib.toJsQuery(getEventQuery(tableQuery, event1)),
+        Lib.toJsQuery(getEventQuery(tableQuery, event2)),
+      );
+
 /** The event whose conditions are the query's filters. */
 export const getQueryEventDefinition = (
   query: Lib.Query,

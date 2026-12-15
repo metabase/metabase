@@ -367,6 +367,17 @@ describe("SavedAnalysisPage", () => {
     expect(getQueryRuns()).toHaveLength(1);
   });
 
+  it("opens with unsaved changes from the URL, running only the changed analysis", async () => {
+    const hash = encodeAnalysis(getAnalysis({ granularity: "day" }));
+    setup({ initialRoute: `/product-analysis/${CARD.id}#${hash}` });
+
+    expect(
+      await screen.findByRole("button", { name: "by day" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
+    expect(getCardRuns()).toHaveLength(0);
+  });
+
   it("saves a copy with unsaved changes without asking to discard them", async () => {
     const { router } = setup();
     // The created card's id, as the create endpoint's mock gives it.

@@ -4,7 +4,6 @@ import type * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
-  ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
   VisualizationSettings,
@@ -18,9 +17,8 @@ export type AnalysisInfo<K extends ProductAnalyticsKind> = Extract<
   { kind: K }
 >;
 
-/** The values a kind of analysis offers for each common setting. */
-export type CommonSettingsOptions = {
-  counting: readonly ProductAnalysisCounting[];
+/** What a kind of analysis offers in the toolbar. */
+export type ToolbarOptions = {
   granularity: readonly ProductAnalysisGranularity[];
 };
 
@@ -42,7 +40,7 @@ export type ColorSlot = {
 };
 
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
-  options: CommonSettingsOptions;
+  options: ToolbarOptions;
   SetupSettings: ComponentType<SetupSettingsProps<K>>;
   getTitle: (info: AnalysisInfo<K>) => string;
   getDisplay: (info: AnalysisInfo<K>) => CardDisplayType;

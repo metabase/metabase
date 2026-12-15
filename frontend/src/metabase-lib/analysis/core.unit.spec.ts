@@ -1,6 +1,10 @@
+import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type {
   DatetimeUnit,
   EventTableSettings,
@@ -8,7 +12,13 @@ import type {
   RowValue,
   TableId,
 } from "metabase-types/api";
-import { ORDERS_ID, PEOPLE_ID } from "metabase-types/api/mocks/presets";
+import { createMockSegment } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  PEOPLE_ID,
+  createOrdersTable,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 import { isJsProductAnalysis, isObject } from "metabase-types/guards";
 
 import * as LibAnalysis from "./core";
@@ -32,20 +42,22 @@ const PEOPLE_EVENT_SETTINGS: EventTableSettings = {
 };
 
 type SetupOpts = {
+  metadataProvider?: Lib.MetadataProvider;
   tableId?: TableId;
   eventSettings?: EventTableSettings;
   changes?: AnalysisChanges;
 };
 
 const setup = ({
+  metadataProvider = SAMPLE_PROVIDER,
   tableId = ORDERS_ID,
   eventSettings = ORDERS_EVENT_SETTINGS,
   changes = {},
 }: SetupOpts = {}): Analysis =>
   LibAnalysis.updateAnalysis(
     LibAnalysis.fromTableMetadata(
-      SAMPLE_PROVIDER,
-      checkNotNull(Lib.tableMetadata(SAMPLE_PROVIDER, tableId)),
+      metadataProvider,
+      checkNotNull(Lib.tableMetadata(metadataProvider, tableId)),
       "habit",
       eventSettings,
     ),
@@ -241,6 +253,55 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, toJsonText(jsAnalysis)),
       ),
     ).toEqual(jsAnalysis);
+  });
+
+  it("keep a segment as a filter and as an event's condition", () => {
+    const segment = createMockSegment({
+      id: 1,
+      table_id: ORDERS_ID,
+      name: "Discounted",
+    });
+    const metadataProvider = createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [
+          createSampleDatabase({
+            tables: [createOrdersTable({ segments: [segment] })],
+          }),
+        ],
+      }),
+    });
+    const eventQuery = LibAnalysis.eventQuery(setup({ metadataProvider }));
+    const conditions = Lib.filters(
+      Lib.filter(
+        eventQuery,
+        STAGE_INDEX,
+        checkNotNull(Lib.segmentMetadata(eventQuery, segment.id)),
+      ),
+      STAGE_INDEX,
+    );
+    const jsAnalysis = LibAnalysis.toJsAnalysis(
+      setup({
+        metadataProvider,
+        changes: {
+          filters: conditions,
+          "habit.active": { name: null, conditions },
+        },
+      }),
+    );
+
+    const analysis = LibAnalysis.fromJsAnalysis(
+      metadataProvider,
+      toJsonText(jsAnalysis),
+    );
+
+    const filterQuery = LibAnalysis.filterQuery(analysis);
+    const event = checkNotNull(
+      LibAnalysis.displayInfo(analysis)["habit.active"],
+    );
+    expect(getFilterNames(filterQuery)).toEqual(["Discounted"]);
+    expect(getClauseNames(eventQuery, STAGE_INDEX, event.conditions)).toEqual([
+      "Discounted",
+    ]);
   });
 
   it("fill in the settings a saved analysis can leave out", () => {
