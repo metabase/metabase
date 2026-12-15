@@ -282,6 +282,8 @@ The file holds, per model, only these and schemas shared between files:
 - A property whose schema differs in one variant is replaced there: `(assoc properties :format [:enum :rows "rows"])`.
 - A boolean column with a default in the database has it in its property, `[:boolean {:default false}]`. It must equal
   the `:defaults` of the model's SerDes spec (`specs-match-schema-boolean-defaults-test`).
+- Another column that takes no null has its default in its property too, like `[:schema {:default "fixed"} ::dashboard.width]`,
+  and the external schema requires it, so a file can leave it out (`schemas-require-non-null-columns-test`).
 - When a `schema.clj` has several models, each map is named `<model>-properties`. A model with a single schema
   needs no map of properties.
 - `.create` and `.update` are for the write functions. An endpoint has its own request schema, right above it in the API

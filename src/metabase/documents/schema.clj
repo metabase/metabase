@@ -117,5 +117,5 @@
   [:schema {:registry external-registry}
    (models.schema/map-of
     properties
-    {:required [:name :creator_id :archived :archived_directly :entity_id]
-     :optional [:document :content_type :collection_id :collection_position :serdes/meta]})])
+    {:required [:name :creator_id :archived :archived_directly :entity_id :content_type]
+     :optional [:document :collection_id :collection_position :serdes/meta]})])

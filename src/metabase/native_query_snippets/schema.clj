@@ -65,6 +65,6 @@
   "A NativeQuerySnippet as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    (models.schema/map-of
-    (assoc properties :template_tags ::lib.schema.template-tag/template-tag-map)
-    {:required [:name :content :creator_id :archived :archived_directly :entity_id]
-     :optional [:description :collection_id :template_tags :serdes/meta]})])
+    (assoc properties :template_tags [:schema {:default {}} ::lib.schema.template-tag/template-tag-map])
+    {:required [:name :content :creator_id :archived :archived_directly :entity_id :template_tags]
+     :optional [:description :collection_id :serdes/meta]})])

@@ -1,6 +1,7 @@
 (ns metabase.glossary.schema
   "Malli schemas for the glossary module."
   (:require
+   [metabase.config.core :as config]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.util.malli.registry :as mr]
@@ -47,6 +48,6 @@
   "A Glossary as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
-    properties
-    {:required [:term :definition :entity_id]
-     :optional [:creator_id :serdes/meta]})])
+    (assoc properties :creator_id [:schema {:default config/internal-mb-user-email} ::lib.schema.id/user])
+    {:required [:term :definition :entity_id :creator_id]
+     :optional [:serdes/meta]})])
