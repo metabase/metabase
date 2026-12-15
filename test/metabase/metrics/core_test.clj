@@ -75,7 +75,9 @@
         (metrics/sync-dimensions! :metadata/metric [id])
         (is (seq (:dimensions (metrics/compute-dimensions :metadata/metric id))))
         (is (seq (:dimensions (metrics.tu/metric-with-dimensions id))))
-        (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+        (is (= {:curated_dimensions               nil
+                :dimensions_for_downgrade         nil
+                :dimension_mappings_for_downgrade nil}
                (metrics.tu/stored-dimension-list id)))))))
 
 (deftest metric-default-dimensions-follow-the-table-test
@@ -379,7 +381,9 @@
         (testing "a card that is not a metric gets no dimensions"
           (is (nil? (:dimensions question'))))
         (testing "nothing is stored"
-          (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+          (is (= {:curated_dimensions               nil
+                  :dimensions_for_downgrade         nil
+                  :dimension_mappings_for_downgrade nil}
                  (metrics.tu/stored-dimension-list (:id blank)))))))))
 
 (deftest with-dimensions-skip-failures-test

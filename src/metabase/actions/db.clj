@@ -9,7 +9,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util :as u]
@@ -322,9 +321,9 @@
   "The query-relevant columns of the Card with `card-id`, plus its Collection id and display, or nil."
   [card-id :- ::lib.schema.id/card]
   ;; Spelled out rather than calling `metabase.queries.core/card-query-info`: `queries` loads `actions` (via
-  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load. `queries.card-schema` is the
-  ;; dependency-free namespace that exists for exactly this.
-  (t2/select-one (queries.card-schema/selection [:collection_id :database_id :display]) :id card-id))
+  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load.
+  (t2/select-one [:model/Card :id :entity_id :type :dataset_query :result_metadata :collection_id :database_id :display]
+                 :id card-id))
 
 (mu/defn dashboard-collection-id
   "The Collection id of the Dashboard with `dashboard-id`, or nil."
