@@ -471,7 +471,7 @@
               "-Xms12g"
               ;; normally CircleCI sets `CI` as an env var, so this is mostly to replicate that locally. Hawk will not
               ;; print the progress bar in output when this is set. Progress bars aren't very CI friendly
-              ;; lowercase to match the `CI=true` env var GitHub Actions sets; environ warns when they differ
+              ;; must match the case of the CI env var, or environ warns
               "-Dci=true"]}
 
   ;; include EE source code.
