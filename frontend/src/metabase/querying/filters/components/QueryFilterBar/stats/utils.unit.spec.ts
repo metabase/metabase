@@ -26,8 +26,10 @@ describe("getValueCountsQuery", () => {
   it("counts the rows by the column", () => {
     const query = createQuery();
 
-    const countsQuery = checkNotNull(
-      getValueCountsQuery(query, 0, findCategoryColumn(query)),
+    const countsQuery = getValueCountsQuery(
+      query,
+      0,
+      findCategoryColumn(query),
     );
 
     expect(
@@ -39,8 +41,10 @@ describe("getValueCountsQuery", () => {
   it("keeps the filters", () => {
     const { query } = createQueryWithNumberFilter();
 
-    const countsQuery = checkNotNull(
-      getValueCountsQuery(query, 0, findCategoryColumn(query)),
+    const countsQuery = getValueCountsQuery(
+      query,
+      0,
+      findCategoryColumn(query),
     );
 
     expect(getDisplayNames(countsQuery, Lib.filters(countsQuery, 0))).toEqual(
@@ -55,12 +59,10 @@ describe("getValueCountsQuery", () => {
       Lib.limit(Lib.orderBy(summarizedQuery, 0, sortColumn), 0, 10),
     );
 
-    const countsQuery = checkNotNull(
-      getValueCountsQuery(
-        query,
-        0,
-        findStringColumn(query, "PEOPLE", "SOURCE"),
-      ),
+    const countsQuery = getValueCountsQuery(
+      query,
+      0,
+      findStringColumn(query, "PEOPLE", "SOURCE"),
     );
 
     expect(Lib.stageCount(countsQuery)).toBe(1);

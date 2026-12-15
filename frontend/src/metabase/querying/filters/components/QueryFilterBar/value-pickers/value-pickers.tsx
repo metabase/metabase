@@ -8,6 +8,7 @@ import type { FieldId } from "metabase-types/api";
 
 import {
   canListFieldValues,
+  canRemapFieldValues,
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
 import { getDatePickerType } from "../dates";
@@ -15,6 +16,7 @@ import { replaceStageFilters } from "../trees-to-query";
 
 import { DateValuePicker } from "./DateValuePicker";
 import { FieldValuesList } from "./FieldValuesList";
+import { NumberValuePicker } from "./NumberValuePicker";
 
 type ValuePickerType =
   | {
@@ -27,9 +29,27 @@ type ValuePickerType =
       type: "date";
       column: Lib.ColumnMetadata;
       pickerType: DatePickerValueType;
-    };
+    }
+  | { type: "number"; column: Lib.ColumnMetadata };
 
 const LIST_OPERATORS = ["=", "!="];
+const SLIDER_OPERATORS = ["between", "=", "!=", ">", ">=", "<", "<="];
+
+const canShowSlider = (column: Lib.ColumnMetadata, operator: string) =>
+  SLIDER_OPERATORS.includes(operator) &&
+  Lib.isNumeric(column) &&
+  !Lib.isID(column) &&
+  !Lib.isCategory(column) &&
+  !Lib.isCoordinate(column);
+
+const canShowFieldValues = (
+  operator: string,
+  text: string,
+  canListValues: boolean,
+  canSearchValues: boolean,
+) =>
+  LIST_OPERATORS.includes(operator) &&
+  (canListValues || canSearchValues || text.trim() !== "");
 
 const getValuePickerType = (
   query: Lib.Query,
@@ -47,27 +67,29 @@ const getValuePickerType = (
     const pickerType = getDatePickerType(operator.operator);
     return pickerType ? { type: "date", column, pickerType } : null;
   }
-  if (Lib.isTemporal(column) || !LIST_OPERATORS.includes(operator.operator)) {
+  if (Lib.isTemporal(column)) {
     return null;
   }
 
   const fieldInfo = Lib.fieldSearchInfo(query, column);
-  const { fieldId, searchFieldId } = fieldInfo;
-  if (fieldId == null) {
+  const { fieldId } = fieldInfo;
+  if (canRemapFieldValues(fieldInfo)) {
+    // FIXME: Unimplemented (remapped values)
     return null;
+  }
+  if (canShowSlider(column, operator.operator)) {
+    return { type: "number", column };
   }
 
   const canListValues = canListFieldValues(fieldInfo);
   const canSearchValues = canSearchFieldValues(fieldInfo);
-  if (!canListValues && !canSearchValues && text.trim() === "") {
-    return null;
+  if (
+    fieldId != null &&
+    canShowFieldValues(operator.operator, text, canListValues, canSearchValues)
+  ) {
+    return { type: "field-values", fieldId, canListValues, canSearchValues };
   }
-  if (searchFieldId != null && fieldId !== searchFieldId) {
-    // FIXME: Unimplemented (remapped values)
-    return null;
-  }
-
-  return { type: "field-values", fieldId, canListValues, canSearchValues };
+  return null;
 };
 
 export const renderValuePicker = (
@@ -105,6 +127,14 @@ export const renderValuePicker = (
           props.onChange({ values: [value], shouldCommit: true })
         }
         onBack={props.onBack}
+      />
+    ))
+    .with({ type: "number" }, ({ column }) => (
+      <NumberValuePicker
+        {...props}
+        column={column}
+        baseQuery={baseQuery}
+        stageIndex={stageIndex}
       />
     ))
     .with(null, () => null)
