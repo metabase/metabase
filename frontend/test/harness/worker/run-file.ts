@@ -498,6 +498,7 @@ async function runHooksAndBody(
   hooks: HookChain,
 ): Promise<Failure | null> {
   let failure = await runBeforeEachAndBody(test, hooks.beforeEach);
+  await yieldMicrotaskTurnsBeforeAfterEach();
   setTestPhase("afterEach");
   for (const fn of hooks.afterEach) {
     // A hook that never settles would skip every cleanup after it, and the
@@ -513,6 +514,18 @@ async function runHooksAndBody(
     setTestPhase("between");
   });
   return failure;
+}
+
+// jest-circus awaits its own work between a test body and the first afterEach
+// hook, so work that the body left in promise chains goes on for that many
+// turns before afterEach. A request that app code sends a few awaits after a
+// render thus reaches fetch before the unmatched-route check, as under jest.
+const MICROTASK_TURNS_BEFORE_AFTER_EACH = 12;
+
+async function yieldMicrotaskTurnsBeforeAfterEach(): Promise<void> {
+  for (let turn = 0; turn < MICROTASK_TURNS_BEFORE_AFTER_EACH; turn++) {
+    await undefined;
+  }
 }
 
 // A test that already passed fails when async work it left behind starts
