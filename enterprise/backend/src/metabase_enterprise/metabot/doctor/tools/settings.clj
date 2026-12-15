@@ -248,12 +248,15 @@
     (every? #(str/includes? text %) (str/split (u/lower-case-en (str/trim query)) #"\s+"))))
 
 (defn- by-key
-  "The setting definition of `k`, a setting name or an environment variable, from `settings`, or nil."
+  "The setting definition of `k`, a setting name or an environment variable, from `settings`, or nil. The environment
+  variable of the `:deprecated-name` of a setting also finds it."
   [settings k]
   (let [k (u/lower-case-en (str/trim k))]
     (if (str/starts-with? k "mb_")
-      (some (fn [[setting-name setting]]
-              (when (= k (u/lower-case-en (setting/env-var-name setting-name))) setting))
+      (some (fn [[setting-name {:keys [deprecated-name] :as setting}]]
+              (when (some #(= k (u/lower-case-en (setting/env-var-name %)))
+                          (remove nil? [setting-name deprecated-name]))
+                setting))
             settings)
       (get settings (keyword (str/replace k #"^:" ""))))))
 
