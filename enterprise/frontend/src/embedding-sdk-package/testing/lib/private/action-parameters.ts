@@ -36,6 +36,19 @@ export function getActionParametersError(
     return `"${unknownName}" is not a parameter of the action`;
   }
 
+  const missingName = Object.keys(action.parameters).find((name) => {
+    const value = parameters[name];
+
+    return (
+      action.parameters[name].required === true &&
+      (value === undefined || value === null)
+    );
+  });
+
+  if (missingName !== undefined) {
+    return `"${missingName}" is required`;
+  }
+
   const mistyped = Object.entries(action.parameters).find(
     ([name, { jsType }]) => {
       const value = parameters[name];

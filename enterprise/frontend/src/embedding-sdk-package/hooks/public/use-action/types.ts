@@ -1,12 +1,6 @@
 /**
- * Public types for the `useAction` hook surface.
- *
- * The hook itself is schema-agnostic — the `ActionKind` union and the
- * discriminated `ActionResultForKind` shape it drives describe just the
- * kind / response surface. The `…FromDataAppSchema` helpers below layer on
- * top, deriving the hook's `TParameters` / `TKind` generics from a
- * data app's action definition; the hook never sees the
- * schema directly.
+ * Public types of `useAction`: the kinds, results and errors of an action, and
+ * the parameter and kind types derived from a `defineAction` definition.
  */
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
@@ -82,7 +76,7 @@ export type AnyActionResult =
  *     const message = error?.data?.message;
  *
  * `error.data.message` is the actionable diagnostic for end users.
- * `error.data.errors` is a per-field map (`{ <slug>: <message> }`) when the
+ * `error.data.errors` is a per-parameter map (`{ <name>: <message> }`) when the
  * backend reports parameter-level validation failures; it is `{}` for
  * whole-request failures (e.g. a foreign-key constraint:
  * `{ message: "Other rows refer to this row…", errors: {} }`).
@@ -118,11 +112,8 @@ export type ActionResultForKind<TKind extends ActionKind | undefined> =
           : AnyActionResult;
 
 // ============================================================================
-// Data App schema-derived helpers
-// ----------------------------------------------------------------------------
-// These read a single action definition of a data app
-// and derive the hook's `TParameters` / `TKind`. `useAction` applies them to a
-// `defineAction(...)` export, so a Data App writes neither generic.
+// Types derived from an action definition: `useAction` applies them to a
+// `defineAction(...)` export, so a data app writes neither generic.
 // ============================================================================
 
 /**
@@ -144,9 +135,7 @@ export type ActionParameterDefinition = {
 };
 
 /**
- * A data app action that writes a row of a table: the dev preview runs it
- * from its YAML file in the app's repository, without saving it, and a
- * production build runs the action `entityId` names.
+ * An implicit action of a data app: its `kind`, and its `parameters` by name.
  *
  * @category useAction
  */
@@ -185,9 +174,8 @@ type RequiredParameterNames<TParameters> = {
 
 /**
  * The parameters of an action definition, which type the hook's `execute`:
- * each typed by its `jsType`, and optional unless it is `required`. Falls back
- * to `Record<string, unknown>` if `TDefinition` is not a definition (e.g. a
- * bare numeric id).
+ * each typed by its `jsType`, and optional unless it is `required`. A required
+ * parameter takes a value, not `null`, which the database would refuse.
  *
  * @category useAction
  * @notExported ActionParamValue
@@ -199,8 +187,9 @@ export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
   >;
 }
   ? {
-      [TName in RequiredParameterNames<TParameters>]: ActionParamValue<
-        TParameters[TName]
+      [TName in RequiredParameterNames<TParameters>]: Exclude<
+        ActionParamValue<TParameters[TName]>,
+        null
       >;
     } & {
       [TName in Exclude<

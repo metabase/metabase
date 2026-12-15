@@ -40,6 +40,13 @@ defineQuery({
   columns: [ORDERS_COLUMNS.ID],
 });
 
+defineQuery({
+  entityId: "ordersQuestionEntity1",
+  columns: ORDERS_COLUMNS,
+  // @ts-expect-error the question holds the clauses; pass them as the dynamic query
+  filters: [filter(ORDERS_COLUMNS.STATUS, "=", "paid")],
+});
+
 const actionWithInvalidEntityId = {
   entityId: true,
   kind: "row/create",
@@ -114,6 +121,10 @@ function InvalidTypeFixtures() {
   // @ts-expect-error a query's rows hold only the columns of its definition
   const _missing = ordersResult.data?.rows[0]?.MISSING;
 
+  // @ts-expect-error a "Date" column holds an ISO string, not a Date
+  const _createdAt: Date | null | undefined =
+    ordersResult.data?.rows[0]?.CREATED_AT;
+
   // @ts-expect-error a query is a `defineQuery` definition, never an inline object
   useMetabaseQuery({
     entityId: "ordersQuestionEntity1",
@@ -170,6 +181,9 @@ function InvalidTypeFixtures() {
 
   // @ts-expect-error a required parameter can't be left out
   useAction(CreateOrder).execute({ amount: 10 });
+
+  // @ts-expect-error a required parameter takes a value, not null
+  useAction(CreateOrder).execute({ status: null });
 
   // @ts-expect-error `result` is discriminated by the action's kind
   void useAction(CreateOrder).result?.["rows-updated"];

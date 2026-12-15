@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
+import type { ActionParametersFromDefinition } from "embedding-sdk-package/hooks/public/use-action/types";
 import {
   type MetabaseTestOptions,
   MetabaseTestProvider,
@@ -12,7 +13,7 @@ import {
 import { mockDataAppAction, mockDataAppActionError } from "./data-app-actions";
 
 type RefundButtonProps = {
-  parameters: { id: number; status?: string };
+  parameters: ActionParametersFromDefinition<typeof REFUND_ORDER>;
 };
 
 type SetupOpts = {
@@ -101,7 +102,7 @@ describe("mockDataAppAction", () => {
     expect(refund.calls()).toHaveLength(0);
   });
 
-  it("rejects parameters that action does not have", async () => {
+  it("rejects a parameter the action does not have", async () => {
     const refund = mockDataAppAction(REFUND_ORDER, { "rows-updated": 1 });
 
     await setup({
@@ -113,6 +114,19 @@ describe("mockDataAppAction", () => {
     expect(
       await screen.findByText(/"note" is not a parameter of the action/),
     ).toBeInTheDocument();
+    expect(refund.calls()).toHaveLength(0);
+  });
+
+  it.each([
+    { name: "without", parameters: { status: "refunded" } },
+    { name: "with null for", parameters: { id: null } },
+  ])("rejects a call $name a required parameter", async ({ parameters }) => {
+    const refund = mockDataAppAction(REFUND_ORDER, { "rows-updated": 1 });
+
+    // @ts-expect-error `id` is required; the mock checks it at runtime too
+    await setup({ parameters, dataAppActions: [refund] });
+
+    expect(await screen.findByText(/"id" is required/)).toBeInTheDocument();
     expect(refund.calls()).toHaveLength(0);
   });
 });

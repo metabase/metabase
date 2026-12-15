@@ -128,5 +128,5 @@ function useMetabaseQueryObjectImpl(
  * Resolves a data app query into a query object that can be passed to SDK question components.
  */
 export const useMetabaseQueryObject =
-  // The implementation takes any query; the public signature checks the dynamic clauses against the static query.
+  // The implementation takes any query; the public signature checks the dynamic clauses against the query.
   useMetabaseQueryObjectImpl as UseMetabaseQueryObject;

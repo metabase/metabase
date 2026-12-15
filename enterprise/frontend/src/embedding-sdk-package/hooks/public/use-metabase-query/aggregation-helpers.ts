@@ -210,9 +210,11 @@ function namedSavedAggregation<TType extends "measure" | "metric">(
   };
 }
 
+/** @deprecated A data app query cannot aggregate a Measure; this serves apps built against an older SDK. */
 export function measure<const TMeasure extends SavedAggregation<"measure">>(
   measure: TMeasure,
 ): TMeasure;
+/** @deprecated A data app query cannot aggregate a Measure; this serves apps built against an older SDK. */
 export function measure<
   const TMeasure extends SavedAggregation<"measure">,
   const TName extends string,
@@ -227,9 +229,11 @@ export function measure(
   return options ? namedSavedAggregation(measure, options.name) : measure;
 }
 
+/** @deprecated A data app query cannot aggregate a Metric; this serves apps built against an older SDK. */
 export function metric<const TMetric extends SavedAggregation<"metric">>(
   metric: TMetric,
 ): TMetric;
+/** @deprecated A data app query cannot aggregate a Metric; this serves apps built against an older SDK. */
 export function metric<
   const TMetric extends SavedAggregation<"metric">,
   const TName extends string,

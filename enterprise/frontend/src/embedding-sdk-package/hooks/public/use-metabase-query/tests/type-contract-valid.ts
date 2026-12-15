@@ -124,7 +124,7 @@ function ValidTypeFixtures() {
   const { data } = useMetabaseQuery(ordersQuery);
   const id: number | null | undefined = data?.rows[0]?.ID;
   const status: string | null | undefined = data?.rows[0]?.STATUS;
-  const createdAt: string | Date | null | undefined = data?.rows[0]?.CREATED_AT;
+  const createdAt: string | null | undefined = data?.rows[0]?.CREATED_AT;
 
   void [id, status, createdAt];
 
@@ -192,9 +192,9 @@ function ValidTypeFixtures() {
     orderBys: [orderBy(createdMonth, "desc"), orderBy(total, "desc")],
   });
 
-  const regroupedMonth: string | Date | null | undefined =
+  const regroupedMonth: string | null | undefined =
     regroupedResult.data?.rows[0]?.created_month;
-  const regroupedYear: string | Date | null | undefined =
+  const regroupedYear: string | null | undefined =
     regroupedResult.data?.rows[0]?.created_year;
   const regroupedTotal: number | null | undefined =
     regroupedResult.data?.rows[0]?.total;

@@ -6,9 +6,13 @@ import type { DefinedQuery, MetabaseQueryDefinition } from "./types";
  * app's repository, and a production build runs the one the instance has.
  */
 export function defineQuery<const TQuery extends MetabaseQueryDefinition>(
-  query: TQuery,
+  // A clause here would do nothing: the question holds the query's clauses.
+  query: TQuery &
+    Record<Exclude<keyof TQuery, keyof MetabaseQueryDefinition>, never>,
 ): TQuery & DefinedQuery {
+  const definition: TQuery = query;
+
   // `DefinedQuery` has no runtime member, so the object is returned as is; the
   // cast only adds the mark that the query hooks require.
-  return query as TQuery & DefinedQuery;
+  return definition as TQuery & DefinedQuery;
 }

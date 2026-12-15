@@ -39,13 +39,14 @@ export type MetabaseQueryColumn = {
 
 /**
  * What `defineQuery` wraps: the question `entityId` names, and the columns it
- * returns by name.
+ * returns by name. `enabled: false` holds the query back.
  *
  * @category useMetabaseQuery
  */
 export type MetabaseQueryDefinition = {
   entityId: string;
   columns: Record<string, MetabaseQueryColumn>;
+  enabled?: boolean;
 };
 
 // `name` names the result column, which is how a later stage refers to it. A
@@ -155,8 +156,9 @@ type FirstSchemaColumn<TAggregation> = TAggregation extends {
   : SchemaColumn;
 
 /**
- * A Measure or Metric of an app built against an older SDK, whose queries
- * `aggregations.measure` and `aggregations.metric` still serve.
+ * A Measure or Metric of an app built against an older SDK. A data app query
+ * cannot aggregate one; `aggregations.measure` and `aggregations.metric` serve
+ * only those apps.
  */
 export type SavedAggregation<
   TType extends "measure" | "metric" = "measure" | "metric",
