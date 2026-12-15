@@ -4,7 +4,10 @@
   A value of a type that cannot hold a secret (boolean, number, keyword, timestamp) always shows. A `:sensitive?`
   setting never shows its value. Every other setting holds text or JSON, and [[text-settings]] decides for each one.
   `metabase-enterprise.metabot.doctor.tools.settings-test` fails when a registered setting of this kind has no
-  decision, so the person who adds a setting decides whether the doctor shows its value."
+  decision, so the person who adds a setting decides whether the doctor shows its value.
+
+  The visibility of a setting does not change the decision. Metabase shows an `:internal` setting to nobody, but such
+  a setting can be the cause of a problem, for example a network policy. So the tool shows it and marks it `internal`."
   (:require
    [metabase.util.malli :as mu]))
 
