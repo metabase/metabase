@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-apps.checks
   "The checks on the requests through which a data app runs queries and actions. A dev preview, which has no app on the
-  instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards and runs only the
-  actions in its collection."
+  instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards in its collection, and
+  runs only the actions there and the shared ones, the implicit actions on a table in the data actions collections."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -142,17 +142,26 @@
                           (tru "A data app cannot use measures, not the measure {0}." (str measure-id))])
                        measures)))))
 
+(defn- shared-action?
+  "Whether `action` is an implicit action on a table, of no model, in the data actions collections."
+  [{collection-id :collection_id, model-id :model_id, :as action}]
+  (and (= :implicit (keyword (:type action)))
+       (nil? model-id)
+       (or (nil? collection-id) (data-apps.db/data-actions-namespace-collection? collection-id))))
+
 (defenterprise-schema check-action :- :nil
-  "Throws a 400 unless `data-app` is an app and the action with `action-id` is in its collection, after a read check of
-  the action; a dev preview runs ad-hoc actions alone."
+  "Throws a 400 unless `data-app` is an app and the action with `action-id` is in its collection or
+  a [[shared-action?]], after a read check of the action; a dev preview runs ad-hoc actions alone."
   :feature :data-apps
   [data-app  :- ::data-apps.schema/data-app-info
    action-id :- ::lib.schema.id/action]
   (when (preview? data-app)
     (throw (data-app-error (tru "A data app''s dev preview can run only ad-hoc actions, not the action {0}." (str action-id)))))
-  (when-not (in-app-collection? data-app (api/read-check :model/Action action-id))
-    (throw (data-app-error (tru "A data app can run only the actions in its own collection, not the action {0}."
-                                (str action-id)))))
+  (let [action (api/read-check :model/Action action-id)]
+    (when-not (or (in-app-collection? data-app action) (shared-action? action))
+      (throw (data-app-error (tru (str "A data app can run only the actions in its own collection and implicit actions "
+                                       "on a table, not the action {0}.")
+                                  (str action-id))))))
   nil)
 
 (defenterprise-schema check-adhoc-action :- :nil

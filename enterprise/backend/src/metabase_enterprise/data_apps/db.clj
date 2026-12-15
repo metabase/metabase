@@ -59,6 +59,11 @@
   [collection-id :- pos-int?]
   (t2/exists? :model/Collection :id collection-id :namespace "data-apps"))
 
+(mu/defn data-actions-namespace-collection?
+  "Whether the Collection with `collection-id` is in the data-actions namespace."
+  [collection-id :- pos-int?]
+  (t2/exists? :model/Collection :id collection-id :namespace "data-actions"))
+
 (mu/defn resource-collection-name :- :string
   "The name of the resource collection of the data app named `slug`."
   [slug :- :string]

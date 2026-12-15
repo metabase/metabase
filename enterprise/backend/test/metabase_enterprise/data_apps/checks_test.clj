@@ -1,6 +1,6 @@
 (ns metabase-enterprise.data-apps.checks-test
   "The checks on the requests through which a data app runs queries and actions: a dev preview builds on no card, and an
-  app builds only on the cards and runs only the actions in its collection."
+  app builds only on the cards in its collection, and runs only the actions there and the shared ones."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -56,7 +56,9 @@
 (defn- action-error
   "The error message for a data app's run of the action with `action-id`."
   [action-id]
-  (format "A data app can run only the actions in its own collection, not the action %d." action-id))
+  (format (str "A data app can run only the actions in its own collection and implicit actions on a table, "
+               "not the action %d.")
+          action-id))
 
 (defn- run-query
   "The response to a data app's request to run `query` through `POST /api/dataset`, expecting `status`."
@@ -520,15 +522,32 @@
                                          as-data-app
                                          {:parameters category-parameters}))))))))))
 
+(deftest action-endpoints-run-shared-action-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (do-with-app-collection
+     (fn [_collection-id]
+       (mt/with-temp [:model/Collection {shared-collection-id :id} {:namespace :data-actions}]
+         (doseq [[where collection-id] {"a data actions collection"    shared-collection-id
+                                        "the root of the data actions" nil}]
+           (testing (str "an implicit action on a table runs from " where)
+             (do-with-rename-action!
+              collection-id
+              (fn [action-id]
+                (is (= {:rows-updated 1}
+                       (mt/user-http-request :crowberto :post 200 (format "action/%d/execute" action-id) as-data-app
+                                             {:parameters category-parameters}))))))))))))
+
 (deftest action-endpoints-refuse-other-actions-test
   (mt/with-actions-test-data-and-actions-enabled
     (do-with-app-collection
      (fn [_collection-id]
-       (mt/with-temp [:model/Collection {elsewhere-collection-id :id} {:namespace :data-actions}]
+       (mt/with-temp [:model/Collection {elsewhere-collection-id :id} {:namespace :data-apps}
+                      :model/DataApp    _                             {:slug                   "wasps"
+                                                                       :resource_collection_id elsewhere-collection-id}]
          (do-with-rename-action!
           elsewhere-collection-id
           (fn [elsewhere-id]
-            (testing "an action outside the app's collection is refused"
+            (testing "an action in the collection of another app is refused"
               (is (= (action-error elsewhere-id)
                      (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" elsewhere-id) as-data-app
                                            {:parameters category-parameters})))
@@ -542,6 +561,25 @@
               (is (= {:rows-updated 1}
                      (mt/user-http-request :crowberto :post 200 (format "action/%d/execute" elsewhere-id)
                                            {:parameters category-parameters})))))))))))
+
+(deftest action-endpoints-refuse-unshared-data-actions-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (do-with-app-collection
+     (fn [_collection-id]
+       (testing "an implicit action of a model is refused"
+         (mt/with-actions [{:keys [action-id]} {:type :implicit :kind "row/update"}]
+           (is (= (action-error action-id)
+                  (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" action-id) as-data-app
+                                        {:parameters category-parameters})))))
+       (testing "a query action in the root of the data actions is refused"
+         (mt/with-temp [:model/Action      {action-id :id} {:type :query}
+                        :model/QueryAction _               {:action_id     action-id
+                                                            :database_id   (mt/id)
+                                                            :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                             "SELECT 1")}]
+           (is (= (action-error action-id)
+                  (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" action-id) as-data-app
+                                        {:parameters {}})))))))))
 
 (deftest preview-runs-only-adhoc-implicit-actions-test
   (mt/with-actions-test-data-and-actions-enabled
@@ -585,15 +623,14 @@
 (deftest app-without-collection-runs-no-action-test
   (mt/with-actions-test-data-and-actions-enabled
     (do-with-app-collection
-     (fn [_collection-id]
-       (mt/with-temp [:model/Collection {wasps-id :id}               {:namespace :data-apps}
-                      :model/DataApp    app                          {:slug "wasps" :resource_collection_id wasps-id}
-                      :model/Collection {elsewhere-collection-id :id} {:namespace :data-actions}]
+     (fn [elsewhere-collection-id]
+       (mt/with-temp [:model/Collection {wasps-id :id} {:namespace :data-apps}
+                      :model/DataApp    app            {:slug "wasps" :resource_collection_id wasps-id}]
          (do-with-rename-action!
           elsewhere-collection-id
           (fn [elsewhere-id]
             (collection/delete-collections! [(:resource_collection_id app)])
-            (testing "an app without a collection runs no action"
+            (testing "an app without a collection runs no action of another app"
               (is (= (action-error elsewhere-id)
                      (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" elsewhere-id) (as-app "wasps")
                                            {:parameters category-parameters})))))))))))
