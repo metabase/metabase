@@ -283,13 +283,18 @@
     (catch Exception _
       nil)))
 
-(defn- certificate-line []
+(defn- certificate-line
+  "The expiry of the SAML certificate. SAML sign-in does not check the validity dates of the certificate, so the line
+  does not say that an expired certificate stops sign-in."
+  []
   (let [expiry (certificate-expiry (setting/read-setting :saml-identity-provider-certificate))]
     (str "SAML identity provider certificate: "
          (if expiry
            (str "valid until " (doctor.common/format-time expiry)
                 (when (t/before? expiry (t/offset-date-time))
-                  ", so it expired. The identity provider signs with a new one now"))
+                  (str ", so it expired. Metabase does not check the dates of this certificate: it still accepts a "
+                       "signature made with the key of this certificate, so the expiry alone does not stop sign-in. "
+                       "When the logs show a refused SAML signature, the identity provider signs with another key")))
            "set, but Metabase cannot read it as an X.509 certificate"))))
 
 (defn- oidc-provider-lines
