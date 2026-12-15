@@ -1,10 +1,11 @@
 (ns metabase-enterprise.metabot.doctor.tools.setting-disclosure
   "Which setting values the doctor's `settings` tool shows.
 
-  A value of a type that cannot hold a secret (boolean, number, keyword, timestamp) always shows. A `:sensitive?`
-  setting never shows its value: it is `:secret`, or `:sign-in-status` when its decision in [[text-settings]] is
-  `:sign-in-status`, because `sign_in_status` reads its fields that are not secret. Every other setting holds text or
-  JSON, and [[text-settings]] decides for each one.
+  A setting of a type that cannot hold a secret (boolean, number, keyword, timestamp) shows its value. When a custom
+  getter of such a setting returns a value that is not of one of these types, the tool does not show it. A
+  `:sensitive?` setting never shows its value, whatever its type: it is `:secret`, or `:sign-in-status` when its
+  decision in [[text-settings]] is `:sign-in-status`, because `sign_in_status` reads its fields that are not secret.
+  Every other setting holds text or JSON, and [[text-settings]] decides for each one.
   `metabase-enterprise.metabot.doctor.tools.settings-test` fails when a registered setting of this kind has no
   decision, so the person who adds a setting decides whether the doctor shows its value.
 
@@ -14,8 +15,8 @@
    [metabase.util.malli :as mu]))
 
 (def ^:private plain-types
-  "The setting types whose values cannot hold a secret, so their values always show. Metabase also stores them
-  without encryption by default."
+  "The setting types whose values cannot hold a secret, so they need no decision in [[text-settings]]. Metabase also
+  stores them without encryption by default."
   #{:boolean :integer :positive-integer :double :keyword :timestamp})
 
 (def disclosures
