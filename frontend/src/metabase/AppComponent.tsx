@@ -17,7 +17,6 @@ import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import {
   Archived,
   GenericError,
-  KeyboardTriggeredErrorModal,
   NotFound,
   Unauthorized,
 } from "metabase/common/components/ErrorPages";
@@ -117,7 +116,6 @@ export function App() {
     <ErrorBoundary onError={onError}>
       <ScrollToTop>
         <AppKBarProvider>
-          <KeyboardTriggeredErrorModal />
           <Flex className={CS.spread} direction="column">
             <AppBanner />
             {isAppBarVisible && <AppBarContainer />}

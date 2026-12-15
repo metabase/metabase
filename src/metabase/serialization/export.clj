@@ -1,6 +1,7 @@
 (ns metabase.serialization.export
   "Export: the rows the caller selected as entities, a batch at a time, in one snapshot of the app DB."
   (:require
+   [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.extract :as serialization.extract]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
@@ -40,6 +41,12 @@
    (export-batch model protocol.app-db/store rows))
   ([model store rows]
    (serialization.extract/extract-batch model store (mapv t2.realize/realize rows))))
+
+(defn row-keys
+  "The `[model ref]` key of the entity each of `rows`, rows of `model` holding at least its identity columns, exports
+  to from the app DB, without exporting the rest of it."
+  [model rows]
+  (serialization.entity/row-keys model protocol.app-db/store (vec rows)))
 
 (defn do-with-export-transaction
   "Calls `thunk`, which should do the whole export, reducing what it exports, in one REPEATABLE READ transaction, so

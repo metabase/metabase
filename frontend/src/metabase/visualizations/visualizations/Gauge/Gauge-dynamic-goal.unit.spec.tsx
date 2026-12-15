@@ -140,10 +140,7 @@ describe("gauge dynamic goal", () => {
           9: {
             status: "completed",
             data: {
-              cols: [
-                createMockColumn({ name: "low" }),
-                createMockColumn({ name: "zero" }),
-              ],
+              cols: [{ name: "low" }, { name: "zero" }],
               rows: [[-12.5, 0]],
             },
           },

@@ -93,6 +93,23 @@
                     :user-message "Slack isn't connected to Metabase. An admin can connect it in Admin settings."}
                    (:error (create-alert (daily-alert card-id)))))))))))
 
+(deftest whitelabeled-slack-problems-name-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [application-name "Betamase"]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (mt/with-current-user (mt/user->id :rasta)
+          (with-slack-channels
+            (testing "a DM cannot receive alerts"
+              (is (= (str "Betamase can't send alerts or subscriptions to this conversation. "
+                          "It can send them to public channels and to private channels that the "
+                          "Betamase app has been added to. A channel created in the last few hours "
+                          "may not be available yet.")
+                     (get-in (create-alert (daily-alert card-id) "D0123") [:error :user-message]))))
+            (testing "Slack must be connected"
+              (mt/with-dynamic-fn-redefs [channel.settings/slack-configured? (constantly false)]
+                (is (= "Slack isn't connected to Betamase. An admin can connect it in Admin settings."
+                       (get-in (create-alert (daily-alert card-id)) [:error :user-message])))))))))))
+
 (deftest refused-alert-test
   (mt/with-temp [:model/Card {card-id :id} {}]
     (with-slack-channels

@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { SectionLayout } from "metabase/data-studio/app/components/SectionLayout";
 import {
   type LibrarySection,
@@ -14,7 +15,6 @@ import type {
   LibrarySectionType,
   TreeItem,
 } from "metabase/data-studio/common/types";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   Card,
@@ -77,9 +77,7 @@ export function LibraryTreePage({
   emptyStateActions,
   getTrashMessage,
 }: LibraryTreePageProps) {
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const { treeTableInstance, allRows, emptyMessage } =
     useLibraryTreeTableInstance({
       tree,

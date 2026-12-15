@@ -42,6 +42,19 @@
                (is (=? write-data-details
                        (driver.conn/effective-details database)))))))))))
 
+(deftest effective-details-write-with-writable-connection-basic-test
+  (mt/when-ee-evailable
+   (testing "Pro and Enterprise plans use write_data_details with :writable-connection-basic"
+     (mt/with-premium-features #{:writable-connection-basic}
+       (let [write-data-details {:host "write-host" :port 5432}
+             database           {:lib/type           :metadata/database
+                                 :id                 1
+                                 :details            {:host "read-host" :port 5432}
+                                 :write-data-details write-data-details}]
+         (driver.conn/with-write-connection
+           (is (=? write-data-details
+                   (driver.conn/effective-details database)))))))))
+
 (deftest effective-details-write-fallback-test
   (mt/with-premium-features #{:writable-connection}
     (let [details {:host "read-host" :port 5432}]

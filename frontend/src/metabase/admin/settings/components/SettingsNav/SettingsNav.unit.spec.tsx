@@ -63,7 +63,7 @@ describe("SettingsNav", () => {
     expect(await screen.findByText("Authentication")).toBeInTheDocument();
   });
 
-  it("should show Remote sync upsell nav item for non-pro plans", async () => {
+  it("should show Git integration upsell nav item for non-pro plans", async () => {
     await setup({
       initialRoute: "/admin/settings/general",
       tokenFeatures: {
@@ -72,13 +72,13 @@ describe("SettingsNav", () => {
       },
     });
 
-    expect(await screen.findByText("Remote sync")).toBeInTheDocument();
+    expect(await screen.findByText("Git integration")).toBeInTheDocument();
   });
 
-  it("should hide Remote sync upsell nav item for pro plans", async () => {
+  it("should hide Git integration upsell nav item for pro plans", async () => {
     await setup({ initialRoute: "/admin/settings/general" });
 
-    expect(screen.queryByText("Remote sync")).not.toBeInTheDocument();
+    expect(screen.queryByText("Git integration")).not.toBeInTheDocument();
   });
 
   it("should highlight the active nav item", async () => {
@@ -172,7 +172,7 @@ describe("SettingsNav", () => {
     expect(screen.queryByText("License")).not.toBeInTheDocument();
     expect(screen.queryByText("Updates")).not.toBeInTheDocument();
     expect(screen.queryByText("Cloud")).not.toBeInTheDocument();
-    expect(screen.queryByText("Remote sync")).not.toBeInTheDocument();
+    expect(screen.queryByText("Git integration")).not.toBeInTheDocument();
     expect(screen.queryByText("Custom visualizations")).not.toBeInTheDocument();
     expect(screen.queryByText("Data apps")).not.toBeInTheDocument();
     expect(screen.queryByText("Python Runner")).not.toBeInTheDocument();

@@ -2051,6 +2051,29 @@
   (is (nil? (setting/env-var-value :test-setting-with-deprecated-name)))
   (is (= [] (deprecated-env-var-warnings))))
 
+(deftest deprecated-name-resolves-to-setting-test
+  (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
+    (testing "a deprecated name is registered, and an unknown name is not"
+      (is (setting/registered? :old-test-setting-name))
+      (is (not (setting/registered? :no-such-test-setting-name))))
+    (testing "setting a deprecated name sets the setting, stored under its current name"
+      (setting/set! :old-test-setting-name "via-old-name")
+      (is (= "via-old-name" (test-setting-with-deprecated-name)))
+      (is (= "via-old-name" (setting/get :old-test-setting-name)))
+      (is (not (t2/exists? :model/Setting :key "old-test-setting-name"))))))
+
+(deftest set-many-current-name-wins-over-deprecated-name-test
+  (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
+    (testing "a deprecated name alone sets the setting"
+      (setting/set-many! {:old-test-setting-name "old"})
+      (is (= "old" (test-setting-with-deprecated-name))))
+    (testing "the current name wins over the deprecated name, in either order"
+      (doseq [settings [{:old-test-setting-name "old" :test-setting-with-deprecated-name "current"}
+                        {:test-setting-with-deprecated-name "current" :old-test-setting-name "old"}]]
+        (setting/set! :test-setting-with-deprecated-name nil)
+        (setting/set-many! settings)
+        (is (= "current" (test-setting-with-deprecated-name)))))))
+
 (deftest env-var-source-names-the-variable-actually-set-test
   (testing "the value comes back with the name of the variable that supplied it, so a message about the value can
            point at the variable the operator set rather than at one they did not"
@@ -2071,6 +2094,21 @@
         (is (nil? (setting/env-var-source :test-setting-with-deprecated-name)))))
     (testing "nil when neither is set"
       (is (nil? (setting/env-var-source :test-setting-with-deprecated-name))))))
+
+(deftest user-facing-info-names-env-var-that-sets-value-test
+  (let [info #(select-keys (#'setting/user-facing-info (#'setting/resolve-setting :test-setting-with-deprecated-name))
+                           [:is_env_setting :env_name :default])]
+    (testing "a value from the deprecated env var is reported under the name of that variable"
+      (mt/with-temp-env-var-value! [mb-old-test-setting-name "LEGACY"]
+        (is (= {:is_env_setting true
+                :env_name       "MB_OLD_TEST_SETTING_NAME"
+                :default        "Using value of env var $MB_OLD_TEST_SETTING_NAME"}
+               (info)))))
+    (testing "with no env var set, the variable of the current name is reported"
+      (is (= {:is_env_setting false
+              :env_name       "MB_TEST_SETTING_WITH_DEPRECATED_NAME"
+              :default        nil}
+             (info))))))
 
 (deftest deprecated-name-empty-primary-blocks-fallback-test
   (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name ""

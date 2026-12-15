@@ -129,7 +129,7 @@ interop, the file gets the line, itself inside a reader conditional:
 ... (u.date/parse "2024-01-01") ...
 ```
 
-Only `(:import java.time.X)` when interop with a Java method genuinely needs the class.
+Only `(:import (java.time X))` when interop with a Java method genuinely needs the class.
 
 **A branch that yields `nil` is a `when` or `when-not`, not an `if` with a `nil` arm:**
 
@@ -474,14 +474,13 @@ Tag response Malli `:map` schemas with `{:closed true}` so the generated OpenAPI
 
 - No raw MBQL introspection outside of `lib`, `lib-be`, or `query-processor` modules
 - Use Lib and MBQL 5 in new source code; avoid legacy MBQL
-- Never call `lib/->legacy-MBQL` (`metabase.lib.convert/->legacy-MBQL`), in source or in tests. It is deprecated and
-  will be removed very soon, with the rest of legacy MBQL support. Do not write code that needs a query in legacy
-  shape. Code that is handed a legacy query converts it to MBQL 5 once, where it comes in (`lib-be/normalize-query`, or
-  `lib/query` with a metadata provider), and works with MBQL 5 from there
+- A query cannot be converted to legacy MBQL: `lib/->legacy-MBQL` (`metabase.lib.convert/->legacy-MBQL`) has been
+  removed, and the rest of legacy MBQL support will follow. Do not write code that needs a query in legacy shape. Code
+  that is handed a legacy query converts it to MBQL 5 once, where it comes in (`lib-be/normalize-query`, or `lib/query`
+  with a metadata provider), and works with MBQL 5 from there
 - Don't add to or change the legacy MBQL schema (`metabase.legacy-mbql.schema` and `legacy_mbql/schema/`). Add new
-  clauses, options and keys to the MBQL 5 schema in `lib.schema` only. A new clause, option or key may break conversion
-  to legacy MBQL: that is fine, since the conversion is being removed. Don't add `->legacy-MBQL` or `->mbql5` methods
-  in `metabase.lib.convert` for it, or tests that convert it
+  clauses, options and keys to the MBQL 5 schema in `lib.schema` only. A new clause, option or key needs no legacy MBQL
+  equivalent. Don't add `->mbql5` methods in `metabase.lib.convert` for it, or tests that convert it
 
 ## Database and Models
 
@@ -739,9 +738,9 @@ Other useful map ops:
 - **Hand-rolled `(str/split host #":")` for origin/host comparison** — mis-handles IPv6. Use `mw.security/parse-url` (or `try-parse-url` for client-controlled input).
 - **`(subs (pr-str huge) 0 N)` on a log path** — the multi-MB string is already allocated. Bind `*print-length*`/`*print-level*` around `pr-str` instead.
 - **New retry loop / new "find this column" helper / new transform-source-type predicate** — search first. `metabase.util.retry/with-retry`, `metabase.lib.equality/find-matching-column`, and `metabase.transforms.feature-gating/any-transforms-enabled?` already exist (along with many others). Reviewers ask "isn't there already an X for this?" more than any single idiom.
-- **Plain `defn` when the function has any real contract** — `mu/defn` (or `mu/defn-`) with `:- schema` on the return and each param is the house default; reserve plain `defn` for trivial dev/helper code.
+- **Plain `defn` or `defn-` in a source namespace** — use `mu/defn` in place of `defn`, and `mu/defn-` in place of `defn-`, with a `:- schema` on the return value and on each argument. This holds in every source namespace, `dev/` included, and also in a namespace that uses no `mu/defn` yet. Fall back to plain `defn` only when there is genuinely no contract to state. Helper functions in test namespaces may use plain `defn` and `defn-`.
 - **`(:import (java.time …))` + `(LocalDate/now)`** in new code — use `[java-time.api :as t]` + `[metabase.util.date-2 :as u.date]`. Direct `java.time` interop only when a Java API genuinely needs the class.
-- **Vanilla `defmethod`** — use `methodical/defmethod` (it takes a docstring; the codebase uses it uniformly).
+- **Vanilla `defmethod`** — use `mu/defmethod`, with schemas as for `mu/defn`. A method of a multimethod defined with `methodical/defmulti` is the exception: write it with `methodical/defmethod`, which such a multimethod needs. Do not use `methodical/defmethod` for a multimethod defined with plain `defmulti`.
 - **`(when (premium/has-feature? :flag) …)` in code** — gate via `defenterprise` so OSS/EE bodies live in their respective namespaces; never sprinkle runtime feature checks.
 - **`(set! *warn-on-reflection* true)` missing from a file that does Java interop, or present in one that does not** — the line is there to surface reflective calls, so it follows the interop, not the convention of neighbouring files. In `.cljc`, it is `#?(:clj (set! *warn-on-reflection* true))` when a `:clj` branch does interop. See the `*warn-on-reflection*` paragraph under "Code Organization".
 - **`(ns … (:require [a :as a] [b :as b]))` on one line; `(:import java.io.File java.net.URI)` bare** — both wrong shapes. Requires one per line under `:require`, imports as `(Package Class)` lists.

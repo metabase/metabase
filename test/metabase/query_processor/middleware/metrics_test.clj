@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.metrics-test
+(ns metabase.query-processor.middleware.metrics-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.metrics-test]}}}}}}
   (:require
    [clojure.set :as set]
@@ -204,12 +204,11 @@
       (is (=?
            {:stages [{:source-table (meta/id :orders)
                       :joins [{:stages [{:source-table (meta/id :products)}]}]
-                      :aggregation [[:sum {} [:case {}
-                                              [[[:= {}
-                                                 [:field {} (meta/id :products :category)]
-                                                 [:value {} "Gadget"]]
-                                                1]]
-                                              0]]]}]}
+                      :aggregation [[:count {} [:case {}
+                                                [[[:= {}
+                                                   [:field {} (meta/id :products :category)]
+                                                   [:value {} "Gadget"]]
+                                                  1]]]]]}]}
            (adjust query)))
       (testing "With an explicit product join in consumer query"
         (is (=?
@@ -217,12 +216,11 @@
                         :joins [{:stages [{:source-table (meta/id :products)}]}
                                 {:stages [{:source-table (meta/id :products)}]}]
                         :filters [[:= {} [:field {} (meta/id :products :title)] "foobar"]]
-                        :aggregation [[:sum {} [:case {}
-                                                [[[:= {}
-                                                   [:field {} (meta/id :products :category)]
-                                                   [:value {} "Gadget"]]
-                                                  1]]
-                                                0]]]}]}
+                        :aggregation [[:count {} [:case {}
+                                                  [[[:= {}
+                                                     [:field {} (meta/id :products :category)]
+                                                     [:value {} "Gadget"]]
+                                                    1]]]]]}]}
              (adjust (as-> (lib/query mp (meta/table-metadata :orders)) $q
                        (lib/join $q (meta/table-metadata :products))
                        (lib/filter $q (lib/= (m/find-first (comp #{(meta/id :products :title)} :id) (lib/filterable-columns $q))
@@ -233,12 +231,11 @@
              {:stages [{:source-table (meta/id :orders)
                         :joins [{:stages [{:source-table (meta/id :products)}]}]
                         :filters [[:= {} [:field {} (meta/id :products :title)] "foobar"]]
-                        :aggregation [[:sum {} [:case {}
-                                                [[[:= {}
-                                                   [:field {} (meta/id :products :category)]
-                                                   [:value {} "Gadget"]]
-                                                  1]]
-                                                0]]]}]}
+                        :aggregation [[:count {} [:case {}
+                                                  [[[:= {}
+                                                     [:field {} (meta/id :products :category)]
+                                                     [:value {} "Gadget"]]
+                                                    1]]]]]}]}
              (adjust (as-> (lib/query mp (meta/table-metadata :orders)) $q
                        (lib/filter $q (lib/= (m/find-first (comp #{(meta/id :products :title)} :id) (lib/filterable-columns $q))
                                              "foobar"))
@@ -260,14 +257,16 @@
                   (lib/aggregate (lib.options/ensure-uuid [:metric {} (:id second-metric)])))]
     (is (=? {:stages [{:source-table (meta/id :orders)
                        :joins [{:stages [{:source-table (meta/id :products)}]}]
-                       :aggregation [[:sum {} [:case {}
-                                               [[[:= {} [:field {} (meta/id :products :category)] [:value {} "Gadget"]]
-                                                 1]]
-                                               0]]
-                                     [:sum {} [:case {}
-                                               [[[:= {} [:field {} (meta/id :products :title)] [:value {} "Title"]]
-                                                 1]]
-                                               0]]]}]}
+                       :aggregation [[:count {} [:case {}
+                                                 [[[:= {}
+                                                    [:field {} (meta/id :products :category)]
+                                                    [:value {} "Gadget"]]
+                                                   1]]]]
+                                     [:count {} [:case {}
+                                                 [[[:= {}
+                                                    [:field {} (meta/id :products :title)]
+                                                    [:value {} "Title"]]
+                                                   1]]]]]}]}
             (adjust query)))))
 
 (deftest ^:parallel adjust-aggregation-metric-ordering-test
@@ -818,11 +817,10 @@
                                         [:case {}
                                          [[[:< {} [:field {} "RATING"] [:value {} 5]]
                                            [:field {} "RATING"]]]]]
-                                       [:sum {:name "count"}
+                                       [:count {:name "count"}
                                         [:case {}
                                          [[[:> {} [:field {} "RATING"] [:value {} 3]]
-                                           1]]
-                                         0]]]}]}
+                                           1]]]]]}]}
               (adjust query))))))
 
 (deftest ^:parallel model-based-metric-with-implicit-join-test
@@ -1089,7 +1087,7 @@
 
 (defmethod driver/database-supports? [:starburst :test/inaccurate-approx-percentile] [_ _ _] true)
 
-(deftest ^:parallel metric-comparison-test
+(deftest ^:parallel ^:mb/driver-tests metric-comparison-test
   (doseq [{:keys [feature operator aggregate]} tested-aggregations]
     (mt/test-drivers (if (some? feature)
                        (mt/normal-drivers-with-feature feature)
@@ -1133,7 +1131,7 @@
                              0.01)))
                       results-combined)))))))
 
-(deftest ^:parallel next-stage-reference-test
+(deftest ^:parallel ^:mb/driver-tests next-stage-reference-test
   (doseq [{:keys [feature operator aggregate]} tested-aggregations]
     (mt/test-drivers (if (some? feature)
                        (mt/normal-drivers-with-feature feature)
@@ -1165,7 +1163,7 @@
           (is (=? {:status :completed}
                   (qp/process-query query))))))))
 
-(deftest ^:parallel metrics-with-conflicting-filters-produce-meaningful-result-test
+(deftest ^:parallel ^:mb/driver-tests metrics-with-conflicting-filters-produce-meaningful-result-test
   (let [mp       (mt/metadata-provider)
         filter   #(lib/filter %1 (%2 (m/find-first (comp #{"Created At"} :display-name)
                                                    (lib/filterable-columns %1))
@@ -1208,3 +1206,79 @@
                  (disj (descendants @lib.hierarchy/hierarchy :metabase.lib.schema.aggregation/aggregation-clause-tag)
                        :aggregation :metric :measure :offset)
                  (set (map :operator tested-aggregations)))))))
+
+(def ^:private count-aggregations
+  "The aggregations that count, each with the driver feature it needs, if any."
+  [{:operator :count, :count-fn lib/count}
+   {:operator :cum-count, :count-fn lib/cum-count, :feature :window-functions/cumulative}])
+
+(defn- metric-rows-by-year
+  "The values of `metric-ids`, one row per year of the test data's orders (2016 to 2020), for a query on orders that
+  references them."
+  [mp metric-ids]
+  (let [created-at (lib.metadata/field mp (mt/id :orders :created_at))
+        query      (reduce (fn [query metric-id]
+                             (lib/aggregate query (lib.metadata/metric mp metric-id)))
+                           (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/breakout (lib/with-temporal-bucket created-at :year)))
+                           metric-ids)]
+    (map rest (mt/formatted-rows (into [identity] (map (constantly int)) metric-ids)
+                                 (qp/process-query query)))))
+
+(deftest ^:parallel ^:mb/driver-tests filtered-metric-count-of-column-test
+  (testing "A referenced metric with a filter counts the non-NULL values of the column it counts, not the rows (#88988)"
+    (doseq [{:keys [operator count-fn feature]} count-aggregations]
+      (mt/test-drivers (if feature
+                         (mt/normal-drivers-with-feature feature)
+                         (mt/normal-drivers))
+        (let [mp     (mt/metadata-provider)
+              ;; most orders have no discount
+              metric (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100))
+                         (lib/aggregate (count-fn (lib.metadata/field mp (mt/id :orders :discount)))))
+              mp     (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id 1, :type :metric, :dataset-query metric}]})]
+          (testing operator
+            (is (= (case operator
+                     :count     [[0] [2] [226] [241] [78]]
+                     :cum-count [[0] [2] [228] [469] [547]])
+                   (metric-rows-by-year mp [1])))))))))
+
+(deftest ^:parallel ^:mb/driver-tests count-metric-filtered-twice-test
+  (testing "A count metric is 0, not NULL, where no row passes, also when another metric adds a filter to it (#88989)"
+    (doseq [{:keys [operator count-fn feature]} count-aggregations]
+      (mt/test-drivers (if feature
+                         (mt/normal-drivers-with-feature feature)
+                         (mt/normal-drivers))
+        (let [mp           (mt/metadata-provider)
+              orders       (lib.metadata/table mp (mt/id :orders))
+              has-quantity #(lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 0)
+              recent       #(lib/>= (lib.metadata/field mp (mt/id :orders :created_at)) "2019-01-01")
+              mp           (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [{:id            1
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (has-quantity))
+                                                         (lib/aggregate (count-fn)))}]})
+              mp           (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [;; metric 1 with a second filter
+                                     {:id            2
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (recent))
+                                                         (lib/aggregate (lib.metadata/metric mp 1)))}
+                                     ;; the same two filters on one metric
+                                     {:id            3
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (has-quantity))
+                                                         (lib/filter (recent))
+                                                         (lib/aggregate (count-fn)))}]})]
+          (testing operator
+            (is (= (case operator
+                     :count     [[0 0] [0 0] [0 0] [6551 6551] [1980 1980]]
+                     :cum-count [[0 0] [0 0] [0 0] [6551 6551] [8531 8531]])
+                   (metric-rows-by-year mp [2 3])))))))))

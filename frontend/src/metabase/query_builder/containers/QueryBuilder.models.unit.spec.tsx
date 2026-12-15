@@ -3,12 +3,16 @@ import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupAdhocQueryEndpoint,
   setupCardEndpoints,
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupCardStoreEndpoints,
   setupDashboardEndpoints,
   setupDatabaseIdFieldsEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRevisionsEndpoints,
+  setupUserAcknowledgementStoreEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
@@ -456,7 +460,7 @@ describe("QueryBuilder - models", () => {
       ],
     });
     fetchMock.removeRoute("dataset-post");
-    fetchMock.post("path:/api/dataset", (call) => {
+    setupAdhocQueryEndpoint((call) => {
       const query: unknown = JSON.parse(String(call.options.body));
       return sortedByOrdersTotal.asymmetricMatch(query)
         ? ORDERS_TOTAL_DATASET
@@ -624,10 +628,10 @@ const setupStructuredRuns = ({
   model: Card;
   modelDataset: Dataset;
 }) => {
-  fetchMock.post("path:/api/dataset", (call) => {
+  setupAdhocQueryEndpoint((call) => {
     const body = String(call.options.body);
     if (!body.includes(`"source-card":${model.id}`)) {
-      return { status: 400 };
+      return new Response(null, { status: 400 });
     }
     return body.includes('"breakout"') ? BREAKOUT_DATASET : modelDataset;
   });
@@ -753,7 +757,7 @@ describe("QueryBuilder > structured models", () => {
           expect(await screen.findByLabelText("Display name")).toHaveValue(
             "Product ID",
           );
-          const input = await screen.findByRole("textbox", {
+          const input = await screen.findByRole("combobox", {
             name: "Foreign key target",
           });
           expect(input).toBeDisabled();
@@ -827,9 +831,6 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-const ACK_KEY_URL =
-  "path:/api/user-key-value/namespace/user_acknowledgement/key/turn_into_model_modal";
-
 const ORDERS_BY_YEAR_CARD = createMockCard({
   id: 2,
   name: "Orders by year",
@@ -888,12 +889,6 @@ const ORDERS_BY_YEAR_MODEL_DATASET = createMockDataset({
   }),
 });
 
-const jsonResponse = (value: unknown) =>
-  new Response(JSON.stringify(value), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-
 interface StatefulCardOpts {
   card: Card;
   questionDataset?: Dataset;
@@ -912,21 +907,11 @@ function setupStatefulCard({
   modelDataset = ORDERS_BY_YEAR_MODEL_DATASET,
   summarizedDataset = modelDataset,
 }: StatefulCardOpts) {
-  let currentCard = initialCard;
-  let acked = false;
-
   // Registered before `setup` so these routes win over its static card mocks.
-  fetchMock.get(`path:/api/card/${initialCard.id}`, () => currentCard);
-  fetchMock.put(`path:/api/card/${initialCard.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    if (typeof body === "object" && body !== null) {
-      currentCard = Object.assign({}, currentCard, body);
-    }
-    return currentCard;
-  });
-  fetchMock.post(`path:/api/card/${initialCard.id}/query`, questionDataset);
+  setupCardStoreEndpoints({ cards: [initialCard] });
+  setupCardQueryEndpoints(initialCard, questionDataset);
   // A model opens as an ad-hoc query on top of the saved card.
-  fetchMock.post("path:/api/dataset", (call) => {
+  setupAdhocQueryEndpoint((call) => {
     const stage = getFirstStage(JSON.parse(String(call.options.body)));
     if (getSourceCardId(call.options.body) !== initialCard.id) {
       return createMockDataset();
@@ -935,10 +920,9 @@ function setupStatefulCard({
       ? summarizedDataset
       : modelDataset;
   });
-  fetchMock.get(ACK_KEY_URL, () => jsonResponse(acked));
-  fetchMock.put(ACK_KEY_URL, () => {
-    acked = true;
-    return jsonResponse(true);
+  setupUserAcknowledgementStoreEndpoints({
+    key: "turn_into_model_modal",
+    value: false,
   });
   setupListNotificationEndpoints({ card_id: initialCard.id }, []);
 }
@@ -1403,19 +1387,9 @@ describe("QueryBuilder > questions based on a model", () => {
    * then served by its own endpoints.
    */
   function setupCardCreation() {
-    let createdCard: Card | undefined;
-    fetchMock.post("path:/api/card", (call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      createdCard = createMockCard(
-        Object.assign({}, body, { id: SAVED_QUESTION_ID }),
-      );
-      return createdCard;
-    });
-    fetchMock.get(`path:/api/card/${SAVED_QUESTION_ID}`, () =>
-      createdCard ? createdCard : { status: 404 },
-    );
-    fetchMock.post(
-      `path:/api/card/${SAVED_QUESTION_ID}/query`,
+    setupCardStoreEndpoints({ createdCardId: SAVED_QUESTION_ID });
+    setupCardQueryEndpoints(
+      createMockCard({ id: SAVED_QUESTION_ID }),
       ORDERS_MODEL_DATASET,
     );
     setupCardQueryMetadataEndpoint(
@@ -1598,16 +1572,16 @@ describe("QueryBuilder > questions based on a model", () => {
       ),
     });
     setupCardEndpoints(archivedModel);
-    // Registered before `setup` so the source model is part of the metadata.
-    fetchMock.get(
-      `path:/api/card/${question.id}/query_metadata`,
-      createMockCardQueryMetadata({
+    setupListNotificationEndpoints({ card_id: question.id }, []);
+    // the source model is part of the metadata
+    await setup({
+      card: question,
+      dataset: ORDERS_MODEL_DATASET,
+      metadata: createMockCardQueryMetadata({
         databases: [TEST_DB],
         cards: [archivedModel],
       }),
-    );
-    setupListNotificationEndpoints({ card_id: question.id }, []);
-    await setup({ card: question, dataset: ORDERS_MODEL_DATASET });
+    });
 
     const header = screen.getByTestId("qb-header-left-side");
     expect(
@@ -1637,13 +1611,6 @@ describe("QueryBuilder > questions based on a model", () => {
       ],
       ["selections"],
     );
-    fetchMock.post(
-      "path:/api/dataset/query_metadata",
-      createMockCardQueryMetadata({
-        databases: [TEST_DB],
-        cards: [ORDERS_MODEL],
-      }),
-    );
     setupStatefulCard({
       card: ORDERS_MODEL,
       modelDataset: ORDERS_MODEL_DATASET,
@@ -1662,6 +1629,10 @@ describe("QueryBuilder > questions based on a model", () => {
             { stages: [{ source: { type: "card", id: ORDERS_MODEL.id } }] },
           ),
         ),
+      }),
+      metadata: createMockCardQueryMetadata({
+        databases: [TEST_DB],
+        cards: [ORDERS_MODEL],
       }),
     });
 

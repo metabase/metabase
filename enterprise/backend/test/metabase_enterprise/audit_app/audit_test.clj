@@ -11,6 +11,7 @@
    [metabase.audit-app.core :as audit]
    [metabase.core.core :as mbc]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -151,6 +152,49 @@
                                    (when-not (= :completed status)
                                      [(:entity_id card) status]))))
                          (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
+
+(deftest analytics-chart-settings-name-shown-columns-test
+  (when (= :h2 (mdb/db-type))
+    (with-audit-db-restoration!
+      (testing "Every Usage analytics chart plots columns of its results that are shown, not FK remapping columns (#83007)"
+        (mt/with-premium-features #{:audit-app}
+          (mt/with-test-user :crowberto
+            (is (= []
+                   (into []
+                         (comp (filter (comp #{:line :area :bar :row :combo :scatter :waterfall} keyword :display))
+                               (keep (fn [{:keys [visualization_settings] :as card}]
+                                       (let [shown   (into #{}
+                                                           (comp (remove :remapped_from)
+                                                                 (map (comp u/lower-case-en :name)))
+                                                           (-> (qp/process-query (:dataset_query card)) :data :cols))
+                                             missing (remove (comp shown u/lower-case-en)
+                                                             (concat (:graph.dimensions visualization_settings)
+                                                                     (:graph.metrics visualization_settings)))]
+                                         (when (seq missing)
+                                           [(:entity_id card) (vec missing)])))))
+                         (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
+
+(deftest question-overview-metadata-shows-models-and-metrics-test
+  (with-audit-db-restoration!
+    (testing "Question overview shows the metadata of models and metrics, not only questions (#53601)"
+      (mt/with-premium-features #{:audit-app}
+        (let [dashboard-id (t2/select-one-pk :model/Dashboard :entity_id "jm7KgY6IuS6pQjkBZ7WUI")
+              card-id      (t2/select-one-pk :model/Card :entity_id "XLzhOnMmk3DkefFAMx_Vg")
+              dashcard-id  (t2/select-one-pk :model/DashboardCard :entity_id "ejJ8SwwOs7vpmHsgPqq0r")
+              mp           (mt/metadata-provider)
+              query        (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                               (lib/aggregate (lib/count)))]
+          (doseq [card-type [:question :model :metric]]
+            (mt/test-helpers-set-global-values!
+              (mt/with-temp [:model/Card {entity-id :id} {:type card-type, :dataset_query query}]
+                (testing card-type
+                  (is (= [[entity-id (name card-type)]]
+                         (->> (mt/user-http-request :crowberto :post 202
+                                                    (format "dashboard/%d/dashcard/%d/card/%d/query"
+                                                            dashboard-id dashcard-id card-id)
+                                                    {:parameters [{:id "81d22d7f" :type :id :value [entity-id]}]})
+                              mt/rows
+                              (map #(take 2 %))))))))))))))
 
 (deftest instance-analytics-content-is-copied-to-mb-plugins-dir-test
   (mt/with-temp-env-var-value! [mb-plugins-dir "card_catalogue_dir"]

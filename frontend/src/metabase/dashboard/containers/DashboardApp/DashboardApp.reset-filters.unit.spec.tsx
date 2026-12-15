@@ -6,10 +6,16 @@ import {
   setupBookmarksEndpoints,
   setupCardsEndpoints,
   setupCollectionsEndpoints,
+  setupDashboardParameterRemappingEndpoint,
+  setupDashboardParameterSearchEndpoint,
+  setupDashboardParameterValuesEndpoint,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
+  setupFieldParameterValuesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -94,7 +100,7 @@ function getRequestBody(body: unknown): Record<string, unknown> {
   return isObject(parsed) ? parsed : {};
 }
 
-function setupParameterValuesEndpoints({
+function setupFilterValuesEndpoints({
   parameters,
   fieldId,
   fieldValues,
@@ -105,70 +111,33 @@ function setupParameterValuesEndpoints({
   fieldValues: FieldValueRow[];
   hasMoreDashboardValues?: boolean;
 }) {
-  const parameterIds = new Set(parameters.map(({ id }) => id));
-  const isKnownParameter = (paramId: unknown) =>
-    typeof paramId === "string" && parameterIds.has(paramId);
-  const isAdhocRequestValid = (body: Record<string, unknown>) =>
-    isObject(body.parameter) &&
-    isKnownParameter(body.parameter.id) &&
-    Array.isArray(body.field_ids) &&
-    body.field_ids.length === 1 &&
-    body.field_ids[0] === fieldId;
-  const search = (query: string) =>
-    fieldValues.filter((row) =>
-      row.some((value) =>
-        String(value).toLowerCase().includes(query.toLowerCase()),
-      ),
-    );
-  const remap = (value: unknown) =>
-    fieldValues.find(([rowValue]) => String(rowValue) === String(value)) ?? [
-      value,
-    ];
-
   // saved dashboard
-  fetchMock.get(
-    `express:/api/dashboard/${DASHBOARD_ID}/params/:paramId/values`,
-    ({ expressParams }) => ({
-      values: isKnownParameter(expressParams?.paramId) ? fieldValues : [],
-      has_more_values: hasMoreDashboardValues,
-    }),
-  );
-  fetchMock.get(
-    `express:/api/dashboard/${DASHBOARD_ID}/params/:paramId/search/:query`,
-    ({ expressParams }) => ({
-      values: isKnownParameter(expressParams?.paramId)
-        ? search(decodeURIComponent(expressParams?.query ?? ""))
-        : [],
-      has_more_values: false,
-    }),
-  );
-  fetchMock.get(
-    `express:/api/dashboard/${DASHBOARD_ID}/params/:paramId/remapping`,
-    ({ expressParams, url }) => {
-      const value = new URL(url).searchParams.get("value");
-      return isKnownParameter(expressParams?.paramId) ? remap(value) : [value];
-    },
-  );
+  parameters.forEach(({ id: parameterId }) => {
+    setupDashboardParameterValuesEndpoint({
+      dashboardId: DASHBOARD_ID,
+      parameterId,
+      parameterValues: {
+        values: fieldValues,
+        has_more_values: hasMoreDashboardValues,
+      },
+    });
+    setupDashboardParameterSearchEndpoint({
+      dashboardId: DASHBOARD_ID,
+      parameterId,
+      parameterValues: { values: fieldValues, has_more_values: false },
+    });
+    setupDashboardParameterRemappingEndpoint({
+      dashboardId: DASHBOARD_ID,
+      parameterId,
+      remappings: fieldValues,
+    });
+  });
 
   // dashboard in the edit mode
-  fetchMock.post("path:/api/dataset/parameter/values", ({ options }) => ({
-    values: isAdhocRequestValid(getRequestBody(options.body))
-      ? fieldValues
-      : [],
-    has_more_values: false,
-  }));
-  fetchMock.post(
-    "express:/api/dataset/parameter/search/:query",
-    ({ options, expressParams }) => ({
-      values: isAdhocRequestValid(getRequestBody(options.body))
-        ? search(decodeURIComponent(expressParams?.query ?? ""))
-        : [],
-      has_more_values: false,
-    }),
-  );
-  fetchMock.post("path:/api/dataset/parameter/remapping", ({ options }) => {
-    const body = getRequestBody(options.body);
-    return isAdhocRequestValid(body) ? remap(body.value) : [body.value];
+  setupFieldParameterValuesEndpoints({
+    fieldId,
+    parameterIds: parameters.map(({ id }) => id),
+    values: fieldValues,
   });
 }
 
@@ -222,21 +191,6 @@ type RenderDashboardOpts = {
   initialSearch?: string;
 };
 
-// Like the real API, a GET after a PUT returns the updated dashboard
-function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
-  let persistedDashboard = dashboard;
-  fetchMock.get(
-    `path:/api/dashboard/${dashboard.id}`,
-    () => persistedDashboard,
-  );
-  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, ({ options }) => {
-    // these tests don't change the cards, and the request has no hydrated cards
-    const { dashcards: _dashcards, ...changes } = getRequestBody(options.body);
-    persistedDashboard = { ...persistedDashboard, ...changes };
-    return persistedDashboard;
-  });
-}
-
 async function renderDashboard({
   dashboard,
   getDashcardRows = () => [],
@@ -248,7 +202,7 @@ async function renderDashboard({
 
   setupNotificationChannelsEndpoints({});
   setupDatabasesEndpoints([SAMPLE_DATABASE]);
-  setupPersistedDashboardEndpoints(dashboard);
+  setupDashboardStoreEndpoints(dashboard);
   setupDashboardQueryMetadataEndpoint(
     dashboard,
     createMockDashboardQueryMetadata({
@@ -259,15 +213,13 @@ async function renderDashboard({
   );
   setupSubscriptionsEndpoint([]);
   dashboard.dashcards.filter(isQuestionDashCard).forEach((dashcard) => {
-    fetchMock.post(
-      `path:/api/dashboard/${dashboard.id}/dashcard/${dashcard.id}/card/${dashcard.card_id}/query`,
-      ({ options }) =>
-        createMockDataset({
-          data: createMockDatasetData({
-            cols: [createMockColumn({ name: "value", display_name: "Value" })],
-            rows: getDashcardRows(dashcard, getQueryParameters(options.body)),
-          }),
+    setupDashcardQueryEndpoints(dashboard.id, dashcard, ({ options }) =>
+      createMockDataset({
+        data: createMockDatasetData({
+          cols: [createMockColumn({ name: "value", display_name: "Value" })],
+          rows: getDashcardRows(dashcard, getQueryParameters(options.body)),
         }),
+      }),
     );
   });
   setupCollectionsEndpoints({ collections: [] });
@@ -330,7 +282,7 @@ async function setup({
     ],
   });
 
-  setupParameterValuesEndpoints({
+  setupFilterValuesEndpoints({
     parameters,
     fieldId,
     fieldValues,
@@ -1292,7 +1244,7 @@ describe("DashboardApp > reset and clear filters", () => {
       const getField = (fieldId: FieldId) =>
         checkNotNull(SAMPLE_FIELDS.find(({ id }) => id === fieldId));
       const parameters = [FILTER_ONE, FILTER_TWO];
-      setupParameterValuesEndpoints({
+      setupFilterValuesEndpoints({
         parameters,
         fieldId: PRODUCTS.CATEGORY,
         fieldValues: [],

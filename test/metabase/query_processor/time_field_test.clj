@@ -193,7 +193,7 @@
                   [2 #"07:14:00Z?"]]
                  results)))))))
 
-(deftest hour-bucketing-time-field-in-source-query-test
+(deftest ^:parallel hour-bucketing-time-field-in-source-query-test
   (testing "Hour group-by on a time field from a source query should work (#75193, #68065)"
     (mt/test-drivers (mt/normal-drivers-with-feature :test/time-type)
       (mt/dataset time-test-data

@@ -127,7 +127,6 @@ See the `backend-model-rules` skill.
 
 - [ ] No raw MBQL manipulation outside `lib`, `lib-be`, or `query-processor` modules
 - [ ] Uses Lib and MBQL 5, not legacy MBQL
-- [ ] No new call to `lib/->legacy-MBQL`, in source or tests: it is about to be removed
 - [ ] No additions or changes to the legacy MBQL schema (`metabase.legacy-mbql.schema`): new clauses, options and keys go in `lib.schema` only, and need not convert to legacy MBQL
 
 ### Database
@@ -167,7 +166,6 @@ Quick scan for common issues:
 | New API endpoint without tests               | Add tests for the endpoint                                  |
 | `(mt/mbql-query ...)` in a new test          | Build the query with `lib/query` and a metadata provider    |
 | `{:k nil}` in `=?` to mean `:k` is absent    | `(symbol "nil #_\"key is not present.\"")` as the expected value |
-| `lib/->legacy-MBQL`                          | About to be removed; keep the query in MBQL 5               |
 | `inner-query`, `outer-query`, `pmbql` names  | Legacy or outdated terms in MBQL 5 code: `stage`, `query`, `mbql5` |
 
 ## Feedback format examples

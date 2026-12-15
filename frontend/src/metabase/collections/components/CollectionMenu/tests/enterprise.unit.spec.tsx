@@ -31,12 +31,12 @@ describe("CollectionMenu", () => {
     ).not.toBeInTheDocument();
   });
 
-  describe("with the collections plugin but without the official_collections feature", () => {
+  describe("with official collections plugin but without official_collections feature", () => {
     it("should not offer to make a regular collection official", async () => {
       setup({
         collection: createMockCollection({ can_write: true }),
         isAdmin: true,
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       await userEvent.click(getIcon("ellipsis"));
@@ -53,7 +53,7 @@ describe("CollectionMenu", () => {
           authority_level: "official",
         }),
         isAdmin: true,
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       await userEvent.click(getIcon("ellipsis"));

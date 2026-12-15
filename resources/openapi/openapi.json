@@ -16854,9 +16854,6 @@
           "qp/is-implicit-join" : {
             "type" : "boolean"
           },
-          "qp/keep-default-join-alias" : {
-            "type" : "boolean"
-          },
           "stages" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.stages"
           },
@@ -27564,6 +27561,9 @@
                     "type" : "null"
                   } ]
                 },
+                "collection_is_personal" : {
+                  "type" : "boolean"
+                },
                 "collection_position" : {
                   "anyOf" : [ {
                     "anyOf" : [ {
@@ -27605,6 +27605,9 @@
                   }, {
                     "type" : "null"
                   } ]
+                },
+                "curated" : {
+                  "type" : "boolean"
                 },
                 "dashboard_id" : {
                   "anyOf" : [ {
@@ -29192,6 +29195,9 @@
                     "type" : "null"
                   } ]
                 },
+                "collection_is_personal" : {
+                  "type" : "boolean"
+                },
                 "collection_position" : {
                   "anyOf" : [ {
                     "anyOf" : [ {
@@ -29233,6 +29239,9 @@
                   }, {
                     "type" : "null"
                   } ]
+                },
+                "curated" : {
+                  "type" : "boolean"
                 },
                 "dashboard_id" : {
                   "anyOf" : [ {
@@ -32149,6 +32158,60 @@
         "properties" : { },
         "type" : "object"
       },
+      "metabase.sync.metadata-sync.blocks.block" : {
+        "description" : "One of a receiver's blocks: the key it starts at and the hash of its entries. Open, as the maps of the wire are.",
+        "properties" : {
+          "hash" : {
+            "type" : "string"
+          },
+          "start" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.key"
+          }
+        },
+        "required" : [ "start", "hash" ],
+        "type" : "object"
+      },
+      "metabase.sync.metadata-sync.blocks.hash" : {
+        "description" : "A hash, as lowercase hex.",
+        "pattern" : "^[0-9a-f]{64}$",
+        "type" : "string"
+      },
+      "metabase.sync.metadata-sync.blocks.key" : {
+        "description" : "A Table's place in the order of a Database's Tables: its schema, nil first, then its name.",
+        "maxItems" : 2,
+        "minItems" : 2,
+        "prefixItems" : [ {
+          "anyOf" : [ {
+            "type" : "string"
+          }, {
+            "type" : "null"
+          } ]
+        }, {
+          "type" : "string"
+        } ],
+        "type" : "array"
+      },
+      "metabase.sync.metadata-sync.blocks.range" : {
+        "description" : "A range of Table keys: `:from` inclusive, `:to` exclusive, and nil for an open end. Open, as the maps of the wire\n  are: a key that only a newer version sends is ignored.",
+        "properties" : {
+          "from" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.key"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "to" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.key"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "from", "to" ],
+        "type" : "object"
+      },
       "metabase.sync.metadata-sync.links.field-path" : {
         "description" : "A Field's name, after the names of its parents. Always one name today.",
         "items" : {
@@ -32229,32 +32292,56 @@
           "field_values_inserted" : {
             "type" : "integer"
           },
+          "field_values_updated" : {
+            "type" : "integer"
+          },
           "fields_inserted" : {
             "type" : "integer"
           },
-          "fks_set" : {
+          "fields_retired" : {
+            "type" : "integer"
+          },
+          "fields_updated" : {
+            "type" : "integer"
+          },
+          "fks_changed" : {
             "type" : "integer"
           },
           "left_out" : {
             "type" : "integer"
           },
-          "row_counts_set" : {
+          "link_tables_cleared" : {
             "type" : "integer"
           },
-          "tables_existing" : {
+          "link_tables_updated" : {
+            "type" : "integer"
+          },
+          "stats_tables_cleared" : {
+            "type" : "integer"
+          },
+          "stats_tables_updated" : {
             "type" : "integer"
           },
           "tables_inserted" : {
             "type" : "integer"
           },
+          "tables_retired" : {
+            "type" : "integer"
+          },
           "tables_skipped" : {
+            "type" : "integer"
+          },
+          "tables_unchanged" : {
+            "type" : "integer"
+          },
+          "tables_updated" : {
             "type" : "integer"
           },
           "values_dropped" : {
             "type" : "integer"
           }
         },
-        "required" : [ "values_dropped", "tables_skipped", "left_out", "database_updated", "tables_inserted", "tables_existing", "fields_inserted", "fks_set", "row_counts_set", "field_values_inserted" ],
+        "required" : [ "values_dropped", "tables_skipped", "left_out", "database_updated", "tables_inserted", "tables_updated", "tables_unchanged", "tables_retired", "fields_inserted", "fields_updated", "fields_retired", "link_tables_updated", "link_tables_cleared", "fks_changed", "stats_tables_updated", "stats_tables_cleared", "field_values_inserted", "field_values_updated" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.receive.result" : {
@@ -32263,15 +32350,14 @@
           "counts" : {
             "$ref" : "#/components/schemas/metabase.sync.metadata-sync.receive.counts"
           },
-          "next" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-            }, {
-              "type" : "null"
-            } ]
+          "more" : {
+            "type" : "boolean"
+          },
+          "progress" : {
+            "type" : "boolean"
           }
         },
-        "required" : [ "counts" ],
+        "required" : [ "more", "progress", "counts" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.stats.entry" : {
@@ -32389,8 +32475,7 @@
         "type" : "object"
       },
       "metabase.sync.metadata-sync.tables.schema-filter" : {
-        "additionalProperties" : false,
-        "description" : "Which schemas of a Database to send, in the form of a Database's own schema filters.",
+        "description" : "Which schemas of a Database to send, in the form of a Database's own schema filters. Open, as the maps of the wire\n  are.",
         "properties" : {
           "patterns" : {
             "type" : "string"
@@ -32475,10 +32560,6 @@
           "type" : "object"
         } ]
       },
-      "metabase.sync.metadata-sync.wire.cursor" : {
-        "$ref" : "#/components/schemas/metabase.lib.schema.common.open-json",
-        "description" : "the cursor of an answer, which only the sender that wrote it reads"
-      },
       "metabase.sync.metadata-sync.wire.database" : {
         "properties" : {
           "dbms_version" : {
@@ -32511,6 +32592,13 @@
               "type" : "null"
             } ]
           },
+          "hash" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "timezone" : {
             "anyOf" : [ {
               "type" : "string"
@@ -32526,7 +32614,7 @@
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.envelope" : {
-        "description" : "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type\n  for each batch, and the cursor. It refuses an answer without them.",
+        "description" : "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type\n  for each batch, and whether there is more. It refuses an answer without them.",
         "properties" : {
           "batches" : {
             "items" : {
@@ -32555,19 +32643,78 @@
           "format_version" : {
             "type" : "integer"
           },
-          "next" : {
+          "more" : {
+            "type" : "boolean"
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        },
+        "required" : [ "format_version", "database", "engine", "receiver_database_id", "batches", "more" ],
+        "type" : "object"
+      },
+      "metabase.sync.metadata-sync.wire.hashed" : {
+        "properties" : {
+          "hash" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+          }
+        },
+        "required" : [ "hash" ],
+        "type" : "object"
+      },
+      "metabase.sync.metadata-sync.wire.known" : {
+        "description" : "What a receiver has: its blocks of each kind, and the hash of its database values.",
+        "properties" : {
+          "database" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "links" : {
+            "anyOf" : [ {
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.block"
+              },
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "stats" : {
+            "anyOf" : [ {
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.block"
+              },
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "tables" : {
+            "anyOf" : [ {
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.block"
+              },
+              "type" : "array"
             }, {
               "type" : "null"
             } ]
           }
         },
-        "required" : [ "format_version", "database", "engine", "batches" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.links-batch" : {
         "properties" : {
+          "covers" : {
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.range"
+            },
+            "type" : "array"
+          },
           "tables" : {
             "items" : {
               "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.links-table"
@@ -32578,11 +32725,14 @@
             "const" : "links"
           }
         },
-        "required" : [ "type", "tables" ],
+        "required" : [ "type", "covers", "tables" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.links-table" : {
         "properties" : {
+          "hash" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+          },
           "links" : {
             "anyOf" : [ {
               "items" : {
@@ -32606,19 +32756,12 @@
             } ]
           }
         },
-        "required" : [ "name" ],
+        "required" : [ "name", "hash" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.request" : {
         "description" : "a request for the metadata of one Database; a key that this version does not know is ignored, so that a newer receiver is not refused",
         "properties" : {
-          "after" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-            }, {
-              "type" : "null"
-            } ]
-          },
           "database" : {
             "description" : "value must be a non-blank string.",
             "minLength" : 1,
@@ -32636,6 +32779,18 @@
             "minItems" : 1,
             "type" : "array"
           },
+          "known" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.known"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
+          },
           "schema_filters" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.schema-filter"
@@ -32644,11 +32799,11 @@
             } ]
           }
         },
-        "required" : [ "database", "engine" ],
+        "required" : [ "database", "engine", "format_versions" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.response" : {
-        "description" : "An answer. It names the Database of its request, by `database` and `engine`, so that a receiver can refuse an\n  answer that is for another Database.",
+        "description" : "An answer. It names the Database of its request, by `database` and `engine`, and repeats the request's\n  `receiver_database_id`, so that a receiver can refuse an answer that is for another Database, also one of its own\n  with the same name and engine.",
         "properties" : {
           "batches" : {
             "items" : {
@@ -32669,19 +32824,26 @@
           "format_version" : {
             "type" : "integer"
           },
-          "next" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-            }, {
-              "type" : "null"
-            } ]
+          "more" : {
+            "type" : "boolean"
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
           }
         },
-        "required" : [ "format_version", "database", "engine", "batches" ],
+        "required" : [ "format_version", "database", "engine", "receiver_database_id", "batches", "more" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.stats-batch" : {
         "properties" : {
+          "covers" : {
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.range"
+            },
+            "type" : "array"
+          },
           "tables" : {
             "items" : {
               "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.stats-table"
@@ -32692,7 +32854,7 @@
             "const" : "stats"
           }
         },
-        "required" : [ "type", "tables" ],
+        "required" : [ "type", "covers", "tables" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.stats-table" : {
@@ -32714,6 +32876,9 @@
               "type" : "null"
             } ]
           },
+          "hash" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+          },
           "name" : {
             "description" : "value must be a non-blank string.",
             "minLength" : 1,
@@ -32727,14 +32892,70 @@
             } ]
           }
         },
-        "required" : [ "name" ],
+        "required" : [ "name", "hash" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.tables-batch" : {
         "properties" : {
+          "covers" : {
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.range"
+            },
+            "type" : "array"
+          },
           "tables" : {
             "items" : {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.table"
+              "description" : "a Table's entry: each of `table-columns` that has a value, and its Fields",
+              "properties" : {
+                "data_source" : {
+                  "anyOf" : [ {
+                    "description" : "value must be a non-blank string.",
+                    "minLength" : 1,
+                    "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "fields" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.field"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "hash" : {
+                  "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+                },
+                "name" : {
+                  "description" : "value must be a non-blank string.",
+                  "minLength" : 1,
+                  "type" : "string"
+                },
+                "schema" : {
+                  "anyOf" : [ {
+                    "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "user_set" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "description" : "value must be a non-blank string.",
+                      "minLength" : 1,
+                      "type" : "string"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                }
+              },
+              "required" : [ "name", "hash" ],
+              "type" : "object"
             },
             "type" : "array"
           },
@@ -32742,7 +32963,7 @@
             "const" : "tables"
           }
         },
-        "required" : [ "type", "tables" ],
+        "required" : [ "type", "covers", "tables" ],
         "type" : "object"
       },
       "metabase.sync.schedules.ExpandedSchedulesMap" : {
@@ -73344,22 +73565,9 @@
     },
     "/api/search" : {
       "get" : {
-        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search, default),\n    `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`\n    (index-backed iterative scans with inline filters); ignored by other engines\n  - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)\n  - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)\n  - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)\n  - `verified`: set to true to search for verified items only (requires Content Management or Official Collections premium feature)\n  - `ids`: search for items with those ids, works iff single value passed to `models`\n  - `display_type`: search for cards/models with specific display types\n\n  Note that not all item types support all filters, and the results will include only models that support the provided\n  filters. For example:\n\n  - The `created-by` filter supports dashboards, models, actions, and cards.\n  - The `verified` filter supports models and cards.\n\n  A search query that has both filters applied will only return models and cards.",
+        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `verified`: set to true to search for verified items only (requires the Content verification premium feature).\n    Matches no items while Git sync marks synced content as official.\n  - `curated`: set to true to search for Library content and the official content in effect. When Git sync marks\n    synced content as official, synced collections supply the official content. Otherwise, verified items and\n    Official collections do. Published tables qualify only at the `final` data layer. The in-place engine omits\n    Library cards and dashboards.\n\n  Supported item types vary by filter.",
         "operationId" : "get-api-search",
         "parameters" : [ {
-          "in" : "query",
-          "name" : "vector_search_ef_search",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "maximum" : 1000,
-              "minimum" : 1,
-              "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
           "in" : "query",
           "name" : "q",
           "required" : false,
@@ -73379,17 +73587,6 @@
               "description" : "value must be an integer greater than zero.",
               "minimum" : 1,
               "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "vector_search_explain",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "boolean"
             }, {
               "type" : "null"
             } ]
@@ -73424,22 +73621,6 @@
           }
         }, {
           "in" : "query",
-          "name" : "ids",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be an integer greater than zero.",
-                "minimum" : 1,
-                "type" : "integer"
-              },
-              "type" : "array"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
           "name" : "archived",
           "required" : false,
           "schema" : {
@@ -73453,6 +73634,17 @@
         }, {
           "in" : "query",
           "name" : "verified",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "curated",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
@@ -73488,51 +73680,11 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_strategy",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "enum" : [ "hnsw", "brute-force", "hnsw-iterative-relaxed", "hnsw-iterative-strict" ],
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "model_ancestors",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ],
-            "default" : false
-          }
-        }, {
-          "in" : "query",
           "name" : "calculate_available_models",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "display_type",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be a non-blank string.",
-                "minLength" : 1,
-                "type" : "string"
-              },
-              "type" : "array"
             }, {
               "type" : "null"
             } ]
@@ -73616,19 +73768,6 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_max_scan_tuples",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "maximum" : 2147483647,
-              "minimum" : 1,
-              "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
           "name" : "filter_items_in_personal_collection",
           "required" : false,
           "schema" : {
@@ -73672,19 +73811,6 @@
         "operationId" : "get-api-search-debug",
         "parameters" : [ {
           "in" : "query",
-          "name" : "vector_search_ef_search",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "maximum" : 1000,
-              "minimum" : 1,
-              "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
           "name" : "expected_result_type",
           "required" : true,
           "schema" : {
@@ -73711,17 +73837,6 @@
               "description" : "value must be an integer greater than zero.",
               "minimum" : 1,
               "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "vector_search_explain",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "boolean"
             }, {
               "type" : "null"
             } ]
@@ -73756,22 +73871,6 @@
           }
         }, {
           "in" : "query",
-          "name" : "ids",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be an integer greater than zero.",
-                "minimum" : 1,
-                "type" : "integer"
-              },
-              "type" : "array"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
           "name" : "archived",
           "required" : false,
           "schema" : {
@@ -73785,6 +73884,17 @@
         }, {
           "in" : "query",
           "name" : "verified",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "curated",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
@@ -73820,51 +73930,11 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_strategy",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "enum" : [ "hnsw", "brute-force", "hnsw-iterative-relaxed", "hnsw-iterative-strict" ],
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "model_ancestors",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ],
-            "default" : false
-          }
-        }, {
-          "in" : "query",
           "name" : "calculate_available_models",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "display_type",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be a non-blank string.",
-                "minLength" : 1,
-                "type" : "string"
-              },
-              "type" : "array"
             }, {
               "type" : "null"
             } ]
@@ -73967,19 +74037,6 @@
               "type" : "null"
             } ],
             "default" : false
-          }
-        }, {
-          "in" : "query",
-          "name" : "vector_search_max_scan_tuples",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "maximum" : 2147483647,
-              "minimum" : 1,
-              "type" : "integer"
-            }, {
-              "type" : "null"
-            } ]
           }
         }, {
           "in" : "query",
@@ -84731,7 +84788,7 @@
     },
     "/api/warehouse/metadata/apply" : {
       "post" : {
-        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`, which has no Tables before the seed. It inserts the Tables the Database has no row\n  for, with their Fields, and fills FK targets, row counts and field values that are empty. Returns the cursor of the\n  next request, `next`, when there is one, and counts of what it did. Each inserted Table counts as synced at once,\n  and after the last answer the Database does too, also when that answer has no batches. Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer\n  applied again writes nothing.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many values (`values_dropped`), Tables\n  (`tables_skipped`), and batches, links and stats entries (`left_out`) it left out.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, or list of batches with\n    a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one.\n\n  And `metadata-sync-apply-failed` for a write that failed. No message holds a value of the answer.",
+        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:\n  it inserts the Tables it does not have, updates the ones it has in place, retires each Table in a covered range\n  that the answer does not hold, and replaces FK targets, row counts and the field values the sender sends. A copy\n  owns every Table of this Database, so a Table that no sender ever had is retired too. On a Table that is published\n  here, the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask\n  again, `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each\n  inserted Table counts as synced at once, and after the last answer the Database does too. After the last answer,\n  this Metabase also reads the values that depend on its own warehouse login, which no answer holds: the Database's\n  default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.\n  Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. After a lost\n  response, send a new request, not the same answer. Never apply an answer after a later one, which would undo what the\n  later one did.\n\n  `more` with no `progress` means that the answer had nothing new for the Database. Stop with an error then, except in\n  two cases: after a lost response of an earlier `apply`, which can still be running, and while another copy into this\n  Database runs. Until that `apply` or that copy ends, an answer can have no `progress`, or fail with\n  `metadata-sync-apply-failed`, although the copy can go on: send a new request.\n  No answer says when that `apply` or that copy ends, and a write can fail with the same error each time, so set a\n  limit, such as a number of rounds or a time, and stop with an error when it is reached.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many it left out:\n\n  - `values_dropped`: values.\n  - `tables_skipped`: Tables, with their Fields, that it takes no row for or cannot read.\n  - `left_out`: Fields that it takes no row for, with their nested Fields, and batches, links and stats entries.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, `receiver_database_id`,\n    `more`, or list of batches with a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one, or is the\n    answer to a request for another Database of this Metabase.\n\n  And `metadata-sync-apply-failed` for a write that failed. No 422 message holds a value of the answer other than its\n  format version.",
         "operationId" : "post-api-warehouse-metadata-apply",
         "parameters" : [ ],
         "requestBody" : {
@@ -84777,7 +84834,7 @@
     },
     "/api/warehouse/metadata/changes" : {
       "post" : {
-        "description" : "The next page of the warehouse metadata of the Database named `database`, with the engine `engine`, from the\n  cursor `after`, or from the start without one, in a format version that `format_versions` names (version 1 when it\n  names none). The first answer holds the database values, then the tables (each\n  Table with its Fields), the links (FK targets) and the stats (row counts and field values) follow, in that order, a\n  page at a time. Every answer names the `database` and `engine` of its request. Ask again with the answer's `next`\n  while it has one. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes.\n  - 400 `metadata-sync-bad-cursor`: `after` is not a cursor this Metabase writes, such as one of another version.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.",
+        "description" : "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the\n  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets\n  everything, over several answers. An answer holds the database values when they differ, and one kind of entry, up to a\n  soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a\n  links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in\n  full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and\n  `engine` of its request, and repeats its `receiver_database_id`. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, as\n    the `[1]` of a receiver of version 1 does not.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.\n\n  A request that names the version this Metabase writes and has no `receiver_database_id` gets a 400 with no error\n  code.",
         "operationId" : "post-api-warehouse-metadata-changes",
         "parameters" : [ ],
         "requestBody" : {
@@ -84813,7 +84870,7 @@
     },
     "/api/warehouse/metadata/request" : {
       "post" : {
-        "description" : "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database\n  with `database_id`, from the cursor `after`. Needs a superuser. No sync of the Database may run until the seed\n  ends: the caller sees to that, for example with `disable-auto-sync` on.\n\n  Errors, each with an `error-code` in the body:\n\n  - 404 `metadata-sync-no-database`: there is no Database with this id.\n  - 400 `metadata-sync-database-not-loadable`: a stub Database, the audit Database, or a destination Database of\n    database routing.",
+        "description" : "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database\n  with `database_id`, with what this Metabase has of it, as blocks of hashes. Needs a superuser. No sync of the\n  Database may run until the copy ends: the caller sees to that, for example with `disable-auto-sync` on.\n\n  Errors, each with an `error-code` in the body:\n\n  - 404 `metadata-sync-no-database`: there is no Database with this id.\n  - 400 `metadata-sync-database-not-loadable`: a stub Database, the audit Database, or a destination Database of\n    database routing.",
         "operationId" : "post-api-warehouse-metadata-request",
         "parameters" : [ ],
         "requestBody" : {
@@ -84822,13 +84879,6 @@
               "schema" : {
                 "additionalProperties" : false,
                 "properties" : {
-                  "after" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
                   "database_id" : {
                     "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
                   }

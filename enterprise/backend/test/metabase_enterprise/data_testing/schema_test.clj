@@ -225,7 +225,7 @@
            (explained ::data-testing.schema/expectations
                       (normalized [(empty-sql "dup") (empty-sql "dup")])))))
   (testing "and an input's format, which is the same kind of dispatch"
-    (is (= #{"unknown format :nope, must be one of: rows, sql"}
+    (is (= #{"unknown format :nope, must be one of: fixture, rows, sql"}
            (explained ::data-testing.schema/inputs [{:table {:name "PEOPLE"} :format :nope}])))))
 
 ;;; ---------------------------------- One test shape, one subject key per type ----------------------------------
@@ -239,7 +239,8 @@
 
 (deftest test-schemas-differ-only-in-the-subject-key-test
   (doseq [[test-type subject-key other-key] [[:transform-test :transform_id :card_id]
-                                             [:card-test      :card_id      :transform_id]]
+                                             [:card-test      :card_id      :transform_id]
+                                             [:measure-test   :measure_id   :transform_id]]
           :let [schema (fn [suffix] (keyword "metabase-enterprise.data-testing.schema"
                                              (str (name test-type) suffix)))]]
     (testing (str test-type)
@@ -257,6 +258,17 @@
         (is (not (mr/validate (schema "") (merge saved definition {other-key 1}))))))))
 
 ;;; ---------------------------------------------- now ----------------------------------------------
+
+(deftest only-the-listed-test-types-take-now-test
+  (let [with-now   #'data-testing.schema/with-now
+        takes-now? (fn [subject-key]
+                     (mr/validate (with-now [:map {:closed true}] subject-key ::data-testing.schema/now)
+                                  {:now nil}))]
+    (testing "control: card, transform and segment tests take `now`"
+      (is (= {:card_id true :transform_id true :segment_id true}
+             (into {} (map (juxt identity takes-now?)) [:card_id :transform_id :segment_id]))))
+    (testing "a test type that is not listed takes none, so a new test type has no `now` until it is listed"
+      (is (false? (takes-now? :action_id))))))
 
 (defn- now-valid?
   "Whether `value`, as a client sends it, decodes to a valid `now`."
@@ -291,6 +303,17 @@
       (let [now (:now (yaml/parse-string text))]
         (is (instance? java.util.Date now) text)
         (is (not (mr/validate ::data-testing.schema/now-string now)) text)))))
+
+(deftest measure-tests-take-now-test
+  (testing "a measure test is written with an optional `now`, and serialized with it as an ISO-8601 string"
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now "2026-10-13T00:00:00Z")))
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now nil)))
+    (is (mr/validate ::data-testing.schema/external-measure-test
+                     {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00Z" :inputs [] :expectations []}))
+    (is (not (mr/validate ::data-testing.schema/external-measure-test
+                          {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00" :inputs [] :expectations []})))))
 
 (deftest import-refusal-of-now-names-the-reason-test
   (testing "an import that refuses a test's `now` says why, as the API does"

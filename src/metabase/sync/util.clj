@@ -15,6 +15,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.interface :as qp.i]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sync.db :as sync.db]
    [metabase.task-history.core :as task-history]
    [metabase.tracing.core :as tracing]
@@ -28,6 +29,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.realize :as t2.realize])
   (:import
+   (java.sql SQLTransientConnectionException)
    (java.time.temporal Temporal)))
 
 (set! *warn-on-reflection* true)
@@ -231,6 +233,8 @@
   entity being synced. Register additional classes with [[register-transient-exception]]."
   [e]
   (or (isa? transient-exception-hierarchy (class e) ::transient-exception)
+      (and (instance? SQLTransientConnectionException e)
+           (= "08006" (.getSQLState ^SQLTransientConnectionException e)))
       (some-> (ex-cause e) recur)))
 
 (defn- customer-environment-sql-exception?
@@ -315,6 +319,8 @@
    :analyze           :fingerprint
    :refingerprint     :fingerprint})
 
+(declare set-initial-database-sync-aborted!)
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
@@ -340,7 +346,12 @@
                          (with-db-logging-disabled
                           (sync-in-context database
                                            (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (database-routing/with-anonymous-router-access (sync-fn))]
+              result (try
+                       (database-routing/with-anonymous-router-access (sync-fn))
+                       (catch Throwable e
+                         (when (#{:sync :sync-metadata} operation)
+                           (set-initial-database-sync-aborted! database e))
+                         (throw e)))]
           (when (instance? Throwable result)
             (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
           result)))))
@@ -558,6 +569,7 @@
   "Step-specific stats a `sync-fn` may add to its `StepRunMetadata`, across all of the sync/analyze steps."
   [:map {:closed true}
    [:added-indexes          {:optional true} :int]
+   [:chained-ctes           {:optional true} :boolean]
    [:cloud                  {:optional true} :boolean]
    [:created                {:optional true} :int]
    [:default-schema         {:optional true} [:maybe :string]]
@@ -582,6 +594,7 @@
    [:tables-classified      {:optional true} :int]
    [:throwable              {:optional true} [:maybe (ms/InstanceOfClass Throwable)]]
    [:timezone-id            {:optional true} [:maybe :string]]
+   [:too-large              {:optional true} :int]
    [:total-failed           {:optional true} :int]
    [:total-fields           {:optional true} :int]
    [:total-fks              {:optional true} :int]
@@ -592,7 +605,12 @@
    [:updated-fingerprints   {:optional true} :int]
    [:updated-fks            {:optional true} :int]
    [:updated-tables         {:optional true} :int]
-   [:version                {:optional true} :string]])
+   [:version                {:optional true} :string]
+   [:nested-field-tables    {:optional true} :int]
+   ;; added by [[do-with-call-stats]]: the queries the step ran in the warehouse
+   [:query-call-ms          {:optional true} :int]
+   [:query-calls            {:optional true} :int]
+   [:query-rows             {:optional true} :int]])
 
 (mr/def ::StepRunMetadata
   [:merge
@@ -651,6 +669,50 @@
                       (comp str log-summary-fn))
     :essential? (boolean essential?)}))
 
+(defn- counting-execute
+  "Wrap `execute`, a [[qp.pipeline/*execute*]], so that each warehouse query it runs adds itself to `counters`: one
+  query, the rows the warehouse returned, and the time from the start of the query to the end of the reduction of its
+  rows. Each query also adds itself to the Prometheus metrics of the step named `step-name`."
+  [step-name counters execute]
+  (fn [driver query respond]
+    (let [timer (u/start-timer)
+          rows  (volatile! 0)]
+      (try
+        (execute driver query
+                 (fn [metadata reducible-rows]
+                   (respond metadata (eduction (map (fn [row] (vswap! rows inc) row)) reducible-rows))))
+        (finally
+          (let [ms     (u/since-ms timer)
+                labels {:driver (name driver) :step step-name}]
+            (swap! counters #(merge-with + % {:query-calls   1
+                                              :query-rows    @rows
+                                              :query-call-ms ms}))
+            (analytics/inc! :metabase-sync/step-query-rows labels @rows)
+            (analytics/observe! :metabase-sync/step-query-duration-ms labels ms)))))))
+
+(defn- do-with-call-stats
+  "Call `thunk`, the body of a sync step, and add to the stats it returns the counters of the warehouse queries it ran
+  through the query processor, as whole numbers. A step that ran none gets no keys:
+
+  - `:query-calls`, `:query-rows`, `:query-call-ms`: the queries, the rows they returned, and their time. These are
+    the reads of sample rows and of distinct values. A time is the time of the call as Metabase sees it: to get a
+    connection, the round trips, and the work of the warehouse.
+
+  The catalog reads of a step are tracing spans of their own (`sync.catalog.*`). The counters also become attributes
+  of the tracing span of the step, `:sync/query-calls` and so on, and Prometheus metrics by driver and `step-name`
+  (`metabase-sync/step-query-duration-ms`, whose count is the number of queries, and
+  `metabase-sync/step-query-rows`)."
+  [step-name thunk]
+  (let [counters (atom {})
+        result   (binding [qp.pipeline/*execute* (counting-execute step-name counters qp.pipeline/*execute*)]
+                   (thunk))
+        stats    (update-vals @counters #(long (Math/round (double %))))]
+    (tracing/add-span-attrs! :sync (update-keys stats #(keyword "sync" (name %))))
+    (cond-> result
+      (and (seq stats)
+           (or (nil? result) (map? result)))
+      (merge stats))))
+
 (mu/defn- run-step-with-metadata :- StepNameWithMetadata
   "Runs `step` on `database` returning metadata from the run"
   [database :- ::lib.schema.metadata/database
@@ -670,7 +732,7 @@
                                                 (if (instance? Throwable result)
                                                   (throw result)
                                                   (assoc update-map :task_details (dissoc result :start-time :end-time :log-summary-fn))))}
-                            (apply sync-fn database args))))))
+                            (do-with-call-stats step-name #(apply sync-fn database args)))))))
         end-time   (t/zoned-date-time)]
     [step-name (assoc results
                       :start-time start-time

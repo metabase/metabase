@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.public-sharing-rest.api-test
+(ns metabase.public-sharing-rest.api-test
   "Tests for `api/public/` (public links) endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.public-sharing-rest.api-test]}}}}}}
   (:require
@@ -1036,7 +1036,7 @@
                                                            :card_id      (:id nested-card)}]}]}
                       (client/client :get 200 (str "public/dashboard/" (:public_uuid dash))))))))))))
 
-(deftest public-dashboard-with-implicit-action-only-expose-unhidden-fields
+(deftest ^:mb/driver-tests public-dashboard-with-implicit-action-only-expose-unhidden-fields
   (mt/with-temporary-setting-values [enable-public-sharing true]
     (mt/test-drivers (mt/normal-drivers-with-feature :actions)
       (mt/with-actions-test-data-tables #{"venues" "categories"}
@@ -1090,7 +1090,7 @@
                                                (format "public/dashboard/%s/dashcard/%s/execute/values" public-uuid dashcard-id)
                                                {:parameters {"id" 1}}))))))))))))
 
-(deftest public-dashboard-action-prefill-validates-dashcard-belongs-to-dashboard-test
+(deftest ^:mb/driver-tests public-dashboard-action-prefill-validates-dashcard-belongs-to-dashboard-test
   (testing "prefill should validate that the dashcard belongs to the dashboard"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/test-drivers (mt/normal-drivers-with-feature :actions)
@@ -1246,6 +1246,43 @@
           (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[1000]]}}}
                    :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
                   (client/client :get 202 (card-goal-values-url card)))))))))
+
+(def ^:private source-col-keys
+  "The keys each column of a goal source result carries."
+  #{:name})
+
+(defn- source-col-key-sets
+  "The key set of each column of the `source-type` source with `id` in goal values `response`."
+  [response source-type id]
+  (map #(set (keys %)) (get-in response [source-type id :data :cols])))
+
+(defn- price-goal-settings
+  "Scalar viz settings with a goal on the `PRICE` column of card `card-id` and on measure `measure-id`."
+  [card-id measure-id]
+  (scalar-goal-settings {:id card-id :type "card" :column "PRICE"} (goal-ref "measure" measure-id)))
+
+(deftest public-goal-values-source-columns-test
+  (testing "GET /api/public/.../goal-values gives each source column its name only"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card    {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
+                                                                                            :order-by [[:asc $id]]
+                                                                                            :limit    1})}
+                     :model/Measure {measure-id :id} {:name       "Venue count"
+                                                      :table_id   (mt/id :venues)
+                                                      :definition (venues-count-measure)}]
+        (with-temp-public-dashboard-and-card [dash card dashcard]
+          (t2/update! :model/Card :id (u/the-id card)
+                      {:display                :scalar
+                       :visualization_settings (price-goal-settings goal-id measure-id)})
+          (doseq [[label url] {"card"     (card-goal-values-url card)
+                               "dashcard" (dashcard-goal-values-url dash card dashcard)}]
+            (testing label
+              (let [response (client/client :get 202 url)]
+                (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[3]]}}}
+                         :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                        response))
+                (is (= [source-col-keys] (source-col-key-sets response :card goal-id)))
+                (is (= [source-col-keys] (source-col-key-sets response :measure measure-id)))))))))))
 
 (deftest public-card-goal-values-runs-saved-sources-only-test
   (testing "GET /api/public/card/:uuid/goal-values ignores a request that names other goal sources"
@@ -2159,7 +2196,7 @@
 
 ;;; --------------------------------------------- Pivot tables ---------------------------------------------
 
-(deftest pivot-public-card-test
+(deftest ^:mb/driver-tests pivot-public-card-test
   (mt/test-drivers (api.pivots/applicable-drivers)
     (mt/dataset test-data
       (testing "GET /api/public/pivot/card/:uuid/query"
@@ -2197,7 +2234,7 @@
                                               :target       [:dimension (mt/$ids $orders.user_id->people.state)]}])]
           (f dash card dashcard))))))
 
-(deftest pivot-public-dashcard-test
+(deftest ^:mb/driver-tests pivot-public-dashcard-test
   (testing "GET /api/public/pivot/dashboard/:uuid/dashcard/:dashcard-id/card/:card-id"
     (mt/test-drivers (api.pivots/applicable-drivers)
       (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -2236,7 +2273,7 @@
                    (is (= [nil "Google" "Gizmo" 1 52 186] (nth rows 50)))
                    (is (= [nil nil nil 7 1015 3758] (last rows)))))))))))))
 
-(deftest public-pivot-dashcard-errors-test
+(deftest ^:mb/driver-tests public-pivot-dashcard-errors-test
   (testing "GET /api/public/pivot/dashboard/:uuid/dashcard/:dashcard-id/card/:card-id"
     (mt/test-drivers (api.pivots/applicable-drivers)
       (do-with-temp-dashboard-and-public-pivot-card

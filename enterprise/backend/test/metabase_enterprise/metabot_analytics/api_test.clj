@@ -1042,6 +1042,60 @@
             (is (= expected (:query_count response))
                 (format "expected query_count=%d for %s" expected convo))))))))
 
+(deftest get-conversation-detail-slack-context-part-test
+  (mt/with-premium-features #{:audit-app}
+    (testing "a Slack conversation whose assistant rows hold the <context> part reads as it did without the part"
+      (let [user-id (mt/user->id :crowberto)
+            jan-1   (offset-date-time "2026-01-01T00:00:00Z")
+            jan-2   (offset-date-time "2026-01-02T00:00:00Z")
+            parts   [{:type "step-start"}
+                     {:type "tool-search" :toolCallId "x" :state "output-available" :input {} :output {:output "y"}}
+                     {:type "text" :text "There are 18,760 orders." :state "done"}]
+            detail  (fn [assistant-data]
+                      (let [conversation-id (str (random-uuid))]
+                        (try
+                          (insert-conversation! {:conversation-id  conversation-id
+                                                 :user-id          user-id
+                                                 :created-at       jan-1
+                                                 :title            "Slack conversation"
+                                                 :slack-team-id    "T123"
+                                                 :slack-channel-id "C123"
+                                                 :slack-thread-ts  "1712785577.123456"})
+                          (insert-message! {:conversation-id conversation-id
+                                            :created-at      jan-1
+                                            :role            "user"
+                                            :profile-id      "slackbot"
+                                            :total-tokens    0
+                                            :data            [{:type "text" :text "How many orders?"}]})
+                          (insert-message! {:conversation-id conversation-id
+                                            :created-at      jan-2
+                                            :role            "assistant"
+                                            :profile-id      "slackbot"
+                                            :total-tokens    8
+                                            :finished        true
+                                            :data            assistant-data})
+                          (mt/with-dynamic-fn-redefs [slackbot.api/conversation-permalink (constantly nil)]
+                            (mt/user-http-request :crowberto :get 200
+                                                  (format "ee/metabot-analytics/conversations/%s" conversation-id)))
+                          (finally
+                            (delete-conversations! [conversation-id])))))
+            shape   (fn [response]
+                      (-> (select-keys response [:message_count :total_tokens :profile_id :queries])
+                          (assoc :messages (mapv (fn [message]
+                                                   {:role   (:role message)
+                                                    :status (:status message)
+                                                    :parts  (mapv #(select-keys % [:type :role :message :name :result])
+                                                                  (:parts message))})
+                                                 (:messages response)))))
+            with    (detail (into [{:type "data-context"
+                                    :data {:block "<context>\nThe user is Crowberto.\n</context>\n" :full true}}]
+                                  parts))
+            without (detail parts)]
+        (is (= ["tool_call" "text"] (map :type (:parts (second (:messages with))))))
+        (is (not (re-find #"The user is Crowberto" (pr-str with)))
+            "the block is not in the response")
+        (is (= (shape without) (shape with)))))))
+
 (deftest get-conversation-detail-slack-permalink-test
   (mt/with-premium-features #{:audit-app}
     (testing "GET /api/ee/metabot-analytics/conversations/:id returns a Slack permalink when metadata is present"

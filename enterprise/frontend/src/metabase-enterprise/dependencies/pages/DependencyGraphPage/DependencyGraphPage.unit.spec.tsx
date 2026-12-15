@@ -49,6 +49,7 @@ import {
   createMockMeasureDependencyNode,
   createMockMeasureDependencyNodeData,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockRecentTableItem,
   createMockSearchResult,
   createMockSegmentDependencyNode,
@@ -494,8 +495,13 @@ function getRecentItem(model: string, id: number): RecentItem | undefined {
         name: result.name.toLowerCase(),
         display_name: result.name,
       });
-    case "card":
     case "dataset":
+      return createMockRecentModel({
+        id,
+        name: result.name,
+        display: result.display ?? "table",
+      });
+    case "card":
     case "metric":
       return createMockRecentCollectionItem({
         id,

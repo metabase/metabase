@@ -226,16 +226,27 @@
    :out (comp (catch-normalization-exceptions #_{:clj-kondo/ignore [:deprecated-var]} mbql.normalize/normalize-field-ref)
               json-out-with-keywordization)})
 
+(defn- without-remap-dictionaries
+  "`cols` without `:lib/internal-remap` and `:lib/external-remap`. The internal remap is the Field's whole FieldValues
+  dictionary, including labels for rows a sandboxed reader of the Card can't see."
+  [cols]
+  (cond->> cols
+    (sequential? cols) (mapv #(cond-> % (map? %) (dissoc :lib/internal-remap :lib/external-remap)))))
+
+(defn- result-metadata-in
+  [metadata]
+  (json-in (without-remap-dictionaries metadata)))
+
 (defn- result-metadata-out
   "Transform the Card result metadata as it comes out of the DB. Convert columns to keywords where appropriate."
   [metadata]
   ;; TODO -- can we make this whole thing a lazy seq?
   (when-let [metadata (not-empty (json-out-with-keywordization metadata))]
-    (not-empty (mapv lib/normalize-result-metadata-column metadata))))
+    (not-empty (mapv lib/normalize-result-metadata-column (without-remap-dictionaries metadata)))))
 
 (def transform-result-metadata
   "Transform for card.result_metadata like columns."
-  {:in  json-in
+  {:in  result-metadata-in
    :out result-metadata-out})
 
 (def transform-keyword

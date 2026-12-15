@@ -117,7 +117,7 @@
   ([]
    (create-valid-jwt-token {}))
   ([claims]
-   (let [now (int (/ (System/currentTimeMillis) 1000))
+   (let [now (u/now-epoch-seconds)
          default-claims {:email "test@example.com"
                          :first_name "Test"
                          :last_name "User"
@@ -146,15 +146,15 @@
             (is (= "Message seems corrupt or manipulated"
                    (mt/client :post 401 "/auth/sso/to_session" {:jwt "invalid-token"}))))
           (testing "expired JWT token"
-            (let [expired-token (create-valid-jwt-token {:exp (- (int (/ (System/currentTimeMillis) 1000)) 3600)})]
+            (let [expired-token (create-valid-jwt-token {:exp (- (u/now-epoch-seconds) 3600)})]
               (is (str/starts-with? (mt/client :post 401 "/auth/sso/to_session" {:jwt expired-token})
                                     "Token is expired"))))
           (testing "JWT with different secret"
             (let [wrong-secret-token (jwt/sign {:email "test@example.com"
                                                 :first_name "Test"
                                                 :last_name "User"
-                                                :iat (int (/ (System/currentTimeMillis) 1000))
-                                                :exp (+ (int (/ (System/currentTimeMillis) 1000)) 3600)}
+                                                :iat (u/now-epoch-seconds)
+                                                :exp (+ (u/now-epoch-seconds) 3600)}
                                                "wrong-secret")]
               (is (= "Message seems corrupt or manipulated"
                      (mt/client :post 401 "/auth/sso/to_session" {:jwt wrong-secret-token})))))

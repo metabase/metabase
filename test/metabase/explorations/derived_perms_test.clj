@@ -11,9 +11,11 @@
    [metabase.events.test-util :as events.tu]
    [metabase.explorations.db :as explorations.db]
    [metabase.explorations.derived-perms :as derived-perms]
+   [metabase.explorations.init]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.search :as search]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-access-token :as data-access-token]
@@ -452,6 +454,25 @@
 (defn- exploration-of-thread [thread-id]
   (t2/select-one-fn :exploration_id :model/ExplorationThread :id thread-id))
 
+(deftest search-documents-respect-exploration-visibility-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [creator (mt/user->id :lucky)
+            thread  (thread-with-snapshots! [{:creator-id creator, :table :venues, :token nil}])]
+        (mt/with-temp [:model/Collection {cid :id}      {}
+                       :model/Document   {ordinary :id} {:collection_id cid}
+                       :model/Document   {summary :id}  {:collection_id  cid
+                                                         :exploration_id (exploration-of-thread thread)
+                                                         :creator_id     creator}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) cid)
+          (let [hits [{:id ordinary, :type "document"} {:id summary, :type "document"}]]
+            (mt/with-test-user :rasta
+              (is (= [{:id ordinary, :type "document", :can_write false}]
+                     (#'search/validate-and-enrich-documents false hits))))
+            (mt/with-test-user :crowberto
+              (is (= (mapv #(assoc % :can_write true) hits)
+                     (#'search/validate-and-enrich-documents false hits))))))))))
+
 (deftest content-gate-answers-many-documents-as-one-by-one-test
   (testing "the gate answered for a list of Summary documents gives each the verdict it gets alone"
     (mt/with-no-data-perms-for-all-users!
@@ -643,8 +664,8 @@
                   calls (atom 0)]
               (try
                 (reset! gate (fn [docs]
-                               (let [visible? (orig docs)]
-                                 (fn [doc] (swap! calls inc) (visible? doc)))))
+                               (let [doc-visible? (orig docs)]
+                                 (fn [doc] (swap! calls inc) (doc-visible? doc)))))
                 (documents/with-content-gate-cache
                   (is (every? mi/can-read? (t2/hydrate cards :can_read))))
                 (is (= 1 @calls) "one verdict should serve every card")

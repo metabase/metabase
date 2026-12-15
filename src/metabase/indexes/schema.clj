@@ -132,12 +132,13 @@
   ::table-index.update)
 
 (mr/def ::table-index.create
-  "What creating a TableIndex takes: its Transform, its name, its definition and the User who asks for it."
+  "What creating a TableIndex takes: its Transform, its name, its definition and the User who asks for it, whom an
+  import leaves out."
   [:map {:closed true}
    [:transform_id ::lib.schema.id/transform]
    [:index_name   :string]
    [:structured   ::table-index.structured]
-   [:created_by   [:maybe :int]]])
+   [:created_by   {:optional true} [:maybe :int]]])
 
 (mr/def ::external-table-index
   "A TableIndex as serialization writes it, with portable references in place of ids."

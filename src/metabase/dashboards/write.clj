@@ -116,7 +116,7 @@
                           (some? auto_apply_filters) (assoc :auto_apply_filters auto_apply_filters))
          _              (api/create-check :model/Dashboard dashboard-data)
          _              (check-new-references (constantly no-references) {:parameters parameters})
-         _              (dashboard-card/check-new-goal-references [] dashcards)
+         _              (dashboard-card/check-goal-references [] dashcards)
          dash           (t2/with-transaction [_conn]
                           ;; Adding a new dashboard at `collection_position` could cause other dashboards in this
                           ;; collection to change position, check that and fix up if needed
@@ -261,12 +261,29 @@
            (assoc :creator_id api/*current-user-id*))
        (lib/normalize ::queries.schema/card.create)))
 
+(defn- check-create-new-cards
+  "Checks that the current user can create `cards`, which includes reading the timelines they show and the entities
+  their goals reference, and that their goal references are valid. Asks once for all of them, and one by one only to
+  throw the 403 of the first Card that cannot be created. An invalid goal reference throws 400, 403 or 404."
+  [cards]
+  (let [pairs (mapv #(vector % nil) cards)]
+    (when-not (queries.card/can-create-all? pairs)
+      (doseq [card cards]
+        (api/create-check :model/Card card))
+      (api/check-403 false))
+    (queries.card/check-new-cards-goal-references pairs)))
+
+(defn- new-cards
+  "The Cards of `dashcards` that have a `::slot`, in slot order."
+  [dashcards]
+  (into [] (comp (mapcat (fn [{:keys [card series]}] (cons card series)))
+                 (filter ::slot))
+        dashcards))
+
 (defn- create-new-cards!
   "Creates the new Cards of `dashcards`, each of which has its `::slot`, in one call and returns them in slot order."
   [dashcards]
-  (let [cards (into [] (comp (mapcat (fn [{:keys [card series]}] (cons card series)))
-                             (filter ::slot))
-                    dashcards)]
+  (let [cards (new-cards dashcards)]
     (query-perms/check-run-permissions-for-queries (mapv :dataset_query cards))
     (if (seq cards) (queries.card/create-cards! (mapv new-card-row cards)) [])))
 
@@ -301,53 +318,60 @@
 (defn save-transient-dashboard!
   "Save a denormalized description of `dashboard`."
   [dashboard parent-collection-id]
-  (queries/check-parameter-source-card-permissions
-   (lib/normalize [:maybe [:sequential :metabase.parameters.schema/parameter]] (:parameters dashboard)))
-  (t2/with-transaction [_conn]
-    (let [{dashcards      :dashcards
-           tabs           :tabs
-           :keys          [description] :as dashboard} (i18n/localized-strings->strings dashboard)
-          [dashboard]
-          (dashboard/create-dashboards!
-           [(->> (-> dashboard
-                     (dissoc :dashcards :tabs :rule :related
-                             :transient_name :transient_filters :param_fields :more
-                             :public_uuid :made_public_by_id
-                             :enable_embedding :embedding_params)
-                     (assoc :description description
-                            :collection_id parent-collection-id
-                            :creator_id api/*current-user-id*))
-                 (lib/normalize ::dashboards.schema/dashboard.create))])
-          dashcards  (for [dashcard dashcards]
-                       (-> dashcard
-                           (update :card #(some-> % (assoc :dashboard_id (:id dashboard)
-                                                           :collection_id parent-collection-id)))
-                           (update :series #(some->> % (mapv (fn [card] (assoc card :collection_id parent-collection-id)))))))
-          existing-card-ids (into [] (comp (mapcat (fn [{:keys [card series]}] (cons card series)))
-                                           (keep :id)
-                                           (filter pos-int?)
-                                           (distinct))
-                                  dashcards)
-          id->existing-card (m/index-by :id (t2/hydrate (dashboards.db/cards-by-ids existing-card-ids) :can_read))
-          dashcards        (assign-slots id->existing-card dashcards)
-          created-cards    (create-new-cards! dashcards)
-          dashcards-to-add (for [dashcard dashcards]
-                             (let [card     (some->> dashcard :card (save-card! id->existing-card created-cards))
-                                   series   (some->> dashcard :series (mapv #(save-card! id->existing-card created-cards %)))
-                                   dashcard (-> dashcard
-                                                (dissoc :card :id :creator_id)
-                                                (update :parameter_mappings
-                                                        (partial map #(assoc % :card_id (:id card))))
-                                                (assoc :series (into [] (comp (remove nil?) (map u/the-id)) series))
-                                                (assoc :card_id (:id card)))]
-                               dashcard))]
-      (check-dashcard-parameter-mapping-permissions dashcards-to-add)
-      (dashboard-card/check-new-goal-references [] dashcards-to-add)
-      (dashboard/update-dashboard! (:id dashboard)
-                                   {:tabs      (vec tabs)
-                                    :dashcards (vec dashcards-to-add)})
-      (update-on-demand-field-values-of-new-dashboard! (:id dashboard))
-      dashboard)))
+  (let [{dashcards      :dashcards
+         tabs           :tabs
+         :keys          [description] :as dashboard} (i18n/localized-strings->strings dashboard)
+        dashcards         (for [dashcard dashcards]
+                            (-> dashcard
+                                (update :card #(some-> % (assoc :collection_id parent-collection-id)))
+                                (update :series (fn [series]
+                                                  (some->> series
+                                                           (mapv #(assoc % :collection_id parent-collection-id)))))))
+        existing-card-ids (into [] (comp (mapcat (fn [{:keys [card series]}] (cons card series)))
+                                         (keep :id)
+                                         (filter pos-int?)
+                                         (distinct))
+                                dashcards)
+        id->existing-card (m/index-by :id (t2/hydrate (dashboards.db/cards-by-ids existing-card-ids) :can_read))
+        dashcards         (assign-slots id->existing-card dashcards)]
+    ;; Checked before the transaction, so that the audit row of a refused create is not rolled back.
+    (check-create-new-cards (new-cards dashcards))
+    (queries/check-parameter-source-card-permissions
+     (lib/normalize [:maybe [:sequential :metabase.parameters.schema/parameter]] (:parameters dashboard)))
+    (t2/with-transaction [_conn]
+      (let [[dashboard]
+            (dashboard/create-dashboards!
+             [(->> (-> dashboard
+                       (dissoc :dashcards :tabs :rule :related
+                               :transient_name :transient_filters :param_fields :more
+                               :public_uuid :made_public_by_id
+                               :enable_embedding :embedding_params)
+                       (assoc :description description
+                              :collection_id parent-collection-id
+                              :creator_id api/*current-user-id*))
+                   (lib/normalize ::dashboards.schema/dashboard.create))])
+            dashcards        (mapv (fn [dashcard]
+                                     (update dashcard :card #(some-> % (assoc :dashboard_id (:id dashboard)))))
+                                   dashcards)
+            created-cards    (create-new-cards! dashcards)
+            dashcards-to-add (for [dashcard dashcards]
+                               (let [card     (some->> dashcard :card (save-card! id->existing-card created-cards))
+                                     series   (some->> dashcard :series
+                                                       (mapv #(save-card! id->existing-card created-cards %)))
+                                     dashcard (-> dashcard
+                                                  (dissoc :card :id :creator_id)
+                                                  (update :parameter_mappings
+                                                          (partial map #(assoc % :card_id (:id card))))
+                                                  (assoc :series (into [] (comp (remove nil?) (map u/the-id)) series))
+                                                  (assoc :card_id (:id card)))]
+                                 dashcard))]
+        (check-dashcard-parameter-mapping-permissions dashcards-to-add)
+        (dashboard-card/check-goal-references [] dashcards-to-add)
+        (dashboard/update-dashboard! (:id dashboard)
+                                     {:tabs      (vec tabs)
+                                      :dashcards (vec dashcards-to-add)})
+        (update-on-demand-field-values-of-new-dashboard! (:id dashboard))
+        dashboard))))
 
 (defn- create-dashcards-check!
   "Throws unless the current user may add the new `dashcards`."
@@ -385,9 +409,6 @@
     ;; its events keeps them even if its tab is deleted and it is re-added elsewhere in the same request.
     (queries/check-newly-exposed-dashcards-timeline-permissions!
      dashboard (:dashcards dashboard) new-dashcards)
-    (queries/check-newly-exposed-dashcards-goal-permissions!
-     dashboard (:dashcards dashboard) new-dashcards)
-    (dashboard-card/check-new-goal-references (:dashcards dashboard) new-dashcards)
     ;; Check both created and updated dashcards: a "Replace" keeps the dashcard id and only swaps
     ;; card_id, so it lands in `to-update`, not `to-create` (UXW-4731). Card ids the dashboard already
     ;; references are grandfathered, so pre-existing foreign internal cards don't block saving (UXW-4870).
@@ -452,6 +473,19 @@
                                :num-tabs       (count created-tab-ids)
                                :total-num-tabs (count tabs)}))))
 
+(defn- replaced-dashcards
+  "`loaded`, the dashcards of the Dashboard `dashboard-id` as it loads, plus, with their series, its dashcards that
+  `new-dashcards` name and the load leaves out, such as those of archived cards. The save replaces every dashcard of
+  the Dashboard, so it updates these too."
+  [dashboard-id loaded new-dashcards]
+  (let [loaded-ids (into #{} (map :id) loaded)
+        unloaded   (into [] (comp (keep :id) (filter pos-int?) (remove loaded-ids) (distinct)) new-dashcards)]
+    (into (vec loaded)
+          (when-let [named (and (seq unloaded)
+                                (not-empty (filterv #(= dashboard-id (:dashboard_id %))
+                                                    (dashboards.db/dashcards-by-ids unloaded))))]
+            (dashboards.db/hydrate-series named)))))
+
 (defn update-dashboard!
   "Update the Dashboard with `id` and return the saved row.
   The `dash-updates` may carry dashboard attributes plus `:dashcards` and `:tabs`, which fully replace the current
@@ -510,6 +544,10 @@
               (dashboard-card/check-unarchive-internal-dashboard-questions (:id current-dash) dashcards)
               (dashboard-card/unarchive-internal-dashboard-questions! (:id current-dash) dashcards)
               (let [dashcards (check-dashcards hydrated-current-dash dashcards)]
+                (dashboard/check-replaced-dashcards-goal-references
+                 (replaced-dashcards id current-dashcards dashcards)
+                 (remove (set (map :id new-tabs)) (map :id current-tabs))
+                 dashcards)
                 (vreset! parts {:tabs (vec new-tabs) :dashcards dashcards})
                 (vreset! tracked [current-dashcards current-tabs dashcards new-tabs]))))
           (let [old-param-field-ids (when @parts (dashboard-id->param-field-ids id))]

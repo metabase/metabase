@@ -15,7 +15,7 @@ import type { SummaryWellId } from "../types";
 
 // clicks on these keep their own behavior instead of focusing the well's field
 const INTERACTIVE_SELECTOR =
-  "button, input, a, [role='button'], [contenteditable='true']";
+  "button, input, a, [role='button'], [tabindex='0'], [contenteditable='true']";
 
 const WellFieldContext =
   createContext<RefObject<HTMLInputElement | null> | null>(null);

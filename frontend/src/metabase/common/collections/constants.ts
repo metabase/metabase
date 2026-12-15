@@ -1,5 +1,10 @@
 import { t } from "ttag";
 
+import type {
+  CollectionAuthorityLevelConfig,
+  CollectionInstanceAnaltyicsConfig,
+} from "./types";
+
 export const ROOT_COLLECTION = {
   id: "root" as const,
   get name() {
@@ -41,3 +46,40 @@ export const DATABASES_COLLECTION = {
   location: "/",
   can_write: false,
 };
+
+export const REGULAR_COLLECTION: CollectionAuthorityLevelConfig = {
+  type: null,
+  get name() {
+    return t`Regular`;
+  },
+  icon: "folder",
+};
+
+export const OFFICIAL_COLLECTION: CollectionAuthorityLevelConfig = {
+  type: "official",
+  get name() {
+    return t`Official`;
+  },
+  icon: "official_collection",
+  color: "core-yellow-saturated",
+  tooltips: {
+    get default() {
+      return t`Official collection`;
+    },
+    get belonging() {
+      return t`Belongs to an Official collection`;
+    },
+  },
+};
+
+export const INSTANCE_ANALYTICS_COLLECTION: CollectionInstanceAnaltyicsConfig =
+  {
+    type: "instance-analytics",
+    get name() {
+      return t`Instance Analytics`;
+    },
+    icon: "audit",
+  };
+
+export const CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID =
+  "okNLSZKdSxaoG58JSQY54";

@@ -93,7 +93,8 @@
              (not= model ["root"]))
     (throw (premium-features/ee-feature-error (tru "Granular Caching"))))
   (if id
-    (api/write-check (target-config (first model) id))
+    (doseq [m (distinct model)]
+      (api/write-check (target-config m id)))
     (api/check-superuser))
   (let [sort-params (select-keys params [:sort_column :sort_direction])
         limit       (request/limit)

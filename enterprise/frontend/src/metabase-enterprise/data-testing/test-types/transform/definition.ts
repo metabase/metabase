@@ -1,7 +1,6 @@
 import { t } from "ttag";
 
-import { skipToken, useGetTransformQuery } from "metabase/api";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
+import { skipToken } from "metabase/api";
 import * as Urls from "metabase/urls";
 import {
   useGetTransformTestQuery,
@@ -10,11 +9,8 @@ import {
 } from "metabase-enterprise/api";
 import type { TransformId, TransformTest } from "metabase-types/api";
 
-import { trackTransformTestTriggerManualRun } from "../../analytics";
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { TransformLink } from "./TransformLink";
 import { TransformTestDefinition } from "./TransformTestDefinition";
@@ -27,34 +23,20 @@ function useListTransformTestsBySubjectQuery(
   );
 }
 
-function useTransformReadOnly(
-  transformId: TransformId | typeof skipToken,
-): DataTestReadOnlyResult {
-  const {
-    data: transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
-  } = useGetTransformQuery(transformId);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-
-  return {
-    readOnly: readOnly ?? false,
-    isLoading: isLoadingTransform || isLoadingDatabases,
-    error: transformError ?? databasesError,
-  };
-}
+const TRANSFORM_TEST_URLS: DataTestUrls<TransformTest> = {
+  getTestUrl: (test) => Urls.transformTest(test.transform_id, test.id),
+  getTestRunsUrl: (test, params) =>
+    Urls.transformTestRuns(test.transform_id, test.id, params),
+};
 
 export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useGetTestQuery: useGetTransformTestQuery,
   useListTestsQuery: useListTransformTestsBySubjectQuery,
   useRunTestMutation: useRunTransformTestMutation,
-  useReadOnly: useTransformReadOnly,
+  useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.transform_id,
-  getTestUrl: (test) => Urls.transformTest(test.transform_id, test.id),
-  getTestRunsUrl: (test, params) =>
-    Urls.transformTestRuns(test.transform_id, test.id, params),
-  trackManualRun: trackTransformTestTriggerManualRun,
+  useTestUrls: () => TRANSFORM_TEST_URLS,
+  testType: "transform",
   getListLabel: () => t`Transform tests`,
   getRunDescription: () =>
     t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,

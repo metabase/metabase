@@ -141,6 +141,24 @@ export function useSummaryFormulaBar({
     );
   };
 
+  const closeUnchanged = (clause: SummaryFormulaClause) => {
+    if (
+      openDraft?.kind !== "edit" ||
+      !openFormula ||
+      !Lib.isSameClause(openFormula.clause, clause)
+    ) {
+      return true;
+    }
+    const { original } = openDraft;
+    const originalSource = original.status === "ready" ? original.source : "";
+    const source = editorSource.getSource() ?? originalSource;
+    if (source !== originalSource) {
+      return false;
+    }
+    close();
+    return true;
+  };
+
   const getFormulaInput = (
     wellId: SummaryWellId,
   ): SummaryFormulaInput | undefined => {
@@ -159,11 +177,7 @@ export function useSummaryFormulaBar({
       update: (source) => editorSource.updateNew(wellId, source),
       edit: (clause, input, trigger) =>
         editFormula(wellId, clause, input, trigger),
-      cancelEdit: (clause) => {
-        if (openFormula && Lib.isSameClause(openFormula.clause, clause)) {
-          close();
-        }
-      },
+      closeUnchanged,
     };
   };
 

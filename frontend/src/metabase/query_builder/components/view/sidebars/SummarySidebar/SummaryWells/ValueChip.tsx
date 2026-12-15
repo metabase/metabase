@@ -4,11 +4,10 @@ import type { IconName } from "metabase-types/api";
 
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
 import { trackSummaryItemRenamed } from "../analytics";
-import type { SummaryValueItem } from "../types";
+import type { SummaryQueryChangeOptions, SummaryValueItem } from "../types";
 import { isFormulaValue } from "../utils";
 
 import { ColumnValueMenu } from "./ColumnValueMenu";
-import { FormulaEditButton } from "./FormulaEditButton";
 import { FormulaLabel } from "./FormulaLabel";
 import { useWellFieldRef } from "./SummaryWell";
 import { WellChip } from "./WellChip";
@@ -30,7 +29,7 @@ type ValueChipProps = {
   isEditing: boolean;
   /** Absent when the database can't take formulas in this well. */
   formulaInput?: SummaryFormulaInput;
-  onChange: (nextQuery: Lib.Query) => void;
+  onChange: (nextQuery: Lib.Query, options?: SummaryQueryChangeOptions) => void;
   onRemove: () => void;
 };
 
@@ -54,9 +53,10 @@ export function ValueChip({
         item.clause,
         Lib.withExpressionName(item.clause, name),
       ),
+      { isInPlaceColumnChange: true },
     );
   };
-  const handleEdit =
+  const handleEditFormula =
     isFormula && formulaInput
       ? () =>
           formulaInput.edit(
@@ -65,10 +65,6 @@ export function ValueChip({
             "chip_edit",
           )
       : undefined;
-  const icon =
-    item.kind === "column" ? null : (
-      <FixedSizeIcon name={VALUE_ICONS[item.kind]} size={12} />
-    );
   const label =
     item.kind === "expression" ? (
       <FormulaLabel
@@ -85,36 +81,32 @@ export function ValueChip({
     <WellChip
       drag={{ kind: "value", item }}
       rename={
-        isFormula && !isEditing
-          ? { name: item.label, onRename: handleRename }
+        isFormula
+          ? {
+              name: item.label,
+              onStart: () => formulaInput?.closeUnchanged(item.clause) ?? true,
+              onRename: handleRename,
+            }
           : undefined
       }
       isSelected={isEditing}
+      onEditFormula={handleEditFormula}
       onRemove={onRemove}
     >
-      {handleEdit && (
-        <FormulaEditButton
-          label={item.label}
-          isEditing={isEditing}
-          onEdit={handleEdit}
-          onCancelEdit={() => formulaInput?.cancelEdit(item.clause)}
-        >
-          {icon}
-          {label}
-        </FormulaEditButton>
-      )}
-      {item.kind === "column" && (
-        <ColumnValueMenu
-          query={query}
-          stageIndex={stageIndex}
-          item={item}
-          hasLabel={!handleEdit}
-          onChange={onChange}
-        />
-      )}
-      {item.kind !== "column" && !handleEdit && (
+      {item.kind === "column" ? (
         <>
-          {icon}
+          {handleEditFormula && label}
+          <ColumnValueMenu
+            query={query}
+            stageIndex={stageIndex}
+            item={item}
+            hasLabel={!handleEditFormula}
+            onChange={onChange}
+          />
+        </>
+      ) : (
+        <>
+          <FixedSizeIcon name={VALUE_ICONS[item.kind]} size={12} />
           {label}
         </>
       )}

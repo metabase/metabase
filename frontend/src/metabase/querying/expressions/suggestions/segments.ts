@@ -4,9 +4,8 @@ import { modelIconMap } from "metabase/common/utils/icon";
 import * as Lib from "metabase-lib";
 
 import { formatIdentifier } from "../identifier";
-import { tokenAtPos } from "../position";
 
-import { fuzzyMatcher } from "./util";
+import { fuzzyMatcher, referenceTokenMatcher } from "./util";
 
 export type Options = {
   query: Lib.Query;
@@ -28,11 +27,12 @@ export function suggestSegments({ query, stageIndex }: Options) {
     return null;
   }
 
+  const matchToken = referenceTokenMatcher(segments);
   const matcher = fuzzyMatcher(segments);
 
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
-    const token = tokenAtPos(source, context.pos);
+    const token = matchToken(source, context.pos);
 
     if (!token) {
       return null;

@@ -24,25 +24,20 @@
   throw to refuse them, much like a t2 `before-update`, by the `:before-load` of the spec of `model`. By default, the
   items."
   [model items]
-  (if-let [f (:before-load (serialization.spec/spec model))]
-    (f items)
-    items))
+  (serialization.spec/before-load model items))
 
 (defn loaded-entities
   "The `entities` of `model` an import loads, before they are checked against the schema of its spec, so that a model
   can leave out the shapes of older exports it no longer loads, by the `:loaded-entities` of the spec of `model`, by
   default all of them."
   [model entities]
-  (if-let [f (:loaded-entities (serialization.spec/spec model))]
-    (f entities)
-    entities))
+  (serialization.spec/loaded-entities model entities))
 
 (defn after-load
   "Runs the side effects of loading `items` of `model`, each a load item (see [[before-load]]) with the loaded
   `:instance`, by the `:after-load` of the spec of `model`. By default, none."
   [model items]
-  (when-let [f (:after-load (serialization.spec/spec model))]
-    (f items)))
+  (serialization.spec/after-load model items))
 
 (def ^:private import-opts
   "The options of an import into the app DB, which creates the Users, Databases, Tables and Fields it lacks."
@@ -140,16 +135,16 @@
 
 (defn- load-items!
   "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), calls the
-  `:update!` of `model`, when it has one, with the rows `{pk id}` of the items whose children it inserted, updated or
-  deleted, and passes the items to [[after-load]], in `store` with `opts`. Returns the loaded items, each with whether
-  it or a child of it was `:written?`."
+  `:update!` of `model` with the rows `{pk id}` of the items whose children it inserted, updated or deleted, and
+  passes the items to [[after-load]], in `store` with `opts`. Returns the loaded items, each with whether it or a
+  child of it was `:written?`."
   [model store items opts]
   (let [pk      (serialization.spec/primary-key model)
         items   (write! model items)
         changed (into #{}
                       (mapcat (fn [[k child-model]] (load-children! child-model store items k opts)))
                       (serialization.spec/children model))]
-    (when (and (seq changed) (:update! (serialization.spec/spec model)))
+    (when (seq changed)
       (serialization.writes/update! model (mapv (fn [id] {pk id}) changed)))
     (after-load model items)
     (mapv #(cond-> % (contains? changed (get-in % [:instance pk])) (assoc :written? true)) items)))
@@ -255,7 +250,7 @@
   [ks read-batch]
   (let [prereqs (prerequisites ks read-batch)
         batches (fn [ks strip]
-                  (for [[model ks] (group-by first (sort-by pr-str ks))]
+                  (for [[model ks] (group-by first (sort-by str ks))]
                     {:model model :keys (vec ks) :strip strip}))]
     (loop [remaining (set ks) loaded #{} stripped #{} order []]
       (if (empty? remaining)
@@ -266,7 +261,7 @@
             (let [[k] (->> remaining
                            (filter #(when-let [deps (and (not (stripped %)) (:stripped (prereqs %)))]
                                       (every? (some-fn loaded stripped) deps)))
-                           (sort-by (juxt (comp strip-priority first) pr-str)))]
+                           (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
                 (throw (ex-info "Circular dependency that no stripped keys break" {:keys remaining})))
               (recur remaining (conj loaded k) (conj stripped k)

@@ -77,7 +77,7 @@
                                                       :updated_at},
                                       :where        [:= :updated.id :this.id]}},
                  :Collection       #{{:search-model "card",
-                                      :fields       #{:authority_level :name :namespace :type :location},
+                                      :fields       #{:authority_level :is_remote_synced :name :namespace :type :location},
                                       :where        [:= :updated.id :this.collection_id]}},
                  :Revision         #{{:search-model "card",
                                       :fields       #{:user_id :timestamp},
@@ -118,7 +118,7 @@
                                 :fields #{:name :router_database_id}
                                 :where [:= :updated.id :this.db_id]}}
                  :Segment    #{{:search-model "segment"
-                                :fields       #{:description :archived :table_id :name :id :updated_at}
+                                :fields       #{:description :archived :table_id :name :id :updated_at :creator_id}
                                 :where        [:= :updated.id :this.id]}}
                  :Collection #{{:search-model "collection"
                                 :fields       #{:authority_level :archived :description :name :type :id

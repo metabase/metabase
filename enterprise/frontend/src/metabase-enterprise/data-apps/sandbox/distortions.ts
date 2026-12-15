@@ -3,6 +3,7 @@ import { makeSandboxDistortionCallback } from "metabase/utils/scripts-sandbox";
 
 import { makeSandboxFetch } from "./allowed-hosts";
 import { makeCreateElementDistortion } from "./create-element";
+import { hostRealmElementGuard } from "./host-element-guard";
 import type {
   SandboxBlockedListener,
   SandboxBlockedNetworkInfo,
@@ -63,26 +64,21 @@ export function makeDistortionCallback(
   // Captured before the membrane is built, while the ancestors are reachable.
   const realm = targetWindow as unknown as Window;
 
-  // A same-origin child frame's realm is reachable ONLY through
-  // `iframe.contentWindow` / `contentDocument.defaultView` (Near-Membrane isolates
-  // `window.frames`). Gate exactly those getters on the realm-creating element
-  // prototypes, so such a frame — e.g. the transient clone iframe html2canvas
-  // creates during a chart export — collapses to THIS gated realm. Deliberately
-  // narrow: matching the whole `Window` type instead fires on every window the SDK
-  // resolves at load and blows the stack.
-  const getterOf = (target: object, key: string) => {
+  const descriptorOf = (target: object, key: string) => {
     let current: object | null = target;
 
     while (current) {
-      const getter = Object.getOwnPropertyDescriptor(current, key)?.get;
+      const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
-      if (getter) {
-        return getter;
+      if (descriptor) {
+        return descriptor;
       }
 
       current = Object.getPrototypeOf(current);
     }
   };
+  const getterOf = (target: object, key: string) =>
+    descriptorOf(target, key)?.get;
 
   const ancestors = new Set<unknown>();
 
@@ -144,12 +140,30 @@ export function makeDistortionCallback(
   );
   const contentDocumentGetters = new Set<unknown>(
     realmCreatingProtos
-      .map((p) => getterOf(p, "contentDocument"))
+      .flatMap((p): unknown[] => [
+        getterOf(p, "contentDocument"),
+        descriptorOf(p, "getSVGDocument")?.value,
+      ])
       .filter(Boolean),
   );
   const frameElementGetter = getterOf(realm, "frameElement");
   const getGatedRealm = () => realm;
   const getNull = () => null;
+  const blockedExportGrant = () => {
+    throw new Error(`[data-app ${label}] blocked API call: export grant`);
+  };
+
+  const isOtherWindow = (value: object) => {
+    if (value === realm) {
+      return false;
+    }
+
+    try {
+      return Reflect.get(value, "window") === value;
+    } catch {
+      return false;
+    }
+  };
 
   return function distortionCallback(value: object): object {
     const createElementDistortion = makeCreateElementDistortion(value, shared);
@@ -158,11 +172,15 @@ export function makeDistortionCallback(
       return createElementDistortion;
     }
 
+    if (value === hostRealmElementGuard.withIframeGrant) {
+      return blockedExportGrant;
+    }
+
     if (value === targetWindow.fetch) {
       return sandboxFetch;
     }
 
-    if (ancestors.has(value)) {
+    if (ancestors.has(value) || isOtherWindow(value)) {
       return realm;
     }
 
@@ -170,8 +188,6 @@ export function makeDistortionCallback(
       return getNull;
     }
 
-    // A child frame's `contentWindow` resolves to the gated realm; its
-    // `contentDocument` to null — so neither reaches a live child realm.
     if (contentWindowGetters.has(value)) {
       return getGatedRealm;
     }

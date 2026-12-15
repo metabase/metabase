@@ -271,6 +271,12 @@
                                         api/*current-user-id*)
               :exclude-tenant-groups? (not (setting/get :use-tenants))})))
 
+(defn- check-not-permission-preview-user
+  "A permission preview's stand-in has the memberships its preview sets, so nobody changes them here."
+  [user-id]
+  (api/check-400 (not (permissions-rest.db/permission-preview-user? user-id))
+                 (tru "You can''t change the groups of a permission preview''s user.")))
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -284,6 +290,7 @@
                                                    [:user_id          ms/PositiveInt]
                                                    [:is_group_manager {:default false} [:maybe :boolean]]]]
   (let [is_group_manager (boolean is_group_manager)]
+    (check-not-permission-preview-user user_id)
     (api/create-check :model/PermissionsGroupMembership {:group_id group_id :user_id user_id :is_group_manager is_group_manager})
     (perms/check-tenant-groups-visible [group_id])
     (when is_group_manager
@@ -307,6 +314,7 @@
   ;; currently this API is only used to update the `is_group_manager` flag and it requires advanced-permissions
   (perms/check-advanced-permissions-enabled :group-manager)
   (let [old (api/check-404 (permissions-rest.db/group-membership id))]
+    (check-not-permission-preview-user (:user_id old))
     (perms/check-tenant-groups-visible [(:group_id old)])
     (api/write-check old)
     (permissions-group-membership/update-permissions-group-memberships! [{:id (:id old) :is_group_manager is_group_manager}])
@@ -328,6 +336,7 @@
                     [:id ms/PositiveInt]]]
   (let [membership (permissions-rest.db/group-membership id)]
     (api/check-404 membership)
+    (check-not-permission-preview-user (:user_id membership))
     (perms/check-tenant-groups-visible [(:group_id membership)])
     (api/write-check membership)
     (permissions-group-membership/remove-users-from-groups! [(:user_id membership)] [(:group_id membership)])
