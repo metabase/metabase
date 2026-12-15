@@ -162,6 +162,7 @@ import {
   MeasureSidebar,
   RevertChangesButton,
 } from "./EntitySidebar";
+import { HeadlineValue } from "./HeadlineValue";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
 import {
@@ -1382,6 +1383,7 @@ function EmbeddedExplorer({
   filterProblem: FormulaProblem | null;
   onChange: (draft: MetricDraft) => void;
 }) {
+  const isV7 = useIsV7();
   const viewerState = useViewerState();
   const {
     initialLoadComplete,
@@ -1575,6 +1577,7 @@ function EmbeddedExplorer({
               }}
             />
           }
+          {isV7 && <HeadlineValue />}
         </Box>
         {newSegment && newSegmentTerm?.kind === "term" && (
           <NewSegmentModal
