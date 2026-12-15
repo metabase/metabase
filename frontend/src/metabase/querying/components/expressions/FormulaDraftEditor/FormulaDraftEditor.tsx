@@ -30,7 +30,7 @@ import { ExpressionListPanel } from "../ExpressionListPanel";
 
 import { AiPrompt } from "./AiPrompt";
 import { DraftActionButton } from "./DraftActionButton";
-import { EditorFrame } from "./EditorFrame";
+import { EditorFrame, type EditorFrameVariant } from "./EditorFrame";
 import { ErrorBar } from "./ErrorBar";
 import { ExpressionListButton } from "./ExpressionListButton";
 import S from "./FormulaDraftEditor.module.css";
@@ -64,6 +64,7 @@ export type FormulaDraftEditorProps = {
   reportTimezone?: string;
   initialExpressionClause?: Lib.DefinedClauseName;
   askAi?: { generation: AskAiGeneration; isNewClause: boolean };
+  variant?: EditorFrameVariant;
   expressionListContainer?: HTMLElement | null;
   onCancel: () => void;
   onUnhandledEscape?: () => void;
@@ -80,6 +81,7 @@ export function FormulaDraftEditor({
   reportTimezone,
   initialExpressionClause,
   askAi,
+  variant = "inline",
   expressionListContainer = null,
   onCancel,
   onUnhandledEscape,
@@ -252,7 +254,11 @@ export function FormulaDraftEditor({
   const hasExpressionListButton = hasExpressionList && !isAiMode;
 
   return (
-    <EditorFrame data-testid="expression-editor" onKeyDown={handleKeyDown}>
+    <EditorFrame
+      variant={variant}
+      data-testid="expression-editor"
+      onKeyDown={handleKeyDown}
+    >
       <Flex
         ref={rowRef}
         align="flex-start"
