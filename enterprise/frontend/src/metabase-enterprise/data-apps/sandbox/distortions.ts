@@ -10,6 +10,7 @@ import type {
   SandboxBlockedNetworkInfo,
   SandboxRealm,
 } from "./types";
+import { makeUnblockedApiDistortion } from "./unblocked-apis";
 
 const REALM_CREATING_CTOR_NAMES = [
   "HTMLIFrameElement",
@@ -25,8 +26,9 @@ const REALM_CREATING_CTOR_NAMES = [
  * never allowlisted (it can't opt out of following a redirect to the instance), so
  * `blockHostRealmXhr` hard-blocks it. No per-plugin DOM scoping like custom-viz: a
  * data app is a full-page route owned by one bundle, with no sibling DOM. For the
- * same reason, it may listen for keys on its own `document` and `window`; see
- * `makeAddEventListenerDistortion`.
+ * same reason, it may listen for keys on its own `document` and `window`, and
+ * call the APIs that keyboard handlers in UI libraries call, such as `click()`;
+ * see `makeAddEventListenerDistortion` and `makeUnblockedApiDistortion`.
  */
 export function makeDistortionCallback(
   label: string,
@@ -185,6 +187,15 @@ export function makeDistortionCallback(
 
     if (addEventListenerDistortion) {
       return addEventListenerDistortion;
+    }
+
+    const unblockedApiDistortion = makeUnblockedApiDistortion(value, {
+      reportBlocked,
+      errorPrefix,
+    });
+
+    if (unblockedApiDistortion) {
+      return unblockedApiDistortion;
     }
 
     if (value === hostRealmElementGuard.withIframeGrant) {

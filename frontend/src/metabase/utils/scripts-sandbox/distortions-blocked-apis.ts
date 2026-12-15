@@ -208,6 +208,14 @@ for (const key of NAVIGATOR_BLOCKED_GETTERS) {
 }
 block(method(Navigator.prototype, "share"), "Navigator.share");
 
+// The `clipboard` getter above blocks these too. They're listed for a sandbox
+// that allows the getter so a script can copy, such as a data app's: the
+// iframe is same-origin, so it may read whatever the page is allowed to.
+if (window.Clipboard) {
+  block(method(window.Clipboard.prototype, "read"), "Clipboard.read");
+  block(method(window.Clipboard.prototype, "readText"), "Clipboard.readText");
+}
+
 // History
 block(method(History.prototype, "pushState"), "History.pushState");
 block(method(History.prototype, "replaceState"), "History.replaceState");
