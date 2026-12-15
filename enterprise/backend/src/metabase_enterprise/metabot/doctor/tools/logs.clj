@@ -111,11 +111,11 @@
 
 (defn- event-lines
   "An event as text: its timestamp, level, logger and message on the first line. The next lines are the other lines of
-  its message and the lines of its exception, each with an indent of two spaces. The message splits at each line end,
-  also a lone `\\r`, and [[logger/exception-lines]] gives lines with no line ends. So only the first line of an event
-  starts with a timestamp, and a log message cannot look like a line of the tool output."
+  its message and the lines of its exception, each with an indent of two spaces. The message splits at each line end
+  with [[logger/text-lines]], and [[logger/exception-lines]] gives lines with no line ends. So only the first line of
+  an event starts with a timestamp, and a log message cannot look like a line of the tool output."
   [{:keys [timestamp level fqns msg exception]}]
-  (let [[first-line & other-lines] (str/split (str timestamp " " level " " fqns ": " msg) #"\r\n|\r|\n")]
+  (let [[first-line & other-lines] (logger/text-lines (str timestamp " " level " " fqns ": " msg))]
     (str/join "\n" (cons first-line (map #(str "  " %) (concat other-lines exception))))))
 
 (defn- cut-text
@@ -150,9 +150,7 @@
   the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
   [{:keys [events], :as snapshot} args]
   (let [active  (filters args)
-        matches (if (seq active)
-                  (filterv (apply every-pred (map first active)) events)
-                  events)
+        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
         shown   (shown-events matches)]
     (str/join "\n" (concat (coverage-lines snapshot)
                            [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))

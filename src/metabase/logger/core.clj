@@ -113,7 +113,7 @@
     (str (subs s 0 (- max-length 3)) "...")
     s))
 
-(defn- text-lines
+(defn text-lines
   "The lines of `text`. It splits at each line end: `\\r\\n`, `\\r` or `\\n`."
   [text]
   (str/split (str text) #"\r\n|\r|\n"))
@@ -133,15 +133,18 @@
   [^Throwable throwable prefix enclosing-frames max-frames]
   (let [frames                     (vec (.getStackTrace throwable))
         in-common                  (frames-in-common frames (vec enclosing-frames))
+        own-frames                 (subvec frames 0 (- (count frames) in-common))
         [first-line & other-lines] (text-lines throwable)
         message-lines              (cons (str prefix first-line) other-lines)
-        frame-lines                (cond-> (mapv #(str "\tat " %) (subvec frames 0 (- (count frames) in-common)))
-                                     (pos? in-common) (conj (str "\t... " in-common " more")))
+        ;; text only for the frames that it can keep; the `... N more` line counts as a frame line
+        frame-lines                (concat (map #(str "\tat " %) (take max-frames own-frames))
+                                           (when (pos? in-common) [(str "\t... " in-common " more")]))
+        frame-line-count           (cond-> (count own-frames) (pos? in-common) inc)
         suppressed-lines           (map #(str "\tSuppressed: " (first (text-lines %))) (.getSuppressed throwable))
         kept                       (concat (take max-exception-message-lines message-lines)
                                            (take max-frames frame-lines))
         kept-suppressed            (take max-frames suppressed-lines)
-        cut                        (- (+ (count message-lines) (count frame-lines) (count suppressed-lines))
+        cut                        (- (+ (count message-lines) frame-line-count (count suppressed-lines))
                                       (count kept)
                                       (count kept-suppressed))]
     (concat kept
@@ -234,12 +237,11 @@
   (let [config (configuration)]
     (when-let [appender (.getAppender config buffer-appender-name)]
       (doseq [^LoggerConfig logger-config (distinct (cons (.getRootLogger config) (vals (.getLoggers config))))
-              :let [has-it? (.containsKey (.getAppenders logger-config) buffer-appender-name)]]
-        (cond
-          (and (takes-buffer-appender? logger-config) (not has-it?))
+              :let [has-it? (.containsKey (.getAppenders logger-config) buffer-appender-name)
+                    wants?  (takes-buffer-appender? logger-config)]
+              :when (not= wants? has-it?)]
+        (if wants?
           (.addAppender logger-config appender nil nil)
-
-          (and has-it? (not (takes-buffer-appender? logger-config)))
           (.removeAppender logger-config buffer-appender-name)))))
   (.updateLoggers (context)))
 
@@ -360,9 +362,8 @@
   [ns-name logger-name]
   (let [ns-name     (str ns-name)
         logger-name (str logger-name)]
-    (and (str/starts-with? logger-name ns-name)
-         (or (= (count logger-name) (count ns-name))
-             (= \. (.charAt logger-name (count ns-name)))))))
+    (or (= logger-name ns-name)
+        (str/starts-with? logger-name (str ns-name ".")))))
 
 (defn- ->Level
   "Conversion from a keyword log level to the Log4J constance mapped to that log level. Not intended for use outside of
