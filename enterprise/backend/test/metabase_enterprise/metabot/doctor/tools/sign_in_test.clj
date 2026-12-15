@@ -89,18 +89,27 @@
   (testing "an account that SCIM manages, and an account that signs in only with its SSO method"
     (mt/with-premium-features #{:sso-jwt}
       (mt/with-temporary-setting-values [jwt-enabled true]
-        (mt/with-temp [:model/User {scim-id :id} {:first_name "Wren" :last_name "Scim" :email "wren.scim@example.com"
-                                                  :sso_source :scim}
+        (mt/with-temp [:model/User _ {:first_name "Wren" :last_name "Scim" :email "wren.scim@example.com"
+                                      :sso_source :scim}
                        :model/User {jwt-id :id} {:first_name "Wren" :last_name "Jwt" :email "wren.jwt@example.com"
                                                  :sso_source :jwt}
                        :model/AuthIdentity _ {:user_id jwt-id :provider "jwt" :last_used_at (t/instant)}]
           (let [out (user-status "wren")]
-            (is (some? scim-id))
             (is (str/includes? (account-block out "wren.scim@example.com") "  - Made or managed by: SCIM."))
             (let [jwt (account-block out "wren.jwt@example.com")]
               (is (str/includes? jwt "  - Made or managed by: JWT SSO"))
               (is (re-find #"Sign-in methods: JWT \(added [^,]+, last used \S+\)" jwt))
               (is (str/includes? jwt "  - Signs in only with JWT SSO: a password reset email")))))))))
+
+(deftest user-status-slack-account-test
+  (mt/with-temp [:model/User {user-id :id} {:first_name "Swift" :last_name "Alpine" :email "swift.alpine@example.com"}
+                 :model/AuthIdentity _ {:user_id user-id :provider "slack-connect" :last_used_at (t/instant)}]
+    (testing "a Slack account signs in when Slack signs people in"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "sso"]
+        (is (re-find #"Sign-in methods: Slack \(added " (user-status "swift.alpine")))))
+    (testing "a Slack account that is only linked is not a sign-in method"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "link-only"]
+        (is (str/includes? (user-status "swift.alpine") "Sign-in methods: none recorded"))))))
 
 ;;; -------------------------------------------------- sign_in_status --------------------------------------------------
 
@@ -127,6 +136,22 @@
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
         (is (str/includes? (status-out) "- Password: on\n"))))))
+
+(deftest sign-in-status-slack-test
+  (mt/with-temporary-setting-values [slack-connect-client-id     "123.456"
+                                     slack-connect-client-secret "slack-secret-heron"
+                                     slack-connect-enabled       true]
+    (testing "Slack that signs people in"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "sso"]
+        (let [out (status-out)]
+          (is (str/includes? out "- Slack: on, set up. `settings` with query \"slack-connect\" reads its settings"))
+          (is (not (str/includes? out "heron"))))))
+    (testing "Slack that only links accounts"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "link-only"]
+        (is (str/includes? (status-out) "- Slack: on, but it only links the Slack accounts of people who are signed in")))))
+  (testing "Slack that is not set up"
+    (mt/with-temporary-setting-values [slack-connect-client-id nil slack-connect-client-secret nil]
+      (is (str/includes? (status-out) "- Slack: off, not set up\n")))))
 
 (deftest sign-in-status-env-var-test
   (testing "it says when an environment variable sets a method"

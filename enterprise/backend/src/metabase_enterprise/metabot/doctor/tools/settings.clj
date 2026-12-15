@@ -7,8 +7,14 @@
   other settings, a line shows only whether the setting is set, so a weak model still sees a setting that an
   environment variable sets.
 
+  With no argument the tool shows every setting, and each argument only narrows the result, so the model decides how
+  much it reads. The tool sets no limit of its own.
+
   The tool reads a value only for a line that shows it, and reads it with `read-setting`, which does not run the `:init`
-  function of a setting, so a read saves no new value. The match runs on the setting definitions."
+  function of a setting. The getters of `instance-creation` and `gsheets` save a first value when there is none, and the
+  getter of `search-engine` can test whether the application database can hold pgvector, in a transaction that it rolls
+  back. Each page that an admin opens runs the same getters, so the tool changes nothing that a page does not. The match
+  runs on the setting definitions."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
@@ -27,20 +33,6 @@
    (java.time.temporal Temporal)))
 
 (set! *warn-on-reflection* true)
-
-(def ^:private plain-types
-  "The setting types whose values cannot hold a secret, so their values always show. Metabase also stores them
-  without encryption by default."
-  #{:boolean :integer :positive-integer :double :keyword :timestamp})
-
-(def ^:private not-read
-  "Settings whose getter reaches outside Metabase. The tool does not read their values. `git-sync-type` opens the git
-  repository."
-  #{:git-sync-type})
-
-(def ^:private max-settings
-  "The most settings that one call shows."
-  60)
 
 (def ^:private max-described
   "The most settings for which a call also shows the first sentence of the description."
@@ -62,35 +54,37 @@
   []
   (into (sorted-map) (filter (comp site-wide? val)) @setting/registered-settings))
 
-(defn- value-disclosure
-  "What the tool shows of the value of `setting`, one of [[disclosure/disclosures]]. A text setting with no decision
-  in [[disclosure/text-settings]] does not show its value."
-  [{setting-name :name :keys [sensitive? type] :as _setting}]
-  (cond
-    sensitive?                   :secret
-    (not-read setting-name)      :withheld
-    (plain-types type)           :show
-    :else                        (get disclosure/text-settings setting-name :withheld)))
-
-(defn- value-source
-  "Where the value of `setting` comes from: `:env`, `:database`, `:default`, or nil when it has no value."
-  [setting]
-  (#{:env :database :default} (setting/get-raw-value-source setting)))
-
 (defn- explicitly-set?
   "Whether an environment variable or a value saved in Metabase sets `setting`. A default does not set it."
   [setting]
-  (contains? #{:env :database} (value-source setting)))
+  (contains? #{:env :database} (setting/get-raw-value-source setting)))
 
 (mu/defn source-text :- :string
   "Where the value of `setting`, a setting definition, comes from, as text."
   [setting :- [:map [:name :keyword]]]
-  (case (value-source setting)
+  (case (setting/get-raw-value-source setting)
     :env      (str "set by the environment variable " (first (setting/env-var-source setting))
                    " on this node, so it cannot be changed in Admin settings")
     :database "saved in Metabase"
     :default  "the default"
     "no value"))
+
+(def ^:private flag-legends
+  "The flags that a line can end with, each with its explanation. The output explains a flag once, not on each line."
+  {"env-only"  (str "only its environment variable (`MB_` and the name in upper case, with `_` for `-`) changes it, "
+                    "not Admin settings")
+   "read-only" (str "Admin settings cannot change it, as Metabase computes it or only its environment variable sets "
+                    "it")})
+
+(defn- change-flag
+  "The flag, a key of [[flag-legends]], of a `setting` that Admin settings cannot change, else nil. A setting that an
+  environment variable sets has no flag, as its [[source-text]] says the same."
+  [{:keys [setter custom-getter? can-read-from-env?] :as setting}]
+  (when (= :none setter)
+    (case (setting/get-raw-value-source setting)
+      :env     nil
+      :default (if (and can-read-from-env? (not custom-getter?)) "env-only" "read-only")
+      "read-only")))
 
 (defn- without-url-credentials
   "`text` with the user name, password and query string of each URL in it removed, as they can hold a token."
@@ -149,27 +143,37 @@
   "The first sentence of the English description of `setting`."
   [{:keys [description]}]
   (let [text (binding [i18n/*user-locale* "en"]
-               (str/replace (str (if (fn? description) (description) description)) #"\s+" " "))]
+               (str/replace (str (description)) #"\s+" " "))]
     (u.str/elide (first (str/split text #"(?<=\.)\s" 2)) 200)))
 
 (defn- setting-line
   "The line of `setting`, with the first sentence of its description when `describe?`."
-  [{setting-name :name :keys [type] :as setting} describe?]
-  (let [kind  (value-disclosure setting)
+  [{setting-name :name :as setting} describe?]
+  (let [kind  (disclosure/disclosure setting)
         value (when (= :show kind) (read-value setting))
         kind  (cond
-                (= ::unreadable value)                                     :unreadable
-                (and (= :show kind) (plain-types type) (not (plain-value? value))) :withheld
-                :else                                                      kind)]
+                (= ::unreadable value)                                                         :unreadable
+                (and (= :show kind) (disclosure/plain-type? setting) (not (plain-value? value))) :withheld
+                :else                                                                          kind)]
     (str "- " (name setting-name)
          (if (= :show kind)
-           (str " = " (value-text value) "; " (source-text setting) (override-text setting value))
+           (cond
+             (setting/get-raw-value-source setting)
+             (str " = " (value-text value) "; " (source-text setting) (override-text setting value))
+
+             (some? value)
+             (str " = " (value-text value) "; computed")
+
+             :else
+             ": no value")
            (str ": " (source-text setting) "; "
                 (case kind
                   :unreadable     "Metabase could not read its value"
                   :secret         "a secret, so its value is not shown"
                   :sign-in-status "`sign_in_status` reads its value"
                   "its value is not shown")))
+         (when-let [flag (change-flag setting)]
+           (str "; " flag))
          (when describe?
            (str ". " (description-text setting))))))
 
@@ -211,7 +215,7 @@
 (defn- missing-line
   "The line for `k`, a name that is not a setting that the tool reads."
   [settings k]
-  (let [registered (some-> (str/replace (str/trim k) #"^:" "") keyword (@setting/registered-settings))]
+  (let [registered (by-key @setting/registered-settings k)]
     (str "- " (doctor.common/quoted-name k) ": "
          (cond
            (= :only (:user-local registered))
@@ -233,43 +237,48 @@
                   (str ". Near names: " (str/join ", " near))))))))
 
 (defn- ordered
-  "`found` with the settings that are set first, then by name."
+  "`found` with the settings that are set first, else in the same order."
   [found]
-  (sort-by (juxt (complement explicitly-set?) :name) found))
+  (let [{is-set true not-set false} (group-by explicitly-set? found)]
+    (concat is-set not-set)))
+
+(defn- found-settings
+  "The title of the result, the settings that it has, and the names in `ks` that are not settings that the tool reads."
+  [settings {ks :keys :keys [query only_set]}]
+  (if (seq ks)
+    (let [pairs (map (juxt identity (partial by-key settings)) (distinct ks))]
+      ["The settings that you named" (distinct (keep second pairs)) (map first (remove second pairs))])
+    (let [query (u/trimmed-string query)]
+      [(str (if only_set
+              "The settings that an environment variable or a value saved in Metabase sets"
+              "The settings of this instance")
+            (when query
+              (str " that match " (doctor.common/quoted-name query))))
+       (ordered (cond->> (vals settings)
+                  query    (filter (partial matches? query))
+                  only_set (filter explicitly-set?)))
+       nil])))
 
 (defn- settings-text
-  "The lines of the settings that `keys` names, or that match `query`, or else of the settings that are set."
-  [{ks :keys :keys [query]}]
-  (setting/with-user-local-values {}
-    (let [settings (readable-settings)
-          [title found missing]
-          (cond
-            (seq ks)
-            (let [pairs (map (juxt identity (partial by-key settings)) (distinct ks))]
-              ["The settings that you named" (distinct (keep second pairs)) (map first (remove second pairs))])
-
-            (not (str/blank? query))
-            [(str "The settings that match " (doctor.common/quoted-name query))
-             (ordered (filter (partial matches? query) (vals settings)))
-             nil]
-
-            :else
-            ["The settings that an environment variable or a value saved in Metabase sets"
-             (filter explicitly-set? (vals settings))
-             nil])
-          shown    (take max-settings found)
-          more     (- (count found) (count shown))]
-      (str/join
-       "\n"
-       (concat
-        [(str title " (" (count found) (when (pos? more) (str ", " (count shown) " shown")) "). Each line: "
-              "the name, the value in effect, and where the value comes from.")]
-        (map #(setting-line % (<= (count shown) max-described)) shown)
-        (when (and (empty? found) (empty? missing))
-          ["- none. Call again with other words, or with fewer of them."])
-        (map (partial missing-line settings) missing)
-        (when (pos? more)
-          [(str "(" more " more. Call again with more words, or with the names of the settings.)")]))))))
+  "The lines of the settings that `args` select, at most `:limit` of them when it is given."
+  [{:keys [limit] :as args}]
+  (let [settings              (readable-settings)
+        [title found missing] (found-settings settings args)
+        shown                 (cond->> found limit (take limit))
+        more                  (- (count found) (count shown))]
+    (str/join
+     "\n"
+     (concat
+      [(str title " (" (count found) (when (pos? more) (str ", " (count shown) " shown")) "). Each line: "
+            "the name, the value in effect, and where the value comes from."
+            (str/join (for [flag (sort (distinct (keep change-flag shown)))]
+                        (str " `" flag "`: " (flag-legends flag) "."))))]
+      (map #(setting-line % (<= (count shown) max-described)) shown)
+      (when (and (empty? found) (empty? missing))
+        ["- none. Call again with other words, or with fewer of them."])
+      (map (partial missing-line settings) missing)
+      (when (pos? more)
+        [(str "(" more " more. Call again with a higher `limit` or with none to see them.)")])))))
 
 (defrecord SettingsTool []
   tools/Tool
@@ -279,16 +288,23 @@
                        "variable, a value saved in Metabase or the default gives it. Give `keys` to read settings "
                        "by name, such as `site-url`, or by environment variable, such as `MB_SITE_URL`, or give "
                        "`query` to find settings: each word must be in the name, the environment variable, the "
-                       "module or the description, such as `saml` or `smtp host`. With neither, it reads the "
-                       "settings that an environment variable or a value saved in Metabase sets. A secret and a few "
-                       "other values show only whether they are set.")
+                       "module or the description, such as `saml` or `smtp host`. With neither, it reads all "
+                       "settings, about 600 lines. `only_set` leaves out the settings that have their default, so "
+                       "`only_set` alone shows what this instance changed. `limit` cuts a long result, with the "
+                       "settings that are set first. A secret and a few other values show only whether they are "
+                       "set.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:keys {:optional true}
                     [:maybe [:sequential {:description "Setting names or environment variables."}
                              [:string {:min 1}]]]]
                    [:query {:optional true}
-                    [:maybe [:string {:description "Words that each setting that the tool returns contains."}]]]]})
+                    [:maybe [:string {:description "Words that each setting that the tool returns contains."}]]]
+                   [:only_set {:optional true}
+                    [:maybe [:boolean {:description (str "Only settings that an environment variable or a value "
+                                                         "saved in Metabase sets. It does not apply to `keys`.")}]]]
+                   [:limit {:optional true}
+                    [:maybe [:int {:min 1 :description "The most settings to return. All of them by default."}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (settings-text args))))
 

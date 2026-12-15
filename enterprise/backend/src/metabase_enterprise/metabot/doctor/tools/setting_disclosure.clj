@@ -4,7 +4,14 @@
   A value of a type that cannot hold a secret (boolean, number, keyword, timestamp) always shows. A `:sensitive?`
   setting never shows its value. Every other setting holds text or JSON, and [[text-settings]] decides for each one.
   `metabase-enterprise.metabot.doctor.tools.settings-test` fails when a registered setting of this kind has no
-  decision, so the person who adds a setting decides whether the doctor shows its value.")
+  decision, so the person who adds a setting decides whether the doctor shows its value."
+  (:require
+   [metabase.util.malli :as mu]))
+
+(def ^:private plain-types
+  "The setting types whose values cannot hold a secret, so their values always show. Metabase also stores them
+  without encryption by default."
+  #{:boolean :integer :positive-integer :double :keyword :timestamp})
 
 (def disclosures
   "What the `settings` tool does with the value of a text or JSON setting:
@@ -72,10 +79,10 @@
    :google-auth-auto-create-accounts-domain            :show
    :google-auth-client-id                              :show
    ;; Its getter writes the setting.
-   :gsheets                                            :withheld
+   :gsheets                                            :show
    :help-link-custom-destination                       :show
    ;; Its getter saves a value at the first read.
-   :instance-creation                                  :withheld
+   :instance-creation                                  :show
    :instance-workspace                                 :withheld
    :isolated-origin                                    :show
    :jwt-attribute-email                                :show
@@ -224,3 +231,17 @@
    :usage-metadata-schedule                            :show
    :version                                            :show
    :writable-paths                                     :show})
+
+(mu/defn plain-type? :- :boolean
+  "Whether `setting` has a type whose values cannot hold a secret, so it needs no decision in [[text-settings]]."
+  [{:keys [type]} :- [:map [:type :keyword]]]
+  (contains? plain-types type))
+
+(mu/defn disclosure :- (into [:enum] disclosures)
+  "What the `settings` tool shows of the value of `setting`, one of [[disclosures]]. A text setting with no decision in
+  [[text-settings]] does not show its value."
+  [{setting-name :name :keys [sensitive?] :as setting} :- [:map [:name :keyword] [:type :keyword]]]
+  (cond
+    sensitive?              :secret
+    (plain-type? setting)   :show
+    :else                   (get text-settings setting-name :withheld)))

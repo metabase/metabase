@@ -6,7 +6,7 @@
   sign-in methods with the time each was last used, whether an admin forced a password reset, and whether two-factor
   authentication is set up. It never holds a password, a token, a two-factor secret or a recovery code.
 
-  Of the settings, `sign_in_status` holds only what the `settings` tool cannot show: which methods are on or set up,
+  Of the settings, `sign_in_status` holds which methods are on or set up, and what the `settings` tool does not show:
   whether the license lets Metabase apply the session timeout, the expiry of the SAML certificate, group mappings with
   group names, and the fields of the OIDC providers that are not secret. Of the client ID and the client secret of an
   OIDC provider, it holds only whether they are set. The `settings` tool reads every other sign-in setting.
@@ -18,42 +18,29 @@
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase-enterprise.metabot.doctor.tools.settings :as doctor.settings]
    [metabase.auth-identity.core :as auth-identity]
-   [metabase.auth-identity.db :as auth-identity.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.sso.settings :as sso.settings]
    [metabase.users.core :as users]
-   [metabase.util :as u])
-  (:import
-   (java.io ByteArrayInputStream)
-   (java.security.cert CertificateFactory X509Certificate)
-   (java.time Instant OffsetDateTime ZoneOffset)
-   (java.util Base64)))
+   [metabase.util :as u]
+   [saml20-clj.core :as saml]))
 
 (set! *warn-on-reflection* true)
 
 (defn- yes-no [x]
   (if x "yes" "no"))
 
-(defn- ->offset-time
-  "`time` as an `OffsetDateTime`, in UTC when it is an `Instant`, or nil."
-  [time]
-  (cond
-    (nil? time)              nil
-    (instance? Instant time) (OffsetDateTime/ofInstant time ZoneOffset/UTC)
-    :else                    (t/offset-date-time time)))
-
-(defn- time-text [time]
-  (doctor.common/format-time (->offset-time time)))
-
 (defn- group-names
   "A map from the id of each group of `group-ids` to its name."
   [group-ids]
-  (if (seq group-ids)
-    (into {} (map (juxt :id :name)) (perms/groups-by-ids (set group-ids)))
-    {}))
+  (u/index-by :id :name (perms/groups-by-ids (set group-ids))))
+
+(defn- group-label
+  "The name of the group with `group-id` from `groups`, a map of [[group-names]]."
+  [groups group-id]
+  (doctor.common/quoted-name (get groups group-id (str "group " group-id))))
 
 ;;; --------------------------------------------------- user_status ----------------------------------------------------
 
@@ -87,17 +74,27 @@
    "google"   "Google"
    "saml"     "SAML"
    "jwt"      "JWT"
-   "oidc"     "OIDC"})
+   "oidc"     "OIDC"
+   ;; the name of an AuthIdentity provider, then of an SSO source
+   "slack-connect" "Slack"
+   "slack"         "Slack"})
 
-(defn- sign-in-method-lines
-  "The sign-in methods of an account, from its `identities`: each with the time it was last used."
+(defn- slack-links-only?
+  "Whether Slack only links the Slack accounts of people who are signed in, and signs nobody in."
+  []
+  (= sso.settings/slack-connect-auth-mode-link-only (setting/read-setting :slack-connect-authentication-mode)))
+
+(defn- sign-in-method-line
+  "The sign-in methods of an account, from its `identities`: each with the time it was last used. A Slack account that
+  is only linked is not a sign-in method."
   [identities]
   (let [methods (keep (fn [{:keys [provider created_at last_used_at]}]
-                        (when-let [method (provider-names provider)]
-                          (str method " (added " (time-text created_at)
-                               ", last used " (if last_used_at (time-text last_used_at) "never") ")")))
+                        (when-let [method (when-not (and (= "slack-connect" provider) (slack-links-only?))
+                                            (provider-names provider))]
+                          (str method " (added " (doctor.common/format-time created_at)
+                               ", last used " (if last_used_at (doctor.common/format-time last_used_at) "never") ")")))
                       identities)]
-    [(str "  - Sign-in methods: " (if (seq methods) (str/join ", " methods) "none recorded"))]))
+    (str "  - Sign-in methods: " (if (seq methods) (str/join ", " methods) "none recorded"))))
 
 (defn- two-factor-line
   "Whether an account has two-factor authentication with an authenticator app, from its `identities`."
@@ -105,7 +102,7 @@
   (let [totp (some #(when (= "totp" (:provider %)) %) identities)]
     (str "  - Two-factor authentication (authenticator app): "
          (cond
-           (:confirmed_at totp) (str "set up " (time-text (:confirmed_at totp)) ". Unless two-factor enforcement "
+           (:confirmed_at totp) (str "set up " (doctor.common/format-time (:confirmed_at totp)) ". Unless two-factor enforcement "
                                      "is off, each password or LDAP sign-in asks for a code from the app or a "
                                      "recovery code")
            totp                 "setup started, not finished"
@@ -115,31 +112,30 @@
   "Whether an account signs in only with its SSO method: the SSO method that made it is on, and it never used a
   password. An account that the LDAP directory finds also signs in only with LDAP, which this does not check."
   [{:keys [sso_source]} identities]
-  (boolean (and sso_source
-                (sso.settings/sso-source-enabled? sso_source)
-                (not (some #(and (= "password" (:provider %)) (:last_used_at %)) identities)))))
+  (and sso_source
+       (sso.settings/sso-source-enabled? sso_source)
+       (not (some #(and (= "password" (:provider %)) (:last_used_at %)) identities))))
 
 (defn- account-lines
   "The lines of one account. `groups` maps the id of each group to its name."
-  [{:keys [id first_name last_name email is_active is_superuser date_joined last_login deactivated_at sso_source]
+  [{:keys [id common_name email is_active is_superuser date_joined last_login deactivated_at sso_source]
     :as user}
    group-ids groups identities]
   (concat
-   [(str "- " (doctor.common/quoted-name (str/trim (str first_name " " last_name))) ", " email " (user id " id ")")
-    (str "  - Active: " (if is_active "yes" (str "no, deactivated " (time-text deactivated_at)
+   [(str "- " (doctor.common/quoted-name common_name) ", " email " (user id " id ")")
+    (str "  - Active: " (if is_active "yes" (str "no, deactivated " (doctor.common/format-time deactivated_at)
                                                  ". A deactivated account cannot sign in with any method")))
     (str "  - Admin: " (yes-no is_superuser))
     (str "  - Groups: " (if (seq group-ids)
-                          (str/join ", " (sort (map #(doctor.common/quoted-name (get groups % (str "group " %)))
-                                                    group-ids)))
+                          (str/join ", " (sort (map (partial group-label groups) group-ids)))
                           "none"))
-    (str "  - Joined " (time-text date_joined) ", last sign-in " (if last_login (time-text last_login) "never"))
+    (str "  - Joined " (doctor.common/format-time date_joined) ", last sign-in " (if last_login (doctor.common/format-time last_login) "never"))
     (str "  - Made or managed by: " (case (some-> sso_source name)
                                       nil    "an admin or an invite, not by SSO"
                                       "scim" (str "SCIM. The identity provider deactivates, reactivates and changes "
                                                   "this account through SCIM, also after an admin changes it")
                                       (str (get provider-names (name sso_source) (name sso_source)) " SSO")))]
-   (sign-in-method-lines identities)
+   [(sign-in-method-line identities)]
    (when (sso-only? user identities)
      [(str "  - Signs in only with " (get provider-names (name sso_source)) " SSO: a password reset email tells this "
            "person to sign in with SSO, and has no reset link")])
@@ -151,15 +147,13 @@
 (defn- user-status
   "The accounts that match `query`, as text for the model."
   [query]
-  (let [query           (str/trim query)
-        [users more?]   (matching-users query)
-        user-ids        (set (map :id users))
-        group-ids       (when (seq user-ids)
-                          (u/group-by :user_id :group_id (users/user-group-ids-for-users user-ids)))
-        groups          (group-names (mapcat val group-ids))
-        identities      (when (seq user-ids)
-                          (group-by :user_id (auth-identity.db/auth-identities-of-users user-ids)))
-        texts           (str/join " or " (map doctor.common/quoted-name (search-texts query)))]
+  (let [query         (str/trim query)
+        [users more?] (matching-users query)
+        user-ids      (set (map :id users))
+        group-ids     (u/group-by :user_id :group_id (users/user-group-ids-for-users user-ids))
+        groups        (group-names (mapcat val group-ids))
+        identities    (group-by :user_id (auth-identity/auth-identities-of-users user-ids))
+        texts         (str/join " or " (map doctor.common/quoted-name (search-texts query)))]
     (str/join
      "\n"
      (concat
@@ -204,31 +198,31 @@
   (str (if (setting/read-setting k) "on" "off") (source-note k)))
 
 (def ^:private sso-methods
-  "The SSO methods: the title, the setting that turns it on, the setting that says whether it is set up, and the
-  `settings` query that finds its settings."
-  [["Google sign-in" :google-auth-enabled :google-auth-configured  "google-auth"]
-   ["LDAP"           :ldap-enabled        :ldap-configured?        "ldap"]
-   ["SAML"           :saml-enabled        :saml-configured         "saml"]
-   ["JWT"            :jwt-enabled         :jwt-configured          "jwt"]
-   ["OIDC"           :oidc-enabled        :oidc-configured         "oidc"]])
-
-(defn- active?
-  "Whether the SSO method with `enabled-key` and `configured-key` is on or set up. A method that is off but set up can
-  still be the cause, for example of a group mapping."
-  [enabled-key configured-key]
-  (boolean (or (setting/read-setting enabled-key) (setting/read-setting configured-key))))
+  "The SSO methods: the title, the setting that turns it on, the setting that says whether it is set up, the `settings`
+  query that finds its settings, and the setting of its group mappings. Each OIDC provider has its own group mappings."
+  [{:title "Google sign-in" :enabled :google-auth-enabled :configured :google-auth-configured :query "google-auth"}
+   {:title "LDAP" :enabled :ldap-enabled :configured :ldap-configured? :query "ldap"
+    :group-mappings :ldap-group-mappings}
+   {:title "SAML" :enabled :saml-enabled :configured :saml-configured :query "saml"
+    :group-mappings :saml-group-mappings}
+   {:title "JWT" :enabled :jwt-enabled :configured :jwt-configured :query "jwt"
+    :group-mappings :jwt-group-mappings}
+   {:title "OIDC" :enabled :oidc-enabled :configured :oidc-configured :query "oidc"}
+   {:title "Slack" :enabled :slack-connect-enabled :configured :slack-connect-configured :query "slack-connect"}])
 
 (defn- method-lines []
   (concat
    ["Sign-in methods:"
     (str "- Password: " (on-off :enable-password-login))]
-   (for [[title enabled-key configured-key query] sso-methods]
-     (str "- " title ": " (on-off enabled-key)
-          (if (setting/read-setting configured-key)
+   (for [{:keys [title enabled configured query]} sso-methods]
+     (str "- " title ": " (on-off enabled)
+          (when (and (= :slack-connect-enabled enabled) (setting/read-setting enabled) (slack-links-only?))
+            ", but it only links the Slack accounts of people who are signed in, so nobody signs in with it")
+          (if (setting/read-setting configured)
             (str ", set up. `settings` with query " (pr-str query) " reads its settings")
             ", not set up")))
    [(str "- SCIM user provisioning: " (on-off :scim-enabled))
-    (str "- Two-factor authentication: enforcement " (name (or (setting/read-setting :mfa-enforcement) :off))
+    (str "- Two-factor authentication: enforcement " (name (setting/read-setting :mfa-enforcement))
          (source-note :mfa-enforcement))]))
 
 (defn- session-timeout-line []
@@ -249,33 +243,27 @@
            (str/join "; " (for [[idp-group group-ids] (sort-by (comp str key) mappings)]
                             (str (doctor.common/quoted-name (u/qualified-name idp-group)) " -> "
                                  (if (seq group-ids)
-                                   (str/join ", " (map #(doctor.common/quoted-name (get groups % (str "group " %)))
-                                                       group-ids))
+                                   (str/join ", " (map (partial group-label groups) group-ids))
                                    "no groups"))))
            "none"))))
 
 (defn- certificate-expiry
-  "The end of validity of the X.509 certificate in the PEM or base64 text `certificate`, or nil. The MIME decoder
-  skips line breaks and other characters that are not base64, as an admin can paste them with the certificate."
+  "The end of validity of the X.509 certificate in the PEM or base64 text `certificate`, or nil when SAML sign-in
+  cannot read it."
   [certificate]
   (try
-    (let [body (str/replace (str certificate) #"-----(BEGIN|END) CERTIFICATE-----" "")
-          cert (.generateCertificate (CertificateFactory/getInstance "X.509")
-                                     (ByteArrayInputStream. (.decode (Base64/getMimeDecoder) body)))]
-      (.toInstant (.getNotAfter ^X509Certificate cert)))
+    (t/offset-date-time (.toInstant (.getNotAfter (saml/->X509Certificate certificate))) (t/zone-offset 0))
     (catch Exception _
       nil)))
 
 (defn- certificate-line []
-  (let [certificate (setting/read-setting :saml-identity-provider-certificate)
-        expiry      (certificate-expiry certificate)]
+  (let [expiry (certificate-expiry (setting/read-setting :saml-identity-provider-certificate))]
     (str "SAML identity provider certificate: "
-         (cond
-           (str/blank? (str certificate)) "not set"
-           (nil? expiry)                  "set, but Metabase cannot read it as an X.509 certificate"
-           :else                          (str "valid until " (time-text expiry)
-                                               (when (t/before? expiry (t/instant))
-                                                 ", so it expired. The identity provider signs with a new one now"))))))
+         (if expiry
+           (str "valid until " (doctor.common/format-time expiry)
+                (when (t/before? expiry (t/offset-date-time))
+                  ", so it expired. The identity provider signs with a new one now"))
+           "set, but Metabase cannot read it as an X.509 certificate"))))
 
 (defn- oidc-provider-lines
   "The lines of one OIDC provider, from its fields that are not secret."
@@ -293,8 +281,7 @@
 
 (defn- oidc-lines []
   (concat [(str "OIDC providers" (source-note :oidc-providers) ":")]
-          (or (seq (mapcat oidc-provider-lines (setting/read-setting :oidc-providers)))
-              ["- none"])))
+          (mapcat oidc-provider-lines (setting/read-setting :oidc-providers))))
 
 (defn- sign-in-status
   "How this instance signs people in, as text for the model."
@@ -304,14 +291,16 @@
    (concat
     (method-lines)
     [(session-timeout-line)]
-    (when (active? :saml-enabled :saml-configured)
-      [(certificate-line)
-       (group-mappings-line "SAML" (setting/read-setting :saml-group-mappings))])
-    (when (active? :jwt-enabled :jwt-configured)
-      [(group-mappings-line "JWT" (setting/read-setting :jwt-group-mappings))])
-    (when (active? :ldap-enabled :ldap-configured?)
-      [(group-mappings-line "LDAP" (setting/read-setting :ldap-group-mappings))])
-    (when (active? :oidc-enabled :oidc-configured)
+    ;; SAML cannot be on when it is not set up, and it is set up only with a certificate.
+    (when (setting/read-setting :saml-configured)
+      [(certificate-line)])
+    ;; A method that is off but set up can still be the cause, for example of a group mapping.
+    (for [{:keys [title enabled configured group-mappings]} sso-methods
+          :when (and group-mappings
+                     (or (setting/read-setting enabled) (setting/read-setting configured)))]
+      (group-mappings-line title (setting/read-setting group-mappings)))
+    ;; A provider makes OIDC on or set up.
+    (when (or (setting/read-setting :oidc-enabled) (setting/read-setting :oidc-configured))
       (oidc-lines)))))
 
 (defrecord SignInStatusTool []

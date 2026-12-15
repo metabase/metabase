@@ -13,7 +13,7 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once (fixtures/initialize :db))
+(use-fixtures :once (fixtures/initialize :db :web-server))
 
 (defn- settings-out [args]
   (mt/with-current-user (mt/user->id :crowberto)
@@ -25,10 +25,10 @@
   (some #(when (re-find (re-pattern (str "^- " (java.util.regex.Pattern/quote setting-name) "[ :]")) %) %)
         (str/split-lines out)))
 
-(defn- without-description
-  "`line` without the description that a call of a few settings adds."
-  [line]
-  (some-> line (str/replace #"\. [A-Z][^;]*$" "")))
+(defn- plain-line
+  "The line of the setting `setting-name` without its description."
+  [setting-name]
+  (#'doctor.settings/setting-line (setting/resolve-setting setting-name) false))
 
 ;;; ------------------------------------------------ Disclosure decisions ------------------------------------------------
 
@@ -41,15 +41,11 @@
   "The names of the registered settings that the tool reads, that hold text or JSON and that are not `:sensitive?`."
   []
   (into (sorted-set)
-        (comp (map val)
-              (filter #(and (not= :only (:user-local %))
-                            (not= :only (:database-local %))
-                            (:include-in-list? %)))
-              (remove :sensitive?)
-              (remove #(#{:boolean :integer :positive-integer :double :keyword :timestamp} (:type %)))
+        (comp (remove :sensitive?)
+              (remove disclosure/plain-type?)
               (remove test-setting?)
               (map :name))
-        @setting/registered-settings))
+        (vals (#'doctor.settings/readable-settings))))
 
 (deftest ^:parallel each-text-setting-has-a-decision-test
   (testing (str "Each setting that holds text or JSON has a decision in `setting-disclosure/text-settings`. Add the "
@@ -63,10 +59,10 @@
     (is (= #{} (set/difference (set (vals disclosure/text-settings)) disclosure/disclosures)))))
 
 (deftest every-setting-line-saves-nothing-test
-  (testing "the line of each setting that the tool reads runs no `:init` and no getter that saves a value"
+  (testing "the line of each setting that the tool reads saves nothing that a page that an admin opens does not save"
+    (mt/user-http-request :crowberto :get 200 "session/properties")
     (let [before (t2/select-fn-set :key :model/Setting)
-          lines  (setting/with-user-local-values {}
-                   (mapv #(#'doctor.settings/setting-line % false) (vals (#'doctor.settings/readable-settings))))]
+          lines  (mapv #(#'doctor.settings/setting-line % false) (vals (#'doctor.settings/readable-settings)))]
       (is (every? #(str/starts-with? % "- ") lines))
       (is (= before (t2/select-fn-set :key :model/Setting))))))
 
@@ -76,12 +72,13 @@
   (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
     (testing "a saved value"
       (is (= "- site-url = \"http://localhost:3000\"; saved in Metabase"
-             (without-description (line (settings-out {:keys ["site-url"]}) "site-url")))))
+             (plain-line :site-url))))
     (testing "an environment variable, also when the call names the setting by its environment variable"
       (mt/with-temp-env-var-value! [mb-site-url "https://metabase.example.com"]
         (is (= (str "- site-url = \"https://metabase.example.com\"; set by the environment variable MB_SITE_URL on "
                     "this node, so it cannot be changed in Admin settings")
-               (without-description (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url"))))))))
+               (plain-line :site-url)))
+        (is (str/starts-with? (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url") (plain-line :site-url)))))))
 
 (deftest secrets-test
   (testing "a secret shows only where it comes from, also when it is not `:sensitive?`"
@@ -90,11 +87,11 @@
                                          embedding-secret-key "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"]
         (let [out (settings-out {:keys ["jwt-shared-secret" "embedding-secret-key" "ldap-password"]})]
           (is (= "- jwt-shared-secret: saved in Metabase; a secret, so its value is not shown"
-                 (without-description (line out "jwt-shared-secret"))))
+                 (plain-line :jwt-shared-secret)))
           (is (= "- embedding-secret-key: saved in Metabase; a secret, so its value is not shown"
-                 (without-description (line out "embedding-secret-key"))))
+                 (plain-line :embedding-secret-key)))
           (is (= "- ldap-password: no value; a secret, so its value is not shown"
-                 (without-description (line out "ldap-password"))))
+                 (plain-line :ldap-password)))
           (is (not (str/includes? out "0123456789abcdef")))
           (is (not (str/includes? out "fedcba9876543210"))))))))
 
@@ -104,31 +101,57 @@
       (mt/with-temporary-setting-values [notification-link-base-url "https://me:pw@metabase.example.com/base?token=abc"]
         (is (= (str "- notification-link-base-url = \"https://metabase.example.com/base?[query not shown]\"; saved "
                     "in Metabase")
-               (without-description (line (settings-out {:keys ["notification-link-base-url"]})
-                                          "notification-link-base-url"))))))))
+               (plain-line :notification-link-base-url)))))))
 
 (deftest value-in-effect-test
+  (testing "a value that a getter computes when nothing sets the setting"
+    (is (re-find #"^- search-engine = [a-z-]+; computed; read-only$" (plain-line :search-engine))))
   (testing "a getter that computes another value than the saved one"
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
         (is (= (str "- enable-password-login = true; saved in Metabase; the stored value is \"false\", but Metabase "
                     "computes the value in effect from it and from other settings")
-               (without-description (line (settings-out {:keys ["enable-password-login"]})
-                                          "enable-password-login")))))))
+               (plain-line :enable-password-login))))))
   (testing "a setting that the license does not allow gives its default"
     (mt/with-premium-features #{:sso-jwt}
       (mt/with-temporary-setting-values [jwt-enabled true]
         (mt/with-premium-features #{}
           (is (= (str "- jwt-enabled = false; saved in Metabase; the stored value is \"true\", but the license has no "
                       "`sso-jwt` feature, so Metabase uses the default")
-                 (without-description (line (settings-out {:keys ["jwt-enabled"]}) "jwt-enabled")))))))))
+                 (plain-line :jwt-enabled))))))))
+
+(deftest change-flag-test
+  (testing "a setting that only its environment variable changes"
+    (is (= "- send-email-on-first-login-from-new-device = true; the default; env-only"
+           (plain-line :send-email-on-first-login-from-new-device)))
+    (testing "has no flag when the variable is set, as the line then says the same"
+      (mt/with-temp-env-var-value! [mb-send-email-on-first-login-from-new-device "false"]
+        (is (str/ends-with? (plain-line :send-email-on-first-login-from-new-device)
+                            "so it cannot be changed in Admin settings")))))
+  (testing "a setting that Metabase computes is not `env-only`, also when it has a default"
+    (is (str/ends-with? (plain-line :slack-connect-configured) "; the default; read-only")))
+  (testing "a setting that Admin settings change has no flag"
+    (is (not (re-find #"env-only|read-only" (plain-line :ldap-port)))))
+  (testing "the output explains each flag once, and only a flag that it has"
+    (let [out (settings-out {:query "first login new device"})]
+      (is (= 1 (count (re-seq #"`env-only`: " out))))
+      (is (not (str/includes? out "`read-only`"))))
+    (is (not (re-find #"env-only|read-only" (settings-out {:keys ["ldap-port"]}))))))
+
+(deftest git-sync-type-test
+  (testing "the git sync type shows without a call to the git remote, so also when nothing can reach it"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url  "https://git.invalid/acme/metabase.git"
+                                         git-sync-type :read-write]
+        (is (= "- git-sync-type = read-write; saved in Metabase"
+               (plain-line :git-sync-type)))))))
 
 (deftest withheld-and-pointer-test
   (let [out (settings-out {:keys ["custom-geojson" "saml-identity-provider-certificate"]})]
     (is (re-find #"^- custom-geojson: [^;]+; its value is not shown"
-                 (without-description (line out "custom-geojson"))))
+                 (line out "custom-geojson")))
     (is (re-find #"^- saml-identity-provider-certificate: [^;]+; `sign_in_status` reads its value"
-                 (without-description (line out "saml-identity-provider-certificate"))))))
+                 (line out "saml-identity-provider-certificate")))))
 
 ;;; ------------------------------------------------------ Finding ------------------------------------------------------
 
@@ -137,7 +160,7 @@
     (mt/with-temporary-setting-values [saml-attribute-email "mail"]
       (let [out (settings-out {:query "saml email"})]
         (testing "each word matches the name, the environment variable, the namespace or the description"
-          (is (str/starts-with? out "The settings that match \"saml email\""))
+          (is (str/starts-with? out "The settings of this instance that match \"saml email\""))
           (is (= "- saml-attribute-email = \"mail\"; saved in Metabase. SAML attribute for the user's email address"
                  (line out "saml-attribute-email"))))
         (testing "the settings that are set come first"
@@ -145,13 +168,26 @@
   (testing "a namespace word finds the settings of a module"
     (is (line (settings-out {:query "sso settings"}) "ldap-host"))))
 
-(deftest no-arguments-test
-  (testing "with no argument, it lists the settings that are set"
-    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+(deftest amount-test
+  (mt/with-temporary-setting-values [site-url  "http://localhost:3000"
+                                     ldap-host nil]
+    (testing "with no argument, it shows every setting that it reads"
       (let [out (settings-out {})]
-        (is (str/starts-with? out "The settings that an environment variable or a value saved in Metabase sets"))
+        (is (= (count (#'doctor.settings/readable-settings))
+               (count (filter #(str/starts-with? % "- ") (str/split-lines out)))))
+        (is (line out "ldap-host"))
+        (is (not (str/includes? out " more. Call again")))))
+    (testing "`only_set` leaves out the settings that nothing sets"
+      (let [out (settings-out {:only_set true})]
         (is (line out "site-url"))
-        (is (not (line out "ldap-host")))))))
+        (is (not (line out "ldap-host"))))
+      (is (not (line (settings-out {:query "ldap host" :only_set true}) "ldap-host"))))
+    (testing "`only_set` does not hide a setting that the call names"
+      (is (line (settings-out {:keys ["ldap-host"] :only_set true}) "ldap-host")))
+    (testing "`limit` cuts the result, and the output says how many are left"
+      (let [out (settings-out {:query "ldap" :limit 2})]
+        (is (= 2 (count (filter #(str/starts-with? % "- ") (str/split-lines out)))))
+        (is (re-find #"\(\d+ more\. Call again with a higher `limit`" out))))))
 
 (deftest missing-names-test
   (let [out (settings-out {:keys ["MB_DB_HOST" "site-urll" "dismissed-browse-models-banner"]})]

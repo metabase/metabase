@@ -3,6 +3,7 @@
   authentication identities for users."
   (:refer-clojure :exclude [descendants isa?])
   (:require
+   [metabase.auth-identity.db :as auth-identity.db]
    [metabase.auth-identity.hierarchy :as auth-identity.hierarchy]
    [metabase.auth-identity.models.auth-identity :as auth-identity]
    [metabase.auth-identity.provider :as provider]
@@ -13,6 +14,8 @@
 
 ;; Import model query functions
 (p/import-vars
+ [auth-identity.db
+  auth-identities-of-users]
  [auth-identity
   current-password?
   force-password-resets!
