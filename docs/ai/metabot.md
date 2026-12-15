@@ -5,7 +5,7 @@ summary: Metabot is Metabase's AI assistant that helps you analyze data, create 
 
 # Metabot - Metabase's AI assistant
 
-![Meet Metabot](https://cdn.metabase.com/docs/8fcb6a83049ef49579228873f810ca127a7ba2ef7fdb71d1bffda4ecb713d5db/metabot.png)
+![Meet Metabot](https://cdn.metabase.com/docs/8fcb6a83049ef49579228873f810ca127a7ba2ef7fdb71d1bffda4ecb713d5db/metabot.png?w=2560&h=1440)
 
 Metabot helps you analyze your data by creating charts from natural language, generating SQL queries, fixing query errors, and analyzing existing visualizations.
 
@@ -35,7 +35,7 @@ Like with all generative AI, you'll always need to double-check results.
 
 ## The Metabot chat sidebar
 
-![Metabot chat sidebar](https://cdn.metabase.com/docs/37c9605587811149238c8037ca680eac12d16b784e0c33fe54069fd5ddb35b99/metabot-conversation-sidebar.png)
+![Metabot chat sidebar](https://cdn.metabase.com/docs/37c9605587811149238c8037ca680eac12d16b784e0c33fe54069fd5ddb35b99/metabot-conversation-sidebar.png?w=2978&h=1750)
 
 There are multiple ways to start a chat with Metabot:
 
@@ -64,7 +64,7 @@ Hover over Metabot's response to:
 
 ## Analyze charts with Metabot
 
-![Metabot analyzes a chart](https://cdn.metabase.com/docs/441435cacd3dbb0533b2258b4b26a30637e7b0c0411ff9a86125bc00008afd3a/metabot-response.png)
+![Metabot analyzes a chart](https://cdn.metabase.com/docs/441435cacd3dbb0533b2258b4b26a30637e7b0c0411ff9a86125bc00008afd3a/metabot-response.png?w=3124&h=1734)
 
 When viewing a question, open the [chat sidebar](#the-metabot-chat-sidebar) and ask Metabot to analyze the chart.
 
@@ -80,7 +80,7 @@ Metabot is not magic, and it's [still learning Metabase and the query builder](#
 
 ## Metabot in the native editor
 
-![Metabot will generate SQL from a highlighted prompt in natural language](https://cdn.metabase.com/docs/6ccc54133b8a5b8719044a399b3d190d3a7241c8cf97fa6feb57ab3cc3c2bd97/generate-sql-from-natural-language-prompt.png)
+![Metabot will generate SQL from a highlighted prompt in natural language](https://cdn.metabase.com/docs/6ccc54133b8a5b8719044a399b3d190d3a7241c8cf97fa6feb57ab3cc3c2bd97/generate-sql-from-natural-language-prompt.png?w=2973&h=1870)
 
 To have Metabot generate SQL for you:
 
@@ -95,13 +95,13 @@ If you don't specify a specific table in a natural language question, Metabot wi
 
 ## Have Metabot fix SQL queries
 
-![Metabot can try and fix SQL query errors](https://cdn.metabase.com/docs/132f9fa1a678b74c529f8bc1f022358c9dc743b96ab1451bd652ba676b108742/have-metabot-fix-it.png)
+![Metabot can try and fix SQL query errors](https://cdn.metabase.com/docs/132f9fa1a678b74c529f8bc1f022358c9dc743b96ab1451bd652ba676b108742/have-metabot-fix-it.png?w=2018&h=1476)
 
 When you get an error in a SQL query, you can click the **Have Metabot fix it** button, and Metabot will try to correct the query. You can also ask Metabot to fix your SQL in the chat.
 
 ## Inline SQL editing
 
-![Using inline SQL editing](https://cdn.metabase.com/docs/499a41248401557c16ba09c3256de5fd666e758a055238ee858b9a0b6a929131/inline-sql.png)
+![Using inline SQL editing](https://cdn.metabase.com/docs/499a41248401557c16ba09c3256de5fd666e758a055238ee858b9a0b6a929131/inline-sql.png?w=1922&h=576)
 
 You can ask Metabot to generate or edit code in the SQL editor, without using the [chat sidebar](#the-metabot-chat-sidebar):
 
@@ -118,7 +118,7 @@ You can also edit existing SQL. Place your cursor in the query, press **Cmd/Ctrl
 
 When you summarize or group in the [summarize sidebar](../questions/query-builder/summarizing-and-grouping.md), you can describe the formula you want, and Metabot will write it:
 
-![Generate a formula in the summarize sidebar](https://cdn.metabase.com/docs/977c242b840c4a7ba3d09bee0a61b417d2c83327a43164fa456dda2c0e35756e/generate-formula.png)
+![Generate a formula in the summarize sidebar](https://cdn.metabase.com/docs/977c242b840c4a7ba3d09bee0a61b417d2c83327a43164fa456dda2c0e35756e/generate-formula.png?w=1280&h=550)
 
 1. In the **Summarize by** or **Group by** box (**Values**, **Rows**, or **Columns** in a pivot table), type a description, like "revenue per customer."
 2. If no column or metric matches what you typed, select **Generate**, followed by your description.
@@ -130,7 +130,7 @@ To see the **Generate** option, [Metabot must be on](./settings.md#enable-metabo
 
 In the [chat sidebar](#the-metabot-chat-sidebar), ask Metabot to build a dashboard, change one, or move one to the trash. For example, "Create a dashboard about customer churn," or "Add the Orders by month question below the Revenue chart on this dashboard." "This dashboard" means the dashboard you have open.
 
-![Metabot creates a dashboard about revenue by product category, and the dashboard opens next to the chat sidebar](https://cdn.metabase.com/docs/7254ea61e0f08f5933ea1b53e9fb7ab9381bd25faeec7d59cb4664fca315f308/metabot-creates-dashboard.png)
+![Metabot creates a dashboard about revenue by product category, and the dashboard opens next to the chat sidebar](https://cdn.metabase.com/docs/7254ea61e0f08f5933ea1b53e9fb7ab9381bd25faeec7d59cb4664fca315f308/metabot-creates-dashboard.png?w=2880&h=1896)
 
 Metabot can:
 
@@ -151,7 +151,7 @@ Metabot can only change dashboards that you can edit. On Pro and Enterprise plan
 
 After each change, Metabot tells you what it changed, and links to the dashboard. In the chat sidebar, Metabase opens the dashboard when Metabot finishes its reply, unless Metabot moved it to the trash. If you already have the dashboard open, it reloads to show the change, unless you're editing the dashboard.
 
-![Metabot adds a product category filter to the open dashboard, and lists the cards it connected the filter to](https://cdn.metabase.com/docs/d293cc1fa00908524f74478bb8d0fb178a5d3a9728c629b5e0669d23f9a1078e/metabot-edits-dashboard.png)
+![Metabot adds a product category filter to the open dashboard, and lists the cards it connected the filter to](https://cdn.metabase.com/docs/d293cc1fa00908524f74478bb8d0fb178a5d3a9728c629b5e0669d23f9a1078e/metabot-edits-dashboard.png?w=2880&h=1696)
 
 Metabot also tells you when a change affects more than the cards you asked about:
 
@@ -168,7 +168,7 @@ You can also save any chart that Metabot creates to a dashboard or collection.
 
 ## AI exploration
 
-![AI exploration](https://cdn.metabase.com/docs/801e7715546d3b0edc67d308d0fd947ffa16907e36c4a10dc4e9eacb00b98e4d/ai-exploration.png)
+![AI exploration](https://cdn.metabase.com/docs/801e7715546d3b0edc67d308d0fd947ffa16907e36c4a10dc4e9eacb00b98e4d/ai-exploration.png?w=1848&h=1044)
 
 Use **AI exploration** to start a new conversation with Metabot when you don’t already have a chart, question, or query to work from.
 

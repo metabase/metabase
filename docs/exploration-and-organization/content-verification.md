@@ -7,7 +7,7 @@ summary: Mark items as verified to show they're accurate and up to date. Verifie
 
 {% include plans-blockquote.html feature="Content verification" %}
 
-![Verified icon](https://cdn.metabase.com/docs/33d829c91143d02eaa9d21a04fdb4f55776e24fa353d5b9a2ba5123d411f54c0/verified-icon.png)
+![Verified icon](https://cdn.metabase.com/docs/33d829c91143d02eaa9d21a04fdb4f55776e24fa353d5b9a2ba5123d411f54c0/verified-icon.png?w=2576&h=688)
 
 Admins can verify items to let others know that the content is accurate and up to date.
 
@@ -19,13 +19,13 @@ If you use [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - They show up higher in search suggestions and results.
 - The models and metrics browsers allow you to filter for verified items.
 
-![Verified models toggle](https://cdn.metabase.com/docs/3ef14a3f2e4113fc9e979a16f26910947dc35d4922e317af561671935cc47c2b/verified-only.png)
+![Verified models toggle](https://cdn.metabase.com/docs/3ef14a3f2e4113fc9e979a16f26910947dc35d4922e317af561671935cc47c2b/verified-only.png?w=1099&h=240)
 
 ## Verifying items
 
 To verify an item, an admin can click on the three-dot menu (**...**) in the upper right when viewing that item and select: **Verify this item**.
 
-![Verify this dashboard](https://cdn.metabase.com/docs/2b80952197a049adde4c9825a9513378d43afeac34376be6e37db423500e7f3b/verify-this-dashboard.png)
+![Verify this dashboard](https://cdn.metabase.com/docs/2b80952197a049adde4c9825a9513378d43afeac34376be6e37db423500e7f3b/verify-this-dashboard.png?w=1127&h=393)
 
 ## Removing verification status
 
