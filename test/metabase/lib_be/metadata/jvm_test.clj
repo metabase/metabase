@@ -278,24 +278,25 @@
                                                         :base_type :type/DateTime :effective_type :type/DateTime}
                  :model/Segment           segment      {:table_id (:id with-rule)}
                  :model/TableUserSettings _            {:table_id (:id with-rule) :default_segment_id (:id segment)}]
-    (t2/update! :model/Table :id (:id with-rule) {:required_filter_field_id (:id date-field)
-                                                  :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
-                                                  :required_filter_set_at   (t/offset-date-time)})
-    (let [mp (lib.metadata.jvm/application-database-metadata-provider (:id db))]
-      (testing "a Table with a rule returns its required filter and default segment"
-        (is (=? {:required-filter-field-id (:id date-field)
-                 :required-filter-default  {:type "relative-date" :value -30 :unit "day"}
-                 :required-filter-set-at   some?
-                 :default-segment-id       (:id segment)}
-                (lib.metadata/table mp (:id with-rule)))))
-      (testing "a Table with no rule returns the keys as nil"
-        (is (= {:required-filter-field-id nil
-                :required-filter-default  nil
-                :required-filter-set-at   nil
-                :default-segment-id       nil}
-               (select-keys (lib.metadata/table mp (:id without-rule))
-                            [:required-filter-field-id :required-filter-default
-                             :required-filter-set-at :default-segment-id])))))))
+    (let [default {:type "relative-date" :value -30 :unit "day"}]
+      (t2/update! :model/Table :id (:id with-rule) {:required_filter_field_id (:id date-field)
+                                                    :required_filter_default  default
+                                                    :required_filter_set_at   (t/offset-date-time)})
+      (let [mp (lib.metadata.jvm/application-database-metadata-provider (:id db))]
+        (testing "a Table with a rule returns its required filter and default segment"
+          (is (=? {:required-filter-field-id (:id date-field)
+                   :required-filter-default  default
+                   :required-filter-set-at   some?
+                   :default-segment-id       (:id segment)}
+                  (lib.metadata/table mp (:id with-rule)))))
+        (testing "a Table with no rule returns the keys as nil"
+          (is (= {:required-filter-field-id nil
+                  :required-filter-default  nil
+                  :required-filter-set-at   nil
+                  :default-segment-id       nil}
+                 (select-keys (lib.metadata/table mp (:id without-rule))
+                              [:required-filter-field-id :required-filter-default
+                               :required-filter-set-at :default-segment-id]))))))))
 
 (deftest ^:parallel data-sensitivity-metadata-test
   (mt/with-temp [:model/Database db      {:engine :h2}
