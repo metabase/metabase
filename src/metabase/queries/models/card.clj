@@ -96,27 +96,10 @@
   This value is used when loading old revision records that predate the schema versioning system."
   20)
 
-(def current-card-schema-version
-  "Latest schema version number. This is an increasing integer stored in each card's `:card_schema` column.
-  It is used to guide `after-select` logic in how to modernize a card correctly.
-
-  `20` is the \"legacy\" version - that was the default value given to all cards that existed when the `card_schema`
-  column was added.
-
-  Update process:
-  - Increment this number.
-  - Update `before-insert` and `before-update` if necessary, so they are storing upgraded cards.
-  - Add a new [[upgrade-card-schema-to]] implementation, that upgrades the immediately previous version to your new
-    version.
-
-  The core `after-select` logic compares each row's `card_schema` and runs the upgrade functions for all versions up to
-  and including [[current-card-schema-version]]."
-  24)
-
 (defmulti ^:private upgrade-card-schema-to
   "Upgrades a card on read, so that it fits the given schema version number.
 
-  The number is the **target** revision - if we read a row with `:card_schema` 22 and the [[current-card-schema-version]]
+  The number is the **target** revision - if we read a row with `:card_schema` 22 and the [[card-schema/current-card-schema-version]]
   is 25, then the `after-select` logic will effectively call
 
       (-> card
@@ -720,7 +703,7 @@
          :else
          (loop [card card]
            ;; Use >= to allow for downgrades.
-           (if (>= (:card_schema card) current-card-schema-version)
+           (if (>= (:card_schema card) card-schema/current-card-schema-version)
              card
              (let [new-version (inc (:card_schema card))]
                (recur (assoc (upgrade-card-schema-to card new-version)
@@ -738,9 +721,9 @@
                       (queries.db/card-schema-versions (into [] (comp (filter triggering?) (map :id)) updates)))]
     (mapv (fn [{:keys [id] :as update}]
             (let [stored-schema (get stored id)]
-              (if (and stored-schema (< stored-schema current-card-schema-version) (triggering? update))
+              (if (and stored-schema (< stored-schema card-schema/current-card-schema-version) (triggering? update))
                 (merge (select-keys (get before id) card-schema/schema-governed-columns)
-                       {:card_schema current-card-schema-version}
+                       {:card_schema card-schema/current-card-schema-version}
                        update)
                 update)))
           updates)))
@@ -801,7 +784,7 @@
   ;; +===============================================================================================+
   ;; |   DO NOT EDIT THIS FUNCTION DIRECTLY!                                                         |
   ;; |   Future revisions to the shapes of cards should be handled via [[upgrade-card-schema-to]].   |
-  ;; |   See [[current-card-schema-version]] for details on the schema versioning.                        |
+  ;; |   See [[card-schema/current-card-schema-version]] for details on the schema versioning.                        |
   ;; +===============================================================================================+
   (-> card
       (dissoc :dataset_query_metrics_v2_migration_backup)
@@ -1624,7 +1607,7 @@
   [card]
   (let [card (-> (merge {:parameters [] :parameter_mappings []} card)
                  (assoc :metabase_version config/mb-version-string
-                        :card_schema      current-card-schema-version)
+                        :card_schema      card-schema/current-card-schema-version)
                  (u/assoc-default :entity_id (u/generate-nano-id))
                  (u/assoc-default :type :question))]
     (check-model-query card)
@@ -3056,9 +3039,6 @@
                          ;; exported for them
                          :dimensions             queries.serialization/dimensions-transform
                          :dimension_mappings     queries.serialization/dimension-mappings-transform}
-   :defaults            {:archived          false
-                         :archived_directly false
-                         :enable_embedding  false}
    :storage-paths       queries.serialization/storage-paths
    :before-load         queries.serialization/before-load
    :import-dependencies queries.serialization/import-dependencies
