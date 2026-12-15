@@ -487,14 +487,22 @@
         (update-vals (fn [fvs] (->> fvs (map (juxt :field_id :values)) (into {})))))
    :id))
 
+(defn- readable-transforms-by-id
+  [transform-ids]
+  (->> (t2/hydrate (vals (warehouse-schema.db/transforms-by-id transform-ids)) :can_read)
+       (filter :can_read)
+       ;; the Transform `:can_read` hydration puts its answer in the row
+       (map #(dissoc % :can_read))
+       (u/index-by :id)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
    #(let [transform-ids (->> tables (keep :transform_id) distinct)
           id->transform (when (seq transform-ids)
-                          (warehouse-schema.db/transforms-by-id transform-ids))]
+                          (readable-transforms-by-id transform-ids))]
       (into {}
             (keep (fn [{:keys [id transform_id]}]
                     (when transform_id
