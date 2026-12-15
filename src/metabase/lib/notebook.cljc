@@ -22,7 +22,7 @@
 
 (mr/def ::reason
   "Why the notebook hides a clause or field selection."
-  [:or ::step-restriction [:enum :implicit-join-field :join-source]])
+  [:or ::step-restriction [:enum :explicit-join-field :implicit-join-field :join-source]])
 
 (defn- ungrouped-summary? [stage]
   (and (seq (:aggregation stage)) (empty? (:breakout stage))))
@@ -59,11 +59,25 @@
                          (previous-stage-with-clauses stages index))]
     (clause-restriction index (nth stages index) previous-stage clause)))
 
-(defn- implicit-join-field-issues [stage]
-  (keep-indexed (fn [index [operator {:keys [source-field join-alias]}]]
-                  (when (and (= :field operator) source-field (not join-alias))
-                    {:path [:stages 0 :fields index], :reason :implicit-join-field}))
-                (:fields stage)))
+(defn- join-selects-field? [join field-id]
+  (let [fields (:fields join)]
+    (case fields
+      :all        true
+      (:none nil) false
+      (some #(= field-id (nth % 2)) fields))))
+
+(defn- join-field-issues [{:keys [joins fields]}]
+  (let [joins-by-alias (into {} (map (juxt :alias identity)) joins)]
+    (keep-indexed
+     (fn [index [operator {:keys [source-field join-alias]} field-id]]
+       (when (= :field operator)
+         (let [join   (get joins-by-alias join-alias)
+               reason (cond
+                        (and join (not (join-selects-field? join field-id))) :explicit-join-field
+                        (and source-field (nil? join-alias))                :implicit-join-field)]
+           (when reason
+             {:path [:stages 0 :fields index], :reason reason}))))
+     fields)))
 
 (defn- join-source-issues [stage path]
   ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
@@ -123,6 +137,6 @@
                more
                (if (seq clauses) stage previous-stage)
                (into diagnostics (concat hidden
-                                         (when (zero? index) (implicit-join-field-issues stage))
+                                         (when (zero? index) (join-field-issues stage))
                                          (join-source-issues stage path)))))
       diagnostics)))
