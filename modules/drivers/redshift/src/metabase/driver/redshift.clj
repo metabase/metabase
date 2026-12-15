@@ -23,10 +23,11 @@
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
-   [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.match :as match]
@@ -89,6 +90,7 @@
                               :jdbc/set-max-rows                false
                               :metadata/table-existence-check   true
                               :nested-field-columns             false
+                              :percentile-aggregations/discrete true
                               :regex/lookaheads-and-lookbehinds false
                               :rename                           true
                               ;; Redshift fails when it selects a numeric aggregate again from a CTE.
@@ -693,6 +695,46 @@
 (defmethod sql.qp/->honeysql [:redshift :avg]
   [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
+
+;; Redshift has `PERCENTILE_DISC` only as a window function; the only discrete percentile aggregate is the approximate
+;; one. It still returns an actual value from the column, which is what a discrete percentile promises. Continuous
+;; percentiles use the inherited `PERCENTILE_CONT`, and the inherited `:median` passes its options through to this.
+;;
+;; Redshift limits the number of groups a query with `APPROXIMATE PERCENTILE_DISC` can have. The limit depends on the
+;; cluster, and a breakout with more values than that fails; see [[rethrowing-percentile-disc-group-limit-error]].
+(defmethod sql.qp/->honeysql [:redshift :percentile]
+  [driver [_ _opts field p :as clause]]
+  (case (lib/percentile-type clause)
+    :discrete   [::h2x/percentile-within-group
+                 "APPROXIMATE PERCENTILE_DISC"
+                 (sql.qp/->honeysql driver field)
+                 (sql.qp/->honeysql driver p)]
+    :continuous ((get-method sql.qp/->honeysql [:postgres :percentile]) driver clause)))
+
+(defn- rethrowing-percentile-disc-group-limit-error
+  "Call `thunk`, which runs a query. If Redshift fails it with \"GROUP BY limit for approximate percentile_disc
+  exceeded\", throw an error that says what to change in the query instead."
+  [driver thunk]
+  (try
+    (thunk)
+    (catch Throwable e
+      (throw (if (some->> (ex-message e) (re-find #"(?i)GROUP BY limit for approximate percentile_disc exceeded"))
+               (ex-info (tru "Redshift limits the number of groups a discrete median or percentile can have, and this query has more. Use fewer groups, or a median or percentile without the discrete option.")
+                        {:driver driver}
+                        e)
+               e)))))
+
+(defmethod sql-jdbc.execute/execute-prepared-statement! :redshift
+  [driver stmt]
+  (rethrowing-percentile-disc-group-limit-error
+   driver
+   #((get-method sql-jdbc.execute/execute-prepared-statement! :postgres) driver stmt)))
+
+(defmethod sql-jdbc.execute/execute-statement! :redshift
+  [driver stmt sql]
+  (rethrowing-percentile-disc-group-limit-error
+   driver
+   #((get-method sql-jdbc.execute/execute-statement! :postgres) driver stmt sql)))
 
 (defmethod sql.qp/->integer :redshift
   [driver value]

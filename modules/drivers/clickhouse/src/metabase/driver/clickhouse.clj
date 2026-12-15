@@ -100,12 +100,12 @@
                               :metadata/key-constraints         false
                               :native-pivot-tables              true
                               :now                              true
+                              :percentile-aggregations/discrete true
                               :regex/lookaheads-and-lookbehinds false
                               :rename                           true
                               :schemas                          true
                               :set-timezone                     true
                               :split-part                       true
-                              :stage-ctes                       true
                               :standard-deviation-aggregations  true
                               :test/date-time-type              false
                               :test/jvm-timezone-setting        false
@@ -251,6 +251,11 @@
       {:select [:*]
        :from   [[{:union-all [(edge-rows :asc) (edge-rows :desc)]}]]}
       (sample table-rows-sample/nested-field-sample-limit))))
+
+;; With `enable_global_with_statement = 0` and the analyzer, a CTE can't read an earlier CTE, so 2+ stage CTEs fail.
+;; Off until sync records that chained CTEs work.
+(defmethod driver/database-supports? [:clickhouse :stage-ctes] [_driver _feature db]
+  (true? (:chained-ctes (clickhouse-version/dbms-version db))))
 
 (defmethod driver/database-supports? [:clickhouse :uploads] [_driver _feature db]
   (let [{:keys [cloud single-node]} (clickhouse-version/dbms-version db)]

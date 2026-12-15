@@ -241,17 +241,23 @@
   (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn targeting-field-ids-query :- [:fn map?]
-  "The query of the ids of the Fields whose FK target is one of `field-ids`, with a UNION ALL branch per indexed FK
-  target column."
+  "The query of the ids of the Fields whose FK target is one of `field-ids`, as one SELECT. An id can appear once for
+  each indexed FK target column."
   [field-ids :- [:sequential ::lib.schema.id/field]]
+  ;; A SELECT from a derived table, which MySQL materializes once. MySQL runs an IN over a bare UNION once for each row
+  ;; of the outer query, and refuses an UPDATE of `metabase_field_user_settings`, which the Field view reads, that
+  ;; filters on one.
   ^:allow-subquery
-  {:union-all (mapv (fn [column]
-                      ^:allow-subquery {:select [:targeting.id]
-                                        :from   [[(t2/table-name :model/Field) :targeting]]
-                                        :where  [:and
-                                                 [:in :targeting.fk_target_field_id field-ids]
-                                                 [:in column field-ids]]})
-                    (distinct [(field-fk-target-column :targeting) (settings-fk-target-column :targeting)]))})
+  {:select [:targeting_ids.id]
+   :from   [[^:allow-subquery
+             {:union-all (mapv (fn [column]
+                                 ^:allow-subquery {:select [:targeting.id]
+                                                   :from   [[(t2/table-name :model/Field) :targeting]]
+                                                   :where  [:and
+                                                            [:in :targeting.fk_target_field_id field-ids]
+                                                            [:in column field-ids]]})
+                               (distinct [(field-fk-target-column :targeting) (settings-fk-target-column :targeting)]))}
+             :targeting_ids]]})
 
 (mu/defn fields-targeting
   "The Fields whose foreign key targets one of the Fields with `field-ids`."
@@ -427,14 +433,6 @@
   (t2/update! :model/FieldUserSettings {:field_id field-id, :fk_target_field_id [:not= nil]}
               {:fk_target_field_id nil, :fk_target_field_id_set false}))
 
-(defn- materialized-targeting-field-ids-query
-  "The query of the ids of the Fields targeting one of the Fields with `field-ids`, read from a derived table that
-  MySQL materializes, so that an UPDATE of `metabase_field_user_settings`, which the Field view reads, can filter on
-  it."
-  [field-ids]
-  ^:allow-subquery {:select [:targeting_ids.id]
-                    :from   [[(targeting-field-ids-query field-ids) :targeting_ids]]})
-
 (mu/defn field-user-settings-targeting
   "The FieldUserSettings that name one of the Fields with `field-ids` as their FK target, or whose Field targets one
   of them with a user-set FK semantic type."
@@ -458,7 +456,7 @@
     (+ (transduce (map #(t2/update! :model/FieldUserSettings {:fk_target_field_id [:in %]} changes)) + 0 parts)
        (transduce (map #(t2/update! :model/FieldUserSettings
                                     :semantic_type :type/FK
-                                    :field_id [:in (materialized-targeting-field-ids-query %)]
+                                    :field_id [:in (targeting-field-ids-query %)]
                                     changes))
                   + 0 parts))))
 

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDidUpdate } from "@mantine/hooks";
+import { type ReactNode, useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -8,103 +9,74 @@ import {
 import CS from "metabase/css/core/index.css";
 import { PLUGIN_UPLOAD_MANAGEMENT } from "metabase/plugins";
 import { useSetting } from "metabase/settings";
-import { Box, Icon, Modal, Tabs } from "metabase/ui";
-import type { IconName } from "metabase-types/api";
+import { Box, Flex, Icon, Modal, Tabs } from "metabase/ui";
+
+import type { AddDataTab } from "../../types";
 
 import S from "./AddDataModal.module.css";
-import { CSVPanel } from "./Panels/CSVPanel";
-import { DatabasesPanel } from "./Panels/DatabasesPanel";
-import { PanelsHeader } from "./Panels/PanelsHeader";
-import { trackAddDataEvent } from "./analytics";
-import { useAddDataState } from "./use-add-data-state";
-import type { AddDataTab } from "./utils";
+import { AddDataModalHeader } from "./AddDataModalHeader";
+import { CSVPanel } from "./CSVPanel";
+import { DatabasesPanel } from "./DatabasesPanel";
+import { trackAddDataTabClicked } from "./analytics";
 
-interface AddDataModalProps {
-  opened: boolean;
-  onClose: () => void;
+const DEFAULT_TAB: AddDataTab = "db";
 
+type AddDataModalProps = {
   initialTab?: AddDataTab;
   /** Path of the setup guide that opened this, so the flow can return there. */
   returnToSetupGuide?: string;
-}
+  opened: boolean;
+  onClose: () => void;
+};
 
-interface Tabs {
-  name: string;
-  value: AddDataTab;
-  iconName: IconName;
-}
-
-const DEFAULT_TAB = "db" satisfies AddDataTab;
-
-const EVENT_MAPPING = {
-  db: "database_tab_clicked",
-  csv: "csv_tab_clicked",
-  gsheets: "sheets_tab_clicked",
-} as const satisfies Record<AddDataTab, string>;
-
-export const AddDataModal = (props: AddDataModalProps) => (
-  // Outside `Modal.Root` so setup state and its polling survive the modal
-  // closing, and so the purchase modal it hosts replaces this one rather than
-  // stacking. `enabled` defers the add-ons fetch until the modal is shown.
-  <PLUGIN_STORAGE_SETUP.StorageSetupProvider enabled={props.opened}>
-    <AddDataModalContent {...props} />
-  </PLUGIN_STORAGE_SETUP.StorageSetupProvider>
-);
-
-const AddDataModalContent = ({
-  opened,
-  onClose,
+export function AddDataModal({
   initialTab,
   returnToSetupGuide,
-}: AddDataModalProps) => {
-  const { areUploadsEnabled, canManageUploads, isAdmin, hasAttachedDwh } =
-    useAddDataState();
+  opened,
+  onClose,
+}: AddDataModalProps) {
+  return (
+    // Outside `Modal.Root` so setup state and its polling survive the modal
+    // closing, and so the purchase modal it hosts replaces this one rather than
+    // stacking. `enabled` defers the add-ons fetch until the modal is shown.
+    <PLUGIN_STORAGE_SETUP.StorageSetupProvider enabled={opened}>
+      <AddDataModalContent
+        initialTab={initialTab}
+        returnToSetupGuide={returnToSetupGuide}
+        opened={opened}
+        onClose={onClose}
+      />
+    </PLUGIN_STORAGE_SETUP.StorageSetupProvider>
+  );
+}
+
+type AddDataModalContentProps = {
+  initialTab?: AddDataTab;
+  returnToSetupGuide?: string;
+  opened: boolean;
+  onClose: () => void;
+};
+
+function AddDataModalContent({
+  initialTab,
+  returnToSetupGuide,
+  opened,
+  onClose,
+}: AddDataModalContentProps) {
   const { isPurchaseModalOpened } = useStorageSetup();
+  const [activeTab, setActiveTab] = useState<AddDataTab>(
+    initialTab ?? DEFAULT_TAB,
+  );
 
-  const [activeTab, setActiveTab] = useState<AddDataTab | null>(null);
-  const isHosted = useSetting("is-hosted?");
+  useDidUpdate(() => setActiveTab(initialTab ?? DEFAULT_TAB), [initialTab]);
 
-  // Both CSV and Google Sheets stay visible even when the panel can only say
-  // "contact an admin" — the tabs advertise what Metabase can do. Google Sheets
-  // is conditional only on the instance being hosted.
-  const tabs = useMemo(() => {
-    const result: Tabs[] = [
-      {
-        name: t`Database`,
-        value: "db",
-        iconName: "database",
-      },
-      {
-        name: t`CSV`,
-        value: "csv",
-        iconName: "table2",
-      },
-    ] satisfies Tabs[];
-
-    if (isHosted) {
-      result.push({
-        name: t`Google Sheets`,
-        value: "gsheets",
-        iconName: "document",
-      } satisfies Tabs);
-    }
-
-    return result;
-  }, [isHosted]);
-
-  const handleTabChange = (tabValue: AddDataTab | null) => {
-    if (tabValue === null || tabValue === activeTab) {
+  const handleTabChange = (tab: AddDataTab | null) => {
+    if (tab === null || tab === activeTab) {
       return;
     }
-
-    trackAddDataEvent(EVENT_MAPPING[tabValue]);
-
-    setActiveTab(tabValue);
+    trackAddDataTabClicked(tab);
+    setActiveTab(tab);
   };
-
-  useEffect(() => {
-    setActiveTab(initialTab ?? DEFAULT_TAB);
-  }, [initialTab]);
 
   return (
     // Hides itself, but stays mounted, while the purchase confirmation is up,
@@ -128,50 +100,68 @@ const AddDataModalContent = ({
           }}
           h="100%"
         >
-          <Box component="nav" w="14rem" className={CS.borderRight}>
-            <Box component="header" className={S.header}>
-              <Modal.Title fz="lg">{t`Add data`}</Modal.Title>
-            </Box>
-            <Tabs.List px="lg" pb="xl">
-              {tabs.map((tab) => (
-                <Tabs.Tab
-                  key={tab.value}
-                  value={tab.value}
-                  leftSection={<Icon name={tab.iconName} />}
-                >
-                  {tab.name}
-                </Tabs.Tab>
-              ))}
-            </Tabs.List>
-          </Box>
-          <Box component="main" w="30rem" className={S.panelContainer}>
-            <PanelsHeader
-              showDatabasesLink={activeTab === "db" && isAdmin}
-              showUploadsLink={
-                activeTab === "csv" && canManageUploads && areUploadsEnabled
-              }
-              showManageImports={
-                activeTab === "gsheets" && isAdmin && hasAttachedDwh
-              }
-              onAddDataModalClose={onClose}
-            />
-            <Tabs.Panel value="db" className={S.panel}>
-              <DatabasesPanel
-                canSeeContent={isAdmin}
-                returnToSetupGuide={returnToSetupGuide}
-              />
-            </Tabs.Panel>
-            <Tabs.Panel value="csv" className={S.panel}>
-              <CSVPanel onCloseAddDataModal={onClose} />
-            </Tabs.Panel>
-            <Tabs.Panel value="gsheets" className={S.panel}>
-              <PLUGIN_UPLOAD_MANAGEMENT.GdriveAddDataPanel
-                onAddDataModalClose={onClose}
-              />
-            </Tabs.Panel>
-          </Box>
+          <AddDataNav />
+          <Flex component="main" direction="column" w="30rem">
+            <AddDataModalHeader activeTab={activeTab} onClose={onClose} />
+            <AddDataTabPanel value="db">
+              <DatabasesPanel returnToSetupGuide={returnToSetupGuide} />
+            </AddDataTabPanel>
+            <AddDataTabPanel value="csv">
+              <CSVPanel onClose={onClose} />
+            </AddDataTabPanel>
+            <AddDataTabPanel value="gsheets">
+              <PLUGIN_UPLOAD_MANAGEMENT.GdriveAddDataPanel onClose={onClose} />
+            </AddDataTabPanel>
+          </Flex>
         </Tabs>
       </Modal.Content>
     </Modal.Root>
   );
+}
+
+function AddDataNav() {
+  const isHosted = useSetting("is-hosted?");
+
+  return (
+    <Box component="nav" w="14rem" className={CS.borderRight}>
+      <Flex component="header" align="center" h="5rem" px="1.5rem">
+        <Modal.Title fz="lg">{t`Add data`}</Modal.Title>
+      </Flex>
+      {/* Both CSV and Google Sheets stay visible even when the panel can only say
+      "contact an admin" — the tabs advertise what Metabase can do. Google Sheets
+      is conditional only on the instance being hosted. */}
+      <Tabs.List px="lg" pb="xl">
+        <Tabs.Tab value="db" leftSection={<Icon name="database" />}>
+          {t`Database`}
+        </Tabs.Tab>
+        <Tabs.Tab value="csv" leftSection={<Icon name="table2" />}>
+          {t`CSV`}
+        </Tabs.Tab>
+        {isHosted && (
+          <Tabs.Tab value="gsheets" leftSection={<Icon name="document" />}>
+            {t`Google Sheets`}
+          </Tabs.Tab>
+        )}
+      </Tabs.List>
+    </Box>
+  );
+}
+
+type AddDataTabPanelProps = {
+  value: AddDataTab;
+  children: ReactNode;
 };
+
+function AddDataTabPanel({ value, children }: AddDataTabPanelProps) {
+  return (
+    <Tabs.Panel
+      value={value}
+      flex={1}
+      px="xl"
+      pb="xl"
+      style={{ overflow: "hidden" }}
+    >
+      {children}
+    </Tabs.Panel>
+  );
+}
