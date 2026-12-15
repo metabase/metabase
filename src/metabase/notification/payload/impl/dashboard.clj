@@ -110,6 +110,21 @@
                (every? notification.execute/is-card-empty? dashboard_parts))
       :empty)))
 
+(mu/defmethod notification.payload/handler-skip-reason :notification/dashboard
+  [{:keys [payload] :as _noti-payload} {:keys [details] :as _handler}]
+  (let [{:keys [dashboard_parts dashboard_subscription]} payload]
+    ;; an attachment-only email sends the attached cards only, so only those can make it worth sending. The payload's
+    ;; skip reason covers a handler that sends the whole dashboard.
+    (when (and (:skip_if_empty dashboard_subscription)
+               (:attachment_only details)
+               (not (:include_pdf details)))
+      (let [attached-ids (attached-card-ids dashboard_subscription)]
+        (when (every? notification.execute/is-card-empty?
+                      (filter #(and (= :card (:type %))
+                                    (contains? attached-ids (-> % :dashcard :card_id)))
+                              dashboard_parts))
+          :empty)))))
+
 (defn handlers->audit-recipients
   "Given an handlers, return a list of recipients that can be used for auditing."
   [handlers]

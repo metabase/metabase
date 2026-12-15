@@ -174,12 +174,19 @@
 (defn- hydrate-notification
   [notification-info]
   (case (:payload_type notification-info)
-    (:notification/system-event :notification/testing :notification/card)
+    (:notification/system-event :notification/testing :notification/card :notification/dashboard)
+    ;; Only a stored notification, loaded as a Toucan instance, is hydrated. [[metabase.pulse.send]] builds a
+    ;; self-contained dashboard notification as a plain map whose `:id` is the id of a pulse: hydrating it would
+    ;; load the handlers and recipients of the notification with that id.
     (cond-> notification-info
       (t2/instance? notification-info)
       models.notification/hydrate-notification)
-    ;; :notification/dashboard is still on pulse, so we expect it to self-contained. see [[metabase.pulse.send]]
     notification-info))
+
+(defn- inactive-handler?
+  "A handler without `:active` is active, as the handlers [[metabase.pulse.send]] builds have none."
+  [handler]
+  (false? (:active handler)))
 
 (defmulti do-after-notification-sent
   "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
@@ -239,25 +246,49 @@
             (models.notification/delete-notifications! [id])
             (throw (ex-info "Card no longer exists, notification deleted"
                             {:notification-id id}))))
-        (let [hydrated-notification (-> (hydrate-notification notification-info)
-                                        (update :handlers models.notification/remove-disallowed-email-recipients))
-              handlers              (:handlers hydrated-notification)
-              failures              (volatile! [])
-              delivered             (volatile! 0)]
-          (task-history/with-task-history {:task          "notification-send"
-                                           :task_details {:notification_id       id
-                                                          :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
-            ;; :handlers stays on the info so payload impls can tailor execution to them
-            ;; (e.g. attachment-only dashboard subscriptions skip non-attached cards)
-            (let [notification-payload (-> hydrated-notification
-                                           notification.payload/notification-payload
-                                           (dissoc :handlers))
-                  payload-skip-reason  (notification.payload/skip-reason notification-payload)]
+        (let [failures       (volatile! [])
+              delivered      (volatile! 0)
+              history-handlers (volatile! [])
+              ;; the handlers are known only once the notification is hydrated, inside the history
+              record-handlers (fn [update-map path]
+                                (assoc-in update-map path (mapv #(select-keys % [:id :channel_type :channel_id :template_id])
+                                                                @history-handlers)))]
+          (task-history/with-task-history {:task            "notification-send"
+                                           :task_details    {:notification_id       id
+                                                             :notification_handlers []}
+                                           :on-success-info (fn [update-map _result]
+                                                              (record-handlers update-map [:task_details :notification_handlers]))
+                                           :on-fail-info    (fn [update-map _error]
+                                                              (record-handlers update-map [:task_details :original-info :notification_handlers]))}
+            (let [hydrated-notification (-> (hydrate-notification notification-info)
+                                            ;; an inactive handler never sends. Remove it before the payload is built,
+                                            ;; since an impl can tailor the execution to the handlers.
+                                            (update :handlers #(some->> % (into [] (remove inactive-handler?))))
+                                            (update :handlers models.notification/remove-disallowed-email-recipients))
+                  handlers              (:handlers hydrated-notification)
+                  _                     (vreset! history-handlers handlers)
+                  ;; :handlers stays on the info so payload impls can tailor execution to them
+                  ;; (e.g. attachment-only dashboard subscriptions skip non-attached cards)
+                  notification-payload  (-> hydrated-notification
+                                            notification.payload/notification-payload
+                                            (dissoc :handlers))
+                  payload-skip-reason   (notification.payload/skip-reason notification-payload)
+                  ;; per handler, for a handler that has nothing worth sending although the others do
+                  handler-skip-reasons  (when-not payload-skip-reason
+                                          (mapv #(notification.payload/handler-skip-reason notification-payload %) handlers))
+                  sendable-handlers     (if (some some? handler-skip-reasons)
+                                          (into [] (keep-indexed (fn [i handler]
+                                                                   (when-not (nth handler-skip-reasons i)
+                                                                     handler)))
+                                                handlers)
+                                          handlers)]
               (if payload-skip-reason
                 (log/info "Skipping" {:skip-reason payload-skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
-                  (doseq [handler handlers
+                  (when (< (count sendable-handlers) (count handlers))
+                    (log/infof "Skipping %d handlers" (- (count handlers) (count sendable-handlers))))
+                  (doseq [handler sendable-handlers
                           :let  [attachment-dir (channel/attachment-dir)]]
                     (log/with-context {:handler_id   (:id handler)
                                        :channel_type (:channel_type handler)}
@@ -285,11 +316,14 @@
                                     ;; the handlers built no message, for example because every email recipient was
                                     ;; removed, so nothing was sent and nothing failed
                                     (when (and (empty? @failures) (zero? @delivered))
-                                      :no-recipients))]
+                                      (or (first (filter some? handler-skip-reasons))
+                                          :no-recipients)))]
                 (when (and skip-reason (not payload-skip-reason))
                   (log/info "Skipping" {:skip-reason skip-reason}))
-                ;; before the throw, so that a send that failed still gets its audit row
-                (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
+                ;; before the throw, so that a send that failed still gets its audit row. A skipped handler sent
+                ;; nothing, so it is no recipient of the audit row.
+                (do-after-notification-sent (assoc hydrated-notification :handlers sendable-handlers)
+                                            notification-payload (some? skip-reason)
                                             (delivery-status @failures @delivered))
                 (throw-when-handlers-failed id @failures)
                 (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
@@ -627,7 +661,9 @@
                                :entity_type     :card
                                :entity_id       card-id
                                :notification_id id})
-    :notification/dashboard (when-let [dashboard-id (:dashboard_id payload)]
+    :notification/dashboard (when-let [dashboard-id (or (:dashboard_id payload)
+                                                        (some-> payload_id
+                                                                notification.db/notification-dashboard-dashboard-id))]
                               {:run_type        :subscription
                                :entity_type     :dashboard
                                :entity_id       dashboard-id
