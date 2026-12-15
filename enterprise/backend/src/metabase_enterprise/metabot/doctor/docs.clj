@@ -243,17 +243,11 @@
     "when" "where" "which" "into" "your" "our" "get" "use" "using" "its" "it" "is" "do" "to" "in" "of" "on" "an"
     "or" "my" "be" "if" "by" "at" "as" "we"})
 
-(def ^:private stem-exceptions
-  "Words whose Porter stem is not the stem of their other forms. Porter reads the `ed` of `embed` as a past tense, so
-  `embed` gives `emb`, but `embedding` and `embedded` give `embed`."
-  {"embed" "embed", "embeds" "embed"})
-
 (defn- stem
   "The stem of `word` ([[stemmer/stem]]), so that `syncing` matches `sync`. A word with a digit or `_`, such as
   `MB_DB_TYPE` or `h2`, stays as it is."
   [word]
-  (or (stem-exceptions word)
-      (if (re-matches #"[a-z]+" word) (stemmer/stem word) word)))
+  (if (re-matches #"[a-z]+" word) (stemmer/stem word) word))
 
 (defn- tokens
   "The stems ([[stem]]) of the words of `text` that a search matches: letters, digits and `_`, two characters or more,

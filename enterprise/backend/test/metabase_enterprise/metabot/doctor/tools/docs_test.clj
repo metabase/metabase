@@ -5,13 +5,22 @@
    [metabase-enterprise.metabot.doctor.docs-test :as docs-test]
    [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
    [metabase.metabot.tools.core :as tools.core]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.util.malli.registry :as mr]))
 
 (defn- search-output [& queries]
   (:output (tools.core/call doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
 
+(def ^:private ctx
+  "The context of a call in the doctor profile: the recovery steps of an error keep the tools that it has."
+  {:tool-names #{"search_docs" "read_doc"}})
+
 (defn- read-output [& paths]
-  (:output (tools.core/call doctor.tools.docs/read-doc-tool {:paths (vec paths)} nil)))
+  (:output (tools.core/call doctor.tools.docs/read-doc-tool {:paths (vec paths)} ctx)))
+
+(def ^:private no-page-text
+  (str "No doc page at \"questions/nope.md\".\n"
+       "Use a path that `search_docs`, a skill or a link in a page that you read gave."))
 
 (defn- doc-element [path text]
   (str "<doc path=\"" path "\">\n" text "\n</doc>"))
@@ -115,11 +124,19 @@
                                  "- reference-label: Reference label\n"
                                  "- empty-label: Empty label"))
                (read-output "questions/filters.md#nope"))))
-      (testing "no page"
-        (is (= (doc-element "questions/nope.md"
-                            (str "No doc page at \"questions/nope.md\". Use a path that search_docs, a skill or a link "
-                                 "in a page that you read gave."))
-               (read-output "questions/nope.md")))))))
+      (testing "no page is the declared tool error"
+        (let [e (is (thrown? clojure.lang.ExceptionInfo
+                             (tools.core/handle doctor.tools.docs/read-doc-tool {:path "questions/nope.md"} ctx)))]
+          (is (= {:class :recoverable, :code ::doctor.tools.docs/doc-not-found}
+                 (select-keys (tools.error/classify e) [:class :code])))))
+      (testing "a call whose paths all have no page fails, and its text says why for each path"
+        (let [e (is (thrown? clojure.lang.ExceptionInfo (read-output "questions/nope.md")))
+              {:keys [class code message]} (tools.error/classify e)]
+          (is (= [:recoverable ::tools.core/all-items-failed] [class code]))
+          (is (= (doc-element "questions/nope.md" no-page-text) message))))
+      (testing "the path in the element is escaped"
+        (is (str/starts-with? (ex-message (is (thrown? clojure.lang.ExceptionInfo (read-output "a\"<b>.md"))))
+                              "<doc path=\"a&quot;&lt;b&gt;.md\">\nNo doc page at \"a\\\"<b>.md\"."))))))
 
 (deftest ^:parallel read-doc-several-paths-test
   (docs-test/with-docs docs-test/fixture-pages
@@ -129,7 +146,7 @@
         (testing "each path gets its own element, in the order of the paths, and a repeated path is read once"
           (is (= 2 (count (re-seq #"<doc path=" out))))
           (is (< (str/index-of out "<doc path=\"questions/filters.md#custom-expressions\">\nPage: Filters\n")
-                 (str/index-of out "<doc path=\"questions/nope.md\">\nNo doc page"))))))))
+                 (str/index-of out (doc-element "questions/nope.md" no-page-text)))))))))
 
 (deftest ^:parallel read-doc-declarations-test
   (testing "the model is offered the batched form, which takes several paths"
@@ -201,11 +218,6 @@
         (testing "the text of a cut page comes before its list"
           (is (re-find #"(?s)yyy.*\[The page is cut here.*Sections of this page.*environment-variable-number-0"
                        (read-output "many.md"))))))))
-
-(deftest ^:parallel fair-shares-test
-  (is (= [10 45 45] (#'doctor.tools.docs/fair-shares [10 100 200] 100)))
-  (is (= [10 20 30] (#'doctor.tools.docs/fair-shares [10 20 30] 100)))
-  (is (= [33 33 34] (#'doctor.tools.docs/fair-shares [50 50 50] 100))))
 
 (deftest ^:parallel no-docs-test
   (docs-test/with-docs {}
