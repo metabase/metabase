@@ -1,0 +1,20 @@
+## Adds notification_handler.details, the channel-specific options a handler keeps as JSON. A dashboard subscription
+## keeps its subject, attachment_only and include_pdf there, the shape of pulse_channel.details, so that a subscription
+## moves between the two without loss. The send path reads them from the handler. Nothing writes them from the pulse
+## data yet.
+
+databaseChangeLog:
+  - changeSet:
+      id: n7qob1
+      author: bronsa
+      comment: Add notification_handler.details
+      changes:
+        - addColumn:
+            tableName: notification_handler
+            columns:
+              - column:
+                  name: details
+                  type: ${text.type}
+                  remarks: JSON options of the handler that depend on its channel, or NULL for none
+                  constraints:
+                    nullable: true

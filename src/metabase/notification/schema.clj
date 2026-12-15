@@ -42,6 +42,22 @@
    [:updated_at     {:optional true} [:maybe ms/TemporalInstant]]
    [:disable_links  {:optional true} [:maybe :boolean]]])
 
+(mr/def ::notification-handler.subject
+  "A handler's email subject: one line, not blank, at most 255 characters, the rule of a dashboard subscription's."
+  [:and
+   ms/NonBlankString
+   [:string {:max 255}]
+   ;; the value becomes a mail header, so a line break would let it inject headers
+   [:re {:error/message "a single line"} #"\A[^\r\n]*\z"]])
+
+(mr/def ::notification-handler.details
+  "The `:details` column of a NotificationHandler, decoded: the options of a dashboard subscription. Absent booleans
+  mean false."
+  [:map {:closed true}
+   [:subject         {:optional true} [:maybe ::notification-handler.subject]]
+   [:attachment_only {:optional true} :boolean]
+   [:include_pdf     {:optional true} :boolean]])
+
 (mr/def ::notification-handler
   "A notification handler. The id is absent before insertion."
   [:map {:closed true}
@@ -51,6 +67,7 @@
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
    [:active          {:optional true} [:maybe :boolean]]
+   [:details         {:optional true} [:maybe ::notification-handler.details]]
    [:created_at      {:optional true} [:maybe [:or ms/TemporalInstant ms/TemporalString]]]
    [:updated_at      {:optional true} [:maybe [:or ms/TemporalInstant ms/TemporalString]]]])
 
@@ -61,10 +78,7 @@
    [:map {:closed true}
     [:template        {:optional true} [:maybe :metabase.channel.models.channel/ChannelTemplate]]
     [:channel         {:optional true} [:maybe :metabase.channel.models.channel/Channel]]
-    [:recipients      {:optional true} [:sequential :metabase.notification.models/NotificationRecipient]]
-    [:attachment_only {:optional true} [:maybe :boolean]]
-    [:include_pdf     {:optional true} [:maybe :boolean]]
-    [:subject         {:optional true} [:maybe :string]]]])
+    [:recipients      {:optional true} [:sequential :metabase.notification.models/NotificationRecipient]]]])
 
 (mr/def ::notification-handler.update
   "What an update (or insert) of a NotificationHandler accepts: every column of `:notification_handler` except `id`, all optional."
@@ -74,6 +88,7 @@
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
    [:active          {:optional true} [:maybe :boolean]]
+   [:details         {:optional true} [:maybe ::notification-handler.details]]
    [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]])
 
@@ -189,5 +204,6 @@
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
    [:active          {:optional true} [:maybe :boolean]]
+   [:details         {:optional true} [:maybe ::notification-handler.details]]
    [:template        {:optional true} [:maybe :metabase.channel.schema/channel-template.create]]
    [:recipients      {:optional true} [:maybe [:sequential ::notification-recipient.create]]]])

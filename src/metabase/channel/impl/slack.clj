@@ -282,8 +282,9 @@
       nil)))
 
 (mu/defmethod channel/render-notification [:channel/slack :notification/dashboard] :- [:sequential SlackMessage]
-  [_channel-type {:keys [payload creator creator_id]} {:keys [recipients include_pdf]}]
-  (let [all-params       (:parameters payload)
+  [_channel-type {:keys [payload creator creator_id]} {:keys [recipients details]}]
+  (let [include_pdf       (:include_pdf details)
+        all-params       (:parameters payload)
         top-level-params (:top_level_parameters payload)
         dashboard        (:dashboard payload)
         pdf              (some-> (when include_pdf

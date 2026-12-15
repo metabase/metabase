@@ -55,8 +55,10 @@
     {:channel_type    channel-type
      :channel         channel
      :recipients      (channel-recipients pulse-channel)
-     :attachment_only (boolean (get-in pulse-channel [:details :attachment_only]))
-     :include_pdf     (boolean (get-in pulse-channel [:details :include_pdf]))}))
+     ;; only a dashboard subscription email has a subject
+     :details         (m/assoc-some {:attachment_only (boolean (get-in pulse-channel [:details :attachment_only]))
+                                     :include_pdf     (boolean (get-in pulse-channel [:details :include_pdf]))}
+                                    :subject (get-in pulse-channel [:details :subject]))}))
 
 (defn- notification-info
   [pulse dashboard pulse-channel]
@@ -73,9 +75,7 @@
                                                               :dashboard_card_id (:dashboard_card_id %)}
                                                              (select-keys % [:include_xls :include_csv :pivot_results :format_rows]))
                                                      (:cards pulse))}
-   ;; only a dashboard subscription email has a subject
-   :handlers     [(m/assoc-some (get-notification-handler pulse-channel)
-                                :subject (get-in pulse-channel [:details :subject]))]})
+   :handlers     [(get-notification-handler pulse-channel)]})
 
 (defn- delivery-failure?
   "Whether `e`, thrown by [[notification/send-notification!]], is a delivery failure."
