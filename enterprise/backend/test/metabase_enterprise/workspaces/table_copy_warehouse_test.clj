@@ -3,25 +3,19 @@
   copy is where the driver puts the tables of a workspace: in another schema, or in another database of the warehouse.
   Its TableRemapping alone says where: the Table of the copy has the schema and the name of its table."
   (:require
-   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
-   [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
+   [metabase-enterprise.workspaces.table-copy-test-util
+    :as copy.tu
+    :refer [drivers fields list-values! namespace-kind namespace-slot row-count totals value-range]]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
-   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
-   [metabase.parameters.field-values :as params.field-values]
-   [metabase.query-processor :as qp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copies-read]]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -35,24 +29,6 @@
       (ws.tu/with-workspace-mode
         (thunk)))))
 
-(defn- drivers
-  "The drivers under test: the SQL drivers with workspaces, whose warehouse takes the statements below, and H2, whose
-  remappings the tests of copies write themselves."
-  []
-  (conj (into #{} (filter #(isa? driver/hierarchy % :sql-jdbc)) (mt/normal-drivers-with-feature :workspace))
-        :h2))
-
-(defn- namespace-slot
-  "The level of a TableRemapping that names the namespace of a workspace on `driver`: the last level that its
-  identifiers have, a database on MySQL and a schema on PostgreSQL."
-  [driver]
-  (last (driver/qualified-name-components driver)))
-
-(defn- namespace-kind
-  "What the namespace of a workspace is in the DDL of `driver`."
-  [driver]
-  (if (#{:mysql :clickhouse} driver) "DATABASE" "SCHEMA"))
-
 (defn- names
   "The names of the warehouse objects of one run on `driver`, in the case that the warehouse gives an unquoted name:
   the tables `:orders` and `:people` in `:home`, the namespace of the test data, the `:namespace` of the workspace,
@@ -63,7 +39,8 @@
     {:home        (copy.tu/test-data-schema)
      :orders      (fold (str "wsc_orders_" suffix))
      :people      (fold (str "wsc_people_" suffix))
-     :namespace   (fold (str "wsc_ns_" suffix))
+     ;; in lower case on every driver: a sync leaves out a schema that has the prefix of the schemas of workspaces
+     :namespace   (str "mb__isolation_wsc_ns_" suffix)
      :copy        (fold (str "wsc_copy_" suffix))
      :people-copy (fold (str "wsc_pcopy_" suffix))}))
 
@@ -117,84 +94,19 @@
 (defn- do-with-warehouse!
   "Call `f` with a Database of the warehouse of the driver under test in which the `:home` [[create-statements]] ran,
   their [[names]], and a function that writes a copy, as a run does: with no argument the `:copy` of
-  [[create-statements]], which makes the namespace of the workspace, or the statements of the key that it gets. The
-  Database is a row of its own, so that its Tables are no Tables of the test data. No remapping is linked when `f`
-  starts."
+  [[create-statements]], which makes the namespace of the workspace, or the statements of the key that it gets. No
+  remapping is linked when `f` starts."
   [f]
   (let [driver     driver/*driver*
         names      (names driver)
         statements (create-statements driver names)]
-    (if (= :h2 driver)
-      (copy.tu/do-with-warehouse!
-       (:home statements)
-       (fn [database]
-         (f database names (fn write-copy!
-                             ([] (write-copy! :copy))
-                             ([k] (apply copy.tu/exec! (:details database) (get statements k)))))))
-      (let [details (:details (mt/db))
-            spec    (sql-jdbc.conn/connection-details->spec driver details)
-            exec!   (fn [statements]
-                      (doseq [statement statements]
-                        (jdbc/execute! spec [statement] {:transaction? false})))]
-        (try
-          (exec! (:home statements))
-          (with-copies-read
-            (mt/with-temp [:model/Database database {:engine driver :details details}]
-              (try
-                ;; the tables of these tests do not have the names of tables of the test data
-                (ws.tu/with-redshift-describe-filter-disabled
-                  (fn []
-                    (f database names (fn write-copy!
-                                        ([] (write-copy! :copy))
-                                        ([k] (exec! (get statements k)))))))
-                (finally
-                  (sql-jdbc.conn/invalidate-pool-for-db! (:id database))))))
-          (finally
-            (doseq [statement (drop-statements driver names)]
-              (u/ignore-exceptions (exec! [statement])))))))))
-
-(defn- fields
-  "The top-level Fields of the Table with `table-id` by name in lower case, as this thread reads them."
-  [table-id]
-  (t2/select-fn->fn (comp u/lower-case-en :name) identity :model/Field :table_id table-id :parent_id nil))
-
-(defn- value-range [field]
-  ((juxt :min :max) (get-in field [:fingerprint :type :type/Number])))
-
-(defn- list-values!
-  "The values that a filter on the Field with `field-id` lists for this thread."
-  [field-id]
-  (mt/with-current-user (mt/user->id :crowberto)
-    (let [field (t2/select-one :model/Field :id field-id)]
-      (->> (get (params.field-values/get-or-create-field-values-by-field-id! [field]) field-id)
-           :values
-           (mapv #(cond-> % (sequential? %) first))))))
-
-(defn- totals
-  "The number of rows of the Table with `table-id` and the least and greatest value of its Field with `total-id`, as a
-  query of this thread returns them."
-  [database table-id total-id]
-  (let [mp    (lib-be/application-database-metadata-provider (:id database))
-        total (lib.metadata/field mp total-id)]
-    (->> (-> (lib/query mp (lib.metadata/table mp table-id))
-             (lib/aggregate (lib/count))
-             (lib/aggregate (lib/min total))
-             (lib/aggregate (lib/max total)))
-         qp/process-query
-         mt/rows
-         first
-         (mapv long))))
-
-(defn- row-count
-  "The number of rows of the Table with `table-id`, as a query of this thread returns it."
-  [database table-id]
-  (let [mp (lib-be/application-database-metadata-provider (:id database))]
-    (->> (-> (lib/query mp (lib.metadata/table mp table-id))
-             (lib/aggregate (lib/count)))
-         qp/process-query
-         mt/rows
-         ffirst
-         long)))
+    (copy.tu/do-with-driver-warehouse!
+     (:home statements)
+     (drop-statements driver names)
+     (fn [database exec!]
+       (f database names (fn write-copy!
+                           ([] (write-copy! :copy))
+                           ([k] (exec! (get statements k)))))))))
 
 (deftest ^:synchronized a-copy-in-the-namespace-of-a-workspace-test
   (mt/test-drivers (drivers)

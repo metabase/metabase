@@ -2,6 +2,8 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
@@ -17,6 +19,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [with-copies-read]]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
@@ -880,3 +883,71 @@
         (is (=? {:data_layer :internal :data_authority :unconfigured}
                 (t2/select-one [:model/Table :data_layer :data_authority]
                                :name "raw-insert-probe" :db_id db-id)))))))
+
+;;; ----------------------------------------- Copies of tables in workspaces -----------------------------------------
+
+(defn- insert-target!
+  "Insert a Table with one Field in the Database with `db-id`, and return the Table."
+  [db-id]
+  (u/prog1 (t2/insert-returning-instance! :model/Table {:db_id  db-id, :schema "PUBLIC", :name (mt/random-name)
+                                                        :active true})
+    (t2/insert! :model/Field {:table_id (:id <>), :name "ID", :base_type :type/Integer, :database_type "INT"})))
+
+(defn- insert-copy!
+  "Insert the rows of a copy of the Table `target` in the workspace of the worktree with `worktree-id`: a Table with one
+  Field, which names `target` as the Table of a linked copy does. Returns the id of that Table."
+  [{:keys [id db_id schema] table-name :name} worktree-id]
+  (u/prog1 (mdb/with-copy-rows-scope worktree-id
+             (u/prog1 (t2/insert-returning-pk! :model/Table {:db_id  db_id, :schema schema, :name table-name
+                                                             :active true})
+               (t2/insert! :model/Field {:table_id <>, :name "ID", :base_type :type/Integer, :database_type "INT"})))
+    (mdb/with-all-worktrees-scope
+      (t2/update! :metabase_table :id <> {:remapping_target_table_id id}))))
+
+(defn- copy-rows
+  "The ids of the Table rows and the Field rows of the copies of the tables of the Database with `db-id`, in the
+  workspace of any worktree."
+  [db-id]
+  (mdb/with-all-worktrees-scope
+    (let [table-ids (set (t2/select-pks-vec :metabase_table :db_id db-id :remapping_worktree_id [:not= nil]))]
+      {:tables table-ids
+       :fields (if (seq table-ids)
+                 (set (t2/select-pks-vec :metabase_field :table_id [:in table-ids]))
+                 #{})})))
+
+(deftest delete-tables-statement-count-does-not-grow-with-worktrees-test
+  (testing "the delete of a Table takes as many statements with a copy in each of two worktrees as with a copy in one"
+    (with-copies-read
+      (mt/with-temp [:model/Database {db :id} {}]
+        (let [worktree-ids (take 2 (iterate inc mdb/default-worktree-id))
+              count!       (fn [n]
+                             (let [target (insert-target! db)
+                                   copies (into #{} (map #(insert-copy! target %)) (take n worktree-ids))]
+                               (testing "premise: each worktree holds a copy"
+                                 (is (= n (count copies)))
+                                 (is (= copies (:tables (copy-rows db)))))
+                               (u/prog1 (events.tu/statement-count! #(table/delete-tables! [(:id target)]))
+                                 (testing "premise: the delete deleted the copies"
+                                   (is (= {:tables #{}, :fields #{}} (copy-rows db)))))))]
+          (count! 1)
+          (is (= (count! 1) (count! 2))))))))
+
+(deftest delete-copies-of-worktrees-statement-count-does-not-grow-with-worktrees-test
+  (testing "the delete of the copies of six worktrees takes as many statements as the delete of the copies of two"
+    (mt/with-temp [:model/Database {db :id} {}]
+      (let [count! (fn [n]
+                     (let [worktree-ids (vec (t2/insert-returning-pks! :model/RemoteSyncWorktree
+                                                                       (for [_ (range n)] {:branch (mt/random-name)})))
+                           target       (insert-target! db)]
+                       (try
+                         (run! #(insert-copy! target %) worktree-ids)
+                         (testing "premise: each worktree holds a copy"
+                           (is (= n (count (:tables (copy-rows db))))))
+                         (u/prog1 (events.tu/statement-count! #(table/delete-copies-of-worktrees! worktree-ids))
+                           (testing "premise: the delete deleted the copies"
+                             (is (= {:tables #{}, :fields #{}} (copy-rows db)))))
+                         (finally
+                           (mdb/with-all-worktrees-scope
+                             (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids]))))))]
+        (count! 1)
+        (is (= (count! 2) (count! 6)))))))

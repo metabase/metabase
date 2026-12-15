@@ -159,20 +159,36 @@
     (call-on-copies (copy-table-ids remappings) table/delete-tables!)
     (table/touch-tables! (mapv :from_table_id remappings))))
 
+(defn- copy-place
+  "Where the rows of the copy of the TableRemapping `remapping` are: a copy has the schema and the name of its target,
+  in its Database, and the worktree of its remapping."
+  [{:keys [database_id from_schema from_table_name worktree_id]}]
+  [database_id (not-empty from_schema) from_table_name worktree_id])
+
+(defn- deleted!
+  "Follow the delete of `remappings`, TableRemappings as they were before it: delete the Tables of their copies,
+  linked or not, with their Fields, and publish the update event of the Tables of the targets of the linked ones,
+  which readers see as stored again."
+  [remappings]
+  (when (seq remappings)
+    (call-on-copies (ws.db/copy-table-ids-at-places (mapv copy-place remappings)) table/delete-tables!)
+    (when-let [target-ids (not-empty (into [] (comp (filter linked?) (map :from_table_id)) remappings))]
+      (table/touch-tables! target-ids))))
+
 (defn- delete-locked!
-  "Delete the TableRemappings that `lock` returns, which reads them with a lock, by id, in a transaction, then follow
-  the unlinking of the linked ones, and return the number of rows deleted."
+  "Delete the TableRemappings that `lock` returns, by id, in a transaction, then follow their delete, and return the
+  number of rows deleted. `lock` reads them with a lock: a link of one of them that is not committed ends first, so
+  that the delete finds the rows that the link wrote."
   [lock]
   (t2/with-transaction [_conn]
-    ;; read whatever the scope knows about copies: another node may have linked one, and only an unlink clears the
-    ;; link columns of its rows
+    ;; read whatever the scope knows about copies: another node may have written one
     (let [remappings (lock)]
       (u/prog1 (if (seq remappings)
                  (ws.db/delete-table-remappings! (mapv :id remappings))
                  0)
         (invalidate! (into [] (comp (map :database_id) (distinct)) remappings))
         (app-db/copies-deleted!)
-        (unlinked! (filter linked? remappings))))))
+        (deleted! remappings)))))
 
 (mu/defn upsert-table-remapping!
   "Make the TableRemapping of the Database with `database-id` from `from-spec` point at `to-spec`. One that pointed at
@@ -193,7 +209,7 @@
   synced Table of its copy as `:to_table_id`, in one transaction: readers outside the stored-rows scope then see the
   copy in the place of the target. Records now as the time of the last sync of each copy, marks the Tables of the
   copies active, deletes the Table of a copy that a TableRemapping was linked to before and is not now, and publishes
-  the update event of the Tables of the targets.
+  the update event of the Tables of the targets. Skips a link whose TableRemapping no longer exists.
 
   Readers get the Fields that the two Tables have at the link: each top-level Field of the target shows the Field of
   the copy that sync matches to it by name, and a Field that either Table gets later reads as stored until the next
@@ -209,6 +225,8 @@
       ;; clears what the first wrote
       (let [locked   (ws.db/table-remappings-for-update (mapv :id links))
             id->row  (into {} (map (juxt :id identity)) locked)
+            ;; a TableRemapping that was deleted since its copy was synced is not linked
+            links    (filterv (comp id->row :id) links)
             earlier  (filter linked? locked)
             copy-ids (into #{} (map :to_table_id) links)
             replaced (remove (comp copy-ids :to_table_id) earlier)]
@@ -219,6 +237,20 @@
         (call-on-copies (copy-table-ids replaced) table/delete-tables!)
         (table/touch-tables! (mapv :from_table_id links)))))
   nil)
+
+(mu/defn delete-copies-of-deleted-remapping! :- :boolean
+  "Delete the Tables with `table-ids` that are rows of copies, with their Fields, when the TableRemapping with `id` no
+  longer exists, and return whether it deleted one. For whoever synced the copy of that TableRemapping: its delete
+  deletes the rows of its copy, and cannot delete rows that a sync writes after it."
+  [id        :- ms/PositiveInt
+   table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/with-transaction [_conn]
+    ;; locked, so that a delete that is not committed ends first
+    (if (seq (ws.db/table-remappings-for-update [id]))
+      false
+      (let [copy-ids (vec (keys (ws.db/copy-worktree-ids table-ids)))]
+        (call-on-copies copy-ids table/delete-tables!)
+        (boolean (seq copy-ids))))))
 
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`, returning the number of

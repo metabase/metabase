@@ -750,11 +750,11 @@
   canonical table when workspace mode is off, and throws a 400 when workspace mode is on. A throw
   leaves the warehouse and the app-db Table row unchanged.
 
-  The app-db Table row to deactivate is the canonical `:target`, since that is what sync
-  surfaces. It is deactivated when the drop names the canonical table, and when a
-  `table_remapping` row records the copy the row stands in for. With no such row (every run
-  failed), for a database with a workspace schema, the Table row is the live canonical warehouse
-  table, which the drop did not touch, so it stays active."
+  When the drop names the canonical table, the app-db Table row of the canonical `:target` is
+  deactivated. When it names the copy that a `table_remapping` row records, the Table row of that
+  copy is deactivated, so that readers who follow the workspace stop listing the table, and the stored
+  row of the canonical table, which the drop did not touch, stays as it is. With no such row (every
+  run failed), for a database with a workspace schema, nothing is deactivated."
   [{:keys [id target], :as transform} :- ::transforms-base.schema/transform]
   (when target
     (let [database-id (transforms-base.i/target-db-id transform)]
@@ -762,14 +762,22 @@
         (if-let [{driver :engine :as database} (when (transforms-base.db/database-exists? database-id)
                                                  (driver.u/lib-database database-id))]
           (let [target      (update target :type keyword)
-                drop-target (isolated-drop-target database-id target)]
+                drop-target (isolated-drop-target database-id target)
+                copy        (when (not= drop-target target)
+                              (ws.table-remapping/workspace-remap-schema+name
+                               database-id {:db (:db target) :schema (:schema target) :name (:name target)}))]
             (driver.conn/with-write-connection
               (driver/drop-transform-target! driver database drop-target))
-            (if (or (= drop-target target)
-                    (ws.table-remapping/workspace-remap-schema+name
-                     database-id {:db (:db target) :schema (:schema target) :name (:name target)}))
+            (cond
+              (= drop-target target)
               (do (log/info "Deactivating  target " (pr-str target) "for transform" id)
                   (deactivate-table! database target))
+
+              copy
+              (do (log/info "Deactivating the workspace copy of target " (pr-str target) "for transform" id)
+                  (transforms-base.workspace-hooks/deactivate-workspace-copy! database-id copy))
+
+              :else
               (log/infof "Not deactivating target %s for transform %d: no remapping records a workspace copy behind it"
                          (pr-str target) id)))
           (log/warnf "Skipping drop of transform target %s for transform %d: database %d not found"
@@ -945,8 +953,8 @@
   "Post-processing steps after a transform has been executed successfully.
 
    Performs:
-   - Sync target table to AppDB
-   - Set `target_table_id` on the transform
+   - Sync target table to AppDB, or, for a run that wrote a copy of its target into a workspace, the copy
+   - Set `target_table_id` on the transform, when a table was synced
    - Publish Metabase events (unless `:publish-events?` is false)
 
    This is called after the core execution completes. Callers that use
@@ -960,9 +968,14 @@
          :or   {publish-events? true}} opts
         db-id (transforms-base.i/target-db-id transform)
         database (driver.u/lib-database db-id)
-        ;; Sync the canonical target the run recorded at its start, not the workspace copy mapped back through the
-        ;; remap row: a schema change may have deleted that row since the run recorded it.
-        table (sync-target! (canonical-sync-target db-id transform) database)]
+        ;; A run that wrote a copy into a workspace describes the copy, and leaves the stored rows of its canonical
+        ;; target to the sync of the warehouse. It names the canonical target that it recorded at its start, not the
+        ;; copy mapped back through the remap row: a schema change may have deleted that row since, and then nothing
+        ;; is described.
+        sync-target (canonical-sync-target db-id transform)
+        table (if (:workspace-canonical-target transform)
+                (transforms-base.workspace-hooks/sync-workspace-copy! database sync-target)
+                (sync-target! sync-target database))]
     ;; Sync target table and set target_table_id on transform
     (when table
       (update-transform! (:id transform) {:target_table_id (:id table)}))

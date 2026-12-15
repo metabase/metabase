@@ -4,6 +4,8 @@
   whose stored rows do not change but for an inactive Field for each column that only the copy has."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
@@ -26,6 +28,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.models.table :as table]
    [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
@@ -46,10 +49,10 @@
                                 CREATED_AT TIMESTAMP, EMAIL VARCHAR(40))"
    "INSERT INTO PUBLIC.ORDERS (TOTAL, CREATED_AT, EMAIL)
     SELECT X, TIMESTAMP '2024-01-01 00:00:00', 'user' || X || '@example.com' FROM SYSTEM_RANGE(1, 100)"
-   "CREATE SCHEMA WS"
-   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, TOTAL INT, CREATED_AT VARCHAR(20), EMAIL VARCHAR(40), SCORE INT,
+   "CREATE SCHEMA \"mb__isolation_ws\""
+   "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, TOTAL INT, CREATED_AT VARCHAR(20), EMAIL VARCHAR(40), SCORE INT,
                                     SEGMENT VARCHAR(10), NOTE VARCHAR(100), LATITUDE DOUBLE PRECISION)"
-   "INSERT INTO WS.PUBLIC__ORDERS
+   "INSERT INTO \"mb__isolation_ws\".PUBLIC__ORDERS
     SELECT X, 1000 + X, 'day ' || X, 'user' || X || '@example.com', 10 * X,
            CASE WHEN MOD(X, 2) = 0 THEN 'even' ELSE 'odd' END, REPEAT('n', 80) || X, 45.5
     FROM SYSTEM_RANGE(1, 100)"])
@@ -101,8 +104,8 @@
   (testing "a table that production lacks is listed with the copy's columns; its stored row and those of its columns
             are inactive, and the copy has rows of its own, with the names of the table, that no reader lists"
     (copy.tu/do-with-warehouse!
-     ["CREATE SCHEMA WS"
-      "CREATE TABLE WS.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
+     ["CREATE SCHEMA \"mb__isolation_ws\""
+      "CREATE TABLE \"mb__isolation_ws\".PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
      (fn [database]
        (copy.tu/remap! database "NEW_ONE")
        (let [{table-id :id} (copy.tu/sync-copy! database "NEW_ONE")
@@ -191,8 +194,8 @@
 (deftest a-column-that-only-the-target-has-test
   (copy.tu/do-with-copied-table!
    ["CREATE TABLE PUBLIC.ORDERS (ID INT, GONE VARCHAR(5))"
-    "CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__ORDERS (ID INT)"]
+    "CREATE SCHEMA \"mb__isolation_ws\""
+    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT)"]
    "ORDERS"
    (fn [database table-id]
      (let [gone-id    (:id (get (stored-fields table-id) "GONE"))
@@ -212,7 +215,7 @@
          (is (=? {:id x-gone-id, :active false, :remapping_target_field_id gone-id} (copy-gone)))
          (is (false? (:active (get (fields table-id) "GONE")))))
        (testing "and makes the same row active once the copy has the column"
-         (copy.tu/exec! (:details database) "ALTER TABLE WS.PUBLIC__ORDERS ADD COLUMN GONE VARCHAR(5)")
+         (copy.tu/exec! (:details database) "ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN GONE VARCHAR(5)")
          (sync-copy!)
          (is (=? {:id x-gone-id, :active true, :remapping_target_field_id gone-id} (copy-gone)))
          (is (=? {:id gone-id, :active true} (get (fields table-id) "GONE"))))))))
@@ -220,8 +223,8 @@
 (deftest copy-columns-match-fields-as-sync-matches-them-test
   (copy.tu/do-with-copied-table!
    ["CREATE TABLE PUBLIC.ORDERS (ID INT, \"Total\" INT)"
-    "CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, \"total\" VARCHAR(9))"]
+    "CREATE SCHEMA \"mb__isolation_ws\""
+    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, \"total\" VARCHAR(9))"]
    "ORDERS"
    (fn [_database table-id]
      (testing "a column whose name differs from the Field's in case is, as for sync, the column of that Field: the run
@@ -236,11 +239,10 @@
                   " of the two, is, as for sync, the column of the active Field")
       (copy.tu/do-with-warehouse!
        ["CREATE TABLE PUBLIC.ORDERS (ID INT, \"total\" INT, \"Total\" INT)"
-        "CREATE SCHEMA WS"
-        "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, TOTAL VARCHAR(9))"]
+        "CREATE SCHEMA \"mb__isolation_ws\""
+        "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, TOTAL VARCHAR(9))"]
        (fn [database]
          (sync/sync-database! (:id database))
-         (t2/delete! :model/Table :db_id (:id database) :schema "WS")
          (let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")]
            ;; a sync keeps both Fields while the table has a column of either name, so retire one here
            (is (= 1 (t2/update! :model/Field :table_id table-id :name retired {:active false})))
@@ -251,8 +253,8 @@
 (deftest a-run-with-no-remapping-links-no-copy-test
   (copy.tu/do-with-warehouse!
    ["CREATE TABLE PUBLIC.ORDERS (ID INT, TOTAL INT)"
-    "CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
+    "CREATE SCHEMA \"mb__isolation_ws\""
+    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
    (fn [database]
      (testing "with no remapping, as when a schema change deleted it during the run, readers read production"
        (is (nil? (copy.tu/sync-copy! database "ORDERS")))
@@ -267,8 +269,8 @@
 
 (deftest concurrent-inserts-of-the-stored-rows-test
   (copy.tu/do-with-warehouse!
-   ["CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10), MORE INT)"]
+   ["CREATE SCHEMA \"mb__isolation_ws\""
+    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10), MORE INT)"]
    (fn [database]
      (copy.tu/remap! database "NEW_ONE")
      (let [raced          (atom #{})
@@ -299,6 +301,91 @@
              (is (= {"ID" :type/Integer "EXTRA" :type/Text "MORE" :type/Integer} (columns table-id)))
              (is (= #{"ID" "EXTRA" "MORE"} (set (keys (stored-fields table-id))))))))))))
 
+(deftest ^:synchronized a-failed-sync-leaves-the-copy-that-another-sync-links-test
+  ;; two threads, each with a connection of its own, on rows that both can read
+  (mt/test-helpers-set-global-values!
+    (copy.tu/do-with-warehouse!
+     warehouse
+     (fn [database]
+       (sync/sync-database! (:id database))
+       (copy.tu/remap! database "ORDERS")
+       (let [table-id    (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")
+             sync-table! (mt/original-fn #'sync/sync-table!)
+             link!       (mt/original-fn #'table-remapping/link-table-remappings!)
+             delete!     (mt/original-fn #'table/delete-tables!)
+             ;; The step after the start and a run sync the copy at once, and the sync of the run fails: after the step
+             ;; linked, or with `before-the-link?` once the step is about to link. Each wait ends after ten seconds,
+             ;; for code in which one sync waits for the other.
+             two-syncs!  (fn [before-the-link?]
+                           (let [run-thread (promise)
+                                 run?       #(and (realized? run-thread)
+                                                  (identical? (Thread/currentThread) @run-thread))
+                                 at-link    (promise)
+                                 run-read   (promise)
+                                 linked     (promise)
+                                 failed     (promise)]
+                             (mt/with-dynamic-fn-redefs [sync/sync-table!
+                                                         (fn [table]
+                                                           (sync-table! table)
+                                                           (when (run?)
+                                                             (deliver failed true)
+                                                             (throw (ex-info "The warehouse does not answer" {}))))
+                                                         table-remapping/link-table-remappings!
+                                                         (fn [links]
+                                                           (deliver at-link true)
+                                                           (when before-the-link?
+                                                             ;; until the run has read which copies are linked
+                                                             (deref run-read 10000 nil))
+                                                           (link! links)
+                                                           (deliver linked true)
+                                                           nil)
+                                                         table/delete-tables!
+                                                         (fn [ids]
+                                                           (when (run?)
+                                                             (deliver run-read true)
+                                                             (deref linked 10000 nil))
+                                                           (delete! ids))]
+                               (let [step (future
+                                            (try
+                                              (ws.table-copy/sync-unlinked-copies!)
+                                              (finally
+                                                (deliver linked true))))
+                                     _    (if before-the-link?
+                                            (is (true? (deref at-link 60000 false))
+                                                "premise: the step synced the copy, and is about to link it")
+                                            (is (nil? (deref step 60000 :running))
+                                                "premise: the step ended"))
+                                     run  (future
+                                            (deliver run-thread (Thread/currentThread))
+                                            (try
+                                              (ws.table-copy/sync-run-copy! (driver.u/lib-database (:id database))
+                                                                            {:schema "PUBLIC" :name "ORDERS"})
+                                              (finally
+                                                (deliver run-read true))))]
+                                 (is (nil? (deref step 60000 :running)) "premise: the step ended")
+                                 (is (nil? (deref run 60000 :running)) "premise: the sync of the run linked nothing")
+                                 (is (realized? failed) "premise: the sync of the run failed")))))
+             linked?     (fn []
+                           (is (=? [{:from_table_id table-id, :to_table_id pos-int?}]
+                                   (t2/select :table_remapping :database_id (:id database)))
+                               "the remapping is linked")
+                           (is (= [mdb/default-worktree-id] (vals (copy-worktrees database))) "the copy has its row")
+                           (is (contains? (columns table-id) "SCORE") "a reader gets the columns of the copy"))]
+         (try
+           (testing "a sync of a copy that fails after another sync linked the copy leaves it linked"
+             (two-syncs! false)
+             (linked?))
+           (ws.table-remapping/clear-mappings-for-db! (:id database))
+           (copy.tu/remap! database "ORDERS")
+           (testing "premise: the copy is not linked, and has no rows"
+             (is (nil? (copy.tu/copy-table-id database "ORDERS")))
+             (is (= {} (copy-worktrees database))))
+           (testing "a sync of a copy that fails while another sync is about to link the copy leaves it linked"
+             (two-syncs! true)
+             (linked?))
+           (finally
+             (ws.table-remapping/clear-mappings-for-db! (:id database)))))))))
+
 (deftest flags-of-a-copy-test
   (copy.tu/do-with-copied-table!
    warehouse "ORDERS"
@@ -315,8 +402,8 @@
 (deftest coercions-of-a-copied-field-test
   (copy.tu/do-with-copied-table!
    ["CREATE TABLE PUBLIC.ORDERS (SAME VARCHAR(30), RETYPED VARCHAR(30))"
-    "CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__ORDERS (SAME VARCHAR(30), RETYPED TIMESTAMP)"]
+    "CREATE SCHEMA \"mb__isolation_ws\""
+    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (SAME VARCHAR(30), RETYPED TIMESTAMP)"]
    "ORDERS"
    (fn [_database table-id]
      (let [coerced {:effective_type :type/DateTime :coercion_strategy :Coercion/ISO8601->DateTime}]
@@ -333,8 +420,8 @@
 (deftest sync-archives-no-linked-table-test
   (copy.tu/do-with-copied-table!
    ["CREATE TABLE PUBLIC.ORDERS (ID INT)"
-    "CREATE SCHEMA WS"
-    "CREATE TABLE WS.PUBLIC__ORDERS (ID INT)"]
+    "CREATE SCHEMA \"mb__isolation_ws\""
+    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT)"]
    "ORDERS"
    (fn [database table-id]
      (let [copy-id  (copy.tu/copy-table-id database "ORDERS")
@@ -361,27 +448,28 @@
          (is (=? {table-id some?} (archived)))
          (is (= [table-id] (keys (archived)))))))))
 
-(deftest a-full-sync-retires-no-linked-table-test
+(deftest a-full-sync-keeps-a-table-that-only-a-copy-has-test
   (testing "a full sync, whose list of warehouse tables has neither the copy nor a table of the name, keeps a linked
-            copy and its table"
+            copy, and the stored row of its table stays inactive: the warehouse has no such table"
     (copy.tu/do-with-warehouse!
      ["CREATE TABLE PUBLIC.PEOPLE (ID INT)"
-      "CREATE SCHEMA WS"
-      "CREATE TABLE WS.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
+      "CREATE SCHEMA \"mb__isolation_ws\""
+      "CREATE TABLE \"mb__isolation_ws\".PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
      (fn [database]
        (copy.tu/remap! database "NEW_ONE")
        (let [{table-id :id} (copy.tu/sync-copy! database "NEW_ONE")
              copy-id        (copy.tu/copy-table-id database "NEW_ONE")]
          (sync/sync-database! (:id database))
-         (is (true? (:active (get (raw-tables [copy-id]) copy-id))))
-         (is (= #{"NEW_ONE" "PEOPLE"} (t2/select-fn-set :name :model/Table :db_id (:id database) :active true)))
-         (is (= {"ID" :type/Integer "EXTRA" :type/Text} (columns table-id)))))))
-  (testing "a full sync keeps the table of a copy that only another worktree follows, a table that the remappings of the
-            default worktree do not name"
+         (is (= {table-id false, copy-id true} (update-vals (raw-tables [table-id copy-id]) :active)))
+         (testing "the default worktree lists the table, with the columns of the copy"
+           (is (= #{"NEW_ONE" "PEOPLE"} (t2/select-fn-set :name :model/Table :db_id (:id database) :active true)))
+           (is (= {"ID" :type/Integer "EXTRA" :type/Text} (columns table-id))))))))
+  (testing "a full sync retires the stored row of a table that the warehouse had once and has now only as the copy of
+            another worktree, and that worktree goes on reading the copy"
     (copy.tu/do-with-warehouse!
      ["CREATE TABLE PUBLIC.PEOPLE (ID INT)"
-      "CREATE SCHEMA WS"
-      "CREATE TABLE WS.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
+      "CREATE SCHEMA \"mb__isolation_ws\""
+      "CREATE TABLE \"mb__isolation_ws\".PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10))"]
      (fn [database]
        (mt/with-temp [:model/RemoteSyncWorktree {w :id} {:branch "copies"}]
          (let [{table-id :id} (mdb/with-worktree-scope w
@@ -392,13 +480,12 @@
                _              (mdb/with-stored-rows-scope (t2/update! :model/Table :id table-id {:active true}))
                rows           #(update-vals (raw-tables [table-id copy-id]) (juxt :active :remapping_worktree_id))]
            (sync/sync-database! (:id database))
-           (is (= {table-id [true nil], copy-id [true w]} (rows)))
+           (is (= {table-id [false nil], copy-id [true w]} (rows)))
            (testing "the worktree lists the table, with the columns of the copy"
-             (is (= {"ID" :type/Integer "EXTRA" :type/Text} (mdb/with-worktree-scope w (columns table-id)))))
-           (testing "control: a sync that knows of no linked remapping retires the table, and never reads the copy"
-             (mt/with-dynamic-fn-redefs [workspaces/linked-table-ids-of-database (constantly #{})]
-               (sync/sync-database! (:id database)))
-             (is (= {table-id [false nil], copy-id [true w]} (rows))))))))))
+             (is (= #{"NEW_ONE" "PEOPLE"}
+                    (mdb/with-worktree-scope w
+                      (t2/select-fn-set :name :model/Table :db_id (:id database) :active true))))
+             (is (= {"ID" :type/Integer "EXTRA" :type/Text} (mdb/with-worktree-scope w (columns table-id)))))))))))
 
 (deftest a-full-sync-writes-no-row-of-a-copy-test
   (testing "a full sync of the Database, and a sync of the Table in the scope of the stored rows, change no column of
@@ -423,7 +510,7 @@
          (sync/sync-table! (mdb/with-stored-rows-scope (t2/select-one :model/Table :id table-id)))
          (is (= before (copy-rows)))
          (testing "control: a sync of the copy writes its rows"
-           (copy.tu/exec! (:details database) "ALTER TABLE WS.PUBLIC__ORDERS ADD COLUMN LATER INT")
+           (copy.tu/exec! (:details database) "ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN LATER INT")
            (copy.tu/sync-copy! database "ORDERS")
            (is (contains? (into #{} (map :name) (:fields (copy-rows))) "LATER"))))))))
 
@@ -481,9 +568,9 @@
                            (thunk))
                          (distinct @sampled))
              table-id  (atom nil)]
-         (is (= [["WS" "PUBLIC__ORDERS"]]
+         (is (= [["mb__isolation_ws" "PUBLIC__ORDERS"]]
                 (places-of #(reset! table-id (:id (copy.tu/sync-copy! database "ORDERS"))))))
-         (is (= [["WS" "PUBLIC__ORDERS"]]
+         (is (= [["mb__isolation_ws" "PUBLIC__ORDERS"]]
                 (places-of #(workspaces/call-refingerprinting-field (get (fields @table-id) "TOTAL")
                                                                     (fn [] (throw (ex-info "Not the copy" {}))))))))))))
 
@@ -564,7 +651,7 @@
    warehouse "ORDERS"
    (fn [database table-id]
      (let [score (get (fields table-id) "SCORE")]
-       (copy.tu/exec! (:details database) "UPDATE WS.PUBLIC__ORDERS SET SCORE = SCORE + 5000")
+       (copy.tu/exec! (:details database) "UPDATE \"mb__isolation_ws\".PUBLIC__ORDERS SET SCORE = SCORE + 5000")
        (is (=? {:updated-fingerprints 1}
                (workspaces/call-refingerprinting-field score (fn [] (throw (ex-info "Not the copy" {}))))))
        (is (= [5010.0 6000.0] (value-range (get (fields table-id) "SCORE"))))
@@ -607,8 +694,6 @@
          (fn [database table-id]
            (is (= :sync/no-connection (refingerprint database (get (fields table-id) "SCORE"))))))))))
 
-;;; --------------------------------------------------- Write functions ---------------------------------------------------
-
 (defn- table-touches!
   "The ids of the Tables whose update event with no changed column `thunk` publishes."
   [thunk]
@@ -639,7 +724,7 @@
          (is (= #{table-id}
                 (table-touches! #(ws.table-remapping/add-mapping! (:id database)
                                                                   {:db "" :schema "PUBLIC" :table "ORDERS"}
-                                                                  {:db "" :schema "WS2" :table "PUBLIC__ORDERS"}))))
+                                                                  {:db "" :schema "mb__isolation_ws2" :table "PUBLIC__ORDERS"}))))
          (is (nil? (copy.tu/copy-table-id database "ORDERS"))))
        (testing "the delete of a linked remapping"
          (copy.tu/remap! database "ORDERS")
@@ -654,7 +739,7 @@
 
 (deftest deletes-take-statements-that-do-not-grow-with-the-linked-remappings-test
   (copy.tu/do-with-warehouse!
-   ["CREATE SCHEMA WS"]
+   ["CREATE SCHEMA \"mb__isolation_ws\""]
    (fn [database]
      (let [tables    (fn [schema prefix n]
                        (t2/insert-returning-pks! :model/Table (for [i (range n)]
@@ -662,12 +747,12 @@
                                                                  :name (str prefix i) :active true})))
            link-all! (fn [n]
                        (let [targets (tables "PUBLIC" (str (u/generate-nano-id) "_T") n)
-                             copies  (tables "WS" (str (u/generate-nano-id) "_C") n)]
+                             copies  (tables "mb__isolation_ws" (str (u/generate-nano-id) "_C") n)]
                          (doseq [[target copy] (map vector targets copies)]
                            (t2/insert! :table_remapping {:database_id     (:id database)
                                                          :from_db         "", :from_schema "PUBLIC"
                                                          :from_table_name (str "T" target)
-                                                         :to_db           "", :to_schema "WS"
+                                                         :to_db           "", :to_schema "mb__isolation_ws"
                                                          :to_table_name   (str "C" copy)
                                                          :from_table_id   target, :to_table_id copy
                                                          :created_at      [:now]}))))
@@ -682,7 +767,9 @@
 ;;; ------------------------------------------------ Remappings by worktree ------------------------------------------------
 
 (def ^:private two-copies
-  "A production table and two copies of it, each with another range."
+  "A production table and two copies of it, each with another range. The schemas of the copies have names in upper
+  case, without the prefix of the schemas of workspaces: the rewrite of native SQL writes a name unquoted, and H2 then
+  reads it in upper case. So a sync lists these copies as tables of the warehouse, which no test of them reads."
   ["CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, TOTAL INT)"
    "INSERT INTO PUBLIC.ORDERS SELECT X, X FROM SYSTEM_RANGE(1, 10)"
    "CREATE SCHEMA WS"
@@ -693,18 +780,23 @@
    "INSERT INTO WS2.PUBLIC__ORDERS SELECT X, 2000 + X FROM SYSTEM_RANGE(1, 10)"])
 
 (deftest each-worktree-queries-the-copies-it-follows-test
-  (copy.tu/do-with-copied-table!
-   two-copies "ORDERS"
-   (fn [database table-id]
+  (copy.tu/do-with-warehouse!
+   two-copies
+   (fn [database]
+     (sync/sync-database! (:id database))
+     (ws.table-remapping/add-mapping! (:id database)
+                                      {:db "" :schema "PUBLIC" :table "ORDERS"}
+                                      {:db "" :schema "WS" :table "PUBLIC__ORDERS"})
      (mt/with-temp [:model/RemoteSyncWorktree {w :id} {:branch "copies"}]
-       (let [mp      #(lib-be/application-database-metadata-provider (:id database))
-             native  #(lib/native-query (mp) "SELECT MIN(TOTAL) FROM PUBLIC.ORDERS")
-             mbql    #(lib/aggregate (lib/query (mp) (lib.metadata/table (mp) table-id))
-                                     (lib/min (lib.metadata/field (mp) (:id (get (fields table-id) "TOTAL")))))
-             least   (fn [query] (ffirst (mt/rows (qp/process-query (query)))))
-             key     #(vec (#'qp.cache/cache-key (native)))
-             default (fn [f] (mdb/with-default-worktree-scope (f)))
-             in-w    (fn [f] (mdb/with-worktree-scope w (f)))]
+       (let [table-id (:id (copy.tu/sync-copy! database "ORDERS"))
+             mp       #(lib-be/application-database-metadata-provider (:id database))
+             native   #(lib/native-query (mp) "SELECT MIN(TOTAL) FROM PUBLIC.ORDERS")
+             mbql     #(lib/aggregate (lib/query (mp) (lib.metadata/table (mp) table-id))
+                                      (lib/min (lib.metadata/field (mp) (:id (get (fields table-id) "TOTAL")))))
+             least    (fn [query] (ffirst (mt/rows (qp/process-query (query)))))
+             key      #(vec (#'qp.cache/cache-key (native)))
+             default  (fn [f] (mdb/with-default-worktree-scope (f)))
+             in-w     (fn [f] (mdb/with-worktree-scope w (f)))]
          (testing "premise: the default worktree follows its own remapping"
            (is (= [1001 1001] [(default #(least native)) (default #(least mbql))])))
          (testing "a worktree with no remapping of its own queries the real table"

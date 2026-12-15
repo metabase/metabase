@@ -203,11 +203,23 @@
   (some-> (copies-cell) (reset! nil))
   nil)
 
-(defn copies-worktree-id
-  "The id of the worktree whose copies of tables in workspaces, and whose remappings, this thread follows: the worktree
-  that it works in, and the default worktree in the scope of every worktree."
+(mu/defn copies-worktree-id :- [:maybe pos-int?]
+  "The id of the worktree whose copies of tables in workspaces, and whose remappings, this thread follows, or nil when
+  it follows none. Every reader of a remapping asks here, so this is the one place that decides it:
+
+  - nil in the stored-rows scope ([[with-stored-rows-scope]], and [[with-stored-rows]] in one worktree outside the
+    scope of its copies). The thread reads and writes the rows that describe the warehouse, so what it asks the
+    warehouse must be about the real tables: the tables and columns that a sync lists, and the samples and list values
+    of its analysis.
+  - the worktree of the scope, in the scope of the copies of a worktree ([[with-copy-rows-scope]]): the sync of a
+    copy finds the copy through the remappings of that worktree.
+  - otherwise the worktree that the thread works in, and the default worktree in the scope of every worktree."
   []
-  (or (worktree-id) default-worktree-id))
+  (let [{:keys [stored-rows? copy-rows? worktree-id]} *scope*]
+    (cond
+      stored-rows? nil
+      copy-rows?   worktree-id
+      :else        (or worktree-id default-worktree-id))))
 
 ;;; ---------------------------------------------------- Sandbox -----------------------------------------------------
 

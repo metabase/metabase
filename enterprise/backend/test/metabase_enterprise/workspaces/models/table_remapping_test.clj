@@ -279,3 +279,106 @@
             (is (= few (counts 6 2))))
           (testing "with more Fields in each Table"
             (is (= few (counts 2 6)))))))))
+
+;;; ------------------------------------------ Rows of a copy and its remapping ---------------------------------------
+
+(defn- insert-copy!
+  "Insert the rows that the sync of a copy writes before the link: a Table with one Field in the place of the table
+  `PUBLIC.ORDERS` of the Database with `db-id`, in the workspace of the worktree with `worktree-id`. Returns the id of
+  that Table."
+  [db-id worktree-id]
+  ;; as whoever writes a copy does
+  (mdb/copies-written!)
+  (mdb/with-copy-rows-scope worktree-id
+    (u/prog1 (t2/insert-returning-pk! :model/Table {:db_id db-id, :schema "PUBLIC", :name "ORDERS", :active false})
+      (t2/insert! :model/Field {:table_id <>, :name "ID", :base_type :type/Integer, :database_type "INT"}))))
+
+(deftest the-delete-of-a-remapping-deletes-the-rows-of-its-copy-test
+  (with-copies-read
+    (let [w mdb/default-worktree-id]
+      (doseq [[what delete!] {"delete-table-remapping!"
+                              #(table-remapping/delete-table-remapping! % {:db "" :schema "PUBLIC" :table "ORDERS"})
+                              "delete-table-remappings-of-database!"
+                              table-remapping/delete-table-remappings-of-database!
+                              "delete-table-remappings-of-databases!"
+                              #(table-remapping/delete-table-remappings-of-databases! [%])
+                              "delete-table-remappings-into!"
+                              #(table-remapping/delete-table-remappings-into! % "" "WS")
+                              "delete-all-table-remappings!"
+                              (fn [_db] (table-remapping/delete-all-table-remappings!))}
+              linked?        [true false]]
+        (testing (str what (if linked?
+                             ", a linked copy"
+                             ", a copy that was synced and not linked, as when the process stops before the link"))
+          (mt/with-temp [:model/Database {db :id}     {}
+                         :model/Table    {target :id} {:db_id db, :schema "PUBLIC", :name "ORDERS"}
+                         :model/Field    _            {:table_id target, :name "ID"}]
+            (let [remapping (remap! db "ORDERS")
+                  copy      (insert-copy! db w)]
+              (when linked?
+                (table-remapping/link-table-remappings! [{:id remapping, :from_table_id target, :to_table_id copy}]))
+              (testing "premise: the rows of the copy are at the place of the remapping"
+                (is (= [copy] (ws.db/copy-table-ids-at db "PUBLIC" "ORDERS" w)))
+                (is (= {copy [w (when linked? target)]} (table-links db)))
+                (is (= (when linked? copy) (t2/select-one-fn :to_table_id :model/TableRemapping :id remapping))))
+              (delete! db)
+              (testing "premise: the remapping is deleted"
+                (is (not (t2/exists? :model/TableRemapping :id remapping))))
+              (is (= #{target} (table-ids db))))))))))
+
+(deftest a-link-that-commits-during-the-delete-of-its-remapping-leaves-no-rows-of-the-copy-test
+  ;; committed rows, outside a transaction: the link and the delete each have a connection
+  (mt/with-model-cleanup [:model/Database]
+    (with-copies-read
+      (let [w       mdb/default-worktree-id
+            delete! (mt/original-fn #'ws.db/delete-table-remappings!)
+            ;; the link of a remapping to its synced copy, as the sync of a copy in a transform run ends
+            link!   (fn [db remapping target copy]
+                      (try
+                        (table-remapping/link-table-remappings! [{:id            remapping
+                                                                  :from_table_id target
+                                                                  :to_table_id   copy}])
+                        (finally
+                          (table-remapping/delete-copies-of-deleted-remapping!
+                           remapping (ws.db/copy-table-ids-at db "PUBLIC" "ORDERS" w)))))]
+        (doseq [during-delete? [false true]]
+          (testing (if during-delete?
+                     "the link commits after the delete has read its linked remappings and before it deletes"
+                     "the link commits before the delete starts")
+            (let [db        (t2/insert-returning-pk! :model/Database (mt/with-temp-defaults :model/Database))
+                  target    (t2/insert-returning-pk! :model/Table {:db_id  db,       :schema "PUBLIC"
+                                                                   :name   "ORDERS", :active true})
+                  _         (t2/insert! :model/Field {:table_id      target, :name "ID", :base_type :type/Integer
+                                                      :database_type "INT"})
+                  remapping (remap! db "ORDERS")
+                  copy      (insert-copy! db w)
+                  deleting  (promise)
+                  linked    (promise)]
+              (testing "premise: the rows are committed, and the copy is synced and not linked"
+                (is (not (mdb/in-transaction?)))
+                (is (= {copy [w nil]} @(future (table-links db))))
+                (is (= #{target copy} @(future (table-ids db)))))
+              (let [link (future
+                           (when during-delete?
+                             (deref deleting 10000 nil))
+                           (try
+                             (link! db remapping target copy)
+                             (finally
+                               (deliver linked true))))]
+                (when-not during-delete?
+                  @link
+                  (testing "premise: the link is committed"
+                    (is (= {copy [w target]} @(future (table-links db))))))
+                (mt/with-dynamic-fn-redefs [ws.db/delete-table-remappings!
+                                            (fn [ids]
+                                              (deliver deleting true)
+                                              ;; a link that waits for a lock of this transaction does not end
+                                              ;; before the timeout
+                                              (deref linked 5000 nil)
+                                              (delete! ids))]
+                  (table-remapping/delete-table-remappings-of-database! db))
+                @link)
+              (testing "premise: the remapping is deleted"
+                (is (not (t2/exists? :model/TableRemapping :id remapping))))
+              (is (= {} (table-links db)))
+              (is (= #{target} (table-ids db))))))))))

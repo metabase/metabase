@@ -36,3 +36,26 @@
   metabase-enterprise.workspaces.transform-hooks
   [_db-id _target]
   nil)
+
+(defenterprise sync-workspace-copy!
+  "Describe the copy that a run wrote for `target`, the canonical `:schema` and `:name` of a table of `database`, in
+  the workspace of the worktree of this thread: sync the copy into rows of its own, and make readers that follow the
+  workspace read it in the place of `target`. Changes no stored row that exists; inserts an inactive stored Table when
+  the warehouse table of `target` has none, and an inactive stored Field for each column that only the copy has.
+  Returns the Table row of `target`, or nil when no copy was described: the remapping of `target` is gone, the copy
+  has no columns, or its sync failed, which is logged.
+
+  OSS / no-workspace fallback: no-op that returns nil; without workspaces no run writes a copy."
+  metabase-enterprise.workspaces.transform-hooks
+  [_database _target]
+  nil)
+
+(defenterprise deactivate-workspace-copy!
+  "Stop readers from listing the table whose copy in the workspace of the worktree of this thread is the warehouse
+  table at `copy`, a `{:db :schema :name}` in the Database with `db-id`, after that warehouse table was dropped.
+  Changes no stored row that describes the warehouse.
+
+  OSS / no-workspace fallback: no-op."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id _copy]
+  nil)

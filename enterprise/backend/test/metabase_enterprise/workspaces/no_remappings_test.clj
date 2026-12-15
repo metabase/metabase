@@ -63,15 +63,9 @@
             spec  {:db nil :schema "PUBLIC" :name "VENUES"}]
         (is (zero? (call-count
                     #(do
-                       (oss.table-remapping/table-remappings-exist? db-id)
                        (oss.table-remapping/workspace-remap-schema+name db-id spec)
                        ((oss.table-remapping/workspace-table-remapper db-id) spec)
-                       (oss.table-remapping/canonical-schema+name db-id spec)
-                       (oss.table-remapping/filter-workspace-side-tables #{spec} db-id)
-                       (oss.table-remapping/inject-workspace-canonical-tuples #{spec} db-id)
-                       (oss.table-remapping/expand-schema-names-with-workspace ["PUBLIC"] db-id)
-                       (oss.table-remapping/rewrite-fk-result-canonical [] db-id)
-                       (oss.table-remapping/call-with-fk-probe-iso-dbs db-id (constantly nil))))))))))
+                       (oss.table-remapping/canonical-schema+name db-id spec)))))))))
 
 (deftest sync-costs-no-remapping-statements-test
   (testing "metadata sync makes the same app-DB statements as with the OSS fallbacks of the workspace hooks"
@@ -79,16 +73,13 @@
       (fn []
         (let [sync! #(sync-metadata/sync-db-metadata! (mt/id))]
           (sync!)
-          (is (= (call-count #(mt/with-dynamic-fn-redefs [oss.table-remapping/table-remappings-exist?             (constantly false)
-                                                          oss.table-remapping/workspace-remap-schema+name        (constantly nil)
-                                                          oss.table-remapping/workspace-table-remapper           (constantly (constantly nil))
-                                                          oss.table-remapping/filter-workspace-side-tables       (fn [tuples _] tuples)
-                                                          oss.table-remapping/inject-workspace-canonical-tuples  (fn [tuples _] tuples)]
+          (is (= (call-count #(mt/with-dynamic-fn-redefs [oss.table-remapping/workspace-remap-schema+name  (constantly nil)
+                                                          oss.table-remapping/workspace-table-remapper    (constantly (constantly nil))]
                                 (sync!)))
                  (call-count sync!))))))))
 
 (deftest fk-sync-streams-test
-  (testing "without remappings, FK sync hands back the driver's reducible as is, unrealized"
+  (testing "FK sync hands back the driver's reducible as is, unrealized"
     (with-no-remappings!
       (fn []
         (let [reducible (reify clojure.lang.IReduceInit

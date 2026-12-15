@@ -8,6 +8,7 @@
    4.  Sync FKs and indexes
    5.  Sync Metabase Metadata table (`metabase.sync.sync-metadata.metabase-metadata`)"
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -132,5 +133,8 @@
    (database-routing/with-anonymous-router-access
      (let [remap-table (fetch-metadata/table-remapper database)]
        (sync-fields/sync-fields-for-table! database table remap-table)
-       (sync-fks/sync-fks-for-table! database table)
+       ;; the row of a copy of a table in a workspace has the names of its target, so the driver would describe the
+       ;; keys of the target; a transform writes no foreign key, so the copy has none
+       (when-not (mdb/copy-rows-scope?)
+         (sync-fks/sync-fks-for-table! database table))
        (sync-indexes/maybe-sync-indexes-for-table! database table remap-table)))))

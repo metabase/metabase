@@ -11,12 +11,20 @@
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.app-db.core :as app-db]
    [metabase.database-routing.core :as database-routing]
+   [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.startup.core :as startup]
    [metabase.sync.core :as sync]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
+
+(set! *warn-on-reflection* true)
 
 (defn- copy-place
   "The `{:db :schema :name}` of the copy of `target`, a map with the `:schema` and `:name` of a table of the Database
@@ -58,15 +66,37 @@
         (sync/sync-table! copy))
       copy)))
 
+(defn- link-copy!
+  "Link `remapping`, a TableRemapping of the worktree with `worktree-id`, to `copy`, the synced Table of the copy of
+  `table`, and return whether the copy is linked afterwards. It is not when the remapping was deleted since the sync
+  of the copy started, which also deletes the rows of a copy that it was linked to."
+  [worktree-id remapping table copy]
+  (let [exists? #(contains? (% [(:id copy)]) (:id copy))]
+    (when (exists? ws.db/copy-worktree-ids)
+      ;; a column that only `table` has is an inactive Field of the copy, which stands in for it
+      (when-let [target-columns (not-empty (target-columns table))]
+        (app-db/with-copy-rows-scope worktree-id
+          (sync/ensure-fields! copy target-columns)))
+      (table-remapping/link-table-remappings! [{:id            (:id remapping)
+                                                :from_table_id (:id table)
+                                                :to_table_id   (:id copy)}])
+      (exists? ws.db/linked-copy-table-ids))))
+
 (mu/defn sync-copy! :- [:maybe ::warehouse-schema.schema/table]
   "Sync the copy of `target`, a table of `database`, that a transform run wrote into the workspace of the worktree that
   this thread works in, link the remapping of `target` to the Table of the copy, and return the Table row of `target`.
-  That row is inserted inactive when `database` has none. `target` gets an inactive Field for each column of the copy
-  that it has no Field of, and the copy an inactive Field for each top-level Field of `target` that it has no column
-  of. Links nothing, and returns nil, when `target` has no remapping (for example, a schema change deleted it during
-  the run), or when the copy has no columns."
+  That row is inserted inactive when `database` has none, with the `:data_authority` and `:data_source` of `target`,
+  if any. `target` gets an inactive Field for each column of the copy that it has no Field of, and the copy an
+  inactive Field for each top-level Field of `target` that it has no column of. Links nothing, and returns nil, when
+  `target` has no remapping (for example, a schema change deleted it during the run), when the copy has no columns,
+  or when the remapping is gone at the link. Rows of the copy that it synced and did not link stay, where no reader
+  gets them, for the next sync of the copy, and it deletes them when the remapping is gone."
   [database :- ::lib.schema.metadata/database
-   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+   target   :- [:map
+                [:schema         {:optional true} [:maybe :string]]
+                [:name           :string]
+                [:data_authority {:optional true} :keyword]
+                [:data_source    {:optional true} :keyword]]]
   (let [worktree-id (or (app-db/worktree-id) app-db/default-worktree-id)
         place       (copy-place (:id database) target)
         remapping   (when place
@@ -74,32 +104,95 @@
     (if (nil? remapping)
       (log/warnf "%s.%s in Database %d has no remapping, so no copy is synced"
                  (:schema target) (:name target) (:id database))
-      (let [table   (sync/ensure-table! database (select-keys target [:schema :name]))
+      (let [table   (sync/ensure-table! database target)
             columns (sync/table-fields-metadata database table place)]
         (if (empty? columns)
           (log/warnf "The copy of %s.%s in Database %d has no columns, so it is not synced"
                      (:schema target) (:name target) (:id database))
-          (let [copy (sync-copy-rows! database worktree-id table)]
-            ;; a reader gets a column of the copy as the Field of `table` with its name, and a column that only the
-            ;; copy has is inactive in the stored rows, which describe the warehouse table of `target`
-            (sync/ensure-fields! table (sort-by :database-position columns))
-            ;; and a column that only `target` has is an inactive Field of the copy, which stands in for it
-            (when-let [target-columns (not-empty (target-columns table))]
-              (app-db/with-copy-rows-scope worktree-id
-                (sync/ensure-fields! copy target-columns)))
-            (table-remapping/link-table-remappings! [{:id            (:id remapping)
-                                                      :from_table_id (:id table)
-                                                      :to_table_id   (:id copy)}])
-            table))))))
+          (if (try
+                (let [copy (sync-copy-rows! database worktree-id table)]
+                  ;; a reader gets a column of the copy as the Field of `table` with its name, and a column that only
+                  ;; the copy has is inactive in the stored rows, which describe the warehouse table of `target`
+                  (sync/ensure-fields! table (sort-by :database-position columns))
+                  (link-copy! worktree-id remapping table copy))
+                (finally
+                  ;; the delete of a remapping deletes the rows of its copy, and not rows that this sync wrote
+                  ;; after it
+                  (table-remapping/delete-copies-of-deleted-remapping!
+                   (:id remapping)
+                   (ws.db/copy-table-ids-at (:id database) (:schema table) (:name table) worktree-id))))
+            table
+            (log/warnf "The copy of %s.%s in Database %d is not linked, so it has no rows"
+                       (:schema target) (:name target) (:id database))))))))
+
+(mu/defn sync-run-copy! :- [:maybe ::warehouse-schema.schema/table]
+  "[[sync-copy!]] for the copy that a transform run wrote for `target`, the `:schema` and `:name` of a table of
+  `database`, in the workspace of the worktree that this thread works in. A Table row that it inserts for `target`
+  is marked as the output of a transform. Like the sync of the target of a run outside a workspace, it does not
+  throw: a copy that cannot be synced is logged, stays unlinked, and is left for [[sync-unlinked-copies!]]."
+  [database :- ::lib.schema.metadata/database
+   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+  (try
+    (sync-copy! database
+                (assoc (select-keys target [:schema :name])
+                       :data_authority :computed
+                       :data_source    :metabase-transform))
+    (catch Throwable e
+      ;; an interrupt is for the caller too, which this function does not throw to
+      (when (some #(instance? InterruptedException %) (u/full-exception-chain e))
+        (.interrupt (Thread/currentThread)))
+      (log/warnf e "The copy of %s.%s in Database %d could not be synced"
+                 (:schema target) (:name target) (:id database))
+      nil)))
+
+(mu/defn sync-unlinked-copies! :- :nil
+  "Sync and link the copy of each TableRemapping of the default worktree that has no linked copy, as the run that
+  wrote the copy does ([[sync-run-copy!]]). For an instance whose runs recorded remappings before runs described
+  their copies: until this step, its readers get such a table as the stored rows describe it. A copy that cannot be
+  synced now, because the warehouse lacks its table or does not answer, is logged and left for the next call. Changes
+  nothing for a remapping that is linked. Syncs no further copy once its thread is interrupted."
+  []
+  (app-db/with-default-worktree-scope
+    (doseq [{:keys [database_id from_schema from_table_name]} (ws.db/unlinked-table-remappings)
+            :while (not (.isInterrupted (Thread/currentThread)))]
+      (sync-run-copy! (driver.u/lib-database database_id)
+                      {:schema (ws.table-remapping/denormalize-level from_schema), :name from_table_name})))
+  nil)
+
+(mu/defn start-syncing-unlinked-copies! :- :nil
+  "Hand [[sync-unlinked-copies!]] to the thread of quick tasks. The caller, the start of the instance, does not wait
+  for a warehouse."
+  []
+  (quick-task/submit-task! sync-unlinked-copies!)
+  nil)
+
+(mu/defmethod startup/def-startup-logic! ::SyncUnlinkedCopies :- :nil
+  [_ :- :keyword]
+  (start-syncing-unlinked-copies!))
+
+(mu/defn deactivate-copy! :- :nil
+  "Mark the Table of the copy at `place`, a `{:db :schema :name}` of the Database with `database-id`, inactive, in the
+  worktree that this thread works in, after its warehouse table was dropped: readers that follow the copy stop
+  listing its target. The remapping stays, and the stored rows of the target stay as they are."
+  [database-id :- ::lib.schema.id/database
+   place       :- [:map [:db [:maybe :string]] [:schema [:maybe :string]] [:name :string]]]
+  (when-let [{:keys [to_table_id from_table_id]} (remapping-of-copy database-id place)]
+    (when (and to_table_id from_table_id)
+      (app-db/with-copy-rows-scope (or (app-db/worktree-id) app-db/default-worktree-id)
+        (table/update-tables! [{:id to_table_id, :active false}]))
+      (table/touch-tables! [from_table_id])))
+  nil)
 
 (defn- copy-fields
   "A map from each of the Fields with `field-ids` that a reader in the worktree of this thread gets a Field of a copy
   in the place of to that Field of the copy, with its `:id` and link columns: the copies of that worktree
   ([[app-db/copies-worktree-id]])."
   [field-ids]
-  (into {}
-        (map (juxt :remapping_target_field_id identity))
-        (ws.db/copy-fields field-ids (app-db/copies-worktree-id))))
+  (if-let [worktree-id (app-db/copies-worktree-id)]
+    (into {}
+          (map (juxt :remapping_target_field_id identity))
+          (ws.db/copy-fields field-ids worktree-id))
+    {}))
 
 (defenterprise call-refingerprinting-field
   "When this thread reads `field` from a linked copy of its Table, samples the copy's column with the types of `field`
@@ -116,10 +209,11 @@
   "Enterprise impl. Not gated on premium features: a linked remapping must be respected whatever the current token."
   :feature :none
   [database-id]
-  (if (app-db/worktree-copies?)
+  (if-let [worktree-id (when (app-db/worktree-copies?)
+                         (app-db/copies-worktree-id))]
     (mapv (fn [{:keys [id], synced-at :synced_at}]
             [id (some-> synced-at t/instant t/to-millis-from-epoch)])
-          (app-db/with-worktree-scope (app-db/copies-worktree-id)
+          (app-db/with-worktree-scope worktree-id
             (ws.db/linked-table-remappings-of-databases [database-id])))
     []))
 

@@ -607,11 +607,25 @@
   "The models that implement [[delete-for-tables!]], in the order their rows are deleted."
   [:model/Measure :model/Segment])
 
-(defn- delete-table-content-and-publish!
-  "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
-  Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
-  publish the Tables' delete event."
+(declare delete-tables!)
+
+(defn- delete-copies!
+  "Delete the Tables that are the copies, in the workspace of any worktree, of the Table rows `tables`, with their
+  Fields: the rows of a copy stand in for its target, and for nothing once the target is gone."
   [tables]
+  ;; every worktree's copies, which no fact of the scope of this thread answers
+  (when-not (mdb/copy-rows-scope?)
+    (when-let [copy-ids (not-empty (warehouse-schema.db/copy-table-ids (mapv :id tables)))]
+      ;; in the scope of every worktree, which reads and writes the rows of the copies of all of them at once
+      (mdb/with-all-worktrees-scope
+        (delete-tables! copy-ids)))))
+
+(defn- delete-table-content-and-publish!
+  "Delete, for the Table rows `tables`, the Tables of their copies in workspaces, the rows of each model that
+  implements [[delete-for-tables!]] (Measures and Segments, with their tests), the Tables' Fields, nested ones first,
+  and the implicit Actions that write to them, then publish the Tables' delete event."
+  [tables]
+  (delete-copies! tables)
   (doseq [model table-follower-models]
     (t2/resolve-model model)
     (delete-for-tables! model tables))
@@ -621,11 +635,23 @@
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
-  "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
-  with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
-  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
+  "Delete the Tables with `ids`, the Tables of their copies in workspaces, the rows of each model that implements
+  [[delete-for-tables!]] (Measures and Segments, with their tests), the Tables' Fields, nested ones first, and the
+  implicit Actions that write to them, in one transaction, publishing the Tables' delete event after those and before
+  the Tables' own statements."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
+
+(mu/defn delete-copies-of-worktrees! :- :nil
+  "Delete the Tables that are copies of tables in the workspaces of the worktrees with `worktree-ids`, with their
+  Fields. Whoever deletes a worktree calls this first: the rows of a copy name their worktree in a column that has no
+  foreign key, so the database does not delete them with it."
+  [worktree-ids :- [:sequential pos-int?]]
+  (when-let [copy-ids (not-empty (warehouse-schema.db/copy-table-ids-of-worktrees worktree-ids))]
+    ;; in the scope of every worktree, which reads and writes the rows of the copies of all of them at once
+    (mdb/with-all-worktrees-scope
+      (delete-tables! copy-ids)))
+  nil)
 
 (mu/defn increment-view-counts! :- :int
   "Add, for each `[count ids]` entry of `count->ids`, `count` to the `view_count` of the Tables with `ids`, in one plain

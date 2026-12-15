@@ -3,6 +3,7 @@
   (:require
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
+   [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]))
@@ -76,6 +77,21 @@
   (when (some? (ws/db-workspace-namespace db-id))
     (ws.table-remapping/add-transform-target-mapping! db-id target))
   nil)
+
+(defenterprise sync-workspace-copy!
+  "Enterprise impl: [[ws.table-copy/sync-run-copy!]] for the copy that a run wrote for `target`. Deliberately ungated
+  on premium features, like [[workspace-transform-target]]: the run wrote the copy, so readers must not see the table
+  of the warehouse in its place."
+  :feature :none
+  [database target]
+  (ws.table-copy/sync-run-copy! database (select-keys target [:schema :name])))
+
+(defenterprise deactivate-workspace-copy!
+  "Enterprise impl: [[ws.table-copy/deactivate-copy!]]. Deliberately ungated on premium features, like
+  [[workspace-transform-target]]."
+  :feature :none
+  [db-id copy]
+  (ws.table-copy/deactivate-copy! db-id copy))
 
 (defenterprise rewrite-native-sql-for-workspace
   "Workspace-isolation SQL rewrite for the native-transform exec path. Reuses the same

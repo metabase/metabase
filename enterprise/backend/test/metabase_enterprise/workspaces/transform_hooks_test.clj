@@ -15,11 +15,10 @@
    [metabase.test :as mt]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.util :as transforms-base.u]
+   [metabase.transforms-base.workspace-hooks :as transforms-base.workspace-hooks]
    [metabase.transforms.execute :as transforms.execute]
    [metabase.transforms.interface :as transforms.i]
-   [metabase.transforms.models.transform-run :as transform-run]
    [metabase.transforms.util :as transforms.u]
-   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -382,23 +381,27 @@
 
 (defn- record-deletion!
   "Run [[transforms-base.u/delete-target-table!]] on a transform targeting `target` in the test database, with the
-  warehouse drop and the Table-row deactivation stubbed. Returns `{:dropped <target the driver drop got>
-  :deactivated <targets whose Table row was deactivated>}`."
+  warehouse drop and the deactivation of rows stubbed. Returns `{:dropped <target the driver drop got>
+  :deactivated <targets whose stored Table row was deactivated> :deactivated-copies <the places of the copies whose
+  rows were deactivated>}`."
   [target]
-  (let [dropped     (atom [])
-        deactivated (atom [])]
+  (let [dropped            (atom [])
+        deactivated        (atom [])
+        deactivated-copies (atom [])]
     (with-redefs [driver/drop-transform-target!       (fn [_driver _database t] (swap! dropped conj t))
                   transforms-base.u/deactivate-table! (fn [_database t] (swap! deactivated conj t) nil)]
-      (transforms-base.u/delete-target-table! {:id     1
-                                               :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")}
-                                               :target target}))
-    {:dropped @dropped :deactivated @deactivated}))
+      (mt/with-dynamic-fn-redefs [transforms-base.workspace-hooks/deactivate-workspace-copy!
+                                  (fn [_database-id place] (swap! deactivated-copies conj place) nil)]
+        (transforms-base.u/delete-target-table! {:id     1
+                                                 :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")}
+                                                 :target target})))
+    {:dropped @dropped :deactivated @deactivated :deactivated-copies @deactivated-copies}))
 
 (deftest delete-off-workspace-without-a-remap-row-drops-the-canonical-table-test
   (testing "off workspace mode with no remap row, the canonical table is dropped and its Table row deactivated"
     (ws.table-remapping/clear-mappings-for-db! (mt/id))
     (let [target {:type :table :schema "PUBLIC" :name "OFF_WS_DROP"}]
-      (is (= {:dropped [target] :deactivated [target]}
+      (is (= {:dropped [target] :deactivated [target] :deactivated-copies []}
              (record-deletion! target))))))
 
 (deftest delete-in-workspace-follows-a-stale-remap-row-test
@@ -411,8 +414,9 @@
                                            {:schema "PUBLIC" :table "STALE_ROW"}
                                            {:schema "ws_old_schema" :table "PUBLIC__STALE_ROW"})
           (let [target {:type :table :schema "PUBLIC" :name "STALE_ROW"}]
-            (is (= {:dropped     [{:type :table :schema "ws_old_schema" :name "PUBLIC__STALE_ROW"}]
-                    :deactivated [target]}
+            (is (= {:dropped            [{:type :table :schema "ws_old_schema" :name "PUBLIC__STALE_ROW"}]
+                    :deactivated        []
+                    :deactivated-copies [{:db nil :schema "ws_old_schema" :name "PUBLIC__STALE_ROW"}]}
                    (record-deletion! target))
                 "the row's copy in the old schema is dropped, not a table in the current workspace schema"))
           (finally
@@ -424,10 +428,11 @@
       (fn []
         (ws.table-remapping/clear-mappings-for-db! (mt/id))
         (let [target {:type :table :schema "PUBLIC" :name "NO_ROW"}
-              {:keys [dropped deactivated]} (record-deletion! target)]
+              {:keys [dropped deactivated deactivated-copies]} (record-deletion! target)]
           (is (= ["ws_current_schema"] (map :schema dropped)))
           (is (not= (:name target) (:name (first dropped))))
-          (is (empty? deactivated)))))))
+          (is (empty? deactivated))
+          (is (empty? deactivated-copies)))))))
 
 (deftest append-retry-after-record-failure-writes-each-row-once-test
   (testing "an incremental append run whose remapping can't be recorded fails, and its retry leaves each source row in the workspace copy once"
@@ -764,50 +769,3 @@
                     (deliver proceed true)))
                 (is (nil? (real-read (mt/id))) "premise: the schema is cleared")
                 (is (not= canonical (deref call 30000 ::timeout)))))))))))
-
-(deftest run-whose-remappings-are-deleted-before-its-sync-registers-no-workspace-table-test
-  (testing "a run whose database's remap rows are deleted by a schema change between its record and its sync keeps
-            the Table rows at the canonical schema"
-    (mt/test-driver :h2
-      (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-        (let [transform  (atom nil)
-              copy-name  "PUBLIC__WS_SYNC_RACE"
-              table-rows #(t2/select-fn-set :schema :model/Table :db_id (mt/id) :name [:in ["WS_SYNC_RACE" copy-name]])
-              ;; the warehouse write is stubbed (H2 has no :transforms/table); the record and the post-run sync are real
-              run!       #(with-redefs [driver/schema-exists?           (constantly true)
-                                        transforms-base.i/execute-base! (constantly {:status :succeeded})]
-                            (transforms.execute/execute! @transform {:run-method :manual}))]
-          (with-instance-workspace-for-db! "ws_sync_race_a"
-            (fn []
-              (try
-                (ws.table-remapping/clear-mappings-for-db! (mt/id))
-                (reset! transform (t2/insert-returning-instance!
-                                   :model/Transform
-                                   {:name   "ws-sync-race"
-                                    :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS X")}
-                                    :target {:type :table :schema "PUBLIC" :name "WS_SYNC_RACE"}}))
-                (testing "control: with no schema change during the run, the Table row is the canonical one"
-                  (run!)
-                  (is (= :succeeded (t2/select-one-fn :status :model/TransformRun :transform_id (:id @transform)
-                                                      {:order-by [[:id :desc]]})))
-                  (is (= #{"PUBLIC"} (table-rows))))
-                (let [real-succeed (mt/original-fn #'transform-run/succeed-started-run!)]
-                  (mt/with-dynamic-fn-redefs [transform-run/succeed-started-run!
-                                              (fn [& args]
-                                                (u/prog1 (apply real-succeed args)
-                                                  (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
-                                                                        {:settings {:database-workspace-schema "ws_sync_race_b"}})))]
-                    (run!)))
-                (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))
-                    "premise: the schema change deleted the remap rows")
-                (is (= #{"PUBLIC"} (table-rows))
-                    "no Table row is registered for the workspace copy")
-                (is (= "PUBLIC" (t2/select-one-fn :schema :model/Table :id (t2/select-one-fn :target_table_id :model/Transform
-                                                                                             :id (:id @transform))))
-                    "the transform's target table is still the canonical one")
-                (finally
-                  (when-let [{transform-id :id} @transform]
-                    (t2/delete! :model/TransformRun :transform_id transform-id)
-                    (t2/delete! :model/Transform :id transform-id))
-                  (t2/delete! :model/Table :db_id (mt/id) :name [:in ["WS_SYNC_RACE" copy-name]])
-                  (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))))

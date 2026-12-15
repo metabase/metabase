@@ -371,10 +371,11 @@
         worktree-id (mdb/copies-worktree-id)
         remappings  (when (pos-int? database-id)
                       (workspaces/linked-remappings-of-database database-id))
-        ;; the worktree too, since a remapping changes what a query reads before its copy is synced and linked
+        ;; the worktree too, since a remapping changes what a query reads before its copy is synced and linked; a
+        ;; thread that follows no remapping reads the tables of the warehouse
         parts       (cond-> []
                       (not= mdb/default-worktree-id worktree-id)
-                      (conj (str "worktree:" worktree-id))
+                      (conj (str "worktree:" (or worktree-id "none")))
 
                       (seq remappings)
                       (conj (str "table-copies:" (str/join "," (map #(str/join "@" %) remappings)))))]

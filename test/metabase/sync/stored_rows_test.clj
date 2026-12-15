@@ -5,7 +5,6 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
-   [metabase.config.core :as config]
    [metabase.sync.core :as sync]
    [metabase.sync.metadata-sync.wire :as wire]
    [metabase.sync.task.sync-database :as task.sync-database]
@@ -14,7 +13,6 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.warehouse-schema.workspace-copy-test-util :refer [link-tables! with-copies-read]]
-   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -46,9 +44,7 @@
 (defn- comparable
   "The columns of a stored `row` that another sync leaves as they are."
   [row]
-  ;; a full sync clears `is_writable` of the Table of a remapping: it compares that Table a second time, with a tuple
-  ;; that has only its schema and name
-  (dissoc (into {} row) :updated_at :last_analyzed :is_writable))
+  (dissoc (into {} row) :updated_at :last_analyzed))
 
 (defn- stored-rows []
   (mdb/with-stored-rows-scope
@@ -87,12 +83,6 @@
                       copy-before))
               (is (nil? (t2/select-one :model/Table :id copy-id)))
               (is (not (contains? (first before) copy-id)) "the stored rows that describe the warehouse have none"))
-            (when config/ee-available?
-              (testing "premise: sync knows of the remapping, and leaves only the copy's place out of its table list"
-                (let [venues-place {:schema "PUBLIC", :name "VENUES"}]
-                  (is (= #{venues-place}
-                         (ws.table-remapping/filter-workspace-side-tables (hash-set venues-place copy-place)
-                                                                          (mt/id)))))))
             (doseq [[what sync!] {"a full sync"
                                   #(sync/sync-database! (mt/id))
 
