@@ -4,11 +4,13 @@ import fetchMock from "fetch-mock";
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupGetDataTestEndpoint,
   setupGetTransformEndpoint,
   setupGetTransformTestEndpoint,
   setupRunTransformTestEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   getScrollIntoViewMock,
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -44,9 +46,11 @@ const QUERY_SOURCE: QueryTransformSource = {
   query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
 };
 
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
+
 type SetupOpts = {
   test?: TransformTest;
-  canWrite?: boolean;
   hash?: string;
 };
 
@@ -56,7 +60,6 @@ function setup({
     transform_id: 1,
     name: "Refunded orders are excluded",
   }),
-  canWrite = true,
   hash = "",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -74,7 +77,7 @@ function setup({
   setupDatabasesEndpoints([
     createMockDatabase({
       id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
+      transforms_permissions: "write",
     }),
   ]);
   setupCollectionByIdEndpoint({
@@ -82,13 +85,18 @@ function setup({
   });
   setupGetTransformEndpoint(transform);
   setupGetTransformTestEndpoint(test);
+  setupGetDataTestEndpoint(
+    "transform",
+    createMockTransformTest({ id: SLOW_TEST_ID, transform_id: 1 }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
   setupRunTransformTestEndpoint(test.id, {
     status: "passed",
     expectations: [],
     tables: {},
   });
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/transforms/:transformId/tests/:testId"
       element={<TransformTestOverviewPage />}
@@ -114,6 +122,25 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await screen.findByRole("link", { name: "Customer revenue" }),
     ).toHaveAttribute("href", Urls.transformTestList(1));
+  });
+
+  it("shows a loading indicator, not the previous test, while another test of the transform loads", async () => {
+    const { router } = setup();
+    expect(
+      await screen.findAllByText("Refunded orders are excluded"),
+    ).not.toHaveLength(0);
+
+    act(() => {
+      router?.navigate(Urls.transformTest(1, SLOW_TEST_ID));
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("transform-test-overview"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Refunded orders are excluded"),
+    ).not.toBeInTheDocument();
   });
 
   it("says when the test has never run", async () => {
@@ -195,12 +222,40 @@ describe("TransformTestOverviewPage", () => {
     });
   });
 
-  it("disables running for users who can't edit the transform", async () => {
-    setup({ canWrite: false });
+  it("disables running for users who can't run the test", async () => {
+    setup({
+      test: createMockTransformTest({ id: 2, transform_id: 1, can_run: false }),
+    });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("shows the time the transform reads as the current time", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        now: "2026-10-13T00:00:00Z",
+      }),
+    });
+
+    const region = await screen.findByRole("region", { name: "Current time" });
+    expect(
+      within(region).getByText("Oct 13, 2026 12:00 AM"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no current time when the test uses the real one", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("region", { name: "Inputs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Current time" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the rows and queries that stand in for the input tables", async () => {

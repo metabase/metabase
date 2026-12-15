@@ -90,7 +90,7 @@ On a time series or other chart with a continuous axis, click and drag across a 
 
 #### Legend items
 
-Clicking the colored circle on a legend item toggles the series on or off. Clicking the label on the legend item opens the drill-through menu.
+Clicking the colored circle on a legend item toggles the series on or off. Clicking the label on the legend item opens the drill-through menu. See [Use the legend to explore a chart](./visualization-settings/legend.md#use-the-legend-to-explore-a-chart).
 
 Drill-through on a legend item applies to the entire series, not just one data point. For example, clicking **View these records** on a legend item shows all the rows for that series across the whole chart.
 

@@ -134,6 +134,18 @@ describe("getDocsUrl", () => {
     );
   });
 
+  it("links to the latest docs when asked, whatever the running version", () => {
+    const state = createMockState({
+      settings: createMockSettingsState({
+        version: { tag: "v0.41.0" },
+      }),
+    });
+
+    expect(getDocsUrl(state, { page: "foo/bar", latest: true })).toBe(
+      "https://www.metabase.com/docs/latest/foo/bar.html",
+    );
+  });
+
   it("handles docs site search with utm params", () => {
     const state = createMockState({
       settings: createMockSettingsState({

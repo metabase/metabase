@@ -40,9 +40,17 @@ const mockTemplateTags = Lib.templateTags as jest.MockedFunction<
 describe("buildTreeData", () => {
   it("should return empty array when no collections or transforms", () => {
     expect(
-      buildTreeData(undefined, undefined, { isRemoteSyncEnabled: false }),
+      buildTreeData(undefined, undefined, {
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
+      }),
     ).toEqual([]);
-    expect(buildTreeData([], [], { isRemoteSyncEnabled: false })).toEqual([]);
+    expect(
+      buildTreeData([], [], {
+        isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
+      }),
+    ).toEqual([]);
   });
 
   it("should include owner data in transform nodes", () => {
@@ -61,6 +69,7 @@ describe("buildTreeData", () => {
 
     const result = buildTreeData([], [transform], {
       isRemoteSyncEnabled: false,
+      isRemoteSyncMarkOfficial: false,
     });
 
     expect(result).toHaveLength(1);
@@ -78,6 +87,7 @@ describe("buildTreeData", () => {
 
     const result = buildTreeData([], [transform], {
       isRemoteSyncEnabled: false,
+      isRemoteSyncMarkOfficial: false,
     });
 
     expect(result).toHaveLength(1);
@@ -95,6 +105,7 @@ describe("buildTreeData", () => {
 
     const result = buildTreeData([], [transform], {
       isRemoteSyncEnabled: false,
+      isRemoteSyncMarkOfficial: false,
     });
 
     expect(result).toHaveLength(1);
@@ -132,6 +143,7 @@ describe("buildTreeData", () => {
 
     const result = buildTreeData([], transforms, {
       isRemoteSyncEnabled: false,
+      isRemoteSyncMarkOfficial: false,
     });
 
     expect(result).toHaveLength(3);
@@ -160,6 +172,7 @@ describe("getDescendantCollectionIds", () => {
 
     const [parentNode] = buildTreeData(collections, [], {
       isRemoteSyncEnabled: false,
+      isRemoteSyncMarkOfficial: false,
     });
 
     expect(getDescendantCollectionIds(parentNode)).toEqual(new Set([1, 2, 3]));
@@ -175,6 +188,7 @@ describe("getDescendantCollectionIds", () => {
 
     const [folderNode] = buildTreeData(collections, transforms, {
       isRemoteSyncEnabled: false,
+      isRemoteSyncMarkOfficial: false,
     });
 
     expect(getDescendantCollectionIds(folderNode)).toEqual(new Set([10]));

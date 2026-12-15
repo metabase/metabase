@@ -19,4 +19,5 @@
    [metabase-enterprise.data-testing.run-tracking]
    [metabase-enterprise.data-testing.segment-api]
    [metabase-enterprise.data-testing.settings]
+   [metabase-enterprise.data-testing.stats]
    [metabase-enterprise.data-testing.suite-api]))

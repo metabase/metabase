@@ -84,6 +84,8 @@
     :model/McpQueryHandle
     :model/McpSessionLog
     :model/McpToolCallLog
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/FieldValues
     :model/MetabotConversation
     :model/MetabotFeedback

@@ -12,10 +12,11 @@ export function useRouteCardTest() {
   const params = useParams<CardTestRouteParams>();
   const cardId = Urls.extractEntityId(params.cardId);
   const {
-    data: card,
-    isLoading: isLoadingCard,
+    currentData: card,
+    isFetching: isFetchingCard,
     error: cardError,
   } = useGetCardQuery(cardId !== undefined ? { id: cardId } : skipToken);
+  const isLoadingCard = isFetchingCard && card === undefined;
   const {
     test,
     isLoading: isLoadingTest,

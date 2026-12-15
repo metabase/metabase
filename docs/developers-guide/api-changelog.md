@@ -16,13 +16,114 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
+  To get a collection's ancestors, use `GET /api/collection/:id`.
+
+- Search endpoints no longer accept `ids` or `display_type`. Requests that include either parameter return
+  `400 Bad Request`. To look up known items, use their resource endpoints, such as `GET /api/card/:id`,
+  `GET /api/dashboard/:id`, or `GET /api/apps/:slug` from the host page for a Data App.
+
+- `GET /api/search` has a `curated=true` filter, for verified items, items in official or remote-synced collections,
+  and Library content. Use `verified=true` for verified items only.
+
+- The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
+  for Before (`~<date>`) and After (`<date>~`).
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- The endpoints that copy warehouse metadata now read and write only format version 2:
+  - `POST /api/warehouse/metadata/request` no longer accepts `after`: the request body is only `database_id`. The
+    response has `receiver_database_id` and `known`, which describes the metadata that the receiver already has, in
+    place of `after`.
+  - `POST /api/warehouse/metadata/changes` requires `format_versions`, and returns `400 Bad Request` with the error code
+    `metadata-sync-format-version-not-read` when it does not include version 2. The request has
+    `receiver_database_id`, which is required, and `known` in place of `after`. The response has
+    `receiver_database_id`, and `more` in place of `next`. Each batch of tables, links or stats has `covers`, the
+    ranges of tables that it describes in full, and each of its entries has a `hash`.
+  - `POST /api/warehouse/metadata/apply` returns `more` and `progress` in place of `next`.
+
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
+  and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
+  list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
+  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. Use
+  `GET /api/metric/:id` to get the dimensions of a Metric whether it stores a list or not.
+
+- A Metric now stores the dimension list that a user edited as a list of curated dimensions, each naming its column,
+  in place of `dimensions` and `dimension_mappings`. Endpoints that return a Card do not return the curated list, and
+  return `null` for the `dimensions` and `dimension_mappings` of a Metric whose list was edited or imported in this
+  release or later. A list stored before this release is still returned by these endpoints until it is edited or
+  imported again. `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return `dimensions` and
+  `dimension_mappings` in the same shape as before, computed from the curated list on each request:
+
+  - A dimension shows the display name of its column unless a user or an import gave it one, and the types, group
+    and field values setting that its column has now. Before, these were copies made when the list was stored. A
+    list stored before this release keeps the display names it stored until it is edited or imported again.
+  - With `include-orphaned=true`, a dimension whose column is gone or hidden has its `id`, `name`, `status` and
+    `status_message`, and the display name, description, default temporal unit and default flag that were set for
+    it. Its `effective_type` and `semantic_type` are `null`, it has no `sources` or `group`, and it has no entry in
+    `dimension_mappings`. Only admins get orphaned dimensions.
+  - `GET /api/metric/:id` and `GET /api/metric/:id/dimension` no longer write to the Metric.
+
+- For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
+  default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
+  joins in its query, with no default dimension. Before, such a Metric created before 0.64 also had a dimension for
+  every column reachable through a foreign key, and, as its default dimension, the column of its first breakout that
+  maps to a dimension. Those columns can still be added with `POST /api/metric/:id/dimension/add`.
+
+- The `addable` columns of `GET /api/metric/:id/dimension?with-addable=true` leave out the columns the current user
+  may not see: those of hidden fields, of tables without unrestricted view-data permission, and those a sandbox
+  excludes. Before, `addable` listed them for every user who can read the Metric.
+
+- Responses of `/api/ee/workspace-manager` and `/api/ee/workspace-instance` no longer carry the
+  `X-Metabase-Workspaces-Version` header, and `Access-Control-Expose-Headers` no longer lists it. To find out what a
+  Metabase supports, read its release in `X-Metabase-Version`, which every API response carries.
+
+- Where remote sync keeps synced content read-only, `POST /api/collection` returns `403 Forbidden` for a new
+  collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
+  these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
+
 ## Metabase 0.66.0
+
+- The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
+  `<type>` is `transform`, `card`, `segment`, `measure` or `action`), and the edit endpoint (`PUT
+  /api/ee/<type>-test/:id`) and `POST /api/revision/revert` when they change a test's subject, `inputs`, `expectations`,
+  `now` or `parameters`, refuse every test on a database that has no writable connection, or whose writable connection
+  sets no detail to a value other than the default connection's, with `422` and the `error-code`
+  `<type>-test.shared-write-login`. Before, only a test whose subject modifies tables was refused. Where the database's
+  driver lists table privileges, they also refuse a test when the database's default login may insert, update or delete
+  on a table, with `422` and `<type>-test.writable-default-login`. When that list cannot be read, they answer `422` and
+  `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status `error`. They do the same
+  when reading the list takes more than 30 seconds. A database with a workspace schema is refused for none of these reasons. They
+  also refuse every test on a router or a destination of database routing, with `422` and
+  `<type>-test.routing-database`. `POST /api/ee/test-suite/:id/run` reports a member that one of these refuses with the
+  status `refused` and an `error` that holds its `error_code`.
+
+- `PUT /api/ee/<type>-test/:id` and `POST /api/revision/revert` return `403` to a user without native query permission
+  on the database of the test's subject when they change the test's `now` or `parameters`, as they already did when
+  they change its `inputs` or `expectations`.
+
+- The tests that `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` return, for every type, carry a new key,
+  `database_refusal`. Its value is `null`, or the `message` and `error-code` that every run of the test gets because
+  of how its subject's database is configured: no writable connection of its own, database routing, a driver that
+  does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
+  `database_refusal` is not `null`. Neither key accounts for the default login's table privileges, so a run can still
+  be refused with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
+  meaning it has on card, segment and measure tests; on an action test it is also `false` when the action is not a
+  query action.
+
+- `POST /api/ee/transform-test`, `POST /api/ee/card-test`, `POST /api/ee/segment-test`, `POST /api/ee/measure-test`
+  and `POST /api/ee/action-test` return `400 Bad Request` when another test of the same transform, card, segment,
+  measure or action has the same name. The response has the error code `<type>-test.duplicate-name`, for example
+  `card-test.duplicate-name`, and a message that names the other test and gives its id. `PUT /api/ee/<type>-test/:id`
+  returns the same error when the update changes the test's name or its entity, and another test of the resulting
+  entity has the same name. `POST /api/revision/revert` returns it when the reverted test would have the same name as
+  another test of its entity. Tests that already share a name are kept, and an update that leaves their name and entity
+  unchanged is accepted. A client that gets this error must choose another name, or rename or delete the other test
+  first. There is no deprecation period.
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
   without it. Before, the Official collections feature alone was also accepted.
@@ -95,6 +196,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `transform-test.transform-failed`. Only the columns that the SQL parser places on one table are checked. The columns
   of tables that Metabase hides, and the columns marked sensitive or retired, are not checked. On a database that keeps
   the case of column names, a declared name that differs from the table's only in case is missing.
+
+- `POST /api/ee/transform-test/:id/run` changes its result in four ways. An integer cell outside ±(2^53 − 1) is
+  returned as a string. A failing `empty` expectation whose query returns duplicate column names has the `status`
+  `error`, with the `error-code` `expectation-failed`, not `failed`. The `truncated` of an `empty` expectation can be
+  positive: it is a lower bound on the number of rows left out of `sample`. The `truncated` of an `equals`
+  expectation is positive whenever differing rows are left out, and is a lower bound.
 
 - The Agent API (`/api/agent`) is deprecated and will be removed in Metabase 67. Use the MCP server for your agents
   instead. The Agent API is now off by default: every endpoint answers `403 Forbidden` until an admin turns it on in
