@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import fetchMock from "fetch-mock";
 import { build, loadEnv } from "vite";
 
 import {
@@ -72,6 +73,7 @@ class FakeDevServer {
   readonly config = {
     root: "/app",
     mode: "development",
+    envDir: "/repo",
     logger: { error: jest.fn() },
     server: { headers: { "Content-Security-Policy": DEV_CSP } },
   };
@@ -87,6 +89,7 @@ class FakeDevServer {
   };
 
   readonly watcher = {
+    add: jest.fn(),
     on: jest.fn((event: string, handler: (...args: unknown[]) => unknown) => {
       this.watchListeners.set(event, [
         ...(this.watchListeners.get(event) ?? []),
@@ -350,6 +353,67 @@ describe("dataAppSandboxDevPlugin", () => {
       );
 
       expect(mockedBuild).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not watch collections of a repository that has none", async () => {
+      const { server } = await setup();
+
+      expect(server.watcher.add).not.toHaveBeenCalled();
+    });
+
+    it("watches the collections of the repository and reloads the preview when a YAML file there changes", async () => {
+      mockedFs.existsSync.mockReturnValue(true);
+
+      const { server } = await setup();
+
+      expect(server.watcher.add).toHaveBeenCalledWith("/repo/collections");
+
+      await server.watcher.emit(
+        "all",
+        "change",
+        "/repo/collections/data_apps/team_list.yaml",
+      );
+
+      expect(mockedBuild).toHaveBeenCalledTimes(1);
+      expect(server.ws.send).toHaveBeenCalledWith({
+        type: "custom",
+        event: DATA_APP_REBUILT_EVENT,
+      });
+    });
+
+    it("serves a question of the repository as the instance of the env file converts it for its API key", async () => {
+      const instanceQuery = { database: 2, stages: [{ "source-table": 15 }] };
+      mockedLoadEnv.mockReturnValue({
+        DATA_APP_MB_URL: "http://localhost:3000",
+        DATA_APP_MB_API_KEY: "mb_dev_key",
+      });
+      mockedFs.existsSync.mockReturnValueOnce(true);
+      mockedFs.readdirSync.mockReturnValueOnce(
+        // `readdirSync` is overloaded, and the mock takes the return type of its last overload.
+        ["team_list.yaml"] as unknown as ReturnType<typeof fs.readdirSync>,
+      );
+      mockedFs.readFileSync.mockReturnValueOnce(
+        "entity_id: teamListQuestion00001\ndataset_query:\n  database: Warehouse\n",
+      );
+      fetchMock.post("http://localhost:3000/api/dataset/instance", {
+        query: instanceQuery,
+      });
+      const server = new FakeDevServer();
+      const plugin = makePlugin(APP_SLUG);
+      plugin.configResolved({ mode: "development", envDir: "/repo" });
+      await plugin.configureServer(server);
+
+      const { body } = await server.request(
+        "/__metabase-data-app/resource?model=card&entity_id=teamListQuestion00001",
+      );
+
+      expect(body).toEqual({ query: instanceQuery });
+      const [call] = fetchMock.callHistory.calls();
+      expect(JSON.parse(String(call.options.body))).toEqual({
+        query: { database: "Warehouse" },
+      });
+      expect(call.options.headers).toMatchObject({ "x-api-key": "mb_dev_key" });
+      fetchMock.removeRoutes().clearHistory();
     });
 
     it("ignores changes outside the app's src/", async () => {

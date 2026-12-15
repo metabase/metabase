@@ -1,19 +1,26 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { type Plugin, loadEnv } from "vite";
 
 import { dropInstanceOrigin } from "../config/dev-instance-relay";
+import { toInstanceQuery } from "../config/instance-query";
 import { validateDataAppManifest } from "../config/validate-manifest";
 import { DATA_APP_REBUILT_EVENT } from "../constants/bundle";
 import { DATA_APP_DIAGNOSTICS_CHANGED_EVENT } from "../constants/diagnostics-channel";
-import { DATA_APP_MB_URL_ENV } from "../constants/env";
-import { DATA_APP_MANIFEST_FILE_NAME } from "../constants/paths";
+import { DATA_APP_MB_API_KEY_ENV, DATA_APP_MB_URL_ENV } from "../constants/env";
+import {
+  DATA_APP_COLLECTIONS_DIRECTORY,
+  DATA_APP_MANIFEST_FILE_NAME,
+} from "../constants/paths";
 
 import { createAppBundle } from "./app-bundle";
 import { DiagnosticsStore } from "./diagnostics-store";
 import { getAppBundleMiddleware } from "./middlewares/app-bundle-middleware";
 import { getDiagnosticsEndpointMiddleware } from "./middlewares/diagnostics-endpoint-middleware";
 import { getIndexHtmlMiddleware } from "./middlewares/index-html-middleware";
+import { getResourceMiddleware } from "./middlewares/resource-middleware";
+import { isEntityFile } from "./repository-resource";
 import {
   loadDataAppVirtualModule,
   resolveDataAppVirtualId,
@@ -33,14 +40,17 @@ export function dataAppSandboxDevPlugin(
 ): Plugin {
   const diagnostics = new DiagnosticsStore();
   let instanceUrl: string | null = null;
+  let apiKey: string | undefined;
 
   return {
     name: "metabase-data-app-dev",
     apply: "serve",
 
     configResolved: (config) => {
-      instanceUrl =
-        loadEnv(config.mode, config.envDir, "")[DATA_APP_MB_URL_ENV] || null;
+      const env = loadEnv(config.mode, config.envDir, "");
+
+      instanceUrl = env[DATA_APP_MB_URL_ENV] || null;
+      apiKey = env[DATA_APP_MB_API_KEY_ENV];
     },
 
     resolveId: (id) => resolveDataAppVirtualId(id),
@@ -62,7 +72,23 @@ export function dataAppSandboxDevPlugin(
         onError: (message) => server.config.logger.error(message),
       });
 
+      const collectionsPath = path.join(
+        envDir || root,
+        DATA_APP_COLLECTIONS_DIRECTORY,
+      );
+
+      if (fs.existsSync(collectionsPath)) {
+        server.watcher.add(collectionsPath);
+      }
+
       server.middlewares.use(getAppBundleMiddleware(bundle));
+      server.middlewares.use(
+        getResourceMiddleware({
+          collectionsPath,
+          toInstanceQuery: (query) =>
+            toInstanceQuery({ instanceUrl, apiKey, query }),
+        }),
+      );
       server.middlewares.use(
         getDiagnosticsEndpointMiddleware({
           store: diagnostics,
@@ -84,6 +110,12 @@ export function dataAppSandboxDevPlugin(
             type: "custom",
             event: DATA_APP_DIAGNOSTICS_CHANGED_EVENT,
           });
+
+          return;
+        }
+
+        if (isEntityFile(collectionsPath, file)) {
+          server.ws.send({ type: "custom", event: DATA_APP_REBUILT_EVENT });
 
           return;
         }
