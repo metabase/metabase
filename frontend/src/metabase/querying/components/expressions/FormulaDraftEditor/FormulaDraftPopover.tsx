@@ -15,7 +15,6 @@ export type FormulaDraftPopoverProps = {
   expressionMode: Lib.ExpressionMode;
   clause: Lib.Expressionable;
   availableColumns: Lib.ColumnMetadata[];
-  reportTimezone?: string;
   header?: ReactNode;
   onApply: (clause: Lib.ExpressionClause) => void;
   onCancel: () => void;
@@ -32,7 +31,6 @@ export function FormulaDraftPopover({
   expressionMode,
   clause,
   availableColumns,
-  reportTimezone,
   header,
   onApply,
   onCancel,
@@ -73,7 +71,6 @@ export function FormulaDraftPopover({
         expressionMode={expressionMode}
         availableColumns={availableColumns}
         database={database}
-        reportTimezone={reportTimezone}
         variant="popover"
         onCancel={onCancel}
       />

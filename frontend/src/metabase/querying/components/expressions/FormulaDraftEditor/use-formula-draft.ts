@@ -70,6 +70,11 @@ type UseFormulaDraftOptions = {
     draft: FormulaDraft,
     initialFormula: string | undefined,
   ) => FormulaDraftQuery | undefined;
+  /**
+   * Without a Run step, Done checks the formula against the current query and applies
+   * it, so the action is Done for any non-empty text. Mod+Enter only checks the formula
+   * and formats it.
+   */
   hasRunStep?: boolean;
   preview?: {
     draftPreview: FormulaDraftPreview;
@@ -83,8 +88,8 @@ type UseFormulaDraftOptions = {
 };
 
 /**
- * The formula that the user edits, and its Run and Done steps. Run checks the formula
- * and shows it in the step preview. Only Done applies it, once.
+ * The formula that the user edits, and its Done step. With the default Run step, Run
+ * checks the formula and shows it in the step preview. Only Done applies it, once.
  */
 export function useFormulaDraft({
   query,
