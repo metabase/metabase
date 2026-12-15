@@ -86,7 +86,7 @@
   (let [include-sensitive-fields? (contains? (sensitive-fields-table-ids include-sensitive-fields? [table]) (:id table))
         hydration-keys            (cond-> [:db [:fields [:target :has_field_values] :has_field_values :dimensions :name_field]
                                            [:segments :definition_description] [:measures :definition_description] :metrics :collection
-                                           :can_write]
+                                           :can_write :default_segment_id]
                                     (premium-features/any-transforms-enabled?) (conj :transform))]
     (-> table
         (update :collection nil-if-unreadable)
@@ -113,7 +113,7 @@
      (let [tables (t2/hydrate (warehouse-schema.db/tables ids) :can_read)
            tables (filter can-access-table-for-query-metadata? tables)
            sensitive-table-ids (sensitive-fields-table-ids include-sensitive-fields? tables)
-           tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics)]
+           tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics :default_segment_id)]
        (for [table tables
              :let [excluded-visibility-types (cond-> #{}
                                                (not include-hidden-fields?)

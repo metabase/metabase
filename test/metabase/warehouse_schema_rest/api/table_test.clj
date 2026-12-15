@@ -7,6 +7,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase.api.response :as api.response]
+   [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.collections.core :as collections]
    [metabase.config.core :as config]
@@ -14,6 +15,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -94,7 +96,8 @@
      :measures    []
      :metrics     []
      :segments    []
-     :is_writable (or (= driver :h2) nil)})))
+     :is_writable (or (= driver :h2) nil)
+     :default_segment_id nil})))
 
 (defn- field-defaults []
   (merge
@@ -673,7 +676,7 @@
                                             ;; Index sync is turned off across the application as it is not used ATM.
                                             #_#_:database_indexed  true
                                             :table         (merge
-                                                            (dissoc (table-defaults) :segments :field_values :metrics :measures)
+                                                            (dissoc (table-defaults) :segments :field_values :metrics :measures :default_segment_id)
                                                             (t2/select-one [:model/Table
                                                                             :id :created_at :updated_at
                                                                             :initial_sync_status :view_count]
@@ -694,7 +697,7 @@
                                             ;; Index sync is turned off across the application as it is not used ATM.
                                             #_#_:database_indexed true
                                             :table            (merge
-                                                               (dissoc (table-defaults :h2) :db :segments :field_values :metrics :measures)
+                                                               (dissoc (table-defaults :h2) :db :segments :field_values :metrics :measures :default_segment_id)
                                                                (t2/select-one [:model/Table
                                                                                :id :created_at :updated_at
                                                                                :initial_sync_status :view_count]
@@ -1921,3 +1924,176 @@
               (is (=? {:display_name "Main name" :description "Main description"}
                       (mt/user-http-request :crowberto :get 200 path)))
               (is (= "Main name" (user-table-fn :display_name table-id))))))))))
+
+(def ^:private past-30-days
+  {:type "relative-date" :value -30 :unit "day"})
+
+(defn- segment-definition
+  "A Segment definition on the Table with `table-id` of the Database with `db-id`."
+  [db-id table-id]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    (-> (lib/query mp (lib.metadata/table mp table-id))
+        (lib/filter (lib/= 1 1)))))
+
+(deftest required-filter-update-test
+  (mt/with-temp [:model/Table   {table-id :id}   {:db_id (mt/id)}
+                 :model/Field   {date-id :id}    {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}
+                 :model/Field   {other-date :id} {:table_id table-id :base_type :type/Date :effective_type :type/Date}
+                 :model/Segment {segment-id :id} {:definition (segment-definition (mt/id) table-id)}]
+    (let [path (str "table/" table-id)
+          put! #(mt/user-http-request :crowberto :put 200 path %)]
+      (testing "PUT sets the required field, its default and the default segment, and returns them"
+        (is (=? {:required_filter_field_id date-id
+                 :required_filter_default  past-30-days
+                 :required_filter_set_at   some?
+                 :default_segment_id       segment-id}
+                (put! {:required_filter_field_id date-id
+                       :required_filter_default  past-30-days
+                       :default_segment_id       segment-id}))))
+      (testing "GET and the query metadata return them"
+        (doseq [path [path (str path "/query_metadata")]]
+          (is (=? {:required_filter_field_id date-id
+                   :required_filter_default  past-30-days
+                   :required_filter_set_at   some?
+                   :default_segment_id       segment-id}
+                  (mt/user-http-request :crowberto :get 200 path)))))
+      (let [set-at (user-table-fn :required_filter_set_at table-id)]
+        (testing "a change of the default alone leaves the time the field was set"
+          (put! {:required_filter_default {:type "relative-date" :value -7 :unit "week"}})
+          (put! {:required_filter_field_id date-id})
+          (is (= set-at (user-table-fn :required_filter_set_at table-id))))
+        (testing "a change of the field moves the time"
+          (is (=? {:required_filter_field_id other-date
+                   :required_filter_default  {:type "relative-date" :value -7 :unit "week"}}
+                  (put! {:required_filter_field_id other-date})))
+          (is (not= set-at (user-table-fn :required_filter_set_at table-id)))))
+      (testing "the client cannot set the time"
+        (let [set-at (user-table-fn :required_filter_set_at table-id)]
+          (put! {:required_filter_set_at "2020-01-01T00:00:00Z"})
+          (is (= set-at (user-table-fn :required_filter_set_at table-id)))))
+      (testing "null clears the default segment"
+        (is (=? {:default_segment_id nil} (put! {:default_segment_id nil}))))
+      (testing "null clears the required field, its default and the time"
+        (is (=? {:required_filter_field_id nil
+                 :required_filter_default  nil
+                 :required_filter_set_at   nil}
+                (put! {:required_filter_field_id nil})))))))
+
+(deftest required-filter-update-rejects-test
+  (mt/with-temp [:model/Table   {table-id :id}     {:db_id (mt/id)}
+                 :model/Table   {other-table :id}  {:db_id (mt/id)}
+                 :model/Field   {date-id :id}      {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}
+                 :model/Field   {text-id :id}      {:table_id table-id :base_type :type/Text :effective_type :type/Text}
+                 :model/Field   {unix-id :id}      {:table_id          table-id
+                                                    :base_type         :type/Integer
+                                                    :effective_type    :type/DateTime
+                                                    :coercion_strategy :Coercion/UNIXSeconds->DateTime}
+                 :model/Field   {inactive-id :id}  {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime
+                                                    :active false}
+                 :model/Field   {sensitive-id :id} {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime
+                                                    :visibility_type :sensitive}
+                 :model/Field   {foreign-id :id}   {:table_id other-table :base_type :type/DateTime :effective_type :type/DateTime}
+                 :model/Segment {foreign-seg :id}  {:definition (segment-definition (mt/id) other-table)}]
+    (let [path (str "table/" table-id)]
+      (doseq [[desc body] [["an inactive field"          {:required_filter_field_id inactive-id}]
+                           ["a sensitive field"          {:required_filter_field_id sensitive-id}]
+                           ["a field of another table"   {:required_filter_field_id foreign-id}]
+                           ["a field that does not exist" {:required_filter_field_id Integer/MAX_VALUE}]
+                           ["a segment of another table" {:default_segment_id foreign-seg}]
+                           ["a default of an unknown type"
+                            {:required_filter_field_id date-id :required_filter_default {:type "user-attribute" :value "org"}}]
+                           ["a default without a unit"
+                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :value -30}}]
+                           ["a default without a value"
+                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :unit "day"}}]
+                           ["a default with an unknown unit"
+                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :value -30 :unit "fortnight"}}]
+                           ["a relative date default on a text field"
+                            {:required_filter_field_id text-id :required_filter_default past-30-days}]
+                           ["a default without a required field" {:required_filter_default past-30-days}]]]
+        (testing (str "PUT rejects " desc)
+          (mt/user-http-request :crowberto :put 400 path body)
+          (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                  (t2/select-one :model/Table :id table-id)))
+          (is (nil? (t2/select-one-fn :default_segment_id :model/TableUserSettings :table_id table-id)))))
+      (testing "PUT matches a default by the effective type of the field"
+        (is (=? {:required_filter_field_id unix-id :required_filter_default past-30-days}
+                (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id unix-id
+                                                                :required_filter_default  past-30-days}))))
+      (testing "PUT rejects a change of the field that the stored default does not fit"
+        (mt/user-http-request :crowberto :put 400 path {:required_filter_field_id text-id})
+        (is (= unix-id (user-table-fn :required_filter_field_id table-id))))
+      (testing "PUT rejects a default with a cleared field"
+        (mt/user-http-request :crowberto :put 400 path {:required_filter_field_id nil
+                                                        :required_filter_default  past-30-days})
+        (is (= unix-id (user-table-fn :required_filter_field_id table-id)))))))
+
+(deftest required-filter-update-permissions-test
+  (mt/with-temp [:model/Table {table-id :id} {}
+                 :model/Field {date-id :id}  {:table_id table-id :base_type :type/DateTime}]
+    (testing "a user who cannot write the Table gets a 403"
+      (mt/user-http-request :rasta :put 403 (str "table/" table-id) {:required_filter_field_id date-id})
+      (is (nil? (user-table-fn :required_filter_field_id table-id))))))
+
+(deftest required-filter-not-in-bulk-update-test
+  (mt/with-temp [:model/Table {table-id :id} {}
+                 :model/Field {date-id :id}  {:table_id table-id :base_type :type/DateTime}]
+    (testing "the bulk update does not set the required field"
+      (mt/user-http-request :crowberto :put 200 "table" {:ids [table-id] :required_filter_field_id date-id})
+      (is (nil? (user-table-fn :required_filter_field_id table-id))))))
+
+(deftest required-filter-update-audit-test
+  (mt/with-premium-features #{:audit-app}
+    (mt/with-temp [:model/Table   {table-id :id :as table} {:db_id (mt/id)}
+                   :model/Field   {date-id :id}            {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}
+                   :model/Segment {segment-id :id}         {:definition (segment-definition (mt/id) table-id)}
+                   ;; another user value keeps the settings row when the rule is cleared: a write that empties the
+                   ;; row deletes it, and a delete records no audit row
+                   :model/TableUserSettings _              {:table_id table-id :display_name "Kept"}]
+      (mt/with-model-cleanup [:model/AuditLog]
+        (let [path    (str "table/" table-id)
+              entries #(t2/count :model/AuditLog :topic "table-filter-settings-update" :model_id table-id)]
+          (doseq [[desc body] [["sets the rule"         {:required_filter_field_id date-id
+                                                         :required_filter_default  past-30-days
+                                                         :default_segment_id       segment-id}]
+                               ["changes the default"   {:required_filter_default {:type "relative-date" :value -7 :unit "day"}}]
+                               ["clears the segment"    {:default_segment_id nil}]
+                               ["clears the rule"       {:required_filter_field_id nil}]]]
+            (testing (str "the audit log records a Table update that " desc)
+              (let [before (entries)]
+                (mt/user-http-request :crowberto :put 200 path body)
+                (is (= (inc before) (entries)))
+                (is (=? {:topic    :table-filter-settings-update
+                         :user_id  (mt/user->id :crowberto)
+                         :model    "Table"
+                         :model_id table-id
+                         :details  {:id table-id :name (:name table) :db_id (mt/id)}}
+                        (mt/latest-audit-log-entry :table-filter-settings-update table-id))))))
+          (testing "an update of other columns records no such row"
+            (let [before (entries)]
+              (mt/user-http-request :crowberto :put 200 path {:description "New description"})
+              (is (= before (entries))))))))))
+
+(deftest ^:mb/driver-tests required-filter-update-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {date-id :id}  {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}]
+          ;; a worktree has Segments of its own, and its default segment is one of them
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition db-id table-id)}]
+              (let [opts (worktree.tu/worktree-request-options worktree-id)
+                    path (str "table/" table-id)
+                    rule {:required_filter_field_id date-id
+                          :required_filter_default  past-30-days
+                          :default_segment_id       segment-id}]
+                (testing "a worktree reads the rule it sets"
+                  (is (=? (assoc rule :required_filter_set_at some?)
+                          (mt/user-http-request :crowberto :put 200 path opts rule)))
+                  (is (=? (assoc rule :required_filter_set_at some?)
+                          (mt/user-http-request :crowberto :get 200 path opts))))
+                (testing "the main app's Table has no rule"
+                  (is (=? {:required_filter_field_id nil :required_filter_default nil :default_segment_id nil}
+                          (mt/user-http-request :crowberto :get 200 path))))))))))))

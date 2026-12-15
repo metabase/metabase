@@ -359,6 +359,15 @@
    :id
    {:default nil}))
 
+(methodical/defmethod t2/batched-hydrate [:model/Table :default_segment_id]
+  "Hydrate the ID of the default Segment each of the tables has in its user settings, nil for one that has none."
+  [_model k tables]
+  (mi/instances-with-hydrated-data
+   tables k
+   #(warehouse-schema.db/default-segment-ids-by-table-id (into #{} (keep :id) tables))
+   :id
+   {:default nil}))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
   "Hydrate transforms that created the tables."
   [_model k tables]

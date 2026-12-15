@@ -19,8 +19,15 @@
        (not (true? (:is_published object)))
        (some? previous-object)))
 
+(defn filter-settings-changed?
+  "Whether the `event` of a write of a TableUserSettings changes the required filter or the default segment of its
+  Table."
+  [event]
+  (u.events/changed-any? event [:required_filter_field_id :required_filter_default :default_segment_id]))
+
 (defn moment-details
-  "The details to store for each of the `events` of a publication of a Table, read together."
+  "The details to store for each of the `events` of a write of a Table's settings, its id, name and Database, read
+  together."
   [events]
   (let [tables (warehouse-schema.db/tables-by-ids (into [] (comp (map (comp :table_id :object)) (distinct)) events))]
     (mapv #(select-keys (get tables (:table_id (:object %))) [:id :name :db_id]) events)))

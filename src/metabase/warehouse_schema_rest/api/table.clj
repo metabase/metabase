@@ -2,6 +2,7 @@
   "/api/table endpoints."
   (:require
    [clojure.java.io :as io]
+   [java-time.api :as t]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -13,6 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -101,7 +103,7 @@
        [:can-query {:optional true} [:maybe ms/BooleanValue]]
        [:include-editable-data-model {:optional true} [:maybe ms/BooleanValue]]
        [:include-transform-targets {:optional true} [:maybe ms/BooleanValue]]]]
-  (let [hydrations (cond-> [:db :collection]
+  (let [hydrations (cond-> [:db :collection :default_segment_id]
                      (premium-features/any-transforms-enabled?) (conj :transform))]
     (as-> (warehouse-schema-rest.db/matching-tables
            {:term                       term
@@ -136,7 +138,7 @@
                             api/read-check)]
     (-> (api/check-404 (warehouse-schema-rest.db/table id))
         api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
+        (t2/hydrate :db :pk_field :collection :default_segment_id)
         schema.table/present-table)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
@@ -215,9 +217,23 @@
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]])
 
+(mr/def ::required-filter-default
+  "The default value of a Table's required filter: a relative date, as the value and unit that Lib's relative date
+  filter takes."
+  [:map {:closed true}
+   [:type  [:= "relative-date"]]
+   [:value :int]
+   [:unit  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units)))]])
+
+(def ^:private required-filter-entries
+  "The required filter and default segment of a Table, as optional `:map` entries, which the bulk update leaves out."
+  [[:required_filter_field_id {:optional true} [:maybe ms/PositiveInt]]
+   [:required_filter_default  {:optional true} [:maybe ::required-filter-default]]
+   [:default_segment_id       {:optional true} [:maybe ms/PositiveInt]]])
+
 (def ^:private TableUpdateBodySingle
   "Body of `PUT /api/table/:id`."
-  (into [:map {:closed true}] table-update-entries))
+  (into [:map {:closed true}] (concat table-update-entries required-filter-entries)))
 
 (def ^:private TableUpdateBodyBulk
   "Body of the deprecated `PUT /api/table/`."
@@ -225,18 +241,33 @@
          [:ids [:sequential ms/PositiveInt]]]
         table-update-entries))
 
+(defn- with-required-filter-set-at
+  "`changes` to `table` with the time its required field is set, when they set a field other than its own, and with no
+  default value and no time when they clear the field."
+  [{field-id :required_filter_field_id :as changes} table]
+  (cond
+    (nil? field-id)                                 (assoc changes
+                                                           :required_filter_default nil
+                                                           :required_filter_set_at  nil)
+    (not= field-id (:required_filter_field_id table)) (assoc changes :required_filter_set_at (t/offset-date-time))
+    :else                                           changes))
+
 (mu/defn ^:private update-existing-tables!
   "Takes the existing tables and the changes, updates them all in the database with one write of their user settings,
-  and returns them as the database holds them, read once, hydrating the Fields of those whose field order changed."
+  and returns them as the database holds them, read once, hydrating the Fields of those whose field order changed.
+  Only the body of one Table sets its required field."
   [existing-tables :- [:sequential :metabase.warehouse-schema.schema/table]
    body            :- [:or TableUpdateBodySingle TableUpdateBodyBulk]]
   (when-let [changes (-> body
                          (u/select-keys-when
                           :non-nil [:display_name :show_in_getting_started :entity_type :field_order :collection_id]
                           :present [:description :caveats :points_of_interest
-                                    :data_layer :data_authority :data_source :owner_email :owner_user_id])
+                                    :data_layer :data_authority :data_source :owner_email :owner_user_id
+                                    :required_filter_field_id :required_filter_default :default_segment_id])
                          (u/update-some :data_layer keyword)
                          (u/update-some :data_source keyword)
+                         (cond-> (contains? body :required_filter_field_id)
+                           (with-required-filter-set-at (first existing-tables)))
                          not-empty)]
     (schema.table-user-settings/upsert-table-user-settings-for-tables! (into #{} (map :id) existing-tables) changes))
   (let [updated-by-id (u/index-by :id (warehouse-schema-rest.db/tables-by-ids (mapv :id existing-tables)))
@@ -257,6 +288,35 @@
                    (tru "Tables can only be published to Semantic layer/Data collections."))
     (api/check-403 (every? mi/can-query? (t2/hydrate tables :can_query)))))
 
+(defn- check-required-filter
+  "Throws a 400 unless the required filter and default segment that `body` sets on `table` satisfy these rules:
+
+  - the required field is a Field of the Table, active and not sensitive
+  - a default value has a required field, and that field has a date or time effective type
+  - the default segment is a Segment of the Table"
+  [{table-id :id :as table} body]
+  (when (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
+    (let [field-id (get body :required_filter_field_id (:required_filter_field_id table))
+          field    (when field-id (warehouse-schema-rest.db/field field-id))
+          default  (if (and (contains? body :required_filter_field_id) (nil? field-id))
+                     (:required_filter_default body)
+                     (get body :required_filter_default (:required_filter_default table)))]
+      (when (some? (:required_filter_field_id body))
+        (api/check-400 (= table-id (:table_id field))
+                       (tru "The required filter field must be a field of this table."))
+        (api/check-400 (:active field)
+                       (tru "The required filter field must be active."))
+        (api/check-400 (not= :sensitive (keyword (:visibility_type field)))
+                       (tru "The required filter field must not be sensitive.")))
+      (when (some? default)
+        (api/check-400 field
+                       (tru "A default value needs a required filter field."))
+        (api/check-400 (isa? (:effective_type field) :type/Temporal)
+                       (tru "A relative date default needs a required filter field of a date or time type.")))))
+  (when-let [segment-id (:default_segment_id body)]
+    (api/check-400 (= table-id (:table_id (warehouse-schema-rest.db/segment segment-id)))
+                   (tru "The default segment must be a segment of this table."))))
+
 (defn- update-tables!
   [ids {:keys [collection_id data_layer] :as body}]
   (let [existing-tables (warehouse-schema-rest.db/tables-by-ids ids)]
@@ -264,7 +324,9 @@
     (run! api/write-check (t2/hydrate existing-tables :can_write))
     (when collection_id
       (check-can-publish-tables-to-collection! existing-tables collection_id))
-    (let [updated-tables (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
+    (run! #(check-required-filter % body) existing-tables)
+    (let [updated-tables (t2/hydrate (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
+                                     :default_segment_id)
           newly-unhidden (when (and (contains? body :data_layer) (not= :hidden (keyword data_layer)))
                            (into [] (filter #(= :hidden (:data_layer %))) existing-tables))]
       (sync/sync-tables-in-background! newly-unhidden)

@@ -7,6 +7,16 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `PUT /api/table/:id` and `PUT /api/table/by-name` accept `required_filter_field_id`, `required_filter_default`
+  and `default_segment_id`. `required_filter_default` is `{"type": "relative-date", "value": -30, "unit": "day"}`,
+  where `unit` is a datetime interval unit. These endpoints return `400 Bad Request` for a required field that is
+  inactive, sensitive or on another table, for a default segment on another table, for a default of another type or
+  with a missing part, and for a default without a required field or on a field that is not a date or time field.
+  `null` clears the required field or the default segment. Clearing the required field also clears the default.
+  Table responses, such as `GET /api/table/:id` and `GET /api/table/:id/query_metadata`, return these keys and
+  `required_filter_set_at`, the time the server last set or changed the required field. `PUT /api/table` does not
+  accept the new keys.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.

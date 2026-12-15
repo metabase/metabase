@@ -818,6 +818,15 @@
         root      (delay (collection.root/hydrated-root-collection))]
     (update-vals published #(if % (get by-id %) @root))))
 
+(mu/defn default-segment-ids-by-table-id :- [:map-of ::lib.schema.id/table ::lib.schema.id/segment]
+  "A map of Table ID to the ID of its default Segment, for the Tables among `table-ids` that have one."
+  [table-ids :- [:set ::lib.schema.id/table]]
+  (app-db/select-batched-map #(t2/select-fn->fn :table_id :default_segment_id
+                                                [:model/TableUserSettings :table_id :default_segment_id]
+                                                :table_id [:in %]
+                                                :default_segment_id [:not= nil])
+                             table-ids))
+
 (mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
   "The Tables with `table-ids`, by id."
   [table-ids :- [:sequential ::lib.schema.id/table]]

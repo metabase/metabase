@@ -369,6 +369,8 @@
    :moments        [{:topic :table-publish, :when warehouse-schema.audit/published?
                      :details warehouse-schema.audit/moment-details}
                     {:topic :table-unpublish, :when warehouse-schema.audit/unpublished?
+                     :details warehouse-schema.audit/moment-details}
+                    {:topic :table-filter-settings-update, :when warehouse-schema.audit/filter-settings-changed?
                      :details warehouse-schema.audit/moment-details}]})
 
 (defn- import-data-authorities
