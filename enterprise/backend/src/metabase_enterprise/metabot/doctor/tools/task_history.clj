@@ -86,7 +86,7 @@
         [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")])
       (map #(row-json redactor %) rows)
       (when (pos? total)
-        [(str "In task_details, each configured SMTP host, user and password, Slack app token, and webhook URL, user "
+        [(str "In task_details, each configured SMTP user and password, Slack app token, and webhook URL, user "
               "info and auth info value shows as [redacted]. A part of such a value, for example the token in the "
               "path of a webhook URL, is not replaced. The stack traces are left out.")])))))
 

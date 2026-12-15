@@ -32,19 +32,22 @@
       (is (str/includes? (channels-out) (str "- SMTP host set: no. Metabase sends no email, but its task history "
                                              "still shows each email of an alert or a dashboard subscription as a "
                                              "successful channel-send.")))))
-  (testing "with an SMTP host, it gives the port, security and whether credentials are set, never their values"
+  (testing "with an SMTP host, it gives the host, port, security and whether credentials are set, never their values"
     (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
                                        email-smtp-port     587
                                        email-smtp-security :starttls
                                        email-smtp-username "mailer-user"
                                        email-smtp-password "hunter2-smtp"]
       (let [out (channels-out)]
-        (is (str/includes? out "- SMTP host set: yes"))
+        (is (str/includes? out "- SMTP host set: yes, \"smtp.example.com\"\n"))
         (is (str/includes? out "- SMTP port: 587"))
         (is (str/includes? out "- SMTP security: starttls"))
         (is (str/includes? out "- SMTP user set: yes, SMTP password set: yes"))
-        (doseq [secret ["smtp.example.com" "mailer-user" "hunter2-smtp"]]
-          (is (not (str/includes? out secret)) secret))))))
+        (doseq [secret ["mailer-user" "hunter2-smtp"]]
+          (is (not (str/includes? out secret)) secret)))))
+  (testing "the host is quoted, so a space at its end shows and a newline in it adds no line"
+    (mt/with-temporary-setting-values [email-smtp-host "smtp.example.com \n- Slack: no"]
+      (is (str/includes? (channels-out) "- SMTP host set: yes, \"smtp.example.com \\n- Slack: no\"\n")))))
 
 (deftest notification-channels-cloud-smtp-test
   (testing "on Metabase Cloud, it says whether the custom SMTP server is in use, and then shows its settings"
@@ -59,10 +62,12 @@
             (is (str/includes? out "- Custom SMTP server of Metabase Cloud in use: yes"))
             (is (str/includes? out "- SMTP port: 465"))
             (is (str/includes? out "- SMTP security: ssl"))
-            (is (not (str/includes? out "custom.example.com")))))
+            (is (str/includes? out "- SMTP host set: yes, \"custom.example.com\""))
+            (is (not (str/includes? out "smtp.example.com")))))
         (mt/with-temporary-setting-values [smtp-override-enabled false]
           (let [out (channels-out)]
             (is (str/includes? out "- Custom SMTP server of Metabase Cloud in use: no"))
+            (is (str/includes? out "- SMTP host set: yes, \"smtp.example.com\""))
             (is (str/includes? out "- SMTP port: 587")))))))
   (testing "self-hosted, it does not mention the custom SMTP server"
     (mt/with-premium-features #{}
