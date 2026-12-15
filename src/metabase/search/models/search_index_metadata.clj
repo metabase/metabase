@@ -28,10 +28,11 @@
   (t/days 1))
 
 (defn indexes
-  "The current 'pending' and 'active' indexes for the given coordinates, where they exist."
-  [engine version]
+  "The current 'pending' and 'active' indexes for the given coordinates, where they exist.
+  Reads on `conn`, or on a fresh connection when it is nil."
+  [conn engine version]
   (let [pending-cut-off (t/minus (t/offset-date-time) pending-table-cut-off)]
-    (->> (search.db/index-metadata engine version (i18n/site-locale-string))
+    (->> (search.db/index-metadata conn engine version (i18n/site-locale-string))
          (filter (fn [{:keys [status created_at]}]
                    (or (not= status :pending)
                        (t/before? pending-cut-off created_at))))
@@ -55,58 +56,69 @@
    index-name :- :string]
   (search.db/delete-index-metadata-by-name! conn index-name))
 
-(mu/defn create-pending! :- :boolean
-  "Create a 'pending' entry, unless one already exists. Return whether it was created."
-  [engine     :- :keyword
-   version    :- :string
-   index-name :- [:or :keyword :string]]
-  ;; Clear out any expired records
-  (search.db/delete-expired-pending-index-metadata! (i18n/site-locale-string) (t/minus (t/offset-date-time) pending-table-cut-off))
-  (boolean
-   (when-not (search.db/pending-index-metadata-exists? engine version (i18n/site-locale-string))
-     (try
-       (create-search-index-metadata! {:engine     engine
-                                       :version    version
-                                       :lang_code  (i18n/site-locale-string)
-                                       :status     :pending
-                                       :index_name (name index-name)})
-       (log/infof "Inserted new pending table %s" index-name)
-       true
-       (catch Exception _
-         ;; We assume that failure corresponds to a unique index conflict (a pending entry already exists)
-         false)))))
+(defn create-pending!
+  "Create a 'pending' entry, unless one already exists.
+  Return whether it was created.
+  Writes on `conn` when given, so index structure can outlive a caller's transaction."
+  ([engine version index-name]
+   (create-pending! nil engine version index-name))
+  ([conn engine version index-name]
+   ;; Clear out any expired records
+   (search.db/delete-expired-pending-index-metadata! conn
+                                                     {:engine engine, :lang-code (i18n/site-locale-string), :version version}
+                                                     (t/minus (t/offset-date-time) pending-table-cut-off))
+   (boolean
+    (when-not (search.db/pending-index-metadata-exists? conn engine version (i18n/site-locale-string))
+      (try
+        (search.db/insert-index-metadata! conn {:engine     engine
+                                                :version    version
+                                                :lang_code  (i18n/site-locale-string)
+                                                :status     :pending
+                                                :index_name (name index-name)})
+        (log/infof "Inserted new pending table %s" index-name)
+        true
+        (catch Exception _
+          ;; We assume that failure corresponds to a unique index conflict (a pending entry already exists)
+          false))))))
 
 (mu/defn delete-non-active-index! :- :int
   "Delete the metadata rows for `index-name` unless it is the active index.
-  Returns the number of rows deleted."
-  [engine     :- :keyword
-   version    :- :string
-   index-name :- [:or :keyword :string]]
-  (search.db/delete-non-active-index-metadata! engine version (i18n/site-locale-string) (name index-name)))
+  Returns the number of rows deleted, using `conn` when provided."
+  ([engine     :- :keyword
+    version    :- :string
+    index-name :- [:or :string :keyword]]
+   (delete-non-active-index! nil engine version index-name))
+  ([conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    engine     :- :keyword
+    version    :- :string
+    index-name :- [:or :string :keyword]]
+   (search.db/delete-non-active-index-metadata! conn engine version (i18n/site-locale-string) (name index-name))))
 
-(mu/defn active-pending! :- [:maybe :string]
-  "If there is 'pending' index, make it 'active'. Return the name of the active index, regardless."
-  [engine  :- :keyword
-   version :- :string]
-  (t2/with-transaction [_conn]
-    ;; Lock the pending row before retiring the active one.
-    ;; Otherwise a concurrent reset can delete the pending row after this check, leaving no active index.
-    (when (search.db/lock-pending-index-metadata! engine version (i18n/site-locale-string))
-      (search.db/delete-retired-index-metadata! engine version (i18n/site-locale-string))
-      (search.db/retire-active-index-metadata! engine version (i18n/site-locale-string))
-      (search.db/activate-pending-index-metadata! engine version (i18n/site-locale-string)))
-    (search.db/active-index-name engine version (i18n/site-locale-string))))
+(defn replace-pending!
+  "Replace any pending metadata for this coordinate with `index-name`, writing on `conn`."
+  [conn engine version index-name]
+  (let [lang-code (i18n/site-locale-string)]
+    (search.db/delete-pending-index-metadata! conn engine version lang-code)
+    (search.db/insert-index-metadata! conn {:engine     engine
+                                            :version    version
+                                            :lang_code  lang-code
+                                            :status     :pending
+                                            :index_name (name index-name)})
+    true))
 
-(mu/defn delete-obsolete!
-  "Remove metadata corresponding to obsolete Metabase versions.
-  It is up to the relevant engine to delete the actual indexes themselves."
-  [our-version :- [:maybe :string]]
-  ;; If there are no recent versions, then there is nothing to delete.
-  (when-let [most-recent (seq (map :version (search.db/recent-index-versions 3)))]
-    ;; Drop those older than 1 day, unless we are using them, or they are the most recent.
-    (search.db/delete-obsolete-index-metadata! most-recent
-                                               (filter some? [our-version (first most-recent)])
-                                               (t/minus (t/zoned-date-time) pending-table-cut-off))))
+(defn activate-named-pending!
+  "Make `index-name` the active index on `conn` and return the active index name.
+  When its pending row is gone, the existing active name comes back unchanged.
+  Compare the result with the name you expected to promote."
+  [conn engine version index-name]
+  ;; Naming the index is what stops an old worker promoting a replacement owner's pending table.
+  (let [lang-code  (i18n/site-locale-string)
+        index-name (name index-name)]
+    (when (search.db/lock-named-pending-index-metadata! conn engine version lang-code index-name)
+      (search.db/delete-retired-index-metadata! conn engine version lang-code)
+      (search.db/retire-active-index-metadata! conn engine version lang-code)
+      (search.db/activate-named-pending-index-metadata! conn engine version lang-code index-name))
+    (search.db/active-index-name conn engine version lang-code)))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

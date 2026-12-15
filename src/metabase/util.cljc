@@ -1255,6 +1255,15 @@
      (or (nil? d)
          (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
 
+#?(:clj
+   (defn deadline-remaining-ms
+     "Return the whole milliseconds left before deadline `d`, from [[deadline-in]], or 0 once it has passed.
+     A nil `d` has passed, as for [[deadline-passed?]]."
+     [d]
+     (if (nil? d)
+       0
+       (max 0 (quot (unchecked-subtract (long d) (System/nanoTime)) 1000000)))))
+
 ;; The wall-clock helpers below have no `^long` return hint: a primitive fn's compiled callers throw when a test
 ;; redefines it.
 #?(:clj

@@ -121,7 +121,8 @@
                               (t2/with-call-count [call-count]
                                 (let [results (search.impl/search ctx)]
                                   [(count (:data results)) (call-count)])))))]
-            (search/init-index!)
+            (search.tu/with-sync-search-indexing
+              (search/init-index!))
             (counted small)
             (counted large)
             (let [[small-rows small-calls] (counted small)

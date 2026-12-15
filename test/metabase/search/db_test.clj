@@ -59,6 +59,7 @@
         (t2/query ["CREATE DATABASE IF NOT EXISTS mb_search_other"])
         (try
           (t2/query [(format "CREATE TABLE mb_search_other.%s (id INT)" table-name)])
-          (is (false? (search.db/table-exists? table-name)))
+          (t2/with-connection [conn]
+            (is (false? (search.db/table-exists? conn table-name))))
           (finally
             (t2/query ["DROP DATABASE mb_search_other"])))))))

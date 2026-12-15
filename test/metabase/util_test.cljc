@@ -805,7 +805,12 @@
      (testing "a NaN span is rejected"
        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not NaN" (u/deadline-in ##NaN))))
      (testing "a nil span is rejected"
-       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not nil" (u/deadline-in nil))))))
+       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not nil" (u/deadline-in nil))))
+     (testing "the time left counts down to 0 and stays there"
+       (is (= {:nil 0, :past 0, :soon true}
+              {:nil  (u/deadline-remaining-ms nil)
+               :past (u/deadline-remaining-ms (u/deadline-in -1000))
+               :soon (<= 59000 (u/deadline-remaining-ms (u/deadline-in 60000)) 60000)})))))
 
 #?(:clj
    (deftest wall-clock-helpers-can-be-redefined-test
