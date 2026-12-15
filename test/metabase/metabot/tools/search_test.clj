@@ -1651,7 +1651,8 @@
                                (let [captured (atom ::unset)]
                                  (mt/with-dynamic-fn-redefs [search-core/ranked-results
                                                              (fn [context]
-                                                               (reset! captured (:collection context))
+                                                               (reset! captured
+                                                                       (get-in context [:filters :collection-id]))
                                                                [])]
                                    (search/search (merge {:term-queries ["anything"]
                                                           :entity-types ["dashboard"]

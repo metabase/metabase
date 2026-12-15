@@ -21,11 +21,13 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sqlserver :as sqlserver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -1582,6 +1584,61 @@
              (is (= "scopeTempTablesToConnection"
                     (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection sqlserver-conn))))))
         (is (= "prepexec" (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection @physical)))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (fn [major-version price-database-type aggregation]
+                              (sql.qp-test-util/compile-venues-aggregation
+                               {:engine :sqlserver, :dbms-version {:semantic-version [major-version 0]}}
+                               [{:id (meta/id :venues :price), :database-type price-database-type}]
+                               aggregation))
+        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
+    (testing "SQL Server 2022 (major version 16) and newer"
+      (sql.qp-test-util/test-percentile-sql
+       {:engine :sqlserver, :dbms-version {:semantic-version [16 0]}}
+       [{:id (meta/id :venues :price), :database-type "int"}]
+       (update-vals sql.qp-test-util/standard-percentile-sql #(str "APPROX_" %))))
+    (testing "APPROX_PERCENTILE_DISC cannot order by a decimal or numeric value, so those are cast to float"
+      (are [database-type] (str/includes?
+                            (compile-aggregation 16 database-type (discrete (lib/median price)))
+                            "APPROX_PERCENTILE_DISC(0.5) within group (order by CAST(\"PUBLIC\".\"VENUES\".\"PRICE\" AS float))")
+        "decimal"
+        "numeric"
+        "numeric identity")
+      (testing "and so is an expression, whose type is not known"
+        (is (str/includes?
+             (compile-aggregation 16 "int" (discrete (lib/median (lib/* price 1.5))))
+             "APPROX_PERCENTILE_DISC(0.5) within group (order by CAST(\"PUBLIC\".\"VENUES\".\"PRICE\" * 1.5 AS float))")))
+      (testing "APPROX_PERCENTILE_CONT takes a decimal as it is"
+        (is (str/includes?
+             (compile-aggregation 16 "decimal" (lib/median price))
+             "APPROX_PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+    (testing "older versions have no APPROX_PERCENTILE_DISC, so the QP rejects discrete percentiles"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not supported by sqlserver driver"
+                            (compile-aggregation 15 "int" (discrete (lib/median price))))))))
+
+(mt/defdataset ^:private decimal-prices
+  [["prices"
+    [{:field-name "price", :base-type {:native "DECIMAL(10, 2)"}}]
+    [[1.10M] [2.20M] [3.30M] [10.99M]]]])
+
+(deftest discrete-percentile-of-decimal-column-test
+  (testing "a discrete percentile of a DECIMAL column runs, and returns a value of the column"
+    (mt/test-driver :sqlserver
+      (when (driver.u/supports? :sqlserver :percentile-aggregations/discrete (mt/db))
+        (mt/dataset decimal-prices
+          (let [mp        (mt/metadata-provider)
+                price     (lib.metadata/field mp (mt/id :prices :price))
+                aggregate (fn [aggregation]
+                            (-> (lib/query mp (lib.metadata/table mp (mt/id :prices)))
+                                (lib/aggregate (lib/update-options aggregation assoc :percentile-type :discrete))
+                                qp/process-query
+                                mt/rows
+                                ffirst
+                                double))]
+            (is (= "decimal" (u/lower-case-en (:database-type price))))
+            (is (= 2.2 (aggregate (lib/median price))))
+            (is (= 3.3 (aggregate (lib/percentile price 0.75))))))))))
 
 (defn- run-teardown-statements!
   "Runs teardown for workspace user `ws_user` and schema `ws_schema` on a stub connection. `failures` maps a substring

@@ -223,7 +223,7 @@ describe("Actions > ActionForm", () => {
         },
       });
 
-      expect(screen.getByRole("textbox")).toBeInTheDocument();
+      expect(screen.getByRole("combobox")).toBeInTheDocument();
     });
 
     it("can submit form field values", async () => {

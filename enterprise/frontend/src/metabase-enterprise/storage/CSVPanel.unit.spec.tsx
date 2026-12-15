@@ -19,7 +19,7 @@ import {
 } from "__support__/ui";
 import { useListDatabasesQuery } from "metabase/api";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import { CSVPanel } from "metabase/nav/components/AddDataModal/Panels/CSVPanel";
+import { CSVPanel } from "metabase/nav/components/AddDataModal/CSVPanel";
 import type {
   Database,
   ICloudAddOnProduct,
@@ -70,7 +70,7 @@ const setup = ({
   const renderPanel = (mounted: boolean) => (
     <>
       <PurchaseTrigger />
-      {mounted ? <CSVPanel onCloseAddDataModal={jest.fn()} /> : null}
+      {mounted ? <CSVPanel onClose={jest.fn()} /> : null}
     </>
   );
 
@@ -411,7 +411,7 @@ describe("CSVPanel storage purchase", () => {
       const { store } = renderWithProviders(
         <StorageSetupProvider>
           <PurchaseTrigger />
-          <CSVPanel onCloseAddDataModal={jest.fn()} />
+          <CSVPanel onClose={jest.fn()} />
           <UploadableDatabasesProbe />
         </StorageSetupProvider>,
         {

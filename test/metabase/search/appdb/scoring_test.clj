@@ -255,7 +255,8 @@
        {:model "dashboard" :id 2 :name "view dashboard" :view_count 0}
        {:model "dataset"   :id 3 :name "view dataset"   :view_count 0}]
       ;; fix some test flakes where dataset 3 exists and has some sort of recent views
-      (let [search-ctx {:search-engine "appdb", :weights {:user-recency 0}}]
+      (let [search-ctx {:search-engine "appdb"
+                        :weights       {:user-recency 0}}]
         (with-weights (search.config/weights search-ctx)
           (is (=? [{:model "dashboard", :id 2, :name "view dashboard"}
                    {:model "card", :id 1, :name "view card"}
@@ -467,7 +468,9 @@
             (testing "the curated filter keeps the library ones"
               (is (= [true true]
                      (map #(str/ends-with? (:name %) " lib")
-                          (search-results** "foo" {:context :metabot :models #{"measure" "segment"} :curated true})))))))))))
+                          (search-results** "foo" {:context :metabot
+                                                   :models  #{"measure" "segment"}
+                                                   :filters {:curated true}})))))))))))
 
 (deftest measure-segment-library-user-settings-test
   ;; Index table first, before `with-temp` opens its transaction; see [[library-test]].
@@ -716,8 +719,8 @@
                                                  :models               #{"card"}
                                                  :search-engine        "appdb"
                                                  :search-string        "ibis cap"
-                                                 :limit                1
-                                                 :offset               1})]
+                                                 :limit-int            1
+                                                 :offset-int           1})]
             (testing "The query returns the candidate window, independent of the requested page"
               (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
             (testing "The database query itself applies the cap"
@@ -743,22 +746,22 @@
                                                           (scoring/scorers ctx {})
                                                           (collections.curation/official-signals))))))))))))
 
-(deftest candidate-window-precedes-post-query-permissions-test
+(deftest archived-candidate-window-requires-write-permission-test
   (search.tu/with-temp-index-table
     (mt/with-temp [:model/Collection {read-id :id} {}
                    :model/Collection {write-id :id} {}
-                   :model/Card {denied-id :id} {:name          "ibis archived cap"
-                                                :archived      true
-                                                :collection_id read-id
-                                                :view_count    30}
+                   :model/Card _ {:name          "ibis archived cap"
+                                  :archived      true
+                                  :collection_id read-id
+                                  :view_count    30}
                    :model/Card {allowed-id :id} {:name          "ibis archived cap"
                                                  :archived      true
                                                  :collection_id write-id
                                                  :view_count    20}
-                   :model/Card _ {:name          "ibis archived cap"
-                                  :archived      true
-                                  :collection_id write-id
-                                  :view_count    10}]
+                   :model/Card {next-allowed-id :id} {:name          "ibis archived cap"
+                                                      :archived      true
+                                                      :collection_id write-id
+                                                      :view_count    10}]
       (perms/grant-collection-read-permissions! (perms/all-users-group) read-id)
       (perms/grant-collection-readwrite-permissions! (perms/all-users-group) write-id)
       (search.engine/reindex! :search.engine/appdb {:in-place? true})
@@ -773,13 +776,13 @@
                                                    :models               #{"card"}
                                                    :search-engine        "appdb"
                                                    :search-string        "ibis archived cap"
-                                                   :archived             true
-                                                   :limit                1})]
-              (testing "The query caps read-permitted candidates before the archived write check"
-                (is (= [denied-id allowed-id] (mapv :id (search.engine/results ctx)))))
-              (testing "Removing a denied candidate does not fetch the candidates past the cap"
+                                                   :archived?            true
+                                                   :limit-int            1})]
+              (testing "An archived card in a read-only collection does not consume a candidate slot"
+                (is (= [allowed-id next-allowed-id] (mapv :id (search.engine/results ctx)))))
+              (testing "The total counts writable candidates and the page starts at the highest-ranked one"
                 (let [response (search.impl/search ctx)]
-                  (is (= 1 (:total response)))
+                  (is (= 2 (:total response)))
                   (is (= [allowed-id] (mapv :id (:data response)))))))))))))
 
 (deftest ^:parallel bookmark-membership-query-test
@@ -814,7 +817,7 @@
                                              :search-engine             "appdb"
                                              :search-string             "countonlybenchmark"
                                              :models                    #{"card"}
-                                             :limit                     0})]
+                                             :limit-int                 0})]
         (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
                                     (fn [& _] (throw (ex-info "Unnecessary percentile read" {})))
                                     search.scoring/join-bookmarks

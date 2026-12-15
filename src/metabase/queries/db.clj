@@ -102,25 +102,6 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :parameters [:model/Card :id :parameters] :id [:in %]) card-ids))
 
-(mu/defn raw-card-dimensions
-  "The raw `:dimensions` row of the Card with `card-id`."
-  [card-id :- ::lib.schema.id/card]
-  (t2/query-one {:select [:dimensions]
-                 :from   [(t2/table-name :model/Card)]
-                 :where  [:= :id card-id]}))
-
-(mu/defn card-ids-with-raw-dimensions :- [:set ::lib.schema.id/card]
-  "The ids of those of the Cards with `card-ids` whose raw `:dimensions` are set."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (into #{}
-        (map :id)
-        (mdb/select-batched #(t2/query {:select [:id]
-                                        :from   [(t2/table-name :model/Card)]
-                                        :where  [:and
-                                                 [:in :id %]
-                                                 [:not= :dimensions nil]]})
-                            card-ids)))
-
 (mu/defn card-database-and-table-ids
   "The database and primary table IDs of the Card with `card-id`, as `:database-id` and `:table-id`."
   [card-id :- ::lib.schema.id/card]
@@ -975,3 +956,33 @@
    cutoff      :- ms/TemporalInstant
    batch-size  :- ms/PositiveInt]
   (mdb/delete-oldest-rows! :model/QueryExecution time-column cutoff batch-size))
+
+(defn personal-collection-card-ids
+  "The IDs of the given Cards in personal collections, including descendants."
+  [cards]
+  (into #{} (keep (fn [{:keys [id collection]}] (when (:is_personal collection) id)))
+        (t2/hydrate cards [:collection :is_personal])))
+
+(mu/defn card-curation-rows
+  "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :archived :document_id] :id [:in %]) ids))
+
+(mu/defn verified-item-ids
+  "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."
+  [item-ids :- [:sequential ms/PositiveInt]
+   item-type :- :string]
+  (mdb/select-batched-set #(t2/select-fn-set :moderated_item_id :model/ModerationReview
+                                             :moderated_item_id   [:in %]
+                                             :moderated_item_type item-type
+                                             :most_recent         true
+                                             :status              "verified")
+                          item-ids))
+
+(mu/defn collection-curation-info-by-id
+  "A map of ID to the ID, authority level, remote-synced flag, location, and type of the Collections with
+  `collection-ids`."
+  [collection-ids :- [:set ::lib.schema.id/collection]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :is_remote_synced :location :type]
+                                             :id [:in %])
+                          collection-ids))
