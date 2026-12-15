@@ -8,6 +8,7 @@ import {
 import { StaticVisualization } from "metabase/static-viz/components/StaticVisualization";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import { STATIC_CARTESIAN_CHART_SIZE } from "metabase/static-viz/lib/utils";
+import { MAX_SMALL_MULTIPLES } from "metabase/viz-core";
 import type {
   CardDisplayType,
   RowValues,
@@ -19,12 +20,7 @@ import {
   createMockDatasetData,
 } from "metabase-types/api/mocks";
 
-import {
-  CHART_HEIGHT,
-  LABEL_HEIGHT,
-  MAX_STATIC_SMALL_MULTIPLES,
-  NOTE_HEIGHT,
-} from "./layout";
+import { CHART_HEIGHT, LABEL_HEIGHT, NOTE_HEIGHT } from "./layout";
 
 const COLUMNS = [
   createMockColumn({
@@ -142,18 +138,18 @@ describe("StaticVisualization with small multiples", () => {
   });
 
   it("draws no more charts than the limit, and says how many groups it left out", () => {
-    const groupCount = MAX_STATIC_SMALL_MULTIPLES + 3;
+    const groupCount = MAX_SMALL_MULTIPLES + 3;
     const { chartHeights, imageHeight, notes } = setup({
       rows: createPlanRows(groupCount),
       settings: PLANS_SETTINGS,
     });
 
-    expect(chartHeights).toHaveLength(MAX_STATIC_SMALL_MULTIPLES);
+    expect(chartHeights).toHaveLength(MAX_SMALL_MULTIPLES);
     expect(notes).toEqual([
-      `Showing the first ${MAX_STATIC_SMALL_MULTIPLES} of ${groupCount} groups`,
+      `Showing the first ${MAX_SMALL_MULTIPLES} of ${groupCount} charts`,
     ]);
     expect(imageHeight).toBe(
-      MAX_STATIC_SMALL_MULTIPLES * (LABEL_HEIGHT + CHART_HEIGHT) + NOTE_HEIGHT,
+      MAX_SMALL_MULTIPLES * (LABEL_HEIGHT + CHART_HEIGHT) + NOTE_HEIGHT,
     );
   });
 
@@ -184,7 +180,7 @@ describe("StaticVisualization with small multiples", () => {
       expect(imageHeight).toBe(400);
       expect(chartHeights).toEqual([chartHeight, chartHeight]);
       expect(chartLabels).toEqual(["Plan 1", "Plan 2"]);
-      expect(notes).toEqual(["Showing the first 2 of 4 groups"]);
+      expect(notes).toEqual(["Showing the first 2 of 4 charts"]);
     });
 
     it("shares the box between the charts when they all fit", () => {

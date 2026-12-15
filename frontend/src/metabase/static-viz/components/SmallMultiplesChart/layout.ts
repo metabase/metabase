@@ -1,5 +1,3 @@
-export const MAX_STATIC_SMALL_MULTIPLES = 12;
-
 export const CHART_HEIGHT = 200;
 export const MIN_FITTED_CHART_HEIGHT = 160;
 export const LABEL_HEIGHT = 24;

@@ -21,7 +21,6 @@ import { SankeyChart } from "../SankeyChart";
 import { ScalarChart } from "../ScalarChart";
 import { ScatterPlot } from "../ScatterPlot/ScatterPlot";
 import { SmallMultiplesChart } from "../SmallMultiplesChart";
-import { MAX_STATIC_SMALL_MULTIPLES } from "../SmallMultiplesChart/layout";
 import { SmartScalar } from "../SmartScalar";
 import { TreemapChart } from "../TreemapChart";
 import { WaterfallChart } from "../WaterfallChart/WaterfallChart";
@@ -40,11 +39,7 @@ const getSmallMultiplesProps = (rawSeries: RawSeries) => {
   }
   const chartSeries = rawSeries.map(withoutSplitPanels);
   const settings = getSettings(chartSeries);
-  const smallMultiples = getSmallMultiples(
-    chartSeries,
-    settings,
-    MAX_STATIC_SMALL_MULTIPLES,
-  );
+  const smallMultiples = getSmallMultiples(chartSeries, settings);
   return smallMultiples && { rawSeries: chartSeries, settings, smallMultiples };
 };
 

@@ -1,3 +1,4 @@
+import { MAX_SMALL_MULTIPLES } from "metabase/viz-core";
 import type {
   CardDisplayType,
   RawSeries,
@@ -126,7 +127,10 @@ export const MoreGroupsThanTheLimit = {
     rawSeries: createSeries({
       display: "line",
       rows: createRows(
-        Array.from({ length: 15 }, (_, index) => `Company ${index + 1}`),
+        Array.from(
+          { length: MAX_SMALL_MULTIPLES + 3 },
+          (_, index) => `Company ${index + 1}`,
+        ),
         ["new"],
       ),
       settings: { "graph.dimensions": ["week", "plan"] },

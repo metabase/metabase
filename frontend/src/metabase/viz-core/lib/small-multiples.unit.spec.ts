@@ -428,25 +428,6 @@ describe("getSmallMultiples", () => {
       ).toBeUndefined();
     });
   });
-  it("makes no more charts than a lower limit it is given", () => {
-    const [series] = [
-      createSeries({
-        rows: [
-          ["Pro", "2026-01-05", "new", 3],
-          ["Free", "2026-01-05", "new", 5],
-          ["Team", "2026-01-05", "new", 7],
-        ],
-      }),
-    ];
-
-    const multiples = getSmallMultiples(series, SETTINGS, 2);
-
-    expect(multiples?.charts.map(({ label }) => label)).toEqual([
-      "Pro",
-      "Free",
-    ]);
-    expect(multiples?.groupCount).toBe(3);
-  });
 });
 
 describe("withoutSplitPanels", () => {
@@ -475,9 +456,9 @@ describe("withoutSplitPanels", () => {
 });
 
 describe("getSmallMultiplesNote", () => {
-  it("says how many of the groups are drawn", () => {
+  it("says how many of the charts are drawn", () => {
     expect(getSmallMultiplesNote(12, 30)).toBe(
-      "Showing the first 12 of 30 groups",
+      "Showing the first 12 of 30 charts",
     );
   });
 });

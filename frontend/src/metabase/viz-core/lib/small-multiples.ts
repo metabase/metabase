@@ -142,7 +142,7 @@ const padEntries = ({
 };
 
 export const getSmallMultiplesNote = (chartCount: number, groupCount: number) =>
-  t`Showing the first ${chartCount} of ${groupCount} groups`;
+  t`Showing the first ${chartCount} of ${groupCount} charts`;
 
 // "Stack series" splits a chart into panels, which a chart of one group
 // can't have, and turns stacking off for the whole chart.
@@ -163,7 +163,6 @@ export const withoutSplitPanels = (series: SingleSeries): SingleSeries =>
 export const getSmallMultiples = (
   rawSeries: RawSeries,
   settings: ComputedVisualizationSettings,
-  maxCharts = MAX_SMALL_MULTIPLES,
 ): SmallMultiples | null => {
   const columnName = getSmallMultiplesColumn(settings);
   if (columnName === null || rawSeries.length !== 1) {
@@ -223,7 +222,7 @@ export const getSmallMultiples = (
     (displayColumn) => displayColumn.remapped_from === column.name,
   );
   const charts = [...entriesByGroup.entries()]
-    .slice(0, maxCharts)
+    .slice(0, MAX_SMALL_MULTIPLES)
     .map(([value, groupedEntries]) => {
       const [{ row }] = groupedEntries;
       const chartEntries = canPad
