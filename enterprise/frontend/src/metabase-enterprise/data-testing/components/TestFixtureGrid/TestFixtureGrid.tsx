@@ -5,30 +5,28 @@ import { t } from "ttag";
 import {
   type ColumnOptions,
   DataGrid,
+  type DataGridStylesProps,
   HeaderCellWrapper,
   useDataGridInstance,
 } from "metabase/data-grid";
 import { Card, Stack, Text } from "metabase/ui";
 import type { DataTestColumn, DataTestRowValue } from "metabase-types/api";
 
+import type { TestFixtureDraft } from "../../test-fixtures";
 import { formatValue } from "../../utils";
 
-type TestFixtureCells = DataTestRowValue[];
-
-type TestFixtureGridProps = {
-  columns: DataTestColumn[];
-  rows: TestFixtureCells[];
-};
+type TestFixtureCells = TestFixtureDraft["rows"][number];
 
 const GRID_HEADER_HEIGHT = 56;
 const GRID_ROW_HEIGHT = 36;
 const GRID_MAX_HEIGHT = 560;
+const GRID_BORDER_WIDTH = 1;
 const GRID_STYLES = {
   headerContainer: { height: GRID_HEADER_HEIGHT, flexShrink: 0 },
   headerCell: { height: GRID_HEADER_HEIGHT },
-};
+} satisfies DataGridStylesProps["styles"];
 
-export function TestFixtureGrid({ columns, rows }: TestFixtureGridProps) {
+export function TestFixtureGrid({ columns, rows }: TestFixtureDraft) {
   const columnsOptions = useMemo(
     () =>
       columns.map(
@@ -46,10 +44,12 @@ export function TestFixtureGrid({ columns, rows }: TestFixtureGridProps) {
   const instance = useDataGridInstance({
     data: rows,
     columnsOptions,
-    minGridWidth: width,
+    minGridWidth: Math.max(width - 2 * GRID_BORDER_WIDTH, 0),
   });
   const height = Math.min(
-    GRID_HEADER_HEIGHT + Math.max(rows.length, 1) * GRID_ROW_HEIGHT + 2,
+    GRID_HEADER_HEIGHT +
+      Math.max(rows.length, 1) * GRID_ROW_HEIGHT +
+      2 * GRID_BORDER_WIDTH,
     GRID_MAX_HEIGHT,
   );
 

@@ -64,12 +64,19 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
   },
 };
 
-export function getTableItemTestUrlOutsideSubject(
-  kind: TableItemKind,
-  table: DataTestSubjectTable | null,
-  itemId: TableItemId,
-  testId: DataTestId,
-): string | undefined {
+type TableItemTestUrlOpts = {
+  kind: TableItemKind;
+  table: DataTestSubjectTable | null;
+  itemId: TableItemId;
+  testId: DataTestId;
+};
+
+export function getTableItemTestUrlOutsideSubject({
+  kind,
+  table,
+  itemId,
+  testId,
+}: TableItemTestUrlOpts): string | undefined {
   if (table === null) {
     return undefined;
   }

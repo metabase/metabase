@@ -156,12 +156,12 @@ function getTestUrl(test: TestFixtureTest): string | undefined {
       Urls.dataStudioActionTest(subject_id, id),
     )
     .with({ test_type: P.union("segment", "measure") }, (tableItemTest) =>
-      getTableItemTestUrlOutsideSubject(
-        tableItemTest.test_type,
-        tableItemTest.table,
-        tableItemTest.subject_id,
-        tableItemTest.id,
-      ),
+      getTableItemTestUrlOutsideSubject({
+        kind: tableItemTest.test_type,
+        table: tableItemTest.table,
+        itemId: tableItemTest.subject_id,
+        testId: tableItemTest.id,
+      }),
     )
     .exhaustive();
 }

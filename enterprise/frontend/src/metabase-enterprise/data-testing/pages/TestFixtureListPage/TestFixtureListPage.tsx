@@ -73,6 +73,7 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
     <Stack>
       <TextInput
         placeholder={t`Search...`}
+        aria-label={t`Search test fixtures`}
         leftSection={<Icon name="search" />}
         bdrs="sm"
         value={searchQuery}
