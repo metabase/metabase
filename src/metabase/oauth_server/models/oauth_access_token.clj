@@ -39,6 +39,13 @@
   [user-ids :- [:sequential {:min 1} ::lib.schema.id/user]]
   (oauth-server.db/revoke-access-tokens-for-users! user-ids))
 
+(mu/defn revoke-oauth-access-tokens-of-grant!
+  "Revoke the unrevoked OAuthAccessTokens of the grant of the User with `user-id` to the client `client-id`, returning
+  the number revoked."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (oauth-server.db/revoke-access-tokens-of-grant! user-id client-id))
+
 (mu/defn delete-oauth-access-tokens! :- :nil
   "Delete the OAuthAccessTokens with `ids` in one transaction."
   [ids :- [:sequential ms/PositiveInt]]

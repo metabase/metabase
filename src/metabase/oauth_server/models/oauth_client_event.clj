@@ -4,7 +4,10 @@
    A `registered` event is recorded when a client registers via `POST /oauth/register` (which is
    unauthenticated, so it has no `user_id`). A separate `approved` or `denied` event is recorded for
    each decision a user makes via `POST /oauth/authorize/decision`, stamped with the deciding user's
-   `user_id`."
+   `user_id`. A `revoked` event is recorded when a user revokes their own grant to a client.
+
+   The `revoked` and `approved` rows are not only history: a user's latest of them for a client decides whether that
+   grant's tokens work (`oauth-server.db/revocations-in-force`), so no retention or cleanup job may delete them."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -28,26 +31,32 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn record-registration!
-  "Record a `registered` event for the freshly-registered client identified by `client-id` (the OAuth
-   UUID). No-op (with a warning) if the client row cannot be found."
-  [client-id :- :string]
+(defn- record-event!
+  "Record an `event-type` event for `client-id` (the OAuth UUID), made by `user-id` when a user made it. No-op (with a
+  warning) if the client row cannot be found."
+  [client-id user-id event-type]
   (if-let [oauth-client-id (client-pk client-id)]
-    (oauth-server.db/insert-client-event! {:oauth_client_id oauth-client-id
-                                           :event_type      "registered"})
-    (log/warnf "Cannot record OAuth registration event: no client found for client_id %s" client-id)))
+    (oauth-server.db/insert-client-event! (cond-> {:oauth_client_id oauth-client-id, :event_type event-type}
+                                            user-id (assoc :user_id user-id)))
+    (log/warnf "Cannot record OAuth %s event: no client found for client_id %s" event-type client-id)))
+
+(mu/defn record-registration!
+  "Record a `registered` event for the freshly-registered client identified by `client-id` (the OAuth UUID)."
+  [client-id :- :string]
+  (record-event! client-id nil "registered"))
 
 (mu/defn record-decision!
-  "Record an `approved` or `denied` event for `client-id` (the OAuth UUID), made by `user-id`. No-op
-   (with a warning) if the client row cannot be found."
+  "Record an `approved` or `denied` event for `client-id` (the OAuth UUID), made by `user-id`."
   [client-id :- :string
    user-id   :- [:maybe ::lib.schema.id/user]
    approved? :- :boolean]
-  (if-let [oauth-client-id (client-pk client-id)]
-    (oauth-server.db/insert-client-event! {:oauth_client_id oauth-client-id
-                                           :user_id         user-id
-                                           :event_type      (if approved? "approved" "denied")})
-    (log/warnf "Cannot record OAuth decision event: no client found for client_id %s" client-id)))
+  (record-event! client-id user-id (if approved? "approved" "denied")))
+
+(mu/defn record-revocation!
+  "Record a `revoked` event for `client-id` (the OAuth UUID), revoked by `user-id`."
+  [client-id :- :string
+   user-id   :- ::lib.schema.id/user]
+  (record-event! client-id user-id "revoked"))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
