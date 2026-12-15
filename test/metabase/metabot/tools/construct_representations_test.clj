@@ -35,6 +35,7 @@
    [metabase.metabot.tools.resources :as resources]
    [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
@@ -3740,6 +3741,24 @@
                 (is (str/includes? output "Safe rewrite:"))
                 (is (= chart-emitted? (str/includes? output "Do not rebuild the query")))
                 (is (= (not chart-emitted?) (str/includes? output "then rebuild the query")))))))))))
+
+(deftest hidden-chart-instructions-follow-safe-rewrite-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)
+                                  shared/tool-offered? (constantly true)]
+        (doseq [limit [0 1]]
+          (testing (str "Hidden summary with limit " limit)
+            (let [query  {:lib/type "mbql/query"
+                          :database "Sample"
+                          :stages   [{:lib/type     "mbql.stage/mbql"
+                                      :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                      :aggregation  [["count" {}]]
+                                      :limit        limit}]}
+                  result (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart false} {})
+                  output (tools/render-text (:output result))]
+              (is (= (zero? limit) (str/includes? output "Don't build the query again.")))
+              (is (= (pos? limit) (str/includes? output "keep its chart hidden"))))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"
