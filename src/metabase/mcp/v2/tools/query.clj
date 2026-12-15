@@ -288,8 +288,7 @@ Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/t
         serialized-query (v2.query/with-total-order resolved)
         stage-index      (dec (count (:stages serialized-query)))
         warnings         (cond-> (vec notebook-warnings)
-                           (and (= input :query)
-                                (> (count (:order-by (last (:stages serialized-query))))
+                           (and (> (count (:order-by (last (:stages serialized-query))))
                                    (count (:order-by (last (:stages resolved)))))
                                 (lib/step-restriction serialized-query stage-index :order-by))
                            (conj (format "The notebook has no control for stages[%d].order-by added by MCP for paging."

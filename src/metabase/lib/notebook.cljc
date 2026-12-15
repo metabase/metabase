@@ -37,7 +37,9 @@
   (cond
     (#{:data :fields} clause)          (when (pos? index) :later-stage-fields)
     (summary-following-clauses clause) (when (ungrouped-summary? previous-stage) :after-ungrouped-summary)
-    (#{:order-by :limit} clause)       (when (ungrouped-summary? stage) :ungrouped-summary)))
+    (= :order-by clause)              (when (ungrouped-summary? stage) :ungrouped-summary)
+    (= :limit clause)                 (when (and (ungrouped-summary? stage) (not= 0 (:limit stage)))
+                                        :ungrouped-summary)))
 
 (mu/defn step-restriction :- [:maybe ::step-restriction]
   "Return the reason this rule hides the step for `clause`, or nil if the rule permits it.
@@ -46,7 +48,7 @@
 
   - `:later-stage-fields` hides `:data` and `:fields` after the first stage.
   - `:after-ungrouped-summary` hides `:filters`, `:aggregation`, and `:breakout` after an ungrouped summary.
-  - `:ungrouped-summary` hides `:order-by` and `:limit` on an ungrouped summary.
+  - `:ungrouped-summary` hides `:order-by` and `:limit` on an ungrouped summary, except when an existing limit is zero.
 
   The previous nonempty stage determines `:after-ungrouped-summary`. Other clause keywords return nil."
   [{:keys [stages] :as query} :- ::query
@@ -58,8 +60,8 @@
     (clause-restriction index (nth stages index) previous-stage clause)))
 
 (defn- implicit-join-field-issues [stage]
-  (keep-indexed (fn [index [_ {:keys [source-field]}]]
-                  (when source-field
+  (keep-indexed (fn [index [operator {:keys [source-field join-alias]}]]
+                  (when (and (= :field operator) source-field (not join-alias))
                     {:path [:stages 0 :fields index], :reason :implicit-join-field}))
                 (:fields stage)))
 

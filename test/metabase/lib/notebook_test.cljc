@@ -44,7 +44,8 @@
 (deftest ^:parallel first-stage-implicit-join-field-test
   (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}]
          (diagnostics (assoc table :fields [[:field {} 2]
-                                            [:field {:source-field 3} 4]])))))
+                                            [:field {:source-field 3, :source-field-join-alias "Accounts"} 4]
+                                            [:field {:source-field 3, :join-alias "People"} 4]])))))
 
 (deftest ^:parallel after-ungrouped-summary-test
   (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}
@@ -71,9 +72,8 @@
     (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary, :rewrite :remove-clause}
             {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
            (diagnostics (merge stage clauses))))
-    (testing "LIMIT 0 returns no rows even on a summary"
-      (is (= [{:path [:stages 0 :limit],    :reason :ungrouped-summary}
-              {:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
+    (testing "An existing zero limit remains visible on a summary"
+      (is (= [{:path [:stages 0 :order-by], :reason :ungrouped-summary, :rewrite :remove-clause}]
              (diagnostics (merge stage clauses {:limit 0})))))
     (is (empty? (diagnostics (merge stage clauses {:breakout breakout}))))))
 

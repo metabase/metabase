@@ -207,11 +207,14 @@
           (testing (str "validate_only " validate-only? ", limit " limit)
             (let [query (orders-query {:aggregation [["count" {}]], :limit limit})
                   body  (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?}))]
-              (is (=? {:query_handle      string?
-                       :notebook_warnings [#(str/includes? % "stages[0].limit")]
-                       :returned          (if validate-only? 0 limit)}
-                      body))
-              (is (= (pos? limit) (str/includes? (first (:notebook_warnings body)) "Safe rewrite:"))))))))))
+              (is (string? (:query_handle body)))
+              (is (= (if validate-only? 0 limit) (:returned body)))
+              (if (zero? limit)
+                (is (nil? (:notebook_warnings body)))
+                (let [[warning] (:notebook_warnings body)]
+                  (is (= 1 (count (:notebook_warnings body))))
+                  (is (str/includes? warning "stages[0].limit"))
+                  (is (str/includes? warning "Safe rewrite:")))))))))))
 
 (deftest single-row-summary-handle-keeps-only-explicit-sort-test
   (mt/with-full-data-perms-for-all-users!
@@ -831,18 +834,23 @@
                       :definition (let [mp (mt/metadata-provider)]
                                     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                         (lib/aggregate (lib/count))))}]
-        (let [sid  (str (random-uuid))
-              body (payload (call! sid {:query (numeric-orders-query
-                                                {:aggregation [["measure" {} measure-id]]})}))]
-          (testing "a numeric measure ref executes"
-            (is (= 1 (:returned body)))
-            (is (pos-int? (ffirst (:rows body)))))
-          (testing "the response describes the hidden sort added to the stored query"
-            (let [stored (:query (v2.queries/resolve-query-handle-for-save!
-                                  sid (mt/user->id :rasta) (:query_handle body)))]
-              (is (seq (get-in stored [:stages 0 :order-by])))
-              (is (= ["The notebook has no control for stages[0].order-by added by MCP for paging."]
-                     (:notebook_warnings body))))))))))
+        (let [sid           (str (random-uuid))
+              user-id       (mt/user->id :rasta)
+              external      (numeric-orders-query {:aggregation [["measure" {} measure-id]]})
+              serialized    (lib/prepare-for-serialization
+                             (get-in (v2.queries/execute-representations-query external) [:structured-output :query]))
+              unsorted      (v2.queries/mint-query-handle! sid user-id (v2.queries/encode-serialized-query serialized))]
+          (doseq [[label args] [["Inline query" {:query external}]
+                                ["Unsorted query handle" {:query_handle unsorted}]]]
+            (testing label
+              (let [body   (payload (call! sid args))
+                    stored (:query (v2.queries/resolve-query-handle-for-save! sid user-id (:query_handle body)))]
+                (is (= 1 (:returned body)))
+                (is (pos-int? (ffirst (:rows body))))
+                (is (seq (get-in stored [:stages 0 :order-by])))
+                (is (= ["The notebook has no control for stages[0].order-by added by MCP for paging."]
+                       (:notebook_warnings body)))
+                (is (nil? (:notebook_warnings (payload (call! sid {:query_handle (:query_handle body)})))))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest numeric-segment-ref-executes-test
