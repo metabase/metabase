@@ -537,10 +537,12 @@
 
 (defn- maybe-update-analysis-query [{analysis :product_analysis :as card-update} old-card]
   (if (and analysis (= :product-analysis (or (:type card-update) (:type old-card))))
-    (let [analysis (update analysis :base-query
-                           add-date-range-filter
-                           (:date-range analysis)
-                           (:columns.timestamp analysis))]
+    (let [analysis (-> analysis
+                       (dissoc :drill) ; should never be saved
+                       (update :base-query
+                               add-date-range-filter
+                               (:date-range analysis)
+                               (:columns.timestamp analysis)))]
       (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
     card-update))
 

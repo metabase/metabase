@@ -880,7 +880,7 @@
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:drill        {:optional true} [:maybe [:ref ::analysis-drill]]]
+   [:drill        {:optional true} [:maybe [:ref ::analysis-drill]]] ; never saved
    [:habit.active {:optional true} [:maybe [:map
                                             [:name [:maybe :string]]
                                             [:conditions [:sequential {:min 1}
