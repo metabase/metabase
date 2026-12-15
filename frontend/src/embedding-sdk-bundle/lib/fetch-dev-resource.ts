@@ -51,9 +51,7 @@ async function fetchDevResource(
     throw new Error(await response.text());
   }
 
-  const resource: unknown = await response.json();
-
-  return resource;
+  return response.json();
 }
 
 export async function fetchDevQuestion(entityId: string): Promise<DevQuestion> {

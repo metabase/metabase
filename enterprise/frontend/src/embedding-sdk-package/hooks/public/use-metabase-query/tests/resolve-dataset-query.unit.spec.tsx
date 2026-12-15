@@ -1051,7 +1051,7 @@ describe("resolveDatasetQuery in a data app", () => {
     fetchMock.removeRoutes().clearHistory();
   });
 
-  it("runs the question an older app's table query names by its entity ID, which holds the query's clauses", async () => {
+  it("runs the card an older app's table query names by its entityId, without the query's clauses", async () => {
     const datasetQuery =
       await resolveDatasetQueryInBundle(createMockStore())(ordersCountQuery);
 
@@ -1092,7 +1092,7 @@ describe("resolveDatasetQuery in a data app", () => {
     ]);
   });
 
-  it("runs the query of a definition's file in the repository in the dev preview", async () => {
+  it("runs the repository question's query in the dev preview", async () => {
     EMBEDDING_SDK_CONFIG.isDataAppDev = true;
     mockRepositoryQuestion();
 
@@ -1137,7 +1137,7 @@ describe("resolveDatasetQuery in a data app", () => {
     ]);
   });
 
-  it("explains a definition whose file the repository doesn't have in the dev preview", async () => {
+  it("throws the dev server's error when the repository has no file for the entity ID", async () => {
     EMBEDDING_SDK_CONFIG.isDataAppDev = true;
     fetchMock.get(`path:${DATA_APP_DEV_RESOURCE_PATH}`, {
       status: 500,
@@ -1147,6 +1147,34 @@ describe("resolveDatasetQuery in a data app", () => {
     await expect(
       resolveDatasetQueryInBundle(createMockStore())(ordersDefinition),
     ).rejects.toThrow("No YAML file has the entity_id.");
+  });
+
+  describe.each([
+    { mode: "a published app", isDataAppDev: false },
+    { mode: "the dev preview", isDataAppDev: true },
+  ])("in $mode", ({ isDataAppDev }) => {
+    beforeEach(() => {
+      EMBEDDING_SDK_CONFIG.isDataAppDev = isDataAppDev;
+      mockRepositoryQuestion();
+    });
+
+    it("refuses two dynamic aggregations with one column name", async () => {
+      await expect(
+        resolveDatasetQueryInBundle(createMockStore())(ordersDefinition, {
+          aggregations: [count(), distinct(ordersDefinition.columns.STATUS)],
+        }),
+      ).rejects.toThrow("Breakouts and aggregations need unique column names");
+    });
+
+    it("refuses a clause on a definition, which would not apply", async () => {
+      const filteredDefinition = { ...ordersDefinition, ...paidOrders };
+
+      await expect(
+        resolveDatasetQueryInBundle(createMockStore())(filteredDefinition),
+      ).rejects.toThrow(
+        "Query definitions only support entityId, columns, enabled, but received filters. Pass clauses as the dynamic query.",
+      );
+    });
   });
 
   it("runs an older app's table query itself in the dev preview", async () => {

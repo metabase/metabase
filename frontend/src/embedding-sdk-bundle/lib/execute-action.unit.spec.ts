@@ -53,7 +53,7 @@ describe("executeAction", () => {
       { name: "a definition", actionId: definition },
       { name: "an older app's table definition", actionId: tableDefinition },
     ])(
-      "runs the saved action $name names by its entity ID in a data app",
+      "runs the saved action of $name by its entityId in a published app",
       async ({ actionId }) => {
         EMBEDDING_SDK_CONFIG.isDataApp = true;
         fetchMock.post("path:/api/eid-translation/translate", {
@@ -116,7 +116,7 @@ describe("executeAction", () => {
       ).toHaveLength(0);
     });
 
-    it("explains a definition whose file the repository doesn't have in the dev preview", async () => {
+    it("throws the dev server's error when the repository has no file for the entity ID", async () => {
       EMBEDDING_SDK_CONFIG.isDataApp = true;
       EMBEDDING_SDK_CONFIG.isDataAppDev = true;
       fetchMock.get(`path:${DATA_APP_DEV_RESOURCE_PATH}`, {

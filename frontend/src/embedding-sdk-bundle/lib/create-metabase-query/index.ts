@@ -41,6 +41,7 @@ import { loadReferencedMetricMetadata } from "./metric-metadata";
 import {
   validateDynamicQuery,
   validateQueryInput,
+  validateQuestionDefinition,
   validateUniqueColumnNames,
 } from "./validation";
 
@@ -55,7 +56,7 @@ export const resolveDatasetQuery: ResolveDatasetQuery =
   (store) => async (input: QueryInput, dynamicQuery?: DynamicQueryInput) => {
     if (!isQueryInput(input)) {
       throw new Error(
-        'Query object creation requires a source reference like `{ type: "table", id }` or `{ type: "card", id }`.',
+        'Query object creation requires a `defineQuery({ entityId, columns })` definition, or a source reference like `{ type: "table", id }` or `{ type: "card", id }`.',
       );
     }
 
@@ -77,9 +78,13 @@ type ResolvedSource = {
 
 async function resolveQuestionDefinitionQuery(
   store: SdkStore,
-  { entityId }: QuestionDefinitionInput,
+  input: QuestionDefinitionInput,
   dynamicQuery: DynamicQueryInput | undefined,
 ): Promise<DatasetQuery> {
+  validateQuestionDefinition(input);
+
+  const { entityId } = input;
+
   return isDataAppDev()
     ? resolveRepositoryQuery(store, entityId, dynamicQuery)
     : resolveSourceQuery(
@@ -111,11 +116,19 @@ async function resolveRepositoryQuery(
   );
   const query = Lib.fromJsQuery(provider, datasetQuery);
 
-  return Lib.toJsQuery(
-    dynamicQuery
-      ? Lib.appendTestStage(query, toResultColumnStageSpec(dynamicQuery))
-      : query,
+  if (!dynamicQuery) {
+    return Lib.toJsQuery(query);
+  }
+
+  // A saved question may already return two columns named apart by a suffix,
+  // so only the appended stage is checked.
+  const dynamicStage = toResultColumnStageSpec(dynamicQuery);
+  validateUniqueColumnNames(
+    Lib.appendTestStage(query, withoutOrderBys(dynamicStage)),
+    [Lib.stageCount(query)],
   );
+
+  return Lib.toJsQuery(Lib.appendTestStage(query, dynamicStage));
 }
 
 async function resolveSourceQuery(
@@ -219,12 +232,6 @@ function resolveQueryFromLoadedMetadata(
   state: SdkState,
   sourceCard: Card | undefined,
 ) {
-  if (!isQueryInput(input)) {
-    throw new Error(
-      'Query object creation requires a source reference like `{ type: "table", id }` or `{ type: "card", id }`.',
-    );
-  }
-
   const databaseId = getSourceDatabaseId(input, state, sourceCard);
   const provider = selectMetadataProviderUnfiltered(state, databaseId);
   const sourceStage = toStageSpec(input);

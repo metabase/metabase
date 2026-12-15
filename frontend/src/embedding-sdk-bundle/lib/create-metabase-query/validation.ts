@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import {
   type DynamicQueryInput,
+  type QuestionDefinitionInput,
   type QuestionQueryInput,
   type SourceQueryInput,
   type TableQueryInput,
@@ -31,6 +32,12 @@ const QUESTION_QUERY_KEYS: readonly string[] = [
   "limit",
   "enabled",
 ] satisfies readonly (keyof QuestionQueryInput)[];
+
+const QUESTION_DEFINITION_KEYS: readonly string[] = [
+  "entityId",
+  "columns",
+  "enabled",
+] satisfies readonly (keyof QuestionDefinitionInput)[];
 
 const DYNAMIC_QUERY_KEYS: readonly string[] = [
   "filters",
@@ -87,6 +94,24 @@ function validateQuestionScopedInputs(input: QuestionQueryInput) {
     (reference, context) =>
       validateQuestionResultColumn(reference, input.source, context),
   );
+}
+
+/**
+ * A definition names a question and its columns; the question holds the
+ * clauses, so a clause on the definition would silently do nothing.
+ */
+export function validateQuestionDefinition(input: QuestionDefinitionInput) {
+  const extraKeys = Object.keys(input).filter(
+    (key) => !QUESTION_DEFINITION_KEYS.includes(key),
+  );
+
+  if (extraKeys.length > 0) {
+    throw new Error(
+      `Query definitions only support ${QUESTION_DEFINITION_KEYS.join(
+        ", ",
+      )}, but received ${extraKeys.join(", ")}. Pass clauses as the dynamic query.`,
+    );
+  }
 }
 
 /**
@@ -530,8 +555,11 @@ function stageConflicts(query: Lib.Query, stageIndex: number): string[] {
     );
 }
 
-export function validateUniqueColumnNames(query: Lib.Query) {
-  const conflicts = Lib.stageIndexes(query).flatMap((stageIndex) =>
+export function validateUniqueColumnNames(
+  query: Lib.Query,
+  stageIndexes = Lib.stageIndexes(query),
+) {
+  const conflicts = stageIndexes.flatMap((stageIndex) =>
     stageConflicts(query, stageIndex),
   );
 

@@ -264,7 +264,7 @@ describe("resolveDatasetQuery validation", () => {
         source: TEST_SCHEMA.metrics.revenue,
       }),
     ).rejects.toThrow(
-      'Query object creation requires a source reference like `{ type: "table", id }` or `{ type: "card", id }`.',
+      'Query object creation requires a `defineQuery({ entityId, columns })` definition, or a source reference like `{ type: "table", id }` or `{ type: "card", id }`.',
     );
   });
 });

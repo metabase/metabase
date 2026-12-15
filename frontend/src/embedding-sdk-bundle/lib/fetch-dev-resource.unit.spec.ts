@@ -38,7 +38,7 @@ describe("fetch-dev-resource", () => {
     });
   });
 
-  it("refuses an answer that holds no query", async () => {
+  it("throws when the response has no query", async () => {
     fetchMock.get(RESOURCE, { query: { stages: [] } });
 
     await expect(fetchDevQuestion(ENTITY_ID)).rejects.toThrow(
@@ -49,7 +49,7 @@ describe("fetch-dev-resource", () => {
   it.each([
     { name: "an unknown kind", body: { kind: "row/upsert", table_id: 15 } },
     { name: "no table", body: { kind: "row/create" } },
-  ])("refuses an answer that holds $name", async ({ body }) => {
+  ])("throws when the response has $name", async ({ body }) => {
     fetchMock.get(RESOURCE, body);
 
     await expect(fetchDevAction(ENTITY_ID)).rejects.toThrow(

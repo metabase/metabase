@@ -19,9 +19,7 @@ export type SdkActionDefinition = {
  *
  * @deprecated A data app passes a `defineAction` definition without `table`.
  */
-export type SdkTableActionDefinition = {
-  entityId: SdkEntityId;
-  kind: "row/create" | "row/update" | "row/delete";
+export type SdkTableActionDefinition = SdkActionDefinition & {
   table: { id: number };
 };
 
