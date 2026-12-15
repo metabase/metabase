@@ -386,7 +386,7 @@
       (mt/with-model-cleanup [:model/User]
         (letfn
          [(new-user-exists? []
-            (boolean (seq (t2/select :model/User :%lower.email "newuser@metabase.com"))))]
+            (boolean (seq (t2/select :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))]
           (is (false? (new-user-exists?)))
           (let [response (client/client-real-response :get 302 "/auth/sso"
                                                       {:request-options {:redirect-strategy :none}}
@@ -434,7 +434,7 @@
       (mt/with-model-cleanup [:model/User]
         (letfn
          [(new-user-exists? []
-            (boolean (seq (t2/select :model/User :%lower.email "newuser@metabase.com"))))]
+            (boolean (seq (t2/select :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))]
           (is
            (= false
               (new-user-exists?)))
@@ -564,16 +564,16 @@
           (testing "a string group name is bound as a parameter"
             (#'providers.jwt/group-names->ids ["developers"])
             (let [[query & params] (sql/format {:select [:id]
-                                                :from   [:permissions_group]
+                                                :from   [(t2/table-name :model/PermissionsGroup)]
                                                 :where  [:in :name @captured]})]
               (is (str/includes? query "IN (?)"))
               (is (= ["developers"] params))))
           (testing "non-string group names are ignored"
             (reset! captured nil)
             (#'providers.jwt/group-names->ids ["developers" {:select :x}])
-            (is (= #{"developers"} @captured))
+            (is (= #{"developers"} (set @captured)))
             (let [[query & params] (sql/format {:select [:id]
-                                                :from   [:permissions_group]
+                                                :from   [(t2/table-name :model/PermissionsGroup)]
                                                 :where  [:in :name @captured]})]
               (is (str/includes? query "IN (?)"))
               (is (= ["developers"] params))
@@ -730,7 +730,7 @@
       (mt/with-additional-premium-features #{:tenants}
         (mt/with-temporary-setting-values [use-tenants true]
           (mt/with-temp [:model/PermissionsGroup _my-group {:name (str ::my-group)}]
-            (mt/with-model-cleanup [:model/User :model/Collection :model/Tenant]
+            (mt/with-model-cleanup [:model/User :model/Tenant :model/Collection]
               (let [response (client/client-real-response :get 302 "/auth/sso"
                                                           {:request-options {:redirect-strategy :none}}
                                                           :return_to default-redirect-uri
@@ -1183,6 +1183,25 @@
                                                         :jwt   jwt-payload)]
           (is result))))))
 
+(deftest jwt-token-exchange-embedding-disabled-returns-json-test
+  (testing "POST /auth/sso answers SDK clients with JSON error when embedding is disabled"
+    (with-jwt-default-setup!
+      (mt/with-temporary-setting-values [enable-embedding-sdk false]
+        (let [jwt-payload (jwt/sign
+                           {:email      "rasta@metabase.com"
+                            :first_name "Rasta"
+                            :last_name  "Toucan"
+                            :iat        (buddy-util/now)
+                            :exp        (+ (buddy-util/now) 3600)}
+                           default-jwt-secret)
+              response    (client/client-full-response
+                           :post 402 "/auth/sso"
+                           {:request-options {:headers {"x-metabase-client" "embedding-sdk-react"
+                                                        "content-type"      "application/json"}}}
+                           {:jwt jwt-payload})]
+          (is (= "Embedding SDK for React is disabled. Enable it in the embedding settings."
+                 (get-in response [:body :message]))))))))
+
 (deftest jwt-token-no-hash-test
   (testing "should not return a session token when token=false"
     (with-jwt-default-setup!
@@ -1451,7 +1470,7 @@
         (with-jwt-default-setup!
           (mt/with-additional-premium-features #{:tenants}
             (mt/with-temporary-setting-values [use-tenants true]
-              (mt/with-model-cleanup [:model/User :model/Collection :model/Tenant]
+              (mt/with-model-cleanup [:model/User :model/Tenant :model/Collection]
                 (let [response (client/client-real-response :get 302 "/auth/sso"
                                                             {:request-options {:redirect-strategy :none}}
                                                             :return_to default-redirect-uri
@@ -1500,7 +1519,7 @@
         (with-jwt-default-setup!
           (mt/with-additional-premium-features #{:tenants}
             (mt/with-temporary-setting-values [use-tenants true]
-              (mt/with-model-cleanup [:model/User :model/Collection :model/Tenant]
+              (mt/with-model-cleanup [:model/User :model/Tenant :model/Collection]
                 (let [response (client/client-real-response :get 302 "/auth/sso"
                                                             {:request-options {:redirect-strategy :none}}
                                                             :return_to default-redirect-uri

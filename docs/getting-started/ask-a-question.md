@@ -21,7 +21,7 @@ You assemble your question from the basic building blocks:
 - Joins
 - Sorts
 
-You can combine the query builder blocks in different order, and have multiple blocks of the same type — for example filter, summarize, then filter the summarized results, join them with a different table, and add another summary. The next step of your query will use the result from the previous one.
+You can combine the query builder blocks in any order, and have multiple blocks of the same type — for example filter, summarize, then filter the summarized results, join them with a different table, and add another summary. The next step of your query will use the result from the previous one.
 
 At every stage of your question, you can preview results as a table or create a visualization, and you can switch between the query builder, the query's result as a chart, and the results as a table at any time.
 
@@ -31,11 +31,11 @@ In this tutorial, we'll only cover the basic querying operations — filter, sum
 
 ## 1. Select the data source
 
-Start a new query builder question using table Invoices from the Sample Database as the source:
+Start a new query builder question using the Invoices table from the Sample Database as the source:
 
 - Click on the "+ New" button
 - Select "Question"
-- In the data picker, switch to "Tables" tab, select the Sample Database and click on the Invoices table.
+- In the data picker, switch to the "Tables" tab, select the Sample Database and click on the Invoices table.
 
 Once you select the Invoices table, Metabase will take you to the query builder with the Data, Filter, and Summary steps. The Data step will contain the link to the Invoices table.
 
@@ -47,7 +47,7 @@ You can preview results at each stage in the query builder.
 
 In our case, the Invoices table looks like this:
 
-![Invoices preview](./images/data-source.png)
+![Invoices preview](https://cdn.metabase.com/docs/1ccbd7e0108882723531b3307e228b89bc5e901b15a831af7de527c6781a878a/data-source.png)
 
 ## 3. Filter results
 
@@ -61,7 +61,7 @@ Most of the invoices in the table seem to have the amount of 295 — but not all
 3. Change the type of filter to "Greater than", and enter 295;
 4. Preview results by clicking on the "Play" button to the right of the filter block.
 
-![Filter](./images/filter.png)
+![Filter](https://cdn.metabase.com/docs/9ccd77ee0cc876075ec92679ca200ccd948025afbfb89b3c678e795aa6fc295c/filter.png)
 
 ## 4. Summarize the filtered results
 
@@ -73,7 +73,7 @@ To see if there are any patterns in these large invoices, let's see how the aver
 
 2. Preview results by clicking on the "Play" button to the right of the summarize block.
 
-![Summarize](./images/summarize.png)
+![Summarize](https://cdn.metabase.com/docs/63513fd679e663234028ff78881a0d344662dd6dc1058f2498769ca505797576/summarize.png)
 
 ## 5. Visualize
 
@@ -81,13 +81,13 @@ Time to build your first chart!
 
 - To view the results as a chart, click on the "Visualize" button at the bottom of the query builder.
 
-That's it! Metabase will automatically create bar chart for you:
+That's it! Metabase will automatically create a bar chart for you:
 
-![First chart](./images/first-chart.png)
+![First chart](https://cdn.metabase.com/docs/058b6f7f3f48f7d36d4cbf9a97441685fc9359501d083988bd4104d0a28ff93d/first-chart.png)
 
 ## 6. Sort your results
 
-The bar chart would be easier to read if the results would be sorted from the biggest bar to the smallest. To reorder the bars, we can sort the result of our query.
+The bar chart would be easier to read if the results were sorted from the biggest bar to the smallest. To reorder the bars, we can sort the result of our query.
 
 1. Go back to the query builder by clicking on the "Show editor" button in the top right corner;
 2. Add a Sort block and sort by `Average of Payment`;
@@ -96,7 +96,7 @@ The bar chart would be easier to read if the results would be sorted from the bi
 
 The bars should be reordered by height:
 
-![Sorted chart](./images/sorted-chart.png)
+![Sorted chart](https://cdn.metabase.com/docs/ccfb04bf8dac99c89b75e4b382fdfe1441d09ef725148e43b4188ab50ea00bb5/sorted-chart.png)
 
 ## 7. Save
 
@@ -114,9 +114,9 @@ Let's change the bar chart to a pie chart:
 2. Open visualization options by clicking on the "Visualization" button at the bottom left corner;
 3. Select a pie chart.
 
-![Pie chart](./images/pie-chart.png)
+![Pie chart](https://cdn.metabase.com/docs/80ee9f86698f30d0c7afb236b726514772635e17b1f11cd24bf6125bcce8bcba/pie-chart.png)
 
-> 💡 **Tip** : Metabase has a ton of chart options, but not every chart can work for every dataset (you wouldn't put a time series on a map). At the top of the visualization sidebar, Metabase shows you the visualization types that will work with the shape of your data. But charts you see in the "Other charts" block will probably not work.
+Metabase has a ton of chart options, but not every chart can work for every dataset (you wouldn't put a time series on a map). At the top of the visualization sidebar, Metabase shows you the visualization types that will work with the shape of your data. But charts you see in the "Other charts" block will probably not work.
 
 ## Refine results at each step
 
@@ -133,7 +133,7 @@ Try the following:
 
 It’ll look something like this:
 
-![Time series](./images/time-series-by-plan.png)
+![Time series](https://cdn.metabase.com/docs/251ef084a5c340a0635bc7962550870653b1825ef117979219b5692515f7a8e4/time-series-by-plan.png)
 
 Once we grouped by a date variable, Metabase switched to a line chart with a date axis and created a separate time series for each `Plan`.
 
@@ -143,12 +143,12 @@ You can keep adding more steps to your query — more filters, more summaries, o
 
 For example, we see on our line chart that there are times where the average payment has huge spikes. Let’s count these spikes per plan.
 
-- Go back to the query builder by clicking on "Show editor" button in the top right corner.
+- Go back to the query builder by clicking on the "Show editor" button in the top right corner.
 - Add another Filter block after the Summarize block and filter for `Average of Payment` over 2000.
 - Add another Summarize block after the second Filter block, and Count the rows by `Plan`.
 - Visualize.
 - Switch from the chart view to the raw table view by clicking on the table button at the bottom center of the screen.
 
-![Table](./images/table.png)
+![Table](https://cdn.metabase.com/docs/25d63e8364dfcede27defda7cde0f53d13431e23cf2df961952b5ce1b360da1a/table.png)
 
 Just by combining filters and summaries in the query builder, we created a nontrivial query: we counted, by plan, the months in which the average monthly payment on large, expected invoices was greater than 2000.

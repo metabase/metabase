@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.util :as driver.u]
@@ -17,15 +18,22 @@
    [metabase.queries.core :as queries]
    [metabase.request.core :as request]
    [metabase.system.core :as system]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru trs tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouses.models.database :as database]
    [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+;;; Model persistence is a setting and a Database setting, which every remote sync worktree shares, and one set of
+;;; scheduled jobs; only the default worktree changes them.
+(defn- check-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one."
+  []
+  (mdb/check-default-worktree (tru "Model persistence can only be changed in the default worktree.")))
 
 (defn- fetch-persisted-info
   "Returns a list of persisted info, annotated with database_name, card_name, and schema_name."
@@ -48,18 +56,15 @@
   "List the entries of [[PersistedInfo]] in order to show a status page."
   []
   (perms/check-has-application-permission :monitoring)
-  (let [db-ids (model-persistence.db/persisted-database-ids)
-        writable-db-ids (when (seq db-ids)
-                          (perms/prime-database-perms-cache {:db-ids db-ids})
+  (let [db-ids (vec (model-persistence.db/persisted-database-ids))
+        writable-db-ids (if (seq db-ids)
                           (->> (model-persistence.db/databases db-ids)
-                               (filter mi/can-write?)
-                               (map :id)
-                               set))
+                               mi/writable
+                               (mapv :id))
+                          [])
         persisted-infos (fetch-persisted-info {:db-ids writable-db-ids} (request/limit) (request/offset))]
     {:data   persisted-infos
-     :total  (if (seq writable-db-ids)
-               (model-persistence.db/persisted-model-count-for-databases writable-db-ids)
-               0)
+     :total  (model-persistence.db/persisted-model-count-for-databases writable-db-ids)
      :limit  (request/limit)
      :offset (request/offset)}))
 
@@ -105,6 +110,7 @@
    {:keys [cron], :as _body} :- [:map {:closed true}
                                  [:cron CronSchedule]]]
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (when cron
     (when-not (and (string? cron)
                    (org.quartz.CronExpression/isValidExpression cron)
@@ -120,6 +126,7 @@
   []
   (workspaces/check-not-in-workspace-mode! "Model persistence")
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (log/info "Enabling model persistence")
   (model-persistence.settings/persisted-models-enabled! true)
   (task.persist-refresh/enable-persisting!)
@@ -134,9 +141,10 @@
   (let [id->db      (m/index-by :id (model-persistence.db/all-databases))
         enabled-dbs (filter (comp :persist-models-enabled :settings) (vals id->db))]
     (log/info "Disabling model persistence")
-    (doseq [db enabled-dbs]
-      (model-persistence.db/update-database! (u/the-id db)
-                                             {:settings (not-empty (dissoc (:settings db) :persist-models-enabled))}))
+    (when (seq enabled-dbs)
+      (database/update-databases! (mapv (fn [db] {:id (:id db) :settings (not-empty (dissoc (:settings db) :persist-models-enabled))})
+                                        enabled-dbs)
+                                  {:databases (vec enabled-dbs)}))
     (task.persist-refresh/disable-persisting!)))
 
 (api.macros/defendpoint :post "/disable" :- ::api/generic-204-no-content
@@ -144,6 +152,7 @@
   that option from databases which might have it enabled, and delete all cached tables."
   []
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (when (model-persistence.settings/persisted-models-enabled)
     (try (model-persistence.settings/persisted-models-enabled! false)
          (disable-persisting)
@@ -162,6 +171,7 @@
   query in place of the model's query."
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
+  (workspaces/check-not-in-workspace-mode! "Model persistence")
   (premium-features/assert-has-feature :cache-granular-controls (tru "Granular cache controls"))
   (api/let-404 [{:keys [database_id] :as card} (model-persistence.db/card card-id)]
     (api/write-check card)
@@ -185,6 +195,7 @@
   "Refresh the persisted model caching `card-id`."
   [{:keys [card-id]} :- [:map {:closed true}
                          [:card-id ms/PositiveInt]]]
+  (workspaces/check-not-in-workspace-mode! "Model persistence")
   (api/let-404 [card           (model-persistence.db/card card-id)
                 persisted-info (model-persistence.db/persisted-info-for-card card-id)]
     (when (not (queries/model? card))
@@ -206,7 +217,7 @@
     (api/write-check card)
     (when-let [persisted-info (model-persistence.db/persisted-info-for-card card-id)]
       (api/write-check (model-persistence.db/database (:database_id persisted-info)))
-      (persisted-info/mark-for-pruning! {:id (:id persisted-info)} "off"))
+      (persisted-info/mark-persisted-infos-for-pruning! [(:id persisted-info)] "off"))
     api/generic-204-no-content))
 
 ;;;
@@ -221,11 +232,13 @@
   "Attempt to enable model persistence for a database. If already enabled returns a generic 204."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (workspaces/check-not-in-workspace-mode! "Model persistence")
   (api/check (model-persistence.settings/persisted-models-enabled)
              400
              (tru "Persisting models is not enabled."))
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
+    (check-default-worktree)
     (if (-> database :settings :persist-models-enabled)
       ;; todo: some other response if already persisted?
       api/generic-204-no-content
@@ -234,7 +247,7 @@
               schema           (ddl.i/schema-name database (system/site-uuid))]
           (if success?
             ;; do secrets require special handling to not clobber them or mess up encryption?
-            (do (model-persistence.db/update-database! id {:settings (assoc (:settings database) :persist-models-enabled true)})
+            (do (database/update-databases! [{:id (:id database) :settings (assoc (:settings database) :persist-models-enabled true)}] {:databases [database]})
                 (task.persist-refresh/schedule-persistence-for-database!
                  database
                  (model-persistence.settings/persisted-model-refresh-cron-schedule))
@@ -249,9 +262,10 @@
                     [:id ms/PositiveInt]]]
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
+    (check-default-worktree)
     (if (-> database :settings :persist-models-enabled)
-      (do (model-persistence.db/update-database! id {:settings (dissoc (:settings database) :persist-models-enabled)})
-          (persisted-info/mark-for-pruning! {:database_id id})
+      (do (database/update-databases! [{:id (:id database) :settings (dissoc (:settings database) :persist-models-enabled)}] {:databases [database]})
+          (persisted-info/mark-persisted-infos-for-pruning-for-databases! [id])
           (task.persist-refresh/unschedule-persistence-for-database! database)
           api/generic-204-no-content)
       ;; todo: a response saying this was a no-op? an error? same on the post to persist

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { InputSettingType } from "./actions";
+import type { ColorSettings } from "./color-settings";
 import type { DashboardId } from "./dashboard";
 import type { DatabaseId } from "./database";
 import type { SdkIframeEmbedSetupTheme } from "./embedding-theme";
@@ -9,6 +10,7 @@ import type { GroupMappings } from "./group";
 import type { MetabotLimitPeriod, MetabotLimitType } from "./metabot";
 import type { NotificationRecipient } from "./notification";
 import type { UserId } from "./user";
+import type { MetabaseInfo } from "./util";
 
 export interface OidcAuthProvider {
   type: "oidc";
@@ -196,9 +198,7 @@ export interface FontFile {
 
 export type FontFormat = "woff" | "woff2" | "truetype";
 
-export interface Version {
-  tag?: string;
-}
+export type Version = Partial<MetabaseInfo["version"]>;
 
 export interface VersionInfoRecord {
   version: string; // tag
@@ -313,6 +313,9 @@ export type TokenStatusFeature = (typeof tokenStatusFeatures)[number];
 export const REMOTE_SYNC_TYPES = ["read-only", "read-write"] as const;
 export type RemoteSyncType = (typeof REMOTE_SYNC_TYPES)[number];
 
+export const GIT_SYNC_MODES = ["git", "folder"] as const;
+export type GitSyncMode = (typeof GIT_SYNC_MODES)[number];
+
 interface TokenStatusStoreUsers {
   email: string;
 }
@@ -356,6 +359,7 @@ export const tokenFeatures = [
   "offer-metabase-ai-managed",
   "metabase-ai-managed",
   "metabot-v3",
+  "metabot-doctor",
   "multi-factor-auth",
   "official_collections",
   "sandboxes",
@@ -397,6 +401,7 @@ export const tokenFeatures = [
   "writable_connection",
   "admin_security_center",
   "ai_controls",
+  "workspaces",
 ] as const;
 
 export type TokenFeature = (typeof tokenFeatures)[number];
@@ -592,7 +597,7 @@ interface PublicSettings {
   "csp-img-allowed-hosts": string;
   "csp-img-enabled": boolean;
   "ai-features-enabled?": boolean;
-  "agent-api-enabled?": boolean;
+  "deprecated-agent-api-enabled?": boolean;
   "analytics-uuid": string;
   "anon-tracking-enabled": boolean;
   "metaplow-tracking-enabled": boolean;
@@ -615,6 +620,7 @@ interface PublicSettings {
   "development-mode?": boolean;
   "llm-metabot-configured?"?: boolean | null;
   "llm-metabot-supports-reasoning?"?: boolean | null;
+  "llm-mini-model-configured?"?: boolean | null;
   "email-configured?": boolean;
   "embedding-app-origin": string | null;
   "mfa-enforcement": MfaEnforcement;
@@ -709,6 +715,8 @@ export type UserSettings = {
   "expand-bookmarks-in-nav"?: boolean;
   "expand-collections-in-nav"?: boolean;
   "expand-library-in-nav"?: boolean;
+  "expand-official-collections-in-nav"?: boolean;
+  "expand-data-apps-in-nav"?: boolean;
   "browse-filter-only-verified-models"?: boolean;
   "browse-filter-only-verified-metrics"?: boolean;
   "show-updated-permission-modal": boolean;
@@ -759,29 +767,11 @@ export type SettingKey = keyof Settings;
 
 export type SettingValue<Key extends SettingKey = SettingKey> = Settings[Key];
 
-type ColorSettingsAccentIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-
-export type ColorSettingsAccentKey =
-  | `accent${ColorSettingsAccentIndex}`
-  | `accent${ColorSettingsAccentIndex}-light`
-  | `accent${ColorSettingsAccentIndex}-dark`;
-
-/** Keys that the `application-colors` setting stores. */
-export type ColorSettingsKey =
-  | "brand"
-  | "filter"
-  | "summarize"
-  | ColorSettingsAccentKey;
-
-/**
- * The raw `application-colors` setting. Its keys are not color token names:
- * translate it with `mapWhitelabelColorsToTokens` before you use it as a `ColorPalette`.
- */
-export type ColorSettings = Partial<Record<ColorSettingsKey, string>> & {
-  "core-brand"?: never;
-  "core-filter"?: never;
-  "core-summarize"?: never;
-};
+export type {
+  ColorSettings,
+  ColorSettingsAccentKey,
+  ColorSettingsKey,
+} from "./color-settings";
 
 export type IllustrationSettingValue = "default" | "none" | "custom";
 export type TimeoutValue = { amount: number; unit: string };
@@ -805,12 +795,16 @@ export type SyncableEntity =
 export interface EnterpriseSettings extends Settings {
   "application-colors"?: ColorSettings | null;
   "application-logo-url"?: string;
-  "remote-sync-enabled"?: boolean | null;
-  "remote-sync-token"?: string | null;
-  "remote-sync-url"?: string | null;
-  "remote-sync-branch"?: string | null;
-  "remote-sync-type"?: RemoteSyncType | null;
-  "remote-sync-auto-import"?: boolean | null;
+  "git-sync-enabled"?: boolean | null;
+  "git-sync-mode"?: GitSyncMode | null;
+  "git-sync-token"?: string | null;
+  "git-sync-url"?: string | null;
+  "git-sync-branch"?: string | null;
+  "git-sync-type"?: RemoteSyncType | null;
+  "git-sync-auto-import"?: boolean | null;
+  "git-sync-branch-read-only"?: boolean | null;
+  "git-sync-mark-official"?: boolean | null;
+  "git-sync-auto-import-rate"?: number | null;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;
   "landing-page-illustration"?: IllustrationSettingValue;

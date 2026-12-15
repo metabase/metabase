@@ -1,22 +1,30 @@
+import { useClipboard } from "@mantine/hooks";
 import { useEffect, useId, useRef } from "react";
 import { t } from "ttag";
 
 import { ToolCallDetailsContent } from "metabase/metabot/components/MetabotChat/MetabotAgentToolCallPart";
 import type { MetabotDebugToolCallMessage } from "metabase/metabot/state";
 import { ActionIcon, Badge, Flex, Icon, Stack, Text } from "metabase/ui";
+import type { ToolCallTiming } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 
 import S from "./ToolCallDetailsSidebar.module.css";
+import { getToolCallTimingDetail } from "./tool-call-timing";
 
 type ToolCallDetailsSidebarProps = {
   message: MetabotDebugToolCallMessage;
+  timing?: ToolCallTiming;
   onClose: () => void;
 };
 
 export function ToolCallDetailsSidebar({
   message,
+  timing,
   onClose,
 }: ToolCallDetailsSidebarProps) {
   const headingId = useId();
+  const timingLabel = timing ? getToolCallTimingDetail(timing) : null;
+  const traceId = timing?.trace_id;
+  const clipboard = useClipboard();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   // Move focus into the newly-opened panel
@@ -53,6 +61,27 @@ export function ToolCallDetailsSidebar({
             {message.id}
           </Badge>
         </Flex>
+        {timingLabel && (
+          <Text size="sm" c="text-secondary" data-testid="tool-call-timing">
+            {timingLabel}
+          </Text>
+        )}
+        {traceId && (
+          <Flex align="center" gap="xs" data-testid="tool-call-trace-id">
+            <Text size="sm" c="text-secondary">{t`Trace ID`}</Text>
+            <Text size="sm" ff="monospace">
+              {traceId}
+            </Text>
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              aria-label={t`Copy trace ID`}
+              onClick={() => clipboard.copy(traceId)}
+            >
+              <Icon name="copy" size="1rem" />
+            </ActionIcon>
+          </Flex>
+        )}
       </Stack>
       <ToolCallDetailsContent message={message} />
     </Stack>

@@ -13,7 +13,7 @@ Metabase stores connection information for the various databases you add in the 
 
 1. Generate a secret key that is at least 16 characters (longer is even better!). We recommend using a secure random key generator, such as `openssl`.
    > You cannot decrypt connection details without this key. If you lose (or change) the key, you'll have to reset all of the connection details that have been encrypted with that key in the Admin Panel.
-2. Set your secret key as the environment variable `MB_ENCRYPTION_SECRET_KEY`. On self-hosted [Pro and Enterprise plans](https://www.metabase.com/pricing), you can also set this using the [config file](../configuring-metabase/config-file.md).
+2. Set your secret key as the environment variable [`MB_ENCRYPTION_SECRET_KEY`](../configuring-metabase/environment-variables.md#mb_encryption_secret_key).
 
 ### Example commands for creating and adding a key
 
@@ -46,6 +46,8 @@ If you're adding an encryption key to a Metabase that already has data, you need
 ```
 MB_ENCRYPTION_SECRET_KEY=your-key java -jar metabase.jar enable-encryption
 ```
+
+If you copied your application database with `dump-to-h2`, or rotated its encryption key, in an older version of Metabase, some people's user settings might still be encrypted with an earlier key. Metabase can't read those settings anyway, so `enable-encryption` resets each one to empty and logs a warning. Nothing usable is lost. If any other data can't be decrypted, the command stops.
 
 If Metabase reports that the database isn't encrypted but you didn't just add the key, don't run `enable-encryption`: someone has changed the application database directly. Restore it from a backup. (A wrong key is reported separately, as a key mismatch.)
 

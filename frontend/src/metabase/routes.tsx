@@ -18,6 +18,13 @@ import {
 import { MoveQuestionsIntoDashboardsModal } from "metabase/common/components/MoveQuestionsIntoDashboardsModal";
 import { NotFoundFallbackPage } from "metabase/common/components/NotFoundFallbackPage";
 import { UnsubscribePage } from "metabase/common/components/Unsubscribe";
+import {
+  dashboardApp,
+  dashboardArchiveModal,
+  dashboardCopyModal,
+  dashboardMoveModal,
+  getDashboardRoute,
+} from "metabase/dashboard/routes";
 import { getDataStudioRoutes } from "metabase/data-studio/routes";
 import { getEmbeddingHubRoutes } from "metabase/embedding-hub/routes";
 import { getRoutes as getExplorationsRoutes } from "metabase/explorations/routes";
@@ -28,7 +35,7 @@ import { getRoutes as getModelRoutes } from "metabase/models/routes";
 import { getMonitorRedirects, getMonitorRoutes } from "metabase/monitor/routes";
 import { CollectionPermissionsModal } from "metabase/permissions";
 import {
-  PLUGIN_COLLECTIONS,
+  PLUGIN_COLLECTION_CLEANUP,
   PLUGIN_DATA_APPS,
   PLUGIN_TABLE_EDITING,
   PLUGIN_TENANTS,
@@ -60,7 +67,7 @@ import { RedirectIfSetup } from "metabase/setup/components/RedirectIfSetup";
 import { getCollectionTimelineRoutes } from "metabase/timelines/collections/routes";
 
 import { LoadCurrentUser } from "./LoadCurrentUser";
-import { createEntityIdRedirect } from "./routes-stable-id-aware";
+import { getEntityIdRoutes } from "./routes-stable-id-aware";
 
 type AppStore = Store<State> & {
   dispatch: ThunkDispatch<State, void, UnknownAction>;
@@ -107,15 +114,6 @@ const metabotQueryBuilder = () =>
  * Documents, in their own chunk. It carries the rich text editing stack, which
  * nothing outside the document page needs on first paint.
  */
-/**
- * The dashboard, in its own chunk. Its three modal children defer separately, so
- * opening one does not depend on the page chunk having arrived.
- */
-const dashboardApp = () =>
-  import(
-    /* webpackChunkName: "dashboard" */ "metabase/dashboard/containers/DashboardApp/DashboardApp"
-  ).then(({ DashboardApp }) => ({ Component: DashboardApp }));
-
 const automaticDashboardApp = () =>
   import(
     /* webpackChunkName: "automatic-dashboard" */ "metabase/dashboard/containers/AutomaticDashboardApp"
@@ -206,23 +204,6 @@ const commentsSidesheet = () =>
     /* webpackChunkName: "comments-sidesheet" */ "metabase/documents/components/CommentsSidesheet"
   ).then(({ CommentsSidesheet }) => CommentsSidesheet);
 
-const dashboardMoveModal = () =>
-  import(
-    /* webpackChunkName: "dashboard-move-modal" */ "metabase/dashboard/components/DashboardMoveModal"
-  ).then(({ DashboardMoveModalConnected }) => DashboardMoveModalConnected);
-
-const dashboardCopyModal = () =>
-  import(
-    /* webpackChunkName: "dashboard-copy-modal" */ "metabase/dashboard/components/DashboardCopyModal"
-  ).then(({ DashboardCopyModalConnected }) => DashboardCopyModalConnected);
-
-const dashboardArchiveModal = () =>
-  import(
-    /* webpackChunkName: "dashboard-archive-modal" */ "metabase/dashboard/containers/ArchiveDashboardModal"
-  ).then(
-    ({ ArchiveDashboardModalConnected }) => ArchiveDashboardModalConnected,
-  );
-
 /**
  * Hovering a link into one of these chunks starts the fetch, so it is usually in
  * hand by the time the click lands. The router still awaits `lazy` and still
@@ -307,7 +288,7 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
               ...toRouteObjects(getMetabotRoutes()),
 
               ...(PLUGIN_DATA_APPS.isEnabled
-                ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes())
+                ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes(IsAdmin))
                 : []),
 
               // The global all hands routes, things in here are for all the folks
@@ -324,25 +305,14 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
               { path: "archive", element: redirect("../trash") },
               { path: "trash", lazy: trashCollectionLanding },
 
+              ...getEntityIdRoutes(),
+
               {
-                path: "document/:entityId",
+                path: "document/:documentId",
                 lazy: documentPage,
                 children: [
                   lazyModalRoute("comments/:childTargetId", commentsSidesheet),
                 ],
-              },
-
-              {
-                path: "collection/entity/:entity_id/*",
-                element: createEntityIdRedirect({
-                  parametersToTranslate: [
-                    {
-                      name: "entity_id",
-                      resourceType: "collection",
-                      type: "param",
-                    },
-                  ],
-                }),
               },
 
               {
@@ -384,61 +354,18 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
                         "move-questions-dashboard",
                         MoveQuestionsIntoDashboardsModal,
                       )}
-                      {PLUGIN_COLLECTIONS.cleanUpRoute}
+                      {PLUGIN_COLLECTION_CLEANUP.getCleanUpRoutes()}
                     </>,
                   ),
                   ...getCollectionTimelineRoutes(),
                 ],
               },
 
-              {
-                path: "dashboard/entity/:entity_id/*",
-                element: createEntityIdRedirect({
-                  parametersToTranslate: [
-                    {
-                      name: "entity_id",
-                      resourceType: "dashboard",
-                      type: "param",
-                    },
-                    {
-                      name: "tab",
-                      resourceType: "dashboard-tab",
-                      type: "search",
-                    },
-                    {
-                      name: "scrollTo",
-                      resourceType: "dashboard-card",
-                      type: "hash",
-                    },
-                  ],
-                }),
-              },
-
-              {
-                path: "dashboard/:slug",
-                lazy: dashboardApp,
-                children: [
-                  lazyModalRoute("move", dashboardMoveModal),
-                  lazyModalRoute("copy", dashboardCopyModal),
-                  lazyModalRoute("archive", dashboardArchiveModal),
-                ],
-              },
+              getDashboardRoute(),
 
               {
                 path: "/question",
                 children: [
-                  {
-                    path: "/question/entity/:entity_id/*",
-                    element: createEntityIdRedirect({
-                      parametersToTranslate: [
-                        {
-                          name: "entity_id",
-                          resourceType: "card",
-                          type: "param",
-                        },
-                      ],
-                    }),
-                  },
                   { index: true, lazy: queryBuilder },
                   { path: "notebook", lazy: queryBuilder },
                   { path: "ask", lazy: metabotQueryBuilder },

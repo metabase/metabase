@@ -121,7 +121,7 @@ Click on the button next to **Default policy**, and select a [cache invalidation
 
 {% include plans-blockquote.html feature="Database caching" %}
 
-![Database caching settings in the Admin settings under the Performance tab](./images/data-caching-settings.png)
+![Database caching settings in the Admin settings under the Performance tab](https://cdn.metabase.com/docs/f78648238a5e45f2f72a18c39582e8432f4f47c8e8b71879f353b41155277c12/data-caching-settings.png)
 
 Same as the default caching policy, though you can set a caching policy for specific databases.
 
@@ -175,7 +175,7 @@ To clear the cache and refresh the results:
 
 If you're self-hosting Metabase, cached question results will be saved to your [application database](../installation-and-operation/configuring-application-database.md).
 
-If you're using Metabase Cloud, cached question results will be saved to Metabase's servers in the United States (as our Cloud service manages your application database for you.)
+If you're using Metabase Cloud, cached question results will be saved to Metabase's servers and remain in the region your instance is hosted in (as our Cloud service manages your application database for you.)
 
 ## Further reading
 

@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { trackDependencyEntitySelected } from "metabase/common/data-studio/analytics";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   FieldOrderPicker,
   NameDescriptionInput,
@@ -12,11 +13,7 @@ import { ResponsiveButton } from "metabase/metadata/components/ResponsiveButton"
 import { TableFieldList } from "metabase/metadata/components/TableFieldList";
 import { TableSortableFieldList } from "metabase/metadata/components/TableSortableFieldList";
 import { useTableUpdateHandlers } from "metabase/metadata/hooks";
-import {
-  PLUGIN_DEPENDENCIES,
-  PLUGIN_LIBRARY,
-  PLUGIN_REMOTE_SYNC,
-} from "metabase/plugins";
+import { PLUGIN_DEPENDENCIES, PLUGIN_LIBRARY } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import {
@@ -75,9 +72,7 @@ const TableSectionBase = ({
   const readOnly = !table.can_write;
   const isLibraryEnabled = PLUGIN_LIBRARY.isEnabled;
   const isDependencyGraphEnabled = PLUGIN_DEPENDENCIES.isEnabled;
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const getFieldHref = (fieldId: FieldId) => {
     return Urls.dataStudioData({
@@ -109,11 +104,13 @@ const TableSectionBase = ({
     [table.db_id, table.schema, table.id, navigate],
   );
 
+  const isPublished = table.collection != null;
+
   const handlePublishToggle = () => {
     if (!hasLibrary) {
       setModalType("library");
     } else {
-      setModalType(table.is_published ? "unpublish" : "publish");
+      setModalType(isPublished ? "unpublish" : "publish");
     }
   };
 
@@ -165,15 +162,13 @@ const TableSectionBase = ({
                 {canPublish && isLibraryEnabled && !remoteSyncReadOnly && (
                   <Button
                     flex="1"
-                    variant={table.is_published ? "default" : "filled"}
+                    variant={isPublished ? "default" : "filled"}
                     leftSection={
-                      <Icon
-                        name={table.is_published ? "unpublish" : "publish"}
-                      />
+                      <Icon name={isPublished ? "unpublish" : "publish"} />
                     }
                     onClick={handlePublishToggle}
                   >
-                    {table.is_published ? t`Unpublish` : t`Publish`}
+                    {isPublished ? t`Unpublish` : t`Publish`}
                   </Button>
                 )}
 
@@ -205,7 +200,7 @@ const TableSectionBase = ({
                 <TableMetadata table={table} />
               </TableSectionGroup>
 
-              {table.is_published && <TableCollection table={table} />}
+              {isPublished && <TableCollection table={table} />}
             </Stack>
           </Tabs.Panel>
 
@@ -312,13 +307,7 @@ const TableSectionBase = ({
 };
 
 function TableLink({ table }: { table: Table }) {
-  const url =
-    Urls.modelToUrl({
-      id: Number(table.id),
-      name: table.name,
-      model: "table",
-      database: { id: table.db_id },
-    }) ?? "#";
+  const url = Urls.table({ id: table.id, name: table.display_name });
 
   return (
     <Tooltip label={t`Go to this table`} position="top">

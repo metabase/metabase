@@ -2,13 +2,14 @@
   (:require
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
-   [metabase.content-verification.core :as moderation]
+   [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.test-util :as tools.tu]
    [metabase.metabot.tools.util :as metabot.tools.util]
    [metabase.permissions.models.permissions :as perms]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -218,16 +219,16 @@
                                                           :collection_id (:id metabot-coll)
                                                           :use_verified_content false}]
           ;; Mark some content as verified
-          (moderation/create-review! {:moderated_item_id (:id verified-model)
-                                      :moderated_item_type "card"
-                                      :moderator_id (mt/user->id :crowberto)
-                                      :status "verified"
-                                      :text "This is verified"})
-          (moderation/create-review! {:moderated_item_id (:id verified-metric)
-                                      :moderated_item_type "card"
-                                      :moderator_id (mt/user->id :crowberto)
-                                      :status "verified"
-                                      :text "This is verified"})
+          (moderation-review/create-moderation-reviews! [{:moderated_item_id (:id verified-model)
+                                                          :moderated_item_type "card"
+                                                          :moderator_id (mt/user->id :crowberto)
+                                                          :status "verified"
+                                                          :text "This is verified"}])
+          (moderation-review/create-moderation-reviews! [{:moderated_item_id (:id verified-metric)
+                                                          :moderated_item_type "card"
+                                                          :moderator_id (mt/user->id :crowberto)
+                                                          :status "verified"
+                                                          :text "This is verified"}])
           (testing "metabot with use_verified_content=true sees only verified content"
             (let [result (mt/with-test-user :crowberto
                            (metabot.tools.util/get-metrics-and-models (:id verified-metabot)))
@@ -281,8 +282,8 @@
 (deftest get-table-filters-inactive-test
   (testing "get-table only returns active tables"
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table {active-table-id :id} {:db_id db-id, :name "active_table", :active true, :visibility_type nil}
-                   :model/Table {inactive-table-id :id} {:db_id db-id, :name "inactive_table", :active false, :visibility_type nil}]
+                   :model/Table {active-table-id :id} {:db_id db-id, :name "active_table", :active true}
+                   :model/Table {inactive-table-id :id} {:db_id db-id, :name "inactive_table", :active false}]
       (mt/with-current-user (mt/user->id :crowberto)
         (is (= active-table-id (:id (metabot.tools.util/get-table active-table-id :db_id))))
         (is (thrown? clojure.lang.ExceptionInfo
@@ -486,3 +487,27 @@
                 (catch clojure.lang.ExceptionInfo e e))]
     (doseq [handle-error [metabot.tools.util/handle-agent-error metabot.tools.util/handle-agent-or-api-error]]
       (is (identical? error (is (thrown? clojure.lang.ExceptionInfo (handle-error error))))))))
+
+(deftest get-metrics-and-models-follows-mark-official-test
+  (mt/with-premium-features #{:content-verification :official-collections :remote-sync}
+    (mt/with-temp [:model/Collection {official-id :id}   {:authority_level "official"}
+                   :model/Collection {synced-id :id}     {:is_remote_synced true}
+                   :model/Collection {plain-id :id}      {}
+                   :model/Card       {official-card :id} {:type :model :collection_id official-id}
+                   :model/Card       {synced-card :id}   {:type :model :collection_id synced-id}
+                   :model/Card       {verified-card :id} {:type :model :collection_id plain-id}
+                   :model/Card       {plain-card :id}    {:type :model :collection_id plain-id}
+                   :model/ModerationReview _             {:moderated_item_id   verified-card
+                                                          :moderated_item_type "card"
+                                                          :moderator_id        (mt/user->id :crowberto)
+                                                          :status              "verified"
+                                                          :most_recent         true}
+                   :model/Metabot    {metabot-id :id}    {:name "Curated Metabot" :use_verified_content true}]
+      (let [label   {official-card :official, synced-card :synced, verified-card :verified, plain-card :plain}
+            curated #(into #{} (keep (comp label :id)) (metabot.tools.util/get-metrics-and-models metabot-id))]
+        (testing "while synced content is official, a curated Metabot's metrics and models are the synced ones"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+            (is (= #{:synced} (curated)))))
+        (testing "while synced content isn't official, they are the verified ones and those in Official collections"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+            (is (= #{:official :verified} (curated)))))))))

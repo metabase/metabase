@@ -67,7 +67,7 @@
    ;; entity's created_at, denormalized at scan time (immutable ⇒ equals live)
    [:created_at          [:maybe ms/TemporalInstant]]
    ;; whether the caller can trash the entity (curate its collection, or delete a transform)
-   [:can_write           :boolean]
+   [:can_write_entity    :boolean]
    ;; scan-time parent-collection name (the collection sort key); root rows carry the site-locale root
    ;; label. nil when the caller cannot read the scan-time parent or the row predates the migration.
    ;; details.collection stays the live, permission-scoped breadcrumb for navigation.
@@ -536,9 +536,10 @@
    {:keys [ids]} :- [:map {:closed true}
                      [:ids [:sequential {:min 1, :max 500} ms/PositiveInt]]]]
   (let [unique-ids  (distinct ids)
-        invalidated (finding/invalidate-by-ids! unique-ids [:and
-                                                            (api.common/latest-findings-clause)
-                                                            (api.common/visible-findings-clause)])]
+        invalidated (finding/invalidate-findings!
+                     (vec (cd.db/active-finding-ids unique-ids [:and
+                                                                (api.common/latest-findings-clause)
+                                                                (api.common/visible-findings-clause)])))]
     {:invalidated (filterv invalidated unique-ids)
      :skipped     (filterv (complement invalidated) unique-ids)}))
 

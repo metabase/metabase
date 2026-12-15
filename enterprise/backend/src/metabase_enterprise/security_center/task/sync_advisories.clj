@@ -13,7 +13,9 @@
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
+   [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util.log :as log]))
 
@@ -48,35 +50,47 @@
     (try
       (notification/notify-advisory! advisory)
       (catch Exception e
-        (log/warnf "Failed to send repeat notification for advisory %s: %s"
-                   (:advisory_id advisory) (ex-message e))))))
+        (log/errorf "Failed to send repeat notification for advisory %s: %s"
+                    (:advisory_id advisory) (ex-message e))))))
 
 ;;; ----------------------------------------- Sync + evaluate + notify -----------------------------------------------
 
 (defn sync-and-evaluate!
-  "Fetch advisories, re-evaluate all, and send repeat notifications."
+  "Fetch advisories, re-evaluate all, and send repeat notifications. Records the outcome of the run in
+   `security-center-last-sync-attempted-at` and `security-center-last-sync-error`, moves
+   `security-center-last-synced-at` only when the fetch succeeds, and records the running version in
+   `security-center-last-evaluated-version` when the version has a tag."
   []
   (when (premium-features/security-center-enabled?)
     (log/info "Syncing security advisories")
-    (try
-      (fetch/sync-advisories!)
-      (settings/security-center-last-synced-at! (t/offset-date-time))
-      (catch Exception e
-        (log/warnf "Error fetching advisories from HM: %s" (ex-message e))))
-    (try
-      (matching/evaluate-all-advisories!)
-      (catch Exception e
-        (log/warnf "Error re-evaluating advisories: %s" (ex-message e))))
-    (try
-      (send-repeat-notifications!)
-      (catch Exception e
-        (log/warnf "Error sending repeat notifications: %s" (ex-message e))))
+    (let [tag          (:tag config/mb-version-info)
+          attempted-at (t/offset-date-time)
+          sync-error   (try
+                         (fetch/sync-advisories!)
+                         nil
+                         (catch Exception e
+                           (log/error e "Error syncing advisories from HM")
+                           (or (ex-message e) (str e))))]
+      (try
+        (matching/evaluate-all-advisories!)
+        (catch Exception e
+          (log/warnf "Error re-evaluating advisories: %s" (ex-message e))))
+      (try
+        (send-repeat-notifications!)
+        (catch Exception e
+          (log/errorf "Error sending repeat notifications: %s" (ex-message e))))
+      (setting/set-many!
+       (cond-> {:security-center-last-sync-attempted-at attempted-at
+                :security-center-last-sync-error        sync-error}
+         (nil? sync-error) (assoc :security-center-last-synced-at attempted-at)
+         tag               (assoc :security-center-last-evaluated-version tag))))
     (metrics/refresh-metrics!)))
 
 (task/defjob SyncAdvisories
   "Periodically fetch and re-evaluate security advisories."
   {:saved-class "metabase_enterprise.security_center.task.sync_advisories.SyncAdvisories"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_]
   (sync-and-evaluate!))
 
@@ -96,9 +110,17 @@
                      (cron/cron-schedule cron-str)
                      (cron/with-misfire-handling-instruction-do-nothing))))]
       (task/schedule-task! job trigger)
+      (let [tag (:tag config/mb-version-info)]
+        (cond
+          ;; first run of the feature: sync right away to seed advisories
+          (not (settings/security-center-last-synced-at))
+          (task/trigger-now! (jobs/key job-key))
+
+          ;; statuses were computed for another version: re-evaluate on this node, which runs the new version. A build
+          ;; without a tag skips this, so it neither re-evaluates on every start nor clears the stored version.
+          (and tag (not= tag (settings/security-center-last-evaluated-version)))
+          (do (matching/evaluate-all-advisories!)
+              (settings/security-center-last-evaluated-version! tag))))
       ;; Populate metrics from existing appdb state so freshness and vulnerability
       ;; gauges survive restarts without waiting for the next scheduled sync.
-      (metrics/refresh-metrics!)
-      ;; on first run of the feature, we sync immediately to seed advisories
-      (when-not (settings/security-center-last-synced-at)
-        (task/trigger-now! (jobs/key job-key))))))
+      (metrics/refresh-metrics!))))

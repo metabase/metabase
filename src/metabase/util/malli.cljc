@@ -57,13 +57,36 @@
    [:items       {:optional true} [:ref ::json-schema-doc]]
    [:properties  {:optional true} [:map-of :string [:ref ::json-schema-doc]]]])
 
+(mr/def ::object
+  "An object of any class, for code that holds or prints a value and never reads into it."
+  [:fn {:error/message "an object"} some?])
+
+(mr/def ::value.object
+  [:map {:closed false, :description "a map of any keys"}])
+
+(mr/def ::value
+  "A value of a basic type: nil, a scalar, a map, or a collection of such values."
+  [:or
+   :nil
+   :boolean
+   :string
+   :keyword
+   :symbol
+   number?
+   :uuid
+   inst?
+   #?(:clj  [:fn {:error/message "a temporal value", :json-schema {:type "string", :format "date-time"}} #(instance? java.time.temporal.Temporal %)]
+      :cljs [:fn {:error/message "a temporal value", :json-schema {:type "string", :format "date-time"}} (constantly false)])
+   ::value.object
+   [:sequential [:ref ::value]]
+   [:set [:ref ::value]]])
+
 (def ^:private SchemaProperties
   "The malli schema properties [[with]] is actually asked to attach."
   [:map {:closed true}
-   [:description          {:optional true} [:or :string localized-string-schema]]
-   [:decode/api           {:optional true} ifn?]
-   [:json-schema          {:optional true} ::json-schema-doc]
-   [::mr/deliberately-open {:optional true} :boolean]])
+   [:description {:optional true} [:or :string localized-string-schema]]
+   [:decode/api  {:optional true} ifn?]
+   [:json-schema {:optional true} ::json-schema-doc]])
 
 (metabase.util.malli/defn with
   "Update a malli schema with an arbitrary map of properties"
@@ -113,13 +136,16 @@
      [multifn dispatch-value & fn-tail]
      (let [dispatch-value-symb (gensym "dispatch-value-")
            error-context-symb  (gensym "error-context-")
-           instrument? (mu.fn/instrument-ns? *ns*)]
+           level               (mu.fn/instrumentation *ns*)]
        `(let [~dispatch-value-symb ~dispatch-value
-              ~error-context-symb  {:fn-name        '~(or (some-> (resolve multifn) symbol)
-                                                          (symbol multifn))
-                                    :dispatch-value ~dispatch-value-symb}
-              f#                   ~(if instrument?
-                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail))
+              ~error-context-symb  ~(mu.fn/instrumented-error-context
+                                     {:fn-name        (list 'quote (or (some-> (resolve multifn) symbol)
+                                                                       (symbol multifn)))
+                                      :dispatch-value dispatch-value-symb}
+                                     level)
+              f#                   ~(if level
+                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail)
+                                                                  {:args-only? (= level :args-only)})
                                       (mu.fn/deparameterized-fn-form :clj (mu.fn/parse-fn-tail fn-tail)))]
           (.addMethod ~(vary-meta multifn assoc :tag 'clojure.lang.MultiFn)
                       ~dispatch-value-symb

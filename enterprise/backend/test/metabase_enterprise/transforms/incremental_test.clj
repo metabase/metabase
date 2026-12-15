@@ -26,6 +26,16 @@
    [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2]))
 
+(def ^:private transforms-test
+  "A private copy of [[transforms-dataset/transforms-test]]. The tests here insert rows into its `transforms_products`
+  table and delete them afterwards. The shared dataset is static, and drivers like Snowflake, BigQuery and MotherDuck
+  share static datasets between concurrent CI jobs, so tests elsewhere that read `transforms_products` would see the
+  extra rows. With `:static false` each test run gets its own copy. It needs its own name too, because the app DB finds
+  dataset databases by name."
+  (-> transforms-dataset/transforms-test
+      (assoc :database-name "transforms-incremental-test")
+      (assoc-in [:options :static] false)))
+
 (def checkpoint-configs
   {:integer {:field-name "id"
              :template-tag-type :number
@@ -40,11 +50,11 @@
               :expected-initial-checkpoint #t "2024-01-16T10:00:00Z"
               :expected-second-checkpoint #t "2024-01-20T10:00:00Z"}})
 
-(defn- valid-checkpoint-transform-combo?
-  "Check if a checkpoint type and transform type combination is valid.
-   With table tag expansion, all combinations are now supported."
-  [_checkpoint-type _transform-type]
-  true)
+(def ^:private test-combinations
+  "The 9 checkpoint type and transform type pairs, split over the three loop tests."
+  {:run-twice                    [[:integer :python] [:float :native] [:temporal :mbql]]
+   :switch-incremental-to-non    [[:integer :native] [:float :mbql] [:temporal :python]]
+   :switch-non-incremental-to-in [[:integer :mbql] [:float :python] [:temporal :native]]})
 
 (defn- build-table-query-with-order-by
   "Wraps the original build-table-query to add ORDER BY for deterministic test results."
@@ -257,7 +267,7 @@
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :hosting}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "incremental_test")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [field-name]} checkpoint-config
@@ -284,13 +294,11 @@
 
 (deftest run-incremental-transform-twice-test
   (testing "Running an incremental transform twice processes only new data on second run"
-    (doseq [checkpoint-type [:integer :float :temporal]
-            transform-type [:native :mbql :python]
-            :when (valid-checkpoint-transform-combo? checkpoint-type transform-type)]
+    (doseq [[checkpoint-type transform-type] (:run-twice test-combinations)]
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "incremental_twice")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [expected-initial-checkpoint expected-second-checkpoint]} checkpoint-config
@@ -339,7 +347,7 @@
   (testing "POST /api/transform/:id/reset-checkpoint clears the checkpoint and forces a full reprocess"
     (mt/test-drivers (test-drivers)
       (mt/with-premium-features #{:transforms-basic :hosting}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table (target-table-gen "reset_checkpoint")]
             (let [checkpoint-config (get checkpoint-configs :integer)
                   transform-payload (make-incremental-transform-payload "Reset Checkpoint Transform" target-table :mbql checkpoint-config)]
@@ -362,13 +370,11 @@
 
 (deftest switch-incremental-to-non-incremental-test
   (testing "Switching an incremental transform to non-incremental overwrites data"
-    (doseq [checkpoint-type [:integer :float :temporal]
-            transform-type [:native :mbql :python]
-            :when (valid-checkpoint-transform-combo? checkpoint-type transform-type)]
+    (doseq [[checkpoint-type transform-type] (:switch-incremental-to-non test-combinations)]
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "switch_incr_to_non_incr")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [expected-initial-checkpoint]} checkpoint-config
@@ -415,13 +421,11 @@
 
 (deftest switch-non-incremental-to-incremental-test
   (testing "Switching a non-incremental transform to incremental computes checkpoint from existing data"
-    (doseq [checkpoint-type [:integer :float :temporal]
-            transform-type [:native :mbql :python]
-            :when (valid-checkpoint-transform-combo? checkpoint-type transform-type)]
+    (doseq [[checkpoint-type transform-type] (:switch-non-incremental-to-in test-combinations)]
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "switch_non_incr_to_incr")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [expected-initial-checkpoint]} checkpoint-config
@@ -482,7 +486,7 @@
   (testing "Transform fails at runtime with unsupported checkpoint column type"
     (mt/test-drivers #{:postgres}
       (mt/with-premium-features #{:transforms-basic :hosting}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table "unsupported_type_test"]
             (let [name-field-id (mt/id :transforms_products :name)
                   table-id (mt/id :transforms_products)
@@ -508,7 +512,7 @@
 (deftest empty-table-test
   (mt/test-drivers #{:postgres}
     (mt/with-premium-features #{:transforms-basic}
-      (mt/dataset transforms-dataset/transforms-test
+      (mt/dataset transforms-test
         (with-transform-cleanup! [target-table "empty_table_target"]
           (let [db-id   (mt/id)
                 db-spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))
@@ -539,7 +543,7 @@
   (testing "Transform with non-existent checkpoint-filter-field-id fails gracefully"
     (mt/test-drivers #{:postgres}
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table "missing_field_target"]
             (let [db-id   (mt/id)
                   table-id (mt/id :transforms_products)
@@ -564,7 +568,7 @@
   (testing "Transform with inactive checkpoint field fails gracefully"
     (mt/test-drivers #{:postgres}
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table "inactive_field_target"]
             (let [db-id   (mt/id)
                   table-id (mt/id :transforms_products)
@@ -594,7 +598,7 @@
 (deftest changing-query-keeps-checkpoint-test
   (mt/test-drivers #{:postgres}
     (mt/with-premium-features #{:transforms-basic}
-      (mt/dataset transforms-dataset/transforms-test
+      (mt/dataset transforms-test
         (with-transform-cleanup! [target-table "change_table_target"]
           (let [db-id   (mt/id)
                 db-spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))
@@ -639,7 +643,7 @@
       (testing (format "with %s checkpoint" (name checkpoint-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "native_table_tag")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [field-name expected-initial-checkpoint]} checkpoint-config
@@ -693,7 +697,7 @@
     ;; live table, so `apply-target-indexes!`'s full-rebuild gate skips it (a broken gate would re-create them).
     (mt/test-drivers (incremental-index-test-drivers)
       (mt/with-premium-features #{:transforms-basic :transforms-python}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (let [{:keys [indexes expected physical-indexes]} (index-util/driver-cases driver/*driver*)
                 checkpoint-config (:integer checkpoint-configs)
                 checkpoint-field  (:field-name checkpoint-config)]
@@ -727,7 +731,7 @@
     ;; broken pending-changes gate would leave this run an append and the index would never reach the warehouse.
     (mt/test-drivers (incremental-index-test-drivers)
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (let [{:keys [expected physical-indexes indexes]} (index-util/driver-cases driver/*driver*)
                 checkpoint-config (:integer checkpoint-configs)
                 checkpoint-field  (:field-name checkpoint-config)]

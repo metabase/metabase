@@ -10,17 +10,14 @@ import {
   useUserKeyValue,
 } from "metabase/current-user";
 import { useDataStudioSettings } from "metabase/data-studio/settings/hooks/use-data-studio-settings";
-import {
-  AreaLayout,
-  AreaTab,
-  AreaTabGroup,
-} from "metabase/nav/components/AreaLayout";
+import { AreaLayout } from "metabase/nav/components/AreaLayout";
+import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
+import { AreaLayoutTabGroup } from "metabase/nav/components/AreaLayoutTabGroup";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { canAccessTransforms as canAccessTransformsSelector } from "metabase/transforms/selectors";
-import { Badge } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { getCurrentTab } from "./utils";
@@ -60,7 +57,7 @@ export function DataStudioLayout() {
 
   const upperNav = (
     <>
-      <AreaTab
+      <AreaLayoutTab
         label={t`Guide`}
         icon="book_open"
         to={Urls.dataStudioGuide()}
@@ -68,9 +65,9 @@ export function DataStudioLayout() {
         showLabel={isNavbarOpened}
       />
 
-      <AreaTabGroup label={t`Data`} showLabel={isNavbarOpened}>
+      <AreaLayoutTabGroup label={t`Data`} showLabel={isNavbarOpened}>
         {canAccessDataModel && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Connected data`}
             icon="database"
             to={Urls.dataStudioData()}
@@ -79,92 +76,60 @@ export function DataStudioLayout() {
           />
         )}
         {shouldShowTransforms && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Data transformation`}
             icon="transform"
             to={Urls.transformList()}
             isSelected={currentTab === "transforms"}
             showLabel={isNavbarOpened}
-            rightSection={
-              <PLUGIN_REMOTE_SYNC.ChangesBadge
-                target={{ type: "area", area: "transforms" }}
-              />
-            }
           />
         )}
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
 
-      <AreaTabGroup label={t`Library`} showLabel={isNavbarOpened}>
-        <AreaTab
+      <AreaLayoutTabGroup label={t`Library`} showLabel={isNavbarOpened}>
+        <AreaLayoutTab
           label={t`Semantic layer`}
           icon="repository"
           to={Urls.dataStudioLibrary()}
           isSelected={currentTab === "library"}
           showLabel={isNavbarOpened}
-          rightSection={
-            hasLibraryFeature ? (
-              <PLUGIN_REMOTE_SYNC.ChangesBadge
-                target={{ type: "area", area: "library" }}
-              />
-            ) : undefined
-          }
           isGated={!hasLibraryFeature}
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`SQL snippets`}
           icon="snippet"
           to={Urls.dataStudioSnippets()}
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
-          rightSection={
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "area", area: "snippets" }}
-            />
-          }
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`Data actions`}
           icon="bolt"
           to={Urls.dataStudioActions()}
           isSelected={currentTab === "actions"}
           showLabel={isNavbarOpened}
-          rightSection={
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "area", area: "data-actions" }}
-            />
-          }
         />
         {isAdmin && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Data apps`}
             icon="app"
             to={Urls.dataStudioDataApps()}
             isSelected={currentTab === "data-apps"}
             showLabel={isNavbarOpened}
-            rightSection={
-              PLUGIN_DATA_APPS.isEnabled && isNavbarOpened ? (
-                <Badge color="brand">{t`Beta`}</Badge>
-              ) : null
-            }
             isGated={!PLUGIN_DATA_APPS.isEnabled}
           />
         )}
-        <AreaTab
+        <AreaLayoutTab
           label={t`Glossary`}
           icon="glossary"
           to={Urls.dataStudioGlossary()}
           isSelected={currentTab === "glossary"}
           showLabel={isNavbarOpened}
-          rightSection={
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "area", area: "glossary" }}
-            />
-          }
         />
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
 
-      <AreaTabGroup label={t`Tools`} showLabel={isNavbarOpened}>
-        <AreaTab
+      <AreaLayoutTabGroup label={t`Tools`} showLabel={isNavbarOpened}>
+        <AreaLayoutTab
           label={t`Schema viewer`}
           icon="network"
           to={Urls.dataStudioSchemaViewer()}
@@ -172,7 +137,7 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasSchemaViewerFeature}
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`Dependency graph`}
           icon="dependencies"
           to={Urls.dependencyGraph()}
@@ -180,7 +145,7 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasDependenciesFeature}
         />
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
     </>
   );
 
@@ -192,14 +157,18 @@ export function DataStudioLayout() {
             isNavbarOpened={isNavbarOpened}
             onClick={() => setIsRemoteSyncSettingsOpen(true)}
           />
+          <PLUGIN_REMOTE_SYNC.WorktreesNavItem
+            isNavbarOpened={isNavbarOpened}
+            isSelected={currentTab === "worktrees"}
+          />
           <PLUGIN_REMOTE_SYNC.SettingsModal
             opened={isRemoteSyncSettingsOpen}
             onClose={() => setIsRemoteSyncSettingsOpen(false)}
           />
         </>
       ) : (
-        <AreaTab
-          label={t`Remote sync`}
+        <AreaLayoutTab
+          label={t`Git integration`}
           icon="git_branch"
           to={Urls.dataStudioGitSync()}
           isSelected={currentTab === "git-sync"}
@@ -208,7 +177,7 @@ export function DataStudioLayout() {
         />
       )}
       {settings.length > 0 && (
-        <AreaTab
+        <AreaLayoutTab
           label={t`Settings`}
           icon="gear"
           to={Urls.dataStudioSettings()}

@@ -2,10 +2,10 @@
   "Utility functions for common operations on drivers."
   (:refer-clojure :exclude [mapv empty? not-empty some])
   (:require
+   [clj-http.client :as http]
    [clojure.core.memoize :as memoize]
    [clojure.set :as set]
    [clojure.string :as str]
-   [environ.core :as env]
    [metabase.app-db.core :as mdb]
    [metabase.auth-provider.core :as auth-provider]
    [metabase.config.core :as config]
@@ -21,10 +21,11 @@
    [metabase.query-processor.error-type :as qp.error-type]
    ;; the legacy QP pipeline still conveys the metadata provider via the ambient store; no MBQL 5 path yet
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
+   [metabase.startup.core :as startup]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
-   [metabase.util.i18n :refer [deferred-tru trs]]
+   [metabase.util.i18n :refer [deferred-tru trs tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -33,9 +34,10 @@
    [ring.util.codec :as codec])
   (:import
    (java.io ByteArrayInputStream)
-   (java.security KeyFactory KeyStore PrivateKey)
+   (java.security KeyFactory KeyStore PrivateKey SecureRandom)
    (java.security.cert Certificate CertificateFactory X509Certificate)
    (java.security.spec PKCS8EncodedKeySpec)
+   (java.util ArrayList Collections)
    (javax.net SocketFactory)
    (javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory X509TrustManager)))
 
@@ -57,29 +59,39 @@
     (when (number? exp)
       (long (* exp 1000)))))
 
-(def ^:private wif-provider->env-key
-  {"AWS"   :aws-web-identity-token-file
-   "AZURE" :azure-federated-token-file})
+(defn- http-get-with-one-retry [url opts]
+  (try (http/get url opts)
+       (catch Exception _ (http/get url opts))))
 
-(defn- env-key->env-var ^String [k]
-  (-> k name u/upper-case-en (str/replace \- \_)))
+(defn- fetch-gcp-identity-token [audience]
+  (let [url (format "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=%s"
+                    (codec/url-encode audience))
+        {:keys [status body]} (http-get-with-one-retry url {:headers          {"Metadata-Flavor" "Google"}
+                                                            :socket-timeout   3000
+                                                            :conn-timeout     3000
+                                                            :throw-exceptions false})]
+    (if (= 200 status)
+      (or (not-empty body)
+          (throw (ex-info "GCP metadata server returned 200 with no body"
+                          {:provider "GCP" :status status})))
+      (throw (ex-info (format "GCP metadata server returned status %d" status)
+                      {:provider "GCP" :status status})))))
 
-(defn wif-ambient-token-file
-  "Trimmed contents of the file named by the conventional env var for WIF `provider`; see
-  [[wif-provider->env-key]] for supported providers. Throws for an unsupported provider, an unset
-  env var, or a path not in `readable-paths`."
-  [provider]
-  (let [env-key (or (get wif-provider->env-key provider)
-                    (throw (ex-info (format "Unsupported WIF provider for file-based acquisition: %s"
-                                            (pr-str provider))
-                                    {:provider provider
-                                     :supported-providers (set (keys wif-provider->env-key))})))
-        path    (or (not-empty (env/env env-key))
-                    (let [env-var (env-key->env-var env-key)]
-                      (throw (ex-info (format "WIF %s requires %s to name the projected-token file"
-                                              provider env-var)
-                                      {:provider provider :env-var env-var}))))]
-    (-> path system/ensure-readable-path! slurp str/trim)))
+(defn wif-ambient-token-http
+  "Trimmed token minted by the local cloud metadata server for WIF `provider` with the given
+  `audience`.
+
+  Throws for an unsupported provider, a blank audience, or a non-200 metadata-server response.
+  Retries once on exception (metadata endpoints occasionally blip); does not retry non-200 status codes."
+  [provider audience]
+  (case provider
+    "GCP" (do
+            (when (str/blank? audience)
+              (throw (ex-info "WIF GCP requires an audience" {:provider provider})))
+            (-> (fetch-gcp-identity-token audience) str/trim))
+    (throw (ex-info (format "Unsupported WIF provider for HTTP-based acquisition: %s"
+                            (pr-str provider))
+                    {:provider provider}))))
 
 (def ^:private connection-error-messages
   "Generic error messages that drivers should return in their implementation
@@ -173,29 +185,49 @@
   through the SSH tunnel -- while resolving an auth provider (see [[fetch-and-incorporate-auth-provider-details]])."
   [:http-auth-url :oauth-token-url])
 
+(def ^:private file-database-drivers
+  "The drivers whose database can be a local file, and whose connection details may therefore name no host. A driver
+  that derives from one of them counts as one of them."
+  #{:h2 :sqlite})
+
+(defn- file-database-driver?
+  "Whether `driver` is, or derives from, one of [[file-database-drivers]]."
+  [driver]
+  (boolean (some #(isa? driver/hierarchy driver %) file-database-drivers)))
+
 (defn- hosts-metabase-will-connect-to
-  "The hosts Metabase itself resolves and connects to for `details`. With an SSH tunnel enabled Metabase connects to
-  the tunnel server and the tunnel server resolves the warehouse host on the far side, so `:host` is (legitimately)
-  often `localhost` there and only `:tunnel-host` is ours to check. That only holds for a driver that actually routes
-  its connection through the tunnel -- details are an open map, and for a driver that ignores the `:tunnel-*` keys
-  (BigQuery) believing them would leave the host it really connects to unchecked.
+  "The hosts Metabase itself resolves and connects to for `details`, as a map of two vectors:
+
+  - `:direct`, the hosts Metabase opens the connection to. With an SSH tunnel enabled Metabase connects to the tunnel
+    server and the tunnel server resolves the warehouse host on the far side, so `:host` is (legitimately) often
+    `localhost` there and only `:tunnel-host` is ours to check. That only holds for a driver that actually routes its
+    connection through the tunnel -- details are an open map, and for a driver that ignores the `:tunnel-*` keys
+    (BigQuery) believing them would leave the host it really connects to unchecked.
+  - `:named`, the hosts named in the client's connection parameters and the auth-provider URLs Metabase fetches.
 
   Eager on purpose: [[validate-connection-hosts!]] turns a failure to extract the hosts into a refusal, which it can
   only do if the failure happens at the call and not later, when a lazy sequence is walked."
   [driver details]
-  (into []
-        cat
-        [(if (and (:tunnel-enabled details)
-                  (driver/routes-connection-through-ssh-tunnel? driver))
-           (driver/hosts-from-details details [:tunnel-host])
-           ;; Fail closed if loading the driver or extracting its hosts fails. Falling back to generic keys here could
-           ;; turn a bug in a driver's implementation into an unchecked connection.
-           (vec (driver/connection-hosts driver details)))
-         ;; deliberately outside the tunnel branch: a tunnel rewrites the host detail, but the client still honors a
-         ;; host named in its connection parameters, so those are checked either way
-         (driver/connection-parameter-hosts driver details)
-         (when (:use-auth-provider details)
-           (driver/hosts-from-details details auth-provider-url-detail-keys))]))
+  {:direct (if (and (:tunnel-enabled details)
+                    (driver/routes-connection-through-ssh-tunnel? driver))
+             (driver/hosts-from-details details [:tunnel-host])
+             ;; Fail closed if loading the driver or extracting its hosts fails. Falling back to generic keys here could
+             ;; turn a bug in a driver's implementation into an unchecked connection.
+             (vec (driver/connection-hosts driver details)))
+   ;; deliberately outside the tunnel branch: a tunnel rewrites the host detail, but the client still honors a host
+   ;; named in its connection parameters, so those are checked either way
+   :named  (into []
+                 cat
+                 [(driver/connection-parameter-hosts driver details)
+                  (when (:use-auth-provider details)
+                    (driver/hosts-from-details details auth-provider-url-detail-keys))])})
+
+(defn- no-direct-host-exception []
+  (let [message (tru "These connection details name no host that Metabase can check against the network policy.")]
+    (ex-info message
+             {:status-code 400
+              :message     message
+              :errors      {:host (tru "check your host settings")}})))
 
 (defn- blocked-network-address-exception []
   (let [message (str (deferred-tru "Cannot connect to a private or internal network address."))]
@@ -242,6 +274,23 @@
                   (:is_attached_dwh database))
                 (premium-features/has-attached-dwh?))))
 
+(mu/defn stub? :- :boolean
+  "Whether `database` is a stub: a placeholder whose connection details were removed or never given, which Metabase
+  does not connect to. `database` is a Toucan row (`:is_stub`) or a Lib metadata database (`:is-stub`); a row selected
+  without that column counts as not a stub."
+  [database :- :map]
+  (boolean (if (= (:lib/type database) :metadata/database)
+             (:is-stub database)
+             (:is_stub database))))
+
+(mu/defn check-not-stub :- :nil
+  "Throw a 400 if `database` is a [[stub?]]."
+  [database :- :map]
+  (when (stub? database)
+    (throw (ex-info
+            (tru "This database is a placeholder with no connection details, so Metabase does not connect to it.")
+            {:status-code 400, :database-id (:id database)}))))
+
 (defn do-with-database-network-policy
   "Impl for [[with-database-network-policy]]."
   [database thunk]
@@ -268,7 +317,10 @@
 
 (defn validate-connection-hosts!
   "Throw a 400 if `details` would have Metabase open a connection to an address disallowed by
-  [[driver.settings/warehouse-allowed-networks]]. Returns nil when the details are acceptable."
+  [[driver.settings/warehouse-allowed-networks]]. Under a policy other than `allow-all`, also throw a 400 when the
+  details name no host that Metabase connects to directly, unless `driver` is, or derives from, one of
+  [[file-database-drivers]]; hosts in connection parameters and auth-provider URLs do not count. Returns nil when the
+  details are acceptable."
   [driver details]
   (let [policy (effective-warehouse-allowed-networks)]
     (when (not= policy :allow-all)
@@ -276,8 +328,12 @@
                     (hosts-metabase-will-connect-to driver details)
                     (catch Throwable e
                       (log/error e "Could not determine the hosts a connection to this database would open")
-                      (throw (unknown-connection-hosts-exception e))))]
-        (when (some #(not (u.http/host-allowed-for-network-policy? policy %)) hosts)
+                      (throw (unknown-connection-hosts-exception e))))
+            {:keys [direct named]} hosts]
+        (when (and (empty? direct)
+                   (not (file-database-driver? driver)))
+          (throw (no-direct-host-exception)))
+        (when (some #(not (u.http/host-allowed-for-network-policy? policy %)) (concat direct named))
           (throw (blocked-network-address-exception)))))))
 
 (defn- fold-case
@@ -291,19 +347,64 @@
                 ^[StringBuffer] StringBuilder/.append)
       (str)))
 
-(defn- normalize-connection-parameter
+(defn normalize-connection-parameter
   "Normalize `s` for matching against [[driver/disallowed-connection-parameters]]: percent escapes decoded once, case
   folded the way `equalsIgnoreCase` does, and `_ . - +` and whitespace removed."
   [s]
   ;; (?U) makes \s match Unicode whitespace too
   (-> (codec/percent-decode (str s)) fold-case (str/replace #"(?U)[_.\-+\s]" "")))
 
+(defn- parse-operator-allowed-connection-parameters
+  "Parse `driver=Name,Name;driver=Name` into `{driver [Name ...]}`."
+  [s]
+  (reduce
+   (fn [acc entry]
+     (let [[driver-name names] (str/split entry #"=" 2)
+           driver-name         (str/trim (str driver-name))
+           names               (into [] (comp (map str/trim) (remove str/blank?)) (str/split (str names) #","))]
+       (when (or (str/blank? driver-name) (empty? names))
+         (throw (ex-info (str "MB_ALLOW_CONNECTION_PARAMETERS expects driver=Parameter[,Parameter...][;driver=...], "
+                              "but got " (pr-str s))
+                         {:value s})))
+       (update acc (keyword driver-name) (fnil into []) names)))
+   {}
+   (remove str/blank? (str/split (str s) #";"))))
+
+(defn- operator-allowed-connection-parameters
+  "Driver keyword -> names from its [[driver/disallowed-connection-parameters]] that the operator has allowed anyway,
+  with [[driver.settings/allow-connection-parameters]]."
+  []
+  (parse-operator-allowed-connection-parameters (driver.settings/allow-connection-parameters)))
+
+(defn- check-operator-allowed-connection-parameters
+  "Throw unless every driver in `allowed` is registered. Logs a warning for each parameter allowed."
+  [allowed]
+  (doseq [[driver names] allowed]
+    (when-not (driver/available? driver)
+      (throw (ex-info (format "MB_ALLOW_CONNECTION_PARAMETERS names unknown driver %s" (name driver))
+                      {:driver driver})))
+    (doseq [n names]
+      (log/warnf "Allowing disallowed connection parameter %s for %s databases (MB_ALLOW_CONNECTION_PARAMETERS)"
+                 n (name driver)))))
+
+;; Startup validations run after plugins are loaded, so plugin drivers are registered by then. Stops the boot on a
+;; malformed value, which would otherwise make every connection-parameter check throw, and on an unknown driver,
+;; which would otherwise be ignored.
+(defmethod startup/def-startup-validation! ::allow-connection-parameters [_]
+  (check-operator-allowed-connection-parameters (operator-allowed-connection-parameters)))
+
 (defn disallowed-connection-parameter
   "The first name in [[driver/disallowed-connection-parameters]] that the string `s` contains, after both are
-  normalized by [[normalize-connection-parameter]], or nil when it contains none."
+  normalized by [[normalize-connection-parameter]], or nil when it contains none. Names the operator allowed with
+  `MB_ALLOW_CONNECTION_PARAMETERS` are skipped."
   [driver s]
-  (let [s (normalize-connection-parameter s)]
-    (some #(when (str/includes? s (normalize-connection-parameter %)) %)
+  (let [s       (normalize-connection-parameter s)
+        allowed (delay (into #{}
+                             (map normalize-connection-parameter)
+                             (get (operator-allowed-connection-parameters) (keyword driver))))]
+    (some #(let [n (normalize-connection-parameter %)]
+             (when (and (str/includes? s n) (not (@allowed n)))
+               %))
           (driver/disallowed-connection-parameters driver))))
 
 (def ^:private url-separators
@@ -475,7 +576,7 @@
   instance that is incorrect. I don't have the time to fix every single incorrect usage, so we'll just log an error
   and move on for now."
   [driver   :- :keyword
-   feature  :- :keyword
+   feature  :- ::driver/feature
    database :- [:maybe ::warehouses.schema/database-or-metadata]]
   (let [database (some-> database ensure-lib-database)
         f        (if *memoize-supports?* memoized-supports?* supports?*)]
@@ -1101,13 +1202,15 @@
 (defn random-workspace-password
   "Generate a random password suitable for most database engines.
    Ensures the password contains characters from all sets (uppercase, lowercase, digits, special)
-   by cycling through the character sets. Result is shuffled for randomness."
+   by cycling through the character sets. Result is shuffled for randomness.
+   Every random draw comes from `SecureRandom`, since the password guards a database login."
   []
-  (->> (cycle workspace-password-char-sets)
-       (take (+ 32 (rand-int 32)))
-       (map rand-nth)
-       shuffle
-       (apply str)))
+  (let [rng   (SecureRandom.)
+        chars (ArrayList. ^java.util.Collection
+               (map (fn [^String char-set] (.charAt char-set (.nextInt rng (count char-set))))
+                    (take (+ 32 (.nextInt rng 32)) (cycle workspace-password-char-sets))))]
+    (Collections/shuffle chars rng)
+    (apply str chars)))
 
 (defn- redact-msg
   "Replace all `secrets` in `msg` with `****`."

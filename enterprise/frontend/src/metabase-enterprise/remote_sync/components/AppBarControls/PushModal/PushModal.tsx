@@ -1,7 +1,7 @@
 import { t } from "ttag";
 import * as Yup from "yup";
 
-import { getErrorMessage } from "metabase/api/utils";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import {
   Form,
   FormErrorMessage,
@@ -17,7 +17,6 @@ import {
   FocusTrap,
   Group,
   List,
-  Loader,
   Modal,
   Radio,
   Stack,
@@ -38,7 +37,6 @@ import { getDefaultCommitMessage } from "./utils";
 
 type PushModalProps = {
   opened: boolean;
-  branch: string;
   onTaskStarted: (task: SyncTask) => void;
   onClose: () => void;
 };
@@ -50,39 +48,28 @@ type PushFormValues = {
   strategy: PushStrategy;
 };
 
-const getPushSchema = () =>
-  Yup.object({
+function getPushSchema() {
+  return Yup.object({
     message: Yup.string(),
     strategy: Yup.string().oneOf(["merge", "overwrite"]),
   });
+}
 
-export const PushModal = ({
-  opened,
-  branch,
-  onTaskStarted,
-  onClose,
-}: PushModalProps) => (
-  <Modal opened={opened} title={t`Push changes`} size="lg" onClose={onClose}>
-    <FocusTrap.InitialFocus />
-    <PushModalBody
-      branch={branch}
-      onTaskStarted={onTaskStarted}
-      onClose={onClose}
-    />
-  </Modal>
-);
+export function PushModal({ opened, onTaskStarted, onClose }: PushModalProps) {
+  return (
+    <Modal opened={opened} title={t`Push changes`} size="lg" onClose={onClose}>
+      <FocusTrap.InitialFocus />
+      <PushModalBody onTaskStarted={onTaskStarted} onClose={onClose} />
+    </Modal>
+  );
+}
 
 type PushModalBodyProps = {
-  branch: string;
   onTaskStarted: (task: SyncTask) => void;
   onClose: () => void;
 };
 
-const PushModalBody = ({
-  branch,
-  onTaskStarted,
-  onClose,
-}: PushModalBodyProps) => {
+function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
   const applicationName = useSelector(getApplicationName);
   const defaultMessage = getDefaultCommitMessage(applicationName);
   const {
@@ -96,29 +83,20 @@ const PushModalBody = ({
     data: preflight,
     error: preflightError,
     isFetching: isFetchingPreflight,
-  } = useGetExportPreflightQuery(
-    { branch },
-    { refetchOnMountOrArgChange: true },
-  );
+  } = useGetExportPreflightQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
   const [exportChanges] = useExportChangesMutation();
+  const isFetching = isFetchingChanges || isFetchingPreflight;
   const error = changesError ?? preflightError;
 
-  if (error) {
-    return (
-      <Text c="feedback-negative">
-        {getErrorMessage(error, t`Couldn't check the changes to push`)}
-      </Text>
-    );
-  }
-
-  if (isFetchingChanges || isFetchingPreflight || !changes || !preflight) {
-    return <Loader />;
+  if (isFetching || error != null || changes == null || preflight == null) {
+    return <DelayedLoadingAndErrorWrapper loading={isFetching} error={error} />;
   }
 
   const handleSubmit = async ({ message, strategy }: PushFormValues) => {
     const isForce = preflight.has_changes && strategy === "overwrite";
     const { task_id } = await exportChanges({
-      branch,
       message: message.trim() || defaultMessage,
       merge: preflight.has_changes && strategy === "merge",
       force: isForce,
@@ -154,13 +132,13 @@ const PushModalBody = ({
       </Form>
     </FormProvider>
   );
-};
+}
 
 type RemoteChangesProps = {
   preflight: ExportPreflightResponse;
 };
 
-const RemoteChanges = ({ preflight }: RemoteChangesProps) => {
+function RemoteChanges({ preflight }: RemoteChangesProps) {
   const casualties = [
     ...preflight.force_push_casualties.deleted,
     ...preflight.force_push_casualties.overwritten,
@@ -202,22 +180,24 @@ const RemoteChanges = ({ preflight }: RemoteChangesProps) => {
       </FormRadioGroup>
     </Stack>
   );
-};
+}
 
 type LabelListProps = {
   title: string;
   labels: string[];
 };
 
-const LabelList = ({ title, labels }: LabelListProps) => (
-  <Stack gap="xs">
-    <Text c="inherit" fz="inherit">
-      {title}
-    </Text>
-    <List size="sm">
-      {labels.map((label, index) => (
-        <List.Item key={`${label}-${index}`}>{label}</List.Item>
-      ))}
-    </List>
-  </Stack>
-);
+function LabelList({ title, labels }: LabelListProps) {
+  return (
+    <Stack gap="xs">
+      <Text c="inherit" fz="inherit">
+        {title}
+      </Text>
+      <List size="sm">
+        {labels.map((label, index) => (
+          <List.Item key={`${label}-${index}`}>{label}</List.Item>
+        ))}
+      </List>
+    </Stack>
+  );
+}

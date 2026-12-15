@@ -16,6 +16,11 @@ on:
         required: false
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       commit:
         description: "Optional full-length commit SHA-1 hash"
         type: string
@@ -23,8 +28,16 @@ on:
         required: false
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: uberjar.yml
+      map: ${{ inputs.runner-map }}
+
   setup:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       build_editions: ${{ steps.matrix.outputs.build_editions }}
@@ -33,7 +46,7 @@ jobs:
       java_version: ${{ steps.dependencies.outputs.java_version }}
       node_version: ${{ steps.dependencies.outputs.node_version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Check for existing EE uberjar
         id: check-ee
@@ -147,10 +160,10 @@ jobs:
             core.setOutput('node_version', requirements.node);
 
   build:
-    needs: [setup]
+    needs: [setup, runners]
     if: ${{ needs.setup.outputs.build_editions != '[]' }}
     name: build (${{ matrix.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['uberjar - build'] }}
     timeout-minutes: 20
     strategy:
       matrix:
@@ -168,7 +181,7 @@ jobs:
       REUSE_STATS_ID: ${{ fromJson(needs.setup.outputs.reuse || '{}')[matrix.edition].stats || '' }}
     steps:
       - name: Check out the code
-        uses: actions/checkout@v7
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ inputs.commit }}
       # Reuse the JAR of an earlier commit with the same content key (see `setup`). If anything goes wrong, the steps

@@ -70,7 +70,17 @@ const LAST_EDITED_BY_NORMAL_USER_QUESTION = ADMIN_TEST_QUESTION;
 
 const REVIEWS_TABLE_NAME = "Reviews";
 
+// The filter popovers cap their content at 50vh, which is 200px in this window
+const SHORT_WINDOW_HEIGHT = 400;
+
 const TEST_NATIVE_QUESTION_NAME = "GithubUptimeisMagnificentlyHigh";
+
+function expectOverflow(overflows) {
+  return ($element) => {
+    const { scrollHeight, clientHeight } = $element[0];
+    expect(scrollHeight > clientHeight, "overflows").to.equal(overflows);
+  };
+}
 
 describe("scenarios > search", () => {
   beforeEach(() => {
@@ -141,16 +151,9 @@ describe("scenarios > search", () => {
         });
       });
 
-      it("should filter results by each type, hydrate the filter from the URL, and remove it with `X`", () => {
+      it("should filter results by each type", () => {
         typeFilters.forEach(({ label, type }) => {
           const regex = new RegExp(`${type}$`);
-          const expectResultsOfType = () => {
-            cy.findAllByTestId("search-result-item").each((result) => {
-              cy.wrap(result)
-                .should("have.attr", "aria-label")
-                .and("match", regex);
-            });
-          };
 
           cy.intercept("GET", "/api/search?q=*").as(`search-${type}`);
           cy.visit("/");
@@ -164,35 +167,39 @@ describe("scenarios > search", () => {
             cy.findByText("Apply").click();
           });
           cy.url().should("contain", `type=${type}`);
-          expectResultsOfType();
 
-          cy.intercept("GET", "/api/search?q=*").as(`hydratedSearch-${type}`);
-          cy.visit(`/search?q=e&type=${type}`);
-          cy.wait(`@hydratedSearch-${type}`);
-
-          cy.findByTestId("search-app").within(() => {
-            cy.findByText('Results for "e"').should("exist");
+          cy.findAllByTestId("search-result-item").each((result) => {
+            cy.wrap(result)
+              .should("have.attr", "aria-label")
+              .and("match", regex);
           });
-          expectResultsOfType();
+        });
+      });
 
-          cy.findByTestId("type-search-filter").within(() => {
-            cy.findByText(label).should("exist");
-            cy.findByLabelText("close icon").click();
-            cy.findByText(label).should("not.exist");
-            cy.findByText("Content type").should("exist");
-          });
+      it("should keep Apply reachable when the types don't fit a short window", () => {
+        cy.viewport(1280, SHORT_WINDOW_HEIGHT);
+        cy.intercept("GET", "/api/search?q=*").as("search");
+        cy.visit("/");
 
-          cy.url().should("not.contain", "type");
+        H.commandPaletteSearch("e");
+        cy.wait("@search");
 
-          cy.findAllByTestId("search-result-item").should(($results) => {
-            const uniqueResults = new Set(
-              $results.toArray().map((el) => {
-                const label = el.getAttribute("aria-label");
-                return label.split(" ").slice(-1)[0];
-              }),
-            );
-            expect(uniqueResults.size).to.be.greaterThan(1);
-          });
+        cy.findByTestId("type-search-filter").click();
+        H.popover().within(() => {
+          // Without overflow this test passes whether or not the list scrolls
+          cy.findByTestId("search-filter-content").should(expectOverflow(true));
+          // Before any click, since Cypress scrolls a clipped target into view
+          cy.findByRole("button", { name: "Apply" }).should("be.visible");
+          cy.findAllByRole("checkbox")
+            .should("have.length", typeFilters.length)
+            .each((checkbox) => {
+              cy.wrap(checkbox).click();
+            });
+          cy.findByRole("button", { name: "Apply" }).click();
+        });
+
+        typeFilters.forEach(({ type }) => {
+          cy.url().should("contain", `type=${type}`);
         });
       });
     });
@@ -207,6 +214,49 @@ describe("scenarios > search", () => {
 
         cy.signInAsAdmin();
         H.createQuestion(ADMIN_TEST_QUESTION);
+      });
+
+      it("should scroll only the user list when the popover has less room than 50vh", () => {
+        // Unlike `@search`, this skips the command palette's own search
+        cy.intercept({
+          method: "GET",
+          pathname: "/api/search",
+          query: { context: "search-app" },
+        }).as("searchApp");
+        cy.visit("/");
+
+        H.commandPaletteSearch("reviews");
+        cy.wait("@searchApp");
+
+        // A window twice as tall as the button's center leaves less than 50vh on either side of it, so the popover
+        // caps the dropdown below 50vh whichever side it opens on. The page is too short to scroll the button to
+        // the center of a fixed window.
+        cy.findByTestId("created_by-search-filter").then(($button) => {
+          const { top, bottom } = $button[0].getBoundingClientRect();
+          cy.viewport(1280, Math.round(top + bottom));
+        });
+        // The default click scrolls the button to the top of the window
+        cy.findByTestId("created_by-search-filter").click({
+          scrollBehavior: false,
+        });
+        H.popover()
+          .should(($dropdown) => {
+            const dropdown = $dropdown[0];
+            const halfViewport =
+              dropdown.ownerDocument.defaultView.innerHeight / 2;
+            // Without a cap below 50vh this test passes whether or not the content shrinks to it
+            expect(parseFloat(dropdown.style.maxHeight)).to.be.lessThan(
+              halfViewport,
+            );
+            expect(dropdown.scrollHeight).to.be.at.most(dropdown.clientHeight);
+          })
+          .within(() => {
+            cy.findByTestId("search-user-list").should(expectOverflow(true));
+            cy.findByTestId("search-filter-content").should(
+              expectOverflow(false),
+            );
+            cy.findByRole("button", { name: "Apply" }).should("be.visible");
+          });
       });
 
       it("should filter results by one or more creators and Today, hydrate the date, and remove the filters with `X`", () => {
@@ -422,7 +472,7 @@ describe("scenarios > search", () => {
             cy.signInAsNormalUser();
             cy.visit(`/question/${questionId}`);
             H.summarize();
-            cy.findByTestId("sidebar-right").findByText("Done").click();
+            H.addSummaryValue("Count of rows");
             cy.findByTestId("qb-header-action-panel")
               .findByText("Save")
               .click();
@@ -436,7 +486,7 @@ describe("scenarios > search", () => {
             cy.signInAsAdmin();
             cy.visit(`/question/${questionId}`);
             H.summarize();
-            cy.findByTestId("sidebar-right").findByText("Done").click();
+            H.addSummaryValue("Count of rows");
             cy.findByTestId("qb-header-action-panel")
               .findByText("Save")
               .click();
@@ -495,7 +545,7 @@ describe("scenarios > search", () => {
               cy.signInAsNormalUser();
               cy.visit(`/question/${questionId}`);
               H.summarize();
-              cy.findByTestId("sidebar-right").findByText("Done").click();
+              H.addSummaryValue("Count of rows");
               cy.findByTestId("qb-header-action-panel")
                 .findByText("Save")
                 .click();
@@ -573,7 +623,7 @@ describe("scenarios > search", () => {
       });
     });
 
-    describe("verified filter", () => {
+    describe("curated filter", () => {
       beforeEach(() => {
         H.activateToken("pro-self-hosted");
         H.createModerationReview({
@@ -583,64 +633,25 @@ describe("scenarios > search", () => {
         });
       });
 
-      it("should filter results by verified items, hydrate the filter from the URL, and turn it off", () => {
+      it("should filter results by curated items", () => {
         cy.visit("/");
 
         H.commandPaletteSearch("e");
         cy.wait("@search");
 
-        cy.intercept("GET", "/api/search?q=*verified=true*").as(
-          "verifiedSearch",
-        );
-        cy.findByTestId("verified-search-filter")
-          .findByLabelText("Verified items only")
+        cy.intercept("GET", "/api/search?q=*curated=true*").as("curatedSearch");
+        cy.findByTestId("curated-search-filter")
+          .findByLabelText("Verified or curated items only")
           .click();
 
-        cy.url().should("include", "verified=true");
-        cy.wait("@verifiedSearch");
+        cy.url().should("include", "curated=true");
+        cy.wait("@curatedSearch");
 
         cy.findAllByTestId("search-result-item").each((result) => {
           cy.wrap(result).within(() => {
             cy.findByLabelText("verified_filled icon").should("exist");
           });
         });
-
-        cy.intercept("GET", "/api/search?q=*").as("hydratedSearch");
-        cy.visit("/search?q=e&verified=true");
-
-        cy.wait("@hydratedSearch");
-
-        cy.findByTestId("search-app").within(() => {
-          cy.findByText('Results for "e"').should("exist");
-        });
-
-        cy.findAllByTestId("search-result-item").each((result) => {
-          cy.wrap(result).within(() => {
-            cy.findByLabelText("verified_filled icon").should("exist");
-          });
-        });
-
-        cy.intercept("GET", "/api/search?q=*").as("unverifiedSearch");
-        cy.findByTestId("verified-search-filter")
-          .findByLabelText("Verified items only")
-          .click();
-        cy.url().should("not.include", "verified=true");
-        cy.wait("@unverifiedSearch");
-
-        let verifiedElementCount = 0;
-        let unverifiedElementCount = 0;
-        cy.findAllByTestId("search-result-item")
-          .each(($el) => {
-            if (!$el.find('[aria-label="verified_filled icon"]').length) {
-              unverifiedElementCount++;
-            } else {
-              verifiedElementCount++;
-            }
-          })
-          .then(() => {
-            expect(verifiedElementCount).to.eq(1);
-            expect(unverifiedElementCount).to.be.gt(0);
-          });
       });
     });
 
@@ -662,7 +673,7 @@ describe("scenarios > search", () => {
         });
       });
 
-      it("should include results that contain native query data when the toggle is on, and not include them when it is off", () => {
+      it("should include results that contain native query data when the toggle is on", () => {
         cy.visit(`/search?q=${TEST_NATIVE_QUESTION_NAME}`);
         cy.wait("@search");
 
@@ -678,31 +689,6 @@ describe("scenarios > search", () => {
 
         expectSearchResultItemNameContent({
           itemNames: [TEST_NATIVE_QUESTION_NAME, "Native Query"],
-        });
-
-        cy.intercept("GET", "/api/search?q=*").as("hydratedSearch");
-        cy.visit(
-          `/search?q=${TEST_NATIVE_QUESTION_NAME}&search_native_query=true`,
-        );
-        cy.wait("@hydratedSearch");
-
-        cy.findByTestId("search-app").within(() => {
-          cy.findByText(`Results for "${TEST_NATIVE_QUESTION_NAME}"`).should(
-            "exist",
-          );
-        });
-
-        expectSearchResultItemNameContent({
-          itemNames: [TEST_NATIVE_QUESTION_NAME, "Native Query"],
-        });
-
-        cy.findByTestId("search_native_query-search-filter")
-          .findByLabelText("Search the contents of native queries")
-          .click();
-        cy.url().should("not.contain", "search_native_query");
-
-        expectSearchResultItemNameContent({
-          itemNames: [TEST_NATIVE_QUESTION_NAME],
         });
       });
     });

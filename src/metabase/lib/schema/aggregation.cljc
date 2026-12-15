@@ -2,6 +2,7 @@
   (:refer-clojure :exclude [some #?(:clj doseq)])
   (:require
    [metabase.lib.hierarchy :as lib.hierarchy]
+   [metabase.lib.schema.common :as common]
    [metabase.lib.schema.expression :as expression]
    [metabase.lib.schema.mbql-clause :as mbql-clause]
    [metabase.util.i18n :as i18n]
@@ -53,10 +54,27 @@
 
 (lib.hierarchy/derive :max ::type-is-type-of-first-arg-or-number)
 
+(mr/def ::percentile-options.percentile-type
+  "How a `:percentile` or `:median` clause picks its result. `:continuous`, the default when the option is absent,
+  interpolates between the two nearest values. `:discrete` returns an actual value from the column: the first one
+  whose cumulative distribution reaches the percentile. A driver may find that value approximately, but still returns
+  a value from the column."
+  [:enum {:decode/normalize common/normalize-keyword} :continuous :discrete])
+
+;;; `:merge` also merges the properties of the maps, so this docstring becomes the description of the whole options
+;;; map of the two clauses.
+(mr/def ::percentile-options
+  "`:percentile` and `:median` take `:percentile-type` (see [[::percentile-options.percentile-type]]) in addition to
+  the common options. Absent means `:continuous`."
+  [:map
+   ;; added in 0.67.0
+   [:percentile-type {:optional true} ::percentile-options.percentile-type]])
+
 ;;; apparently median and percentile only work for numeric args in Postgres, as opposed to anything orderable. Not
 ;;; sure this makes sense conceptually, but since there probably isn't as much of a use case we can keep that
 ;;; restriction in MBQL for now.
 (mbql-clause/define-tuple-mbql-clause :median
+  {:options [:merge ::common/options ::percentile-options]}
   [:schema [:ref ::expression/number]])
 
 (lib.hierarchy/derive :median ::type-is-type-of-first-arg-or-number)
@@ -75,6 +93,7 @@
     #(<= 0 % 1)]])
 
 (mbql-clause/define-tuple-mbql-clause :percentile
+  {:options [:merge ::common/options ::percentile-options]}
   #_expr       [:ref ::expression/number]
   #_percentile [:ref ::percentile.percentile])
 

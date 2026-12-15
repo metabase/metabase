@@ -61,7 +61,7 @@ describe("scenarios > sidecar > tenant users", () => {
       "jwt-attribute-firstname": "first_name",
       "jwt-attribute-lastname": "last_name",
       "jwt-enabled": true,
-      "jwt-identity-provider-uri": "localhost:4000",
+      "jwt-identity-provider-uri": H.AUTH_PROVIDER_URL,
       "jwt-shared-secret": JWT_SHARED_SECRET,
       "jwt-user-provisioning-enabled?": true,
       "use-tenants": true,
@@ -160,10 +160,10 @@ describe("scenarios > sidecar > tenant users", () => {
 
         cy.request("PUT", "/api/ee/remote-sync/settings", {
           collections: collectionsConfig,
-          "remote-sync-branch": "main",
-          "remote-sync-type": "read-write",
-          "remote-sync-url": H.LOCAL_GIT_PATH + "/.git",
-          "remote-sync-enabled": true,
+          "git-sync-branch": "main",
+          "git-sync-type": "read-write",
+          "git-sync-url": H.LOCAL_GIT_PATH + "/.git",
+          "git-sync-enabled": true,
         });
 
         cy.request("GET", `/api/collection/${id1}`)

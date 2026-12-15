@@ -6,9 +6,29 @@
    [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.settings :as search.settings]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :as i18n]
    [metabase.util.string :as u.str]))
+
+;; A MySQL app database can represent a boolean column as 0 or 1.
+(defn- as-boolean
+  "The boolean SQL would compare `x` as: a boolean itself, or a 0 or 1.
+  Nil for anything else."
+  [x]
+  (cond
+    (boolean? x)                 x
+    (and (integer? x) (<= 0 x 1)) (= 1 x)))
+
+;; Other numbers are never folded: Clojure equality tells 1M from 1, where SQL does not.
+(defn- comparable-literals
+  "A pair that Clojure equality compares as SQL would compare `a` and `b`.
+  Nil unless both are constants of one kind."
+  [a b]
+  (cond
+    (and (string? a) (string? b))
+    [a b]
+
+    (and (or (boolean? a) (boolean? b)) (some? (as-boolean a)) (some? (as-boolean b)))
+    [(as-boolean a) (as-boolean b)]))
 
 (defn impossible-condition?
   "An (incomplete) check where queries will definitely return nothing, to help avoid spurious index update queries."
@@ -16,9 +36,9 @@
   (when (vector? where)
     (case (first where)
       :=   (let [[a b] (rest where)]
-             (and (string? a) (string? b) (not= a b)))
+             (when-let [[x y] (comparable-literals a b)] (not= x y)))
       :!=  (let [[a b] (rest where)]
-             (and (string? a) (string? b) (= a b)))
+             (when-let [[x y] (comparable-literals a b)] (= x y)))
       :and (boolean (some impossible-condition? (rest where)))
       :or  (every? impossible-condition? (rest where))
       false)))
@@ -98,11 +118,14 @@
 (defn- quote* [s]
   (str "'" (str/replace s "'" "''") "'"))
 
+(defn negated-term?
+  "Whether a search term starts with a hyphen followed by a word character, including Unicode letters and numbers."
+  [term]
+  (boolean (re-find #"^-[\p{L}\p{N}_]" term)))
+
 (defn- process-phrase [word-or-phrase]
   ;; a phrase is quoted even if the closing quotation mark has not been typed yet
   (cond
-    ;; trailing quotation mark
-    (= word-or-phrase "\"") nil
     ;; quoted phrases must be matched sequentially
     (str/starts-with? word-or-phrase "\"")
     (as-> word-or-phrase <>
@@ -114,7 +137,7 @@
       (str/join " <-> " <>))
 
     ;; negation
-    (re-find #"^-\w" word-or-phrase)
+    (negated-term? word-or-phrase)
     (str "!" (quote* (subs word-or-phrase 1)))
 
     ;; just a regular word
@@ -128,7 +151,6 @@
 
 (defn- process-clause [words-and-phrases]
   (->> words-and-phrases
-       (remove #{"and"})
        (map process-phrase)
        (remove str/blank?)
        (str/join " & ")))
@@ -138,6 +160,17 @@
   [expression]
   (str/replace expression #"(\S+)(?=\s*$)" "$1:*"))
 
+(defn search-clauses
+  "Split a search query into OR clauses of required words and quoted phrases, discarding unquoted AND."
+  [input]
+  (->> (split-preserving-quotes (or input ""))
+       (remove str/blank?)
+       (partition-by #{"or"})
+       (remove #(= (first %) "or"))
+       (map #(remove #{"and" "\""} %))
+       (remove empty?)
+       (mapv vec)))
+
 (defn to-tsquery-expr
   "Given the user input, construct a query in the Postgres tsvector query language."
   [input]
@@ -145,13 +178,12 @@
    (when input
      (let [trimmed        (str/trim input)
            complete?      (not (str/ends-with? trimmed "\""))
-           ;; TODO also only complete if the :context is appropriate
+           ;; The prefix serves search as you type. metabase#88181 measured other prefix rules for Metabot; see it
+           ;; before changing this.
+           ;; TODO: decide per context whether to complete at all.
            maybe-complete (if complete? complete-last-word identity)]
        (->> (str/replace trimmed "\\" "\\\\")
-            split-preserving-quotes
-            (remove str/blank?)
-            (partition-by #{"or"})
-            (remove #(= (first %) "or"))
+            search-clauses
             (map process-clause)
             (remove str/blank?)
             (str/join " | ")
@@ -167,6 +199,6 @@
    ;; `lang` is a `regconfig` and `weight` is a `"char"`; both have to be real SQL literals, since Postgres cannot
    ;; resolve either overload from an `?` parameter bound as `varchar`
    [:setweight
-    [:to_tsvector (h2x/literal lang)
+    [:to_tsvector [:literal lang]
      [:cast (u.str/limit-bytes text search.ingestion.query/max-searchable-value-length) :text]]
-    (h2x/literal weight)]))
+    [:literal weight]]))

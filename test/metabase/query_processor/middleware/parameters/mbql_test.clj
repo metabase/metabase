@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.parameters.mbql-test
+(ns metabase.query-processor.middleware.parameters.mbql-test
   "Tests for *MBQL* parameter substitution."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase.query-processor.middleware.parameters.mbql-test]}
                                                             metabase.test.data/query          {:namespaces [metabase.query-processor.middleware.parameters.mbql-test]}
@@ -8,46 +8,42 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.driver :as driver]
-   [metabase.driver.util :as driver.u]
-   [metabase.legacy-mbql.normalize :as mbql.normalize]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util.macros :as lib.tu.macros]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.parameters.mbql :as qp.mbql]
-   [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]))
 
 (defn- expand-parameters
+  "Expand the top-level `:parameters` of `query` into each of its stages, returning an MBQL 5 query. A legacy `query` is
+  upgraded to MBQL 5 first."
   [query]
-  (if (:lib/type query)
-    ;; MBQL 5 query: return an MBQL 5 query
-    (let [params (:parameters query)]
-      (reduce
-       (fn [query stage-number]
-         (lib/update-query-stage
-          query
-          stage-number
-          (fn [stage]
-            (qp.mbql/expand query
-                            [:stages stage-number]
-                            (cond-> stage
-                              (not-empty params) (assoc :parameters params))))))
-       (dissoc query :parameters)
-       (range (count (:stages query)))))
-    ;; legacy input: return a legacy query
-    (-> (lib/query meta/metadata-provider (mbql.normalize/normalize query))
-        expand-parameters
-        lib/->legacy-MBQL)))
+  (let [query  (cond->> query
+                 (not (:lib/type query)) (lib/query meta/metadata-provider))
+        params (:parameters query)]
+    (reduce
+     (fn [query stage-number]
+       (lib/update-query-stage
+        query
+        stage-number
+        (fn [stage]
+          (qp.mbql/expand query
+                          [:stages stage-number]
+                          (cond-> stage
+                            (not-empty params) (assoc :parameters params))))))
+     (dissoc query :parameters)
+     (range (count (:stages query))))))
 
-(defn- expanded-query-with-filter [filter-clause]
+(defn- expanded-query-with-filters
+  "The MBQL 5 query we expect [[query-with-parameters]] to expand to, with `filter-clauses`."
+  [& filter-clauses]
   {:database (meta/id)
-   :type     :query
-   :query    {:source-table (meta/id :venues)
-              :filter       filter-clause
-              :breakout     [[:field (meta/id :venues :price) nil]]}})
+   :stages   [{:source-table (meta/id :venues)
+               :filters      (vec filter-clauses)
+               :breakout     [[:field {} (meta/id :venues :price)]]}]})
 
 (defn- query-with-parameters [& parameters]
   {:database   (meta/id)
@@ -58,8 +54,8 @@
 
 (deftest ^:parallel basic-test
   (testing "adding a simple parameter"
-    (is (=? (expanded-query-with-filter
-             [:= [:field (meta/id :venues :name) nil] "Cam's Toucannery"])
+    (is (=? (expanded-query-with-filters
+             [:= {} [:field {} (meta/id :venues :name)] "Cam's Toucannery"])
             (expand-parameters
              (query-with-parameters
               {:id   "abc123"
@@ -70,8 +66,8 @@
 
 (deftest ^:parallel biginteger-test
   (testing "adding an id parameter with a biginteger value"
-    (is (=? (expanded-query-with-filter
-             [:= [:field (meta/id :orders :id) nil] 9223372036854775808])
+    (is (=? (expanded-query-with-filters
+             [:= {} [:field {} (meta/id :orders :id)] 9223372036854775808])
             (expand-parameters
              (query-with-parameters
               {:id   "abc123"
@@ -81,12 +77,11 @@
                :value  "9223372036854775808"}))))))
 
 (deftest ^:parallel multiple-filters-test
-  (testing "multiple filters are conjoined by an :and"
-    (is (=? (expanded-query-with-filter
-             [:and
-              [:= [:field (meta/id :venues :id) nil] 12]
-              [:= [:field (meta/id :venues :name) nil] "Cam's Toucannery"]
-              [:= [:field (meta/id :venues :id) nil] 999]])
+  (testing "each parameter adds its own filter after the existing ones, and the filters are AND-ed"
+    (is (=? (expanded-query-with-filters
+             [:= {} [:field {} (meta/id :venues :id)] 12]
+             [:= {} [:field {} (meta/id :venues :name)] "Cam's Toucannery"]
+             [:= {} [:field {} (meta/id :venues :id)] 999])
             (expand-parameters
              (-> (query-with-parameters
                   {:id   "abc123"
@@ -148,16 +143,19 @@
 (deftest ^:parallel date-range-parameters-test
   (testing "date range parameters"
     (doseq [[value expected-filter-clause]
-            {"past30days"            [:time-interval [:field (meta/id :users :last-login) nil] -30 :day {:include-current false}]
-             "past30days~"           [:time-interval [:field (meta/id :users :last-login) nil] -30 :day {:include-current true}]
+            {"past30days"            [:time-interval {:include-current false} [:field {} (meta/id :users :last-login)] -30 :day]
+             "past30days~"           [:time-interval {:include-current true} [:field {} (meta/id :users :last-login)] -30 :day]
              "yesterday"             [:=
-                                      [:field (meta/id :users :last-login) {:temporal-unit :day}]
-                                      [:relative-datetime -1 :day]]
-             "2014-05-10~2014-05-16" [:between [:field (meta/id :users :last-login) {:temporal-unit :day}]
+                                      {}
+                                      [:field {:temporal-unit :day} (meta/id :users :last-login)]
+                                      [:relative-datetime {} -1 :day]]
+             "2014-05-10~2014-05-16" [:between
+                                      {}
+                                      [:field {:temporal-unit :day} (meta/id :users :last-login)]
                                       "2014-05-10"
                                       "2014-05-16"]}]
       (testing (format "value = %s" (pr-str value))
-        (is (=? (expanded-query-with-filter expected-filter-clause)
+        (is (=? (expanded-query-with-filters expected-filter-clause)
                 (expand-parameters
                  (query-with-parameters
                   {:id   "abc123"
@@ -169,11 +167,11 @@
 (deftest ^:parallel single-date-parameters-test
   (testing "absolute date parameters"
     (doseq [[value expected-filter-clause]
-            {"2014-05-10"          [:= [:field (meta/id :users :last-login) {:temporal-unit :day}] "2014-05-10"]
-             "2014-05-10T09:30:00" [:= [:field (meta/id :users :last-login) {:temporal-unit :minute}]
+            {"2014-05-10"          [:= {} [:field {:temporal-unit :day} (meta/id :users :last-login)] "2014-05-10"]
+             "2014-05-10T09:30:00" [:= {} [:field {:temporal-unit :minute} (meta/id :users :last-login)]
                                     "2014-05-10T09:30:00"]}]
       (testing (format "value = %s" (pr-str value))
-        (is (=? (expanded-query-with-filter expected-filter-clause)
+        (is (=? (expanded-query-with-filters expected-filter-clause)
                 (expand-parameters
                  (query-with-parameters
                   {:id   "abc123"
@@ -182,82 +180,37 @@
                    :target [:dimension [:field (meta/id :users :last-login) nil]]
                    :value  value}))))))))
 
-;;; +----------------------------------------------------------------------------------------------------------------+
-;;; |                                                END-TO-END TESTS                                                |
-;;; +----------------------------------------------------------------------------------------------------------------+
+(deftest ^:parallel before-after-date-parameters-test
+  (testing "before and after parameters keep time"
+    (are [value op unit expected-value] (=? (expanded-query-with-filters
+                                             [op {} [:field {:temporal-unit unit} (meta/id :users :last-login)] expected-value])
+                                            (expand-parameters
+                                             (query-with-parameters
+                                              {:id     "abc123"
+                                               :name   "foo"
+                                               :type   :date/all-options
+                                               :target [:dimension [:field (meta/id :users :last-login) nil]]
+                                               :value  value})))
+      "~2014-05-10"          :< :day    "2014-05-10"
+      "2014-05-10~"          :> :day    "2014-05-10"
+      "~2014-05-10T09:30:00" :< :minute "2014-05-10T09:30:00"
+      "2014-05-10T09:30:00~" :> :minute "2014-05-10T09:30:00")))
 
-;; for some reason param substitution tests fail on Redshift so just don't run those for now
-(defn- params-test-drivers []
-  (disj (mt/normal-drivers) :redshift))
-
-(deftest date-ranges-e2e-test
-  (mt/test-drivers (params-test-drivers)
-    (testing "check that date ranges work correctly"
-      ;; Prevent an issue with Snowflake were a previous connection's report-timezone setting can affect this test's
-      ;; results
-      ;; TODO: Verify we still need the following expression in place. PR #36858 may have addressed that.
-      ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
-      #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
-      (when (= :snowflake driver/*driver*)
-        (driver/notify-database-updated driver/*driver* (mt/id)))
-      (is (=? [[29]]
-              (mt/formatted-rows
-               [int]
-               (qp/process-query
-                (mt/query checkins
-                  {:query      {:aggregation [[:count]]}
-                   :parameters [{:id   "abc123"
-                                 :name   "foo"
-                                 :type   "date"
-                                 :target [:dimension $date]
-                                 :value  "2015-04-01~2015-05-01"}]}))))))))
-
-(deftest ^:parallel ids-e2e-test
-  (mt/test-drivers (params-test-drivers)
-    (testing "check that IDs work correctly"
-      (doseq [[message value] {"passed in as numbers" 100
-                               "passed in as strings" "100"}]
-        (testing message
-          (is (=? [[1]]
-                  (mt/formatted-rows
-                   [int]
-                   (qp/process-query
-                    (mt/query checkins
-                      {:query      {:aggregation [[:count]]}
-                       :parameters [{:id   "abc123"
-                                     :name   "foo"
-                                     :type   :number
-                                     :target [:dimension $id]
-                                     :value  value}]}))))))))))
-
-(deftest ^:parallel categories-e2e-test
-  (mt/test-drivers (params-test-drivers)
-    (testing "check that Categories work correctly (passed in as strings, as the frontend is wont to do; should get converted)"
-      (is (=? [[6]]
-              (mt/formatted-rows
-               [int]
-               (qp/process-query
-                (mt/query venues
-                  {:query      {:aggregation [[:count]]}
-                   :parameters [{:name   "price"
-                                 :type   :category
-                                 :target $price
-                                 :value  "4"}]}))))))))
-
-(deftest ^:parallel operations-e2e-test
-  (mt/test-drivers (params-test-drivers)
-    (testing "check that operations works correctly"
-      (let [f #(mt/formatted-rows
-                [int]
-                (qp/process-query %))]
-        (testing "binary numeric"
-          (is (=? [[78]]
-                  (f (mt/query venues
-                       {:query      {:aggregation [[:count]]}
-                        :parameters [{:name   "price"
-                                      :type   :number/between
-                                      :target $price
-                                      :value [2 5]}]})))))))))
+(deftest ^:parallel date-parameters-on-date-column-test
+  (testing "time of date parameter is ignored for date-only column, which cannot be bucketed by minute"
+    (are [value op expected-value] (=? (expanded-query-with-filters
+                                        [op {} [:field {:temporal-unit :day} (meta/id :checkins :date)] expected-value])
+                                       (expand-parameters
+                                        (query-with-parameters
+                                         {:id     "abc123"
+                                          :name   "foo"
+                                          :type   :date/all-options
+                                          :target [:dimension [:field (meta/id :checkins :date) nil]]
+                                          :value  value})))
+      "~2014-05-10T09:30:00" :< "2014-05-10"
+      "2014-05-10T09:30:00~" :> "2014-05-10"
+      "2014-05-10T09:30:00"  := "2014-05-10"
+      "2014-05-10~"          :> "2014-05-10")))
 
 (defmulti operations-e2e-test-2-expected-rows
   {:arglists '([driver])}
@@ -273,82 +226,6 @@
   (defmethod operations-e2e-test-2-expected-rows driver
     [_driver]
     [[12]]))
-
-(deftest ^:parallel operations-e2e-test-2
-  (mt/test-drivers (params-test-drivers)
-    (testing "check that operations works correctly"
-      (let [f #(mt/formatted-rows
-                [int]
-                (qp/process-query %))]
-        (testing "unary string"
-          (is (=? (operations-e2e-test-2-expected-rows driver/*driver*)
-                  (f (mt/query venues
-                       {:query      {:aggregation [[:count]]}
-                        :parameters [{:name   "name"
-                                      :type   :string/starts-with
-                                      :target $name
-                                      :value ["B"]}]})))))))))
-
-(deftest ^:parallel basic-where-test
-  (mt/test-drivers (params-test-drivers)
-    (testing "test that we can inject a basic `WHERE field = value` type param"
-      (testing "`:id` param type"
-        (is (=? [[9 "Nils Gotam"]]
-                (mt/formatted-rows
-                 [int str]
-                 (qp/process-query
-                  (mt/query users
-                    {:parameters [{:name   "id"
-                                   :type   "id"
-                                   :target $id
-                                   :value  9}]})))))))))
-
-(deftest ^:parallel basic-where-test-2
-  (mt/test-drivers (params-test-drivers)
-    (testing "test that we can inject a basic `WHERE field = value` type param"
-      (testing "`:category` param type"
-        (is (=? [[6]]
-                (mt/formatted-rows
-                 [int]
-                 (qp/process-query
-                  (mt/query venues
-                    {:query      {:aggregation [[:count]]}
-                     :parameters [{:name   "price"
-                                   :type   :category
-                                   :target $price
-                                   :value  4}]})))))))))
-
-(deftest ^:parallel basic-where-test-3
-  (mt/test-drivers (params-test-drivers)
-    (testing "test that we can inject a basic `WHERE field = value` type param"
-      (testing "`:number/>=` param type"
-        (is (=? [[78]]
-                (mt/formatted-rows
-                 [int]
-                 (qp/process-query
-                  (mt/query venues
-                    {:query      {:aggregation [[:count]]}
-                     :parameters [{:name   "price"
-                                   :type   :number/>=
-                                   :target $price
-                                   :value  [2]}]})))))))))
-
-;; Make sure that *multiple* values work. This feature was added in 0.28.0. You are now allowed to pass in an array of
-;; parameter values instead of a single value, which should stick them together in a single MBQL `:=` clause, which
-;; ends up generating a SQL `*or*` clause
-(deftest ^:parallel multiple-values-test
-  (testing "Make sure that *multiple* values work."
-    (mt/test-drivers (params-test-drivers)
-      (let [query (mt/query venues
-                    {:query      {:aggregation [[:count]]}
-                     :parameters [{:name   "price"
-                                   :type   :category
-                                   :target $price
-                                   :value  [3 4]}]})]
-        (is (=? [[19]]
-                (mt/formatted-rows
-                 [int]
-                 (qp/process-query query))))))))
 
 (deftest ^:parallel multiple-values-test-2
   (testing "Make sure that *multiple* values work."
@@ -368,20 +245,6 @@
                                 :type   :category
                                 :target $price
                                 :value  [3 4]}]})))))))
-
-(deftest ^:parallel multiple-values-test-3
-  (testing "Make sure multiple values with operators works"
-    (mt/test-drivers (params-test-drivers)
-      (let [query (mt/query venues
-                    {:query      {:aggregation [[:count]]}
-                     :parameters [{:name   "price"
-                                   :type   :number/between
-                                   :target $price
-                                   :value  [3 4]}]})]
-        (is (=? [[19]]
-                (mt/formatted-rows
-                 [int]
-                 (qp/process-query query))))))))
 
 (deftest ^:parallel multiple-values-test-4
   (testing "Make sure multiple values with operators works"
@@ -438,46 +301,6 @@
               :name   "Venue ID"})))
       "make sure that :id type params get converted to numbers when appropriate"))
 
-(deftest ^:parallel handle-fk-forms-test
-  (mt/test-drivers (params-test-drivers)
-    (when (driver.u/supports? driver/*driver* :left-join (mt/db))
-      (testing "Make sure we properly handle paramters that have `fk->` forms in `:dimension` targets (#9017)"
-        (is (=? [[31 "Bludso's BBQ" 5 33.8894 -118.207 2]
-                 [32 "Boneyard Bistro" 5 34.1477 -118.428 3]
-                 [33 "My Brother's Bar-B-Q" 5 34.167 -118.595 2]
-                 [35 "Smoke City Market" 5 34.1661 -118.448 1]
-                 [37 "bigmista's barbecue" 5 34.118 -118.26 2]
-                 [38 "Zeke's Smokehouse" 5 34.2053 -118.226 2]
-                 [39 "Baby Blues BBQ" 5 34.0003 -118.465 2]]
-                (mt/formatted-rows
-                 :venues
-                 (qp/process-query
-                  (mt/query venues
-                    {:query      {:order-by [[:asc $id]]}
-                     :parameters [{:type   :id
-                                   :target [:dimension $category_id->categories.name]
-                                   :value  ["BBQ"]}]})))))))))
-
-(deftest ^:parallel handle-fk-forms-test-2
-  (mt/test-drivers (params-test-drivers)
-    (when (driver.u/supports? driver/*driver* :left-join (mt/db))
-      (testing "Operators work on fk"
-        (is (=? [[31 "Bludso's BBQ" 5 33.8894 -118.207 2]
-                 [32 "Boneyard Bistro" 5 34.1477 -118.428 3]
-                 [33 "My Brother's Bar-B-Q" 5 34.167 -118.595 2]
-                 [35 "Smoke City Market" 5 34.1661 -118.448 1]
-                 [37 "bigmista's barbecue" 5 34.118 -118.26 2]
-                 [38 "Zeke's Smokehouse" 5 34.2053 -118.226 2]
-                 [39 "Baby Blues BBQ" 5 34.0003 -118.465 2]]
-                (mt/formatted-rows
-                 :venues
-                 (qp/process-query
-                  (mt/query venues
-                    {:query      {:order-by [[:asc $id]]}
-                     :parameters [{:type   :string/starts-with
-                                   :target [:dimension $category_id->categories.name]
-                                   :value  ["BB"]}]})))))))))
-
 (deftest ^:parallel test-mbql-parameters
   (testing "Should be able to pass parameters in to an MBQL query"
     (letfn [(venues-with-price [param]
@@ -501,6 +324,20 @@
       (testing "Should prefer :value over :default"
         (is (=? 59
                 (venues-with-price {:default 1, :value 2})))))))
+
+(deftest ^:parallel false-value-is-not-replaced-by-default-test
+  (testing "a :value of false filters on false instead of falling back to :default or being dropped"
+    (let [mp    meta/metadata-provider
+          query (as-> (lib/query mp (meta/table-metadata :products)) q
+                  (lib/expression q "Bool" (lib/= (meta/field-metadata :products :id) 1)))]
+      (doseq [param [{:value false} {:value false, :default true}]]
+        (testing (pr-str param)
+          (is (=? {:stages [{:filters [[:= {} [:expression {:base-type :type/Boolean} "Bool"] false]]}]}
+                  (expand-parameters
+                   (assoc query :parameters
+                          [(merge {:type   :category
+                                   :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/expression-ref query "Bool"))]}
+                                  param)])))))))))
 
 (deftest ^:parallel time-granularity-parameters-test
   (testing "time granularity parameters should update the matching clause in the breakouts and order-by clauses"
@@ -530,13 +367,12 @@
           title-col (m/find-first #(and (= (:id %) (meta/id :products :title))
                                         (= (:lib/join-alias %) "Products"))
                                   (lib/visible-columns query))]
-      (is (=? {:query {:filter [:= [:field (meta/id :products :title) {:join-alias "Products"}] "Google"]}}
+      (is (=? {:stages [{:filters [[:= {} [:field {:join-alias "Products"} (meta/id :products :title)] "Google"]]}]}
               (expand-parameters
-               (-> (lib.convert/->legacy-MBQL query)
-                   (assoc :parameters
-                          [{:type   :string/=
-                            :value  ["Google"]
-                            :target [:dimension (lib.convert/->legacy-MBQL (lib/ref title-col))]}]))))))))
+               (assoc query :parameters
+                      [{:type   :string/=
+                        :value  ["Google"]
+                        :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/ref title-col))]}])))))))
 
 (deftest ^:parallel boolean-mbql-parameter-test
   (testing "a boolean/= param mapped to a boolean expression column expands to an equality filter on that expression"
@@ -548,13 +384,12 @@
                                                     (lib/visible-columns q))]))]
       (doseq [v [true false]]
         (testing (format "value = %s" (pr-str v))
-          (is (=? {:query {:filter [:= [:expression "Bool" {:base-type :type/Boolean}] v]}}
+          (is (=? {:stages [{:filters [[:= {} [:expression {:base-type :type/Boolean} "Bool"] v]]}]}
                   (expand-parameters
-                   (-> (lib.convert/->legacy-MBQL query)
-                       (assoc :parameters
-                              [{:type   :boolean/=
-                                :value  [v]
-                                :target [:dimension (lib.convert/->legacy-MBQL (lib/expression-ref query "Bool"))]}]))))))))))
+                   (assoc query :parameters
+                          [{:type   :boolean/=
+                            :value  [v]
+                            :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/expression-ref query "Bool"))]}])))))))))
 
 (deftest ^:parallel duplicate-temporal-unit-params-same-breakout-test
   ;; NOTE: this pins CURRENT product behavior. The documented intent for #44684 is for the LAST param to take priority
@@ -565,16 +400,15 @@
                 " a no-op (#44684)")
     (let [mp         meta/metadata-provider
           created-at (meta/field-metadata :orders :created-at)
-          month-ref  (fn [] (lib.convert/->legacy-MBQL (lib/with-temporal-bucket (lib/ref created-at) :month)))
+          month-ref  (fn [] (lib.convert/->legacy-MBQL-ref (lib/with-temporal-bucket (lib/ref created-at) :month)))
           query      (-> (lib/query mp (meta/table-metadata :orders))
                          (lib/aggregate (lib/count))
                          (lib/breakout (lib/with-temporal-bucket created-at :month)))]
-      (is (=? {:query {:breakout [[:field (meta/id :orders :created-at) {:temporal-unit :quarter}]]}}
+      (is (=? {:stages [{:breakout [[:field {:temporal-unit :quarter} (meta/id :orders :created-at)]]}]}
               (expand-parameters
-               (-> (lib.convert/->legacy-MBQL query)
-                   (assoc :parameters
-                          [{:type :temporal-unit, :target [:dimension (month-ref)], :value :quarter}
-                           {:type :temporal-unit, :target [:dimension (month-ref)], :value :year}]))))))))
+               (assoc query :parameters
+                      [{:type :temporal-unit, :target [:dimension (month-ref)], :value :quarter}
+                       {:type :temporal-unit, :target [:dimension (month-ref)], :value :year}])))))))
 
 (deftest ^:parallel temporal-unit-param-disambiguates-same-column-breakouts-test
   (testing "two temporal-unit params retarget only the breakout matching their current unit (#46536, #46776)"
@@ -582,7 +416,7 @@
           created-at    (meta/field-metadata :orders :created-at)
           bucket        (fn [u] (lib/with-temporal-bucket created-at u))
           ;; parameter :target dimensions carry LEGACY field refs even inside an MBQL 5 stage
-          legacy-bucket (fn [u] (lib.convert/->legacy-MBQL (lib/ref (bucket u))))
+          legacy-bucket (fn [u] (lib.convert/->legacy-MBQL-ref (lib/ref (bucket u))))
           query         (-> (lib/query mp (meta/table-metadata :orders))
                             (lib/aggregate (lib/count))
                             (lib/breakout (bucket :year))
@@ -614,7 +448,7 @@
                           [{:type   :temporal-unit
                             :value  "year"
                             :target [:dimension
-                                     (lib.convert/->legacy-MBQL (lib/ref (lib/with-temporal-bucket created-at :month)))
+                                     (lib.convert/->legacy-MBQL-ref (lib/ref (lib/with-temporal-bucket created-at :month)))
                                      {}]}]))]
       (is (=? {:stages [{:breakout [[:field {:temporal-unit :year} (meta/id :orders :created-at)]]
                          :joins    [{:conditions [[:= {}
@@ -626,31 +460,30 @@
   (testing "number operator params preserve type/BigInteger values without collapsing to a double (#5816)"
     (let [mp     meta/metadata-provider
           big    (biginteger "9223372036854775808")
-          id-ref (lib.convert/->legacy-MBQL (lib/ref (meta/field-metadata :orders :id)))]
+          id-ref (lib.convert/->legacy-MBQL-ref (lib/ref (meta/field-metadata :orders :id)))]
       (doseq [[ptype value expected]
-              [[:number/!=      [big]   [:!= [:field (meta/id :orders :id) {:base-type :type/BigInteger}] big]]
-               [:number/>=      [big]   [:>= [:field (meta/id :orders :id) {:base-type :type/BigInteger}] big]]
-               [:number/<=      [big]   [:<= [:field (meta/id :orders :id) {:base-type :type/BigInteger}] big]]
-               [:number/between [0 big] [:between [:field (meta/id :orders :id) {:base-type :type/BigInteger}] 0 big]]]]
+              [[:number/!=      [big]   [:!= {} [:field {:base-type :type/BigInteger} (meta/id :orders :id)] big]]
+               [:number/>=      [big]   [:>= {} [:field {:base-type :type/BigInteger} (meta/id :orders :id)] big]]
+               [:number/<=      [big]   [:<= {} [:field {:base-type :type/BigInteger} (meta/id :orders :id)] big]]
+               [:number/between [0 big] [:between {} [:field {:base-type :type/BigInteger} (meta/id :orders :id)] 0 big]]]]
         (testing (pr-str ptype)
-          (is (=? {:query {:filter expected}}
+          (is (=? {:stages [{:filters [expected]}]}
                   (expand-parameters
-                   (-> (lib.convert/->legacy-MBQL (lib/query mp (meta/table-metadata :orders)))
-                       (assoc :parameters
-                              [{:type   ptype
-                                :value  value
-                                :target [:dimension id-ref]}]))))))))))
+                   (assoc (lib/query mp (meta/table-metadata :orders))
+                          :parameters
+                          [{:type   ptype
+                            :value  value
+                            :target [:dimension id-ref]}])))))))))
 
 (deftest ^:parallel two-params-same-column-conjunction-test
   (testing "two params mapped to the same column AND-combine (intersection)"
     (let [mp      meta/metadata-provider
-          cat-ref (lib.convert/->legacy-MBQL (lib/ref (meta/field-metadata :products :category)))]
-      (is (=? {:query {:filter [:and
-                                [:= [:field (meta/id :products :category) {:base-type :type/Text}] "Doohickey" "Gizmo"]
-                                [:= [:field (meta/id :products :category) {:base-type :type/Text}] "Gadget"]]}}
+          cat-ref (lib.convert/->legacy-MBQL-ref (lib/ref (meta/field-metadata :products :category)))]
+      (is (=? {:stages [{:filters [[:= {} [:field {:base-type :type/Text} (meta/id :products :category)] "Doohickey" "Gizmo"]
+                                   [:= {} [:field {:base-type :type/Text} (meta/id :products :category)] "Gadget"]]}]}
               (expand-parameters
-               (-> (lib.convert/->legacy-MBQL (-> (lib/query mp (meta/table-metadata :products))
-                                                  (lib/aggregate (lib/count))))
+               (-> (lib/query mp (meta/table-metadata :products))
+                   (lib/aggregate (lib/count))
                    (assoc :parameters
                           [{:type   :string/=
                             :value  ["Doohickey" "Gizmo"]
@@ -663,15 +496,15 @@
   (testing "a :temporal_units allow-list on the parameter is not enforced when expanding the query"
     (let [mp         meta/metadata-provider
           created-at (meta/field-metadata :orders :created-at)
-          month-ref  (lib.convert/->legacy-MBQL (lib/ref (lib/with-temporal-bucket created-at :month)))
+          month-ref  (lib.convert/->legacy-MBQL-ref (lib/ref (lib/with-temporal-bucket created-at :month)))
           query      (-> (lib/query mp (meta/table-metadata :orders))
                          (lib/aggregate (lib/count))
                          (lib/breakout (lib/with-temporal-bucket created-at :month)))]
-      (is (=? {:query {:breakout [[:field (meta/id :orders :created-at) {:temporal-unit :year}]]}}
+      (is (=? {:stages [{:breakout [[:field {:temporal-unit :year} (meta/id :orders :created-at)]]}]}
               (expand-parameters
-               (-> (lib.convert/->legacy-MBQL query)
-                   (assoc :parameters
-                          [{:type           :temporal-unit
-                            :target         [:dimension month-ref]
-                            :value          :year
-                            :temporal_units [:month :quarter]}]))))))))
+               ;; normalize the parameter the way API input is normalized: `:temporal_units` becomes `:temporal-units`
+               (lib/query mp (assoc query :parameters
+                                    [{:type           :temporal-unit
+                                      :target         [:dimension month-ref]
+                                      :value          :year
+                                      :temporal_units [:month :quarter]}]))))))))

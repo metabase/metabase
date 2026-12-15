@@ -16,7 +16,7 @@ const setupContentVerification = (opts: SetupOpts) => {
       ...opts?.settings,
       "token-features": createMockTokenFeatures({ content_verification: true }),
     }),
-    enterprisePlugins: ["content_verification", "moderation"],
+    enterprisePlugins: ["content_verification"],
   });
 };
 
@@ -26,7 +26,7 @@ describe("QuestionInfoSidebar", () => {
       moderation_reviews: [createMockModerationReview({ status: "verified" })],
     });
     await setupContentVerification({ card });
-    expect(await screen.findByText(/verified this/)).toBeInTheDocument();
+    expect(await screen.findByText("You verified this")).toBeInTheDocument();
   });
 
   it("should not show the verification badge if not verified", async () => {

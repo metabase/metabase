@@ -3,7 +3,8 @@
   that all authentication providers must implement.
 
   The provider system uses three multimethods:
-  - validate: Validate credentials before database insert/update (throws on error)
+  - validate: Validate credentials before database insert/update (throws on error), in
+    [[metabase.auth-identity.validation]]
   - authenticate: Core authentication logic (returns success/failure/redirect)
   - login!: Complete login orchestration (calls authenticate, creates session)
 
@@ -41,7 +42,7 @@
        :auth-identity {...}})
 
     ;; Optional: Implement validation
-    (methodical/defmethod provider/validate :provider/my-provider
+    (methodical/defmethod validation/validate :provider/my-provider
       [_provider auth-identity-data]
       (when-not (valid? auth-identity-data)
         (throw (ex-info \"Invalid credentials\" {:error :invalid}))))
@@ -56,14 +57,17 @@
    [java-time.api :as t]
    [metabase.auth-identity.db :as auth-identity.db]
    [metabase.auth-identity.hierarchy :as auth-identity.hierarchy]
+   [metabase.auth-identity.models.auth-identity :as auth-identity]
    [metabase.auth-identity.schema :as auth-identity.schema]
    [metabase.auth-identity.session :as auth-session]
    [metabase.channel.email.messages :as messages]
    [metabase.events.core :as events]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.notification.core :as notification]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.request.schema :as request.schema]
    [metabase.settings.core :as setting]
+   [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
@@ -86,43 +90,6 @@
 (def ^:private disabled-account-message (deferred-tru "Your account is disabled. Please contact your administrator."))
 (def ^:private disabled-account-snippet (deferred-tru "Your account is disabled."))
 (def ^:private personal-only-message (deferred-tru "This login is only for personal accounts."))
-
-;;; -------------------------------------------------- Multimethod: validate --------------------------------------------------
-
-(methodical/defmulti validate
-  "Validate credentials and settings for a provider before insert/update into AuthIdentity.
-   Throws an exception with error details if invalid. This ensures transaction rollback on validation failure.
-   Returns nil if valid.
-
-   This method is called from define-before-insert and define-before-update hooks in the AuthIdentity model.
-
-   Args:
-     provider: Provider keyword (e.g., ::provider/password)
-     auth-identity-data: Map containing :credentials, :metadata, etc.
-
-   Returns:
-     nil if valid
-
-   Throws:
-     ExceptionInfo if validation fails
-
-   Examples:
-     ;; Password provider validates credentials structure
-     (validate ::provider/password {:credentials {:password_hash \"...\" :password_salt \"...\"}})
-     => nil
-
-     ;; Throws if invalid
-     (validate ::provider/password {:credentials {:password_hash nil}})
-     => throws ExceptionInfo"
-  {:arglists '([provider auth-identity-data])}
-  (fn [provider _auth-identity-data]
-    provider)
-  :hierarchy #'auth-identity.hierarchy/hierarchy)
-
-(methodical/defmethod validate ::provider
-  [_provider _auth-identity-data]
-  ;; Default: no validation (SSO providers typically don't need credential validation)
-  nil)
 
 ;;; -------------------------------------------------- Multimethod: authenticate --------------------------------------------------
 
@@ -193,19 +160,48 @@
   (throw (ex-info (str "Authentication not implemented for provider: " provider)
                   {:provider provider})))
 
+(defn- expired? [expires-at]
+  (and expires-at
+       (t/before? (t/offset-date-time expires-at) (t/offset-date-time))))
+
+(mu/defn- password-auth-identity-reset-required? :- :boolean
+  "Whether `password-auth-identity` is expired because an admin forced its user to set a new password. A password
+  only expires two ways: a forced reset, or the end of a support-access grant, whose user always holds a
+  `support-access-grant` AuthIdentity; so an expired password without one was a forced reset. Setting a new password
+  clears the expiry."
+  [{:keys [user_id expires_at]} :- [:maybe ::auth-identity.schema/auth-identity]]
+  (boolean (and user_id
+                (expired? expires_at)
+                (not (auth-identity.db/auth-identity-exists? user_id "support-access-grant")))))
+
+(mu/defn password-reset-required? :- :boolean
+  "Whether an admin has forced `user-id` to set a new password (see
+  [[metabase.auth-identity.models.auth-identity/force-password-resets!]]) and they have not yet."
+  [user-id :- ::lib.schema.id/user]
+  (password-auth-identity-reset-required? (auth-identity.db/auth-identity user-id "password")))
+
 (methodical/defmethod authenticate :after ::provider
   [_provider result]
   (if (and (:success? result)
            (:auth-identity result))
-    (let [auth-identity (:auth-identity result)
-          expires-at (:expires_at auth-identity)]
-      (if (and expires-at
-               (t/before? (t/offset-date-time expires-at)
-                          (t/offset-date-time)))
+    (let [auth-identity (:auth-identity result)]
+      (cond
+        ;; an admin forced a reset: the credential was right, but only a new one will do. Reported apart from an
+        ;; ordinary expiry so sign-in can tell the user why and send them to set a new password.
+        (and (= "password" (:provider auth-identity))
+             (password-auth-identity-reset-required? auth-identity))
+        (assoc result
+               :success? false
+               :error :password-reset-required
+               :message (deferred-tru "An administrator requires you to set a new password."))
+
+        (expired? (:expires_at auth-identity))
         (assoc result
                :success? false
                :error :authentication-expired
                :message (deferred-tru "This authentication method has expired. Please contact your administrator."))
+
+        :else
         result))
     result))
 
@@ -362,6 +358,22 @@
                :error    :non-personal-user
                :message  personal-only-message))))
 
+(mu/defn- apply-permission-preview-check
+  "Refuses a `request` for the stand-in user of a group preview, which nobody signs in as.
+
+  Remove the user from the request on refusal so the rest of the login cannot change their account."
+  [request :- [:merge
+               ::request.schema/request
+               (into [:map {:closed true}
+                      [:user {:optional true} [:maybe ::users.schema/user]]]
+                     login-pipeline-entries)]]
+  (cond-> request
+    (= :permission-preview (get-in request [:user :type]))
+    (-> (dissoc :user)
+        (assoc :success? false
+               :error    :account-disabled
+               :message  disabled-account-message))))
+
 (mu/defn- create-session!
   "Create a new session for a user, attributed to the AuthIdentity of `(:session/provider request)` when a `login!`
   method set one, otherwise to that of `provider`. Updates the last_used_at timestamp on that AuthIdentity."
@@ -448,6 +460,7 @@
                  (when-let [email (get-in $ [:user-data :email])]
                    (auth-identity.db/user-login-columns-by-email email)))))
     (apply-personal-only-check $)
+    (apply-permission-preview-check $)
     (cond-> $
       (and (:provider-id $) (:user-data $))
       (assoc-in [:user-data :provider-id] (:provider-id $)))
@@ -483,12 +496,11 @@
   (t2/with-transaction [_]
     (let [reactivating? (and (:is_active user-data)
                              (not (auth-identity.db/user-active? user-id)))]
-      (auth-identity.db/update-user! user-id
-                                     (cond-> (select-keys user-data (conj (sso-user-fields) :is_active))
-                                       reactivating? (assoc :is_superuser false))))
+      (user/update-users! [(cond-> (assoc (select-keys user-data (conj (sso-user-fields) :is_active)) :id user-id)
+                             reactivating? (assoc :is_superuser false))]))
     (when-not (auth-identity.db/auth-identity-exists? user-id (name provider))
-      (auth-identity.db/insert-auth-identity! (cond-> {:user_id user-id :provider (name provider)}
-                                                (:provider-id user-data) (assoc :provider_id (:provider-id user-data)))))
+      (auth-identity/create-auth-identity! (cond-> {:user_id user-id :provider (name provider)}
+                                             (:provider-id user-data) (assoc :provider_id (:provider-id user-data)))))
     (auth-identity.db/user-login-status user-id)))
 
 (mu/defn- create-user!
@@ -505,18 +517,39 @@
       (throw (ex-info "Unable to provision SSO user: tenant assignment could not be applied"
                       {:status-code 500})))
     (t2/with-transaction [_]
-      (u/prog1
-        (auth-identity.db/insert-user-returning-login-columns! (select-keys user-data insert-fields))
-        (auth-identity.db/insert-auth-identity! (cond-> {:user_id (:id <>) :provider (name provider)}
-                                                  (:provider-id user-data) (assoc :provider_id (:provider-id user-data))))
+      (let [[{user-id :id :as new-user}] (user/create-users! [(select-keys user-data insert-fields)])]
+        (auth-identity/create-auth-identity! (cond-> {:user_id user-id :provider (name provider)}
+                                               (:provider-id user-data) (assoc :provider_id (:provider-id user-data))))
         (notification/with-skip-sending-notification true
-          (events/publish-event! :event/user-invited {:object (assoc (auth-identity.db/user (:id <>))
-                                                                     :sso_source (name provider))}))))))
+          (events/publish-event! :event/user-invited {:object (assoc new-user :sso_source (name provider))}))
+        (select-keys (auth-identity.db/user-login-columns user-id) [:id :last_login :is_active :tenant_id])))))
 
 (defn- create-or-update-user!
   [provider request]
   (let [existing-user (:user request)
-        user-data     (:user-data request)]
+        user-data     (:user-data request)
+        {:keys [email first_name last_name sso_source provider-id tenant_id is_active]} user-data]
+    (when-not (or (nil? user-data) (string? email))
+      (throw (ex-info "email must be a string" {:email email})))
+    (when-not (every? #(or (nil? %) (string? %)) [first_name last_name provider-id])
+      (throw (ex-info "first name, last name and provider id must be strings" {:first_name  first_name
+                                                                               :last_name   last_name
+                                                                               :provider-id provider-id})))
+    (when-not (or (nil? sso_source) (keyword? sso_source) (string? sso_source))
+      (throw (ex-info "sso_source must be a keyword or a string" {:sso_source sso_source})))
+    (when-not (or (nil? tenant_id) (pos-int? tenant_id))
+      (throw (ex-info "tenant_id must be a positive integer" {:tenant_id tenant_id})))
+    (when-not (or (nil? is_active) (boolean? is_active))
+      (throw (ex-info "is_active must be a boolean" {:is_active is_active})))
+    (doseq [k [:login_attributes :jwt_attributes]
+            :let [attributes (get user-data k)]]
+      (when-not (or (nil? attributes)
+                    (and (map? attributes)
+                         (every? (fn [[attr-key attr-value]]
+                                   (and (or (string? attr-key) (keyword? attr-key))
+                                        (or (nil? attr-value) (string? attr-value) (number? attr-value) (boolean? attr-value))))
+                                 attributes)))
+        (throw (ex-info "user attributes must map names to scalar values" {k attributes}))))
     (cond
       existing-user
       {:user              (cond-> existing-user

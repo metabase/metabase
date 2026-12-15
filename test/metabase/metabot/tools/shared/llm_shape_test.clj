@@ -109,6 +109,9 @@
       (is (str/includes? xml "### Dimensions"))
       (is (str/includes? xml "The following dimensions can be used for filter- or group-by operations"))
       (is (str/includes? xml "metabase://metric/42/dimensions/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical dimension"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/includes? xml "The metric is stored in the following collection"))
       (is (str/includes? xml "Default Time Dimension Field: date"))
       (is (str/ends-with? (str/trim xml) "</metric>"))))
@@ -320,6 +323,9 @@
       (is (str/includes? xml "Foreign key fields from related tables"))
       (is (str/includes? xml "<related-table"))
       (is (str/includes? xml "metabase://table/10/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/ends-with? (str/trim xml) "</table>"))))
   (testing "includes measures and segments when present"
     (let [table {:id 10
@@ -368,6 +374,9 @@
       (is (str/includes? xml "### Fields"))
       (is (str/includes? xml "The following fields are available in this model"))
       (is (str/includes? xml "metabase://model/5/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       ;; Python closes with </model>
       (is (str/ends-with? (str/trim xml) "</model>")))))
 
@@ -608,6 +617,28 @@
                                                                               :type :string/=}]})]
       (is (str/includes? xml (str "name=\"" ascii "...\""))))))
 
+(deftest ^:parallel dashboard->xml-caps-filter-defaults-test
+  (let [default-attr (fn [default]
+                       (second (re-find #" default=\"([^\"]*)\""
+                                        (llm-shape/dashboard->xml {:id 52 :name "Defaults"
+                                                                   :parameters [{:id "p1" :name "Region"
+                                                                                 :type :string/= :default default}]}))))]
+    (testing "a short default is written in full"
+      (is (= "past30days" (default-attr "past30days")))
+      (is (= "[1,2]" (default-attr [1 2]))))
+    (testing "a default with many values lists the first 10 and says how many were left out"
+      (is (= "[0,1,2,3,4,5,6,7,8,9] (+4990 more)" (default-attr (range 5000)))))
+    (testing "a long default is cut"
+      (is (= (str (apply str (repeat 500 "x")) "...") (default-attr (apply str (repeat 5000 "x"))))))
+    (testing "a list of long values is cut as well as capped"
+      (is (= (str (subs (str "[&quot;" (apply str (repeat 600 "y"))) 0 505) "... (+1 more)")
+             (default-attr (repeat 11 (apply str (repeat 600 "y")))))))
+    (testing "a cut list doesn't end in half an escape"
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\\y")])))
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\u0001")]))))))
+
 (deftest ^:parallel user->xml-test
   (testing "formats user matching Python"
     (let [user {:id 1
@@ -640,6 +671,16 @@
       (is (str/includes? xml "Total revenue calculation"))
       (is (str/includes? xml "Collection: Finance"))
       (is (str/ends-with? (str/trim xml) "</metric>")))))
+
+(deftest ^:parallel search-result->xml-library-membership-test
+  (let [result {:id 100, :type :metric, :name "Deliveries"}]
+    (testing "Library membership renders true and false"
+      (are [in-library expected]
+           (str/includes? (llm-shape/search-result->xml (assoc result :in_library in-library)) expected)
+        true  "is_in_library=\"true\""
+        false "is_in_library=\"false\""))
+    (testing "Unknown membership omits the attribute"
+      (is (not (str/includes? (llm-shape/search-result->xml result) "is_in_library="))))))
 
 (deftest ^:parallel metric->xml-source-test
   (testing "a metric's source renders as exactly one of base-table / source-card"

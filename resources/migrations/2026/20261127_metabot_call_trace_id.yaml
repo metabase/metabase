@@ -1,0 +1,28 @@
+## The OpenTelemetry trace of each LLM call attempt and each tool call of Metabot, to find its spans and log lines.
+
+databaseChangeLog:
+  - changeSet:
+      id: anjgqe
+      author: lbrdnk
+      comment: Add metabot_llm_call.trace_id
+      changes:
+        - addColumn:
+            tableName: metabot_llm_call
+            columns:
+              - column:
+                  name: trace_id
+                  type: varchar(32)
+                  remarks: The id of the OpenTelemetry trace the attempt ran in. NULL when tracing was off.
+
+  - changeSet:
+      id: p7w2nc
+      author: lbrdnk
+      comment: Add metabot_tool_call.trace_id
+      changes:
+        - addColumn:
+            tableName: metabot_tool_call
+            columns:
+              - column:
+                  name: trace_id
+                  type: varchar(32)
+                  remarks: The id of the OpenTelemetry trace the tool ran in. NULL when tracing was off or the tool did not run.

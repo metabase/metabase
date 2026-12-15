@@ -1,16 +1,25 @@
-import { provideRemoteSyncContentTags } from "metabase/api/tags";
+import {
+  invalidateRemoteSyncContentTags,
+  provideRemoteSyncContentTags,
+} from "metabase/api/tags";
 import type {
+  CheckoutWorktreeRequest,
+  CreateBranchRequest,
+  CreateBranchResponse,
+  CreateWorktreeRequest,
   ExportChangesRequest,
   ExportChangesResponse,
-  ExportPreflightRequest,
   ExportPreflightResponse,
   GetBranchesResponse,
   HasRemoteChangesResponse,
   ImportChangesRequest,
   ImportChangesResponse,
   RemoteSyncChangesResponse,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncTask,
+  RemoteSyncWorktree,
+  RemoteSyncWorktreeId,
   StashChangesRequest,
   StashChangesResponse,
   TestRemoteSyncConnectionRequest,
@@ -34,6 +43,19 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
         ...provideRemoteSyncContentTags(),
       ],
     }),
+    getRemoteSyncHasSyncedContent: builder.query<
+      RemoteSyncHasSyncedContentResponse,
+      void
+    >({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/remote-sync/has-synced-content",
+      }),
+      providesTags: () => [
+        tag("remote-sync-changes"),
+        ...provideRemoteSyncContentTags(),
+      ],
+    }),
     getRemoteSyncIsDirty: builder.query<RemoteSyncIsDirtyResponse, void>({
       query: () => ({
         method: "GET",
@@ -51,14 +73,10 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: () => [tag("remote-sync-remote-changes")],
     }),
-    getExportPreflight: builder.query<
-      ExportPreflightResponse,
-      ExportPreflightRequest
-    >({
-      query: (params) => ({
+    getExportPreflight: builder.query<ExportPreflightResponse, void>({
+      query: () => ({
         method: "GET",
         url: "/api/ee/remote-sync/export-preflight",
-        params,
       }),
       providesTags: () => [
         tag("remote-sync-remote-changes"),
@@ -128,7 +146,9 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       invalidatesTags: (_, error) =>
         invalidateTags(error, [
           tag("session-properties"),
+          tag("current-user"),
           listTag("collection"),
+          listTag("remote-sync-worktree"),
           tag("remote-sync-branches"),
           tag("remote-sync-changes"),
           tag("remote-sync-current-task"),
@@ -142,6 +162,63 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       }),
       invalidatesTags: (_, error) =>
         invalidateTags(error, [tag("remote-sync-current-task")]),
+    }),
+    listWorktrees: builder.query<RemoteSyncWorktree[], void>({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/remote-sync/worktree",
+      }),
+      providesTags: () => [listTag("remote-sync-worktree")],
+    }),
+    createWorktree: builder.mutation<RemoteSyncWorktree, CreateWorktreeRequest>(
+      {
+        query: (body) => ({
+          method: "POST",
+          url: "/api/ee/remote-sync/worktree",
+          body,
+        }),
+        invalidatesTags: (_worktree, error) =>
+          invalidateTags(error, [listTag("remote-sync-worktree")]),
+      },
+    ),
+    deleteWorktree: builder.mutation<void, RemoteSyncWorktreeId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/remote-sync/worktree/${id}`,
+      }),
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, [
+          listTag("remote-sync-worktree"),
+          tag("current-user"),
+          tag("session-properties"),
+          ...invalidateRemoteSyncContentTags(),
+        ]),
+    }),
+    checkoutWorktree: builder.mutation<void, CheckoutWorktreeRequest>({
+      query: (body) => ({
+        method: "PUT",
+        url: "/api/ee/remote-sync/checkout",
+        body,
+      }),
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, [
+          tag("current-user"),
+          tag("session-properties"),
+          tag("remote-sync-changes"),
+          tag("remote-sync-current-task"),
+          tag("remote-sync-remote-changes"),
+          listTag("remote-sync-worktree"),
+          ...invalidateRemoteSyncContentTags(),
+        ]),
+    }),
+    createBranch: builder.mutation<CreateBranchResponse, CreateBranchRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/remote-sync/create-branch",
+        body,
+      }),
+      invalidatesTags: (_response, error) =>
+        invalidateTags(error, [tag("remote-sync-branches")]),
     }),
     testRemoteSyncConnection: builder.mutation<
       TestRemoteSyncConnectionResponse,
@@ -158,6 +235,7 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
 
 export const {
   useGetRemoteSyncChangesQuery,
+  useGetRemoteSyncHasSyncedContentQuery,
   useGetRemoteSyncIsDirtyQuery,
   useLazyGetRemoteSyncIsDirtyQuery,
   useGetHasRemoteChangesQuery,
@@ -170,4 +248,9 @@ export const {
   useUpdateRemoteSyncSettingsMutation,
   useCancelRemoteSyncCurrentTaskMutation,
   useTestRemoteSyncConnectionMutation,
+  useListWorktreesQuery,
+  useCreateWorktreeMutation,
+  useDeleteWorktreeMutation,
+  useCheckoutWorktreeMutation,
+  useCreateBranchMutation,
 } = remoteSyncApi;

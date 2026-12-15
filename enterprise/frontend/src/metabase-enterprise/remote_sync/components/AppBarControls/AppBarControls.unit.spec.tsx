@@ -1,14 +1,21 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
+import {
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncHasRemoteChangesEndpoint,
+  setupRemoteSyncImportEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { RemoteSyncEntity, RemoteSyncType } from "metabase-types/api";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import type { RemoteSyncType } from "metabase-types/api";
 import {
-  createMockRemoteSyncEntity,
+  createMockHasRemoteChangesResponse,
+  createMockRemoteSyncIsDirtyResponse,
   createMockRemoteSyncTask,
+  createMockRemoteSyncWorktree,
   createMockSettings,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -17,42 +24,58 @@ import { AppBarControls } from "./AppBarControls";
 
 type SetupOpts = {
   syncType?: RemoteSyncType;
-  dirty?: RemoteSyncEntity[];
+  isDirty?: boolean;
   hasRemoteChanges?: boolean;
 };
 
-const setup = ({
+function setup({
   syncType = "read-write",
-  dirty = [],
+  isDirty = false,
   hasRemoteChanges = false,
-}: SetupOpts = {}) => {
-  setupRemoteSyncEndpoints({
-    dirty,
-    hasRemoteChanges,
-    currentTask: createMockRemoteSyncTask({ id: 1, progress: 0.5 }),
-  });
+}: SetupOpts = {}) {
+  setupRemoteSyncCurrentTaskEndpoint(
+    createMockRemoteSyncTask({ id: 1, progress: 0.5 }),
+  );
+  setupRemoteSyncHasRemoteChangesEndpoint(
+    createMockHasRemoteChangesResponse({
+      has_changes: hasRemoteChanges,
+      local_version: hasRemoteChanges ? "local" : "remote",
+    }),
+  );
+  setupRemoteSyncIsDirtyEndpoint(
+    createMockRemoteSyncIsDirtyResponse({ is_dirty: isDirty }),
+  );
+  setupRemoteSyncImportEndpoint();
 
   renderWithProviders(<AppBarControls />, {
     storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: true }),
+      currentUser: createMockUser({
+        is_superuser: true,
+        worktree: createMockRemoteSyncWorktree({
+          id: 1,
+          branch: "",
+          is_default: true,
+        }),
+      }),
       settings: mockSettings(
         createMockSettings({
-          "remote-sync-enabled": true,
-          "remote-sync-branch": "main",
-          "remote-sync-type": syncType,
+          "git-sync-enabled": true,
+          "git-sync-branch": "main",
+          "git-sync-type": syncType,
         }),
       ),
     }),
   });
-};
+}
 
-const wasCalled = (path: string) =>
-  fetchMock.callHistory.called(`path:/api/ee/remote-sync/${path}`);
+function wasCalled(path: string) {
+  return fetchMock.callHistory.called(`path:/api/ee/remote-sync/${path}`);
+}
 
-const openSyncMenu = async () => {
+async function openSyncMenu() {
   await userEvent.click(screen.getByRole("button", { name: /main/ }));
   return screen.findByRole("menu");
-};
+}
 
 describe("AppBarControls", () => {
   it("shows synced branch", () => {
@@ -85,22 +108,29 @@ describe("AppBarControls", () => {
 
   it("disables pulling and pushing when there is nothing to pull or push", async () => {
     setup();
-    await openSyncMenu();
+    const menu = await openSyncMenu();
 
+    // Both items are disabled while their status loads, so wait for it first.
+    await waitFor(() => expect(wasCalled("is-dirty")).toBe(true));
+    expect(wasCalled("has-remote-changes")).toBe(true);
     await waitFor(() =>
       expect(
-        screen.getByRole("menuitem", { name: /Pull changes/ }),
-      ).toBeDisabled(),
+        within(menu).queryByTestId("loading-indicator"),
+      ).not.toBeInTheDocument(),
     );
-    await waitFor(() =>
-      expect(
-        screen.getByRole("menuitem", { name: /Push changes/ }),
-      ).toBeDisabled(),
-    );
+    expect(
+      screen.getByRole("menuitem", { name: /Pull changes/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Push changes/ }),
+    ).toBeDisabled();
   });
 
   it("enables pulling and pushing when there are changes", async () => {
-    setup({ dirty: [createMockRemoteSyncEntity()], hasRemoteChanges: true });
+    setup({
+      isDirty: true,
+      hasRemoteChanges: true,
+    });
     await openSyncMenu();
 
     await waitFor(() =>
@@ -127,14 +157,14 @@ describe("AppBarControls", () => {
     const [importCall] = fetchMock.callHistory.calls(
       "path:/api/ee/remote-sync/import",
     );
-    expect(await importCall?.request?.json()).toEqual({
-      branch: "main",
-      expected_branch: "main",
-    });
+    expect(await importCall?.request?.json()).toEqual({});
   });
 
   it("asks what to do with unpushed changes before pulling", async () => {
-    setup({ dirty: [createMockRemoteSyncEntity()], hasRemoteChanges: true });
+    setup({
+      isDirty: true,
+      hasRemoteChanges: true,
+    });
     await openSyncMenu();
     const pullItem = screen.getByRole("menuitem", { name: /Pull changes/ });
     await waitFor(() => expect(pullItem).toBeEnabled());
@@ -149,8 +179,6 @@ describe("AppBarControls", () => {
       "path:/api/ee/remote-sync/import",
     );
     expect(await importCall?.request?.json()).toEqual({
-      branch: "main",
-      expected_branch: "main",
       merge: true,
       force: false,
     });

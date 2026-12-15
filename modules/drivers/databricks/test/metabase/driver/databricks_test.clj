@@ -13,6 +13,7 @@
    [metabase.driver.databricks :as databricks]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -238,7 +239,7 @@
                        :base-type {:native "timestamp_ntz"}}]
     [[(t/local-date-time 2024 10 20 10 20 30)]]]])
 
-(deftest timestamp-ntz-ignored-test
+(deftest ^:parallel timestamp-ntz-ignored-test
   (mt/test-driver
     :databricks
     (mt/dataset
@@ -375,7 +376,19 @@
         (is (= 1 (:UseThriftClient (sql-jdbc.conn/connection-details->spec :databricks
                                                                            details))))
         (is (= 0 (:UseThriftClient (sql-jdbc.conn/connection-details->spec :databricks
-                                                                           details2))))))))
+                                                                           details2))))
+        (testing "with other options"
+          (doseq [[options expected] {"UseThriftClient=1;EnableQueryResultDownload=0"                    1
+                                      "EnableQueryResultDownload=0;UseThriftClient=1"                    1
+                                      ";EnableQueryResultDownload=0;UseThriftClient=1;"                  1
+                                      "UseThriftClient=0;EnableQueryResultDownload=0;UseBoundedSeaApi=1" 0
+                                      "EnableQueryResultDownload=0;UseBoundedSeaApi=1"                   0
+                                      "MyUseThriftClient=1"                                              0}]
+            (testing options
+              (is (= expected
+                     (:UseThriftClient (sql-jdbc.conn/connection-details->spec
+                                        :databricks
+                                        (assoc details :additional-options options))))))))))))
 
 (deftest multi-level-schema-test
   (mt/test-driver :databricks
@@ -528,7 +541,7 @@
       (is (= [["[1,2,3]"]]
              (mt/rows (qp/process-query query)))))))
 
-(deftest can-connect-test
+(deftest ^:parallel can-connect-test
   (mt/test-driver
     :databricks
     (testing "Can connect returns true for catalog that is present on the instance"
@@ -555,7 +568,7 @@
         (is (thrown-with-msg? Exception #"Potentially dangerous keys"
                               (driver/validate-db-details! :databricks {:additional-options opts})))))))
 
-(deftest can-connect-using-m2m-test
+(deftest ^:parallel can-connect-using-m2m-test
   (mt/test-driver
     :databricks
     (testing "Can connect using m2m (#51276)"
@@ -633,46 +646,40 @@
         (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-path))]
           (is (= "from-file" (:Auth_AccessToken (spec)))))))))
 
-(deftest connection-details->spec-wif-provider-aws-test
-  (testing "WIF provider AWS reads AWS_WEB_IDENTITY_TOKEN_FILE and emits trimmed contents as Auth_AccessToken"
-    (mt/with-temp-file [tok-path "aws-wif-token"]
-      (spit tok-path "aws-jwt\n")
-      (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-path))
-                                    "AWS_WEB_IDENTITY_TOKEN_FILE" tok-path]
-        (let [spec (sql-jdbc.conn/connection-details->spec
-                    :databricks
-                    (assoc wif-base-details :wif-provider "AWS"))]
-          (is (= "aws-jwt" (:Auth_AccessToken spec)))
-          (is (= 11 (:AuthMech spec)))
-          (is (= 0 (:Auth_Flow spec))))))))
-
-(deftest connection-details->spec-wif-provider-azure-test
-  (testing "WIF provider AZURE reads AZURE_FEDERATED_TOKEN_FILE and emits trimmed contents as Auth_AccessToken"
-    (mt/with-temp-file [tok-path "azure-wif-token"]
-      (spit tok-path "azure-jwt\n")
-      (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-path))
-                                    "AZURE_FEDERATED_TOKEN_FILE" tok-path]
-        (let [spec (sql-jdbc.conn/connection-details->spec
-                    :databricks
-                    (assoc wif-base-details :wif-provider "AZURE"))]
-          (is (= "azure-jwt" (:Auth_AccessToken spec))))))))
-
-(deftest connection-details->spec-wif-provider-ignores-oidc-fields-test
+(deftest ^:parallel connection-details->spec-wif-provider-ignores-oidc-fields-test
   (testing "non-OIDC provider ignores :wif-token and :wif-token-file-path"
-    (mt/with-temp-file [tok-path "aws-wif-token"]
-      (spit tok-path "from-aws-env")
-      (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-path))
-                                    "AWS_WEB_IDENTITY_TOKEN_FILE" tok-path]
-        (let [spec (sql-jdbc.conn/connection-details->spec
-                    :databricks
-                    (assoc wif-base-details
-                           :wif-provider        "AWS"
-                           :wif-token           "ignored-inline"
-                           :wif-token-file-path "/some/other/path"))]
-          (is (= "from-aws-env" (:Auth_AccessToken spec))))))))
+    (mt/with-dynamic-fn-redefs [http/get (fn [_url _opts] {:status 200 :body "from-metadata"})]
+      (let [spec (sql-jdbc.conn/connection-details->spec
+                  :databricks
+                  (assoc wif-base-details
+                         :wif-provider        "GCP"
+                         :wif-audience        "aud"
+                         :wif-token           "ignored-inline"
+                         :wif-token-file-path "/some/other/path"))]
+        (is (= "from-metadata" (:Auth_AccessToken spec)))))))
+
+(deftest ^:parallel connection-details->spec-wif-provider-gcp-test
+  (testing "WIF provider GCP calls the metadata server with the configured audience and embeds the token"
+    (mt/with-dynamic-fn-redefs [http/get (fn [_url _opts] {:status 200 :body "  gcp-jwt-from-metadata\n"})]
+      (let [spec (sql-jdbc.conn/connection-details->spec
+                  :databricks
+                  (assoc wif-base-details :wif-provider "GCP" :wif-audience "databricks"))]
+        (is (= "gcp-jwt-from-metadata" (:Auth_AccessToken spec)))
+        (is (= 11 (:AuthMech spec)))
+        (is (= 0 (:Auth_Flow spec)))))))
+
+(deftest ^:parallel connection-details->spec-wif-provider-gcp-missing-audience-test
+  (testing "GCP requires a non-blank :wif-audience"
+    (are [details] (thrown-with-msg?
+                    clojure.lang.ExceptionInfo
+                    #"requires an audience"
+                    (sql-jdbc.conn/connection-details->spec :databricks details))
+      (assoc wif-base-details :wif-provider "GCP")
+      (assoc wif-base-details :wif-provider "GCP" :wif-audience "")
+      (assoc wif-base-details :wif-provider "GCP" :wif-audience nil))))
 
 (deftest ^:parallel connection-details->spec-wif-provider-unknown-test
-  (testing "any WIF provider that isn't exactly OIDC/AWS/AZURE is rejected"
+  (testing "any WIF provider that isn't exactly OIDC or GCP is rejected"
     (are [provider] (thrown-with-msg?
                      clojure.lang.ExceptionInfo
                      #"Unsupported WIF provider"
@@ -682,22 +689,20 @@
       nil
       ""
       "bogus"
-      "aws"
-      "Aws"
-      "Azure"
-      "azure")))
+      "Oidc"
+      "oidc"
+      "Gcp"
+      "gcp")))
 
-(deftest connection-details->spec-wif-hosted-rejects-ambient-providers-test
+(deftest ^:parallel connection-details->spec-wif-hosted-rejects-ambient-providers-test
   (testing "on Metabase Cloud, ambient WIF providers are not allowed"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
-      (doseq [provider ["AWS" "AZURE"]]
-        (testing provider
-          (is (thrown-with-msg?
-               clojure.lang.ExceptionInfo
-               #"not available on Metabase Cloud"
-               (sql-jdbc.conn/connection-details->spec
-                :databricks
-                (assoc wif-base-details :wif-provider provider))))))))
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"not available on Metabase Cloud"
+           (sql-jdbc.conn/connection-details->spec
+            :databricks
+            (assoc wif-base-details :wif-provider "GCP"))))))
   (testing "OIDC with an explicit token is still allowed on Metabase Cloud"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (let [spec (sql-jdbc.conn/connection-details->spec
@@ -707,7 +712,7 @@
         (is (= 11 (:AuthMech spec)))
         (is (= 0 (:Auth_Flow spec)))))))
 
-(deftest wif-provider-options-hidden-when-hosted-test
+(deftest ^:parallel wif-provider-options-hidden-when-hosted-test
   (let [wif-provider-values
         (fn [] (->> (:details-fields (:databricks (driver.u/available-drivers-info)))
                     (m/find-first #(= "wif-provider" (:name %)))
@@ -716,9 +721,9 @@
     (testing "on Metabase Cloud, ambient options are stripped from the wif-provider select"
       (mt/with-premium-features #{:hosting}
         (is (= ["OIDC"] (wif-provider-values)))))
-    (testing "off Metabase Cloud, OIDC + AWS + AZURE are offered"
+    (testing "off Metabase Cloud, OIDC and GCP are offered"
       (mt/with-premium-features #{}
-        (is (= ["OIDC" "AWS" "AZURE"] (wif-provider-values)))))))
+        (is (= ["OIDC" "GCP"] (wif-provider-values)))))))
 
 (defn- fake-jwt
   "A parseable (but not verifiable) JWT with `claims` as the payload."
@@ -882,41 +887,6 @@
                     rows (jdbc/query spec ["SELECT current_user() AS user"])]
                 (is (= [{:user wif-user}] rows))))))))))
 
-(deftest ^:synchronized databricks-wif-live-ambient-file-test
-  ;; Exercises the AWS/AZURE env-var → file → Auth_AccessToken dispatch end-to-end. The federated
-  ;; token is still a GH OIDC token (same federation policy as databricks-wif-live-test); this is
-  ;; NOT a test of real AKS/EKS cluster-issued tokens, only of Metabase's file-based dispatch.
-  (mt/test-driver
-    :databricks
-    (when-let [wif-user (wif-user-or-skip)]
-      (let [audience (tx/db-test-env-var-or-throw :databricks :wif-audience)]
-        (when-let [token (or (mint-github-actions-oidc-token audience)
-                             (some-> (tx/db-test-env-var :databricks :wif-token-file)
-                                     slurp
-                                     str/trim))]
-          (letfn [(check [provider]
-                    (let [details (assoc (wif-live-details-with-token {}) :wif-provider provider)
-                          spec    (sql-jdbc.conn/connection-details->spec :databricks details)]
-                      (testing "spec carries the token sourced from the ambient file"
-                        (is (= token (:Auth_AccessToken spec))))
-                      (testing "can-connect? via ambient WIF"
-                        (is (true? (driver/can-connect? :databricks details))))
-                      (testing "session identifies as the WIF service principal"
-                        (let [rows (jdbc/query spec ["SELECT current_user() AS user"])]
-                          (is (= [{:user wif-user}] rows))))))]
-            (testing "AWS"
-              (mt/with-temp-file [tok-file "wif-ambient-aws"]
-                (spit tok-file token)
-                (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-file))
-                                              "AWS_WEB_IDENTITY_TOKEN_FILE" tok-file]
-                  (check "AWS"))))
-            (testing "AZURE"
-              (mt/with-temp-file [tok-file "wif-ambient-azure"]
-                (spit tok-file token)
-                (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-file))
-                                              "AZURE_FEDERATED_TOKEN_FILE" tok-file]
-                  (check "AZURE"))))))))))
-
 (deftest ^:parallel mulit-line-comment-test
   (mt/test-driver :databricks
     (testing "queries with multi line block comments work (#68667)"
@@ -960,3 +930,12 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql
+   {:engine :databricks}
+   {:discrete-percentile   "PERCENTILE_DISC(0.9) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
+    :discrete-median       "PERCENTILE_DISC(0.5) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
+    :continuous-percentile "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, 0.9)"
+    ;; the `:hive-like` median passes 0.5 as a parameter rather than inline
+    :continuous-median     "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, "}))

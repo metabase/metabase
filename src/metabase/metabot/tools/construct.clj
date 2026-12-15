@@ -8,6 +8,7 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -43,17 +44,14 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.quoting :as quoting])
+   [metabase.util.quoting :as quoting]
+   [toucan2.core :as t2])
   (:import
    (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
 ;;; ------------------------------------------------ Schema ------------------------------------------------
-
-(def ^:private construct-visualization-schema
-  [:map {:closed true}
-   [:chart_type (into [:enum] shared/chart-types)]])
 
 (def ^:private source-table-description
   "How [[construct-notebook-query-json-schema]] describes a stage's `source-table`."
@@ -116,7 +114,6 @@
   "An MBQL 5 external query as the LLM wrote it, before [[execute-representations-query]] repairs and validates it: its
   keys are the LLM's until then."
   [:map {:closed                false
-         ::mr/deliberately-open true
          :description           "An LLM-authored MBQL 5 query, structurally unvalidated here; real validation happens at the entry-point boundaries."}])
 
 (def LLMQueryArgument
@@ -139,11 +136,14 @@
   `lib.normalize/normalize ::lib.schema/query`); the args schema here only asserts `:query`
   is map-shaped so the LLM-input forgiveness layer in repair has a chance to fix common
   shortcuts (missing `{}` options, etc.). Per `repr-plan.md` step 13, this schema deliberately
-  omits `:source_entity` and `:referenced_entities` — the query body is self-describing."
+  omits `:source_entity` and `:referenced_entities` — the query body is self-describing.
+
+  `:reasoning` is not published, and no code reads it. The schema still accepts it, so stored and new calls that send
+  it pass the closed-map check."
   [:map {:closed true}
-   [:reasoning {:optional true} :string]
+   [:reasoning {:optional true :metabot/unpublished true} :string]
    [:query LLMQueryArgument]
-   [:visualization {:optional true} construct-visualization-schema]
+   shared/visualization-arg
    shared/show-chart-arg
    [:title :string]
    [:description :string]])
@@ -437,7 +437,7 @@
                      (lib.metadata.protocols/table metadata-provider table-id)
                      (catch Exception _ nil))]
     (when (and (not (false? (:active table)))
-               (not (contains? #{:hidden :technical :cruft} (:visibility-type table))))
+               (not (contains? #{:hidden "hidden"} (:data-layer table))))
       table)))
 
 (def ^:private hidden-field-visibility-types
@@ -647,7 +647,7 @@
 (defn- uncurated-source!
   "Reject the query: a curated-only Metabot may not read `uncurated`, the `[kind id]` pairs it names."
   [uncurated]
-  (throw (ex-info (str "This Metabot only uses curated content (verified, official, or Library content), "
+  (throw (ex-info (str "This Metabot only uses curated content, "
                        "and the query reads a table, model, or metric that is not curated.")
                   {:agent-error? true
                    :status-code  400
@@ -676,15 +676,19 @@
               (distinct))
         (tree-seq coll? seq parsed-query)))
 
-(defn- readable-card-by-ref
-  "The Card `ref` names, when it exists and the current user can read it; nil otherwise, which leaves a missing or
-  unreadable Card to resolve's own answer."
-  [ref]
-  (when-let [card (cond
-                    (string? ref)                           (metabot.db/card-by-entity-id ref)
-                    repr.resolve/*numeric-ids-allowed?*   (metabot.db/card ref))]
-    (when (mi/can-read? card)
-      card)))
+(defn- readable-cards-by-ref
+  "A function from each of `refs` to the Card it names, when that Card exists and the current user can read it; nil
+  otherwise, which leaves a missing or unreadable Card to resolve's own answer."
+  [refs]
+  (let [by-eid    (metabot.db/cards-with-entity-ids (into [] (comp (filter string?) (distinct)) refs))
+        by-id     (if repr.resolve/*numeric-ids-allowed?*
+                    (metabot.db/cards-with-ids (into [] (comp (filter pos-int?) (distinct)) refs))
+                    [])
+        readable  (into #{} (map :id) (mi/readable (into by-eid by-id)))
+        eid->card (into {} (comp (filter (comp readable :id)) (map (juxt :entity_id identity))) by-eid)
+        id->card  (into {} (comp (filter (comp readable :id)) (map (juxt :id identity))) by-id)]
+    (fn [ref]
+      (if (string? ref) (eid->card ref) (id->card ref)))))
 
 (defn- check-curated-portable-sources!
   "Under [[shared/curated-only?]], before repair reads the query: reject it when its first-stage source, a Card it
@@ -696,18 +700,18 @@
   [[check-source-table-query-permissions!]] resolved."
   [metadata-provider parsed-query table-ids]
   (when (shared/curated-only?)
-    (let [cards        (into [] (keep readable-card-by-ref) (source-card-refs parsed-query))
-          metric-ids   (into #{}
-                             (comp (keep readable-card-by-ref) (map :id))
-                             (portable-metric-refs parsed-query))
+    (let [source-ref   (or (first-stage-source-card-eid parsed-query)
+                           (when repr.resolve/*numeric-ids-allowed?*
+                             (first-stage-numeric-source-card parsed-query)))
+          card-refs    (source-card-refs parsed-query)
+          metric-refs  (portable-metric-refs parsed-query)
+          card-by-ref  (readable-cards-by-ref (cond-> (into card-refs metric-refs) source-ref (conj source-ref)))
+          cards        (into [] (keep card-by-ref) card-refs)
+          metric-ids   (into #{} (comp (keep card-by-ref) (map :id)) metric-refs)
           ;; a metric Card used as a source is judged as a metric, as the full rule judges it
           metric-ids   (into metric-ids (comp (filter #(= :metric (:type %))) (map :id)) cards)
           card-ids     (into #{} (comp (remove #(= :metric (:type %))) (map :id)) cards)
-          source-card  (some-> (or (first-stage-source-card-eid parsed-query)
-                                   (when repr.resolve/*numeric-ids-allowed?*
-                                     (first-stage-numeric-source-card parsed-query)))
-                               readable-card-by-ref
-                               :id)
+          source-card  (some-> source-ref card-by-ref :id)
           source-table (when-let [fk (or (first-stage-source-table-fk parsed-query)
                                          (when repr.resolve/*numeric-ids-allowed?*
                                            (first-stage-numeric-source-table parsed-query)))]
@@ -1192,7 +1196,7 @@
                        (into {}
                              (comp (filter mi/can-query?)
                                    (map (fn [{:keys [id schema name]}] [id [db-name schema name]])))
-                             (metabot.db/table-schema-rows (vec source-table-ids))))
+                             (t2/hydrate (metabot.db/table-schema-rows (vec source-table-ids)) :can_query)))
         describe     (fn [metric-id]
                        (let [r        (get required-by-metric-id metric-id)
                              eid      (when (= :card (:kind r))
@@ -1277,8 +1281,7 @@
 
   Pipeline:
     1. Convert to the string-keyed portable form the repair pipeline operates on.
-    2. Reject unknown stage keys, such as `aggreagation` for `aggregation`
-       ([[repr/assert-known-stage-keys!]]).
+    2. Normalize known stage keys and reject unknown or conflicting keys ([[repr/normalize-stage-keys]]).
     3. Resolve the database id from the first stage's `source-table:` / `source-card:`
        ([[resolve-database-id-from-first-stage]]) and build an application-DB-backed
        `MetadataProvider`.
@@ -1304,7 +1307,8 @@
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
-  Returns a map with `:structured-output` and `:instructions` keys. Throws with an
+  Returns a map with `:structured-output` and `:instructions` keys. `:repairs` in `:structured-output` names the
+  repair passes that changed the query ([[repr.repair/repairs]]). Throws with an
   `:agent-error?` ex-data flag when the LLM input is invalid, so the outer tool wrapper can
   surface a helpful message to the LLM without a stack trace.
 
@@ -1314,16 +1318,7 @@
   pass stamps `database:` into the portable form before lib.schema / resolve need it."
   [external-query]
   (let [parsed      (try
-                      ;; Step 1 — convert to the string-keyed portable form the repair pipeline
-                      ;; operates on.
-                      ;; Step 2 — boundary check that every stage's top-level keys are known.
-                      ;; Catches LLM-authored typos (e.g. `aggreagation` for `aggregation`)
-                      ;; that `lib.schema` does not enforce — `::lib.schema.mbql-stage/mbql` is
-                      ;; not a closed map, so unknown stage keys would otherwise be silently
-                      ;; dropped at resolve / lib.normalize time.
-                      (let [portable (repr/external-query->portable external-query)]
-                        (repr/assert-known-stage-keys! portable)
-                        portable)
+                      (repr/normalize-stage-keys (repr/external-query->portable external-query))
                       (catch clojure.lang.ExceptionInfo e
                         (throw (as-agent-input-error e))))
         database-id (resolve-database-id-from-first-stage parsed)
@@ -1380,7 +1375,10 @@
         {:structured-output {:query-id       query-id
                              :query          pmbql-query
                              :query-json     exported-repr
-                             :result-columns (result-columns-for-query pmbql-query mp)}
+                             :result-columns (result-columns-for-query pmbql-query mp)
+                             ;; For the `agent_used_tool` event only. The model reads `:output`, which does
+                             ;; not hold it, and persistence does not store it.
+                             :repairs        (repr.repair/repairs repaired)}
          :instructions      (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
@@ -1412,8 +1410,8 @@
              "source table and columns.")
 
         "Failed to replace metric"
-        (str "Metabase could not expand a metric reference. Check that it is in an aggregation and applies "
-             "to this stage's source.")
+        (str (appearance/application-name) " could not expand a metric reference. Check that it is in an "
+             "aggregation and applies to this stage's source.")
 
         nil))))
 
@@ -1430,7 +1428,7 @@
                  (not-any? #(or (= 403 (:status-code (ex-data %)))
                                 (instance? java.sql.SQLException %)
                                 (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str "Metabase could not prepare this query to run: "
+          (throw (ex-info (str (appearance/application-name) " could not prepare this query to run: "
                                message)
                           {:agent-error? true
                            :error        :query-preprocessing-failed
@@ -1460,13 +1458,6 @@
                 (with-recovery-hint e recovery-hint)
                 e))))))
 
-(defn- chart-type->keyword
-  [chart-type]
-  (cond
-    (keyword? chart-type) chart-type
-    (string? chart-type)  (keyword chart-type)
-    :else                 chart-type))
-
 (defn- query-json->llm-content
   "Render the portable repr-form `query-json` map as the JSON code block embedded inside
   `<query>` for the LLM. The wire format is `::lib.schema/external-query` JSON; we serialize
@@ -1489,15 +1480,13 @@
 
   See repr-plan.md step 18."
   [{:keys [query-id query query-json result-columns]}]
-  (let [legacy-query (when (and (map? query) (:lib/type query))
-                       #_{:clj-kondo/ignore [:discouraged-var]}
-                       (lib/->legacy-MBQL query))]
-    {:query-type    "notebook"
-     :query-id      query-id
-     :database_id   (:database legacy-query)
-     :query-content (query-json->llm-content query-json)
-     :result        (when (seq result-columns)
-                      {:result_columns result-columns})}))
+  {:query-type    "notebook"
+   :query-id      query-id
+   :database_id   (when (and (map? query) (:lib/type query))
+                    (:database query))
+   :query-content (query-json->llm-content query-json)
+   :result        (when (seq result-columns)
+                    {:result_columns result-columns})})
 
 (defn- structured->chart-xml
   "Render the full chart XML for the construct_notebook_query tool result."
@@ -1518,13 +1507,11 @@
 (def ^:private tool-description
   "What the model is told `construct_notebook_query` is."
   (str
-   "Construct and visualize a notebook query from a metric, model, or table.\n"
+   "Construct and visualize a notebook query from a metric, model, or table. "
+   "Prefer it whenever a notebook query can answer the question; it takes an MBQL 5 query as a JSON object.\n"
    "\n"
-   "Accepts an MBQL 5 query as a JSON object matching `::lib.schema/external-query`, plus a\n"
-   "short, human-friendly `title` shown above the resulting chart. Also provide a concise\n"
-   "one- or two-sentence `description` of what the chart shows (the metric, the grouping, and\n"
-   "any notable filter); if the chart is saved, it becomes the description of the saved question. See\n"
-   "`resources/metabot/prompts/tools/construct_notebook_query.md` for the prompt contract."))
+   "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
+   "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
 
 (defn- chart-instructions
   "What to tell the model to do with the chart it just got."
@@ -1541,6 +1528,17 @@
        (str "- To state any of its values, call `run_query` with `query_id` `" query-id
             "` first. Call it without telling the user you are doing so.")))))
 
+(defn- hidden-chart-instructions
+  "What to tell the model about a query it asked not to show the user. Its chart is still made, so the model can add
+  it to a dashboard without another tool call."
+  [chart-id query-id]
+  (te/lines
+   "Your query has been created."
+   ""
+   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
+   (when (shared/tool-offered? "write_dashboard")
+     (instructions/add-to-dashboard-instruction chart-id))))
+
 (defrecord ConstructNotebookQueryTool []
   tools/Tool
   (declaration [_]
@@ -1550,31 +1548,27 @@
      :args        construct-notebook-query-args-schema})
 
   (handle [_ {:keys [query visualization show_chart title description]} _ctx]
-    (let [chart-type (or (-> visualization
-                             (some-> (update-keys (comp keyword u/->kebab-case-en name)))
-                             :chart-type
-                             chart-type->keyword)
-                         :table)
+    (let [chart-type (shared/visualization-chart-type visualization)
           ;; Declared pipeline errors and refusals are recoverable; anything else is `:internal`.
           structured (:structured-output (tools/with-pipeline-errors
                                            (execute-representations-query query {:preprocess-check? true})))
           ;; A query built only to be read needs run_query to read it, so without that the chart is the one way
           ;; the user sees anything and is always shown. Readability reads the app DB, so it is checked only when
           ;; it can change the delivery.
-          show-chart? (not (and (false? show_chart) (tools.run-query/results-readable?)))]
+          show-chart? (not (and (false? show_chart) (tools.run-query/results-readable?)))
+          ;; A hidden query gets a chart too, which the user isn't shown, so its `chart_id` can go on a dashboard.
+          chart       (create-chart-tools/create-chart
+                       {:query-id      (:query-id structured)
+                        :chart-type    chart-type
+                        :queries-state {(:query-id structured) (:query structured)}})]
       (if-not show-chart?
-        (let [instruction-text (te/lines
-                                "Your query has been created."
-                                ""
-                                (instructions/query-hidden-instructions-for (:query-id structured)))]
-          {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                           instruction-text)
-           :structured-output (assoc structured :result-type :query)})
-        (let [chart            (create-chart-tools/create-chart
-                                {:query-id      (:query-id structured)
-                                 :chart-type    chart-type
-                                 :queries-state {(:query-id structured) (:query structured)}})
-              instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
+        {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
+                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+         :structured-output (assoc structured
+                                   :result-type :query
+                                   :chart-id    (:chart-id chart)
+                                   :chart-type  (:chart-type chart))}
+        (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
           {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
                                            instruction-text)
            :structured-output (assoc structured

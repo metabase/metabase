@@ -11,7 +11,7 @@ summary: Metrics are reusable, standardized aggregations that let your team cons
 
 Metrics define the official way to calculate important numbers for your team.
 
-![Metric home page](./images/metric.png)
+![Metric home page](https://cdn.metabase.com/docs/d01e219221520f9345db7162caaffc93bc4e56e0965cbc719142ce4effad00ee/metric.png)
 
 Metrics are like pre-defined calculations: create your aggregations once, save them as metrics, and use them whenever you need to analyze your data.
 
@@ -37,11 +37,11 @@ Metrics live in collections. You can save metrics into the [Library](./library.m
 
 When you start a question on a [data source that has a metric defined](#metric-data-sources), Metabase will show you metrics on that data source in the **Summarize** block under **Metrics**.
 
-![Common metrics](./images/common-metrics.png)
+![Common metrics](https://cdn.metabase.com/docs/21ef14d3dacc46585f0b75129b72070411655767abe4940d43a537882e2f99cf/common-metrics.png)
 
 Custom metrics work just like built-in metrics (Count, Sum etc): you can break out metrics by dimensions, include multiple metrics, and refer to metrics in custom expressions.
 
-![Metric built on top of other metrics](./images/use-metric-in-qb.png)
+![Metric built on top of other metrics](https://cdn.metabase.com/docs/7e6e58d3715f12879094baa6f416c4a086d802d39ae87da6755d22f28294b947/use-metric-in-qb.png)
 
 You can also pick a metric as a data source when creating a new question. Metabase adds the metric in the **Summarize** step, and you can group the results by any column from the metric's source data.
 
@@ -65,7 +65,7 @@ To create a metric:
 
    - The [**Formula**](#metric-formula) block is where you define your aggregation. You can use [custom expressions](../../questions/query-builder/expressions.md) to write the formula, for example `SumIf([Total], [Plan] != 'free')`.
 
-   ![Formula](./images/formula.png)
+   ![Formula](https://cdn.metabase.com/docs/a8be3a0db8c4bcf4e5a14e4d330795cd1063a4adb23eb54b5b772457eaef1d27/formula.png)
 
    Only the data and formula steps are required to define a metric. You can join and filter data before the formula step.
 
@@ -83,7 +83,7 @@ To edit a metric:
 
 2. To edit the metric's definition, switch to the **Definition tab**.
 
-   ![Metric definition](./images/metric-definition.png)
+   ![Metric definition](https://cdn.metabase.com/docs/136a1461be2f325e74422d0982b67568db39f48abf79c6b85f39f88cfc87453e/metric-definition.png)
 
    If you edit the metric's definition, all questions that use the metric will immediately start using the new definition.
 
@@ -93,7 +93,7 @@ To edit a metric:
 
 To break metrics out by different dimensions, compare metrics and [measures](./measures.md), and do math with metrics (like add or divide metrics by each other), check out the [Metrics explorer](../../questions/metrics-explorer.md).
 
-![Metrics explorer](./images/metric-explorer.png)
+![Metrics explorer](https://cdn.metabase.com/docs/755f42cc6f248283236a6df522f133a722bea72bb656e6c2f89795c32b13ed08/metric-explorer.png)
 
 To see a metric in the Metrics explorer, visit the metric and click **Explore** in the top right corner. You can add more metrics, breakouts, and filters to compare metrics along different dimensions.
 
@@ -125,7 +125,7 @@ You can reference other metrics when defining the formula for your metric.
 
 Metric dimensions are the fields people can use to break out and filter a metric, like grouping revenue by month or product category.
 
-![Dimensions tab](./images/metric-dimensions.png)
+![Dimensions tab](https://cdn.metabase.com/docs/373e25b4aee94a1a45bfa7a1a37d2965a0e3f886cee014dc643a72667da34750/metric-dimensions.png)
 
 By default, every column from a metric's source data serves as a dimension. You can curate a metric's dimensions to choose which fields appear as breakout and filter options. You can also set the default dimension Metabase uses to display the metric.
 

@@ -1,6 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  BaseEntityId,
   CardId,
   Dataset,
   Document,
@@ -8,13 +9,26 @@ import type {
   GetPublicDocument,
 } from "metabase-types/api";
 
+import type { MockResponse } from "./types";
+
+export function setupDocumentByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  doc: Document | Promise<Document>,
+) {
+  fetchMock.get(`path:/api/document/${entityId}`, doc);
+}
+
 export function setupDocumentEndpoints(doc: Document) {
   fetchMock.get(`path:/api/document/${doc.id}`, doc);
   fetchMock.post(`path:/api/document/${doc.id}`, {});
-  fetchMock.put(`path:/api/document/${doc.id}`, async (call) => {
-    const body = await call?.request?.json();
-    return { ...doc, ...body };
-  });
+  fetchMock.put(
+    `path:/api/document/${doc.id}`,
+    async (call) => {
+      const body = await call?.request?.json();
+      return { ...doc, ...body };
+    },
+    { name: getUpdateDocumentRouteName(doc.id) },
+  );
   fetchMock.delete(`path:/api/document/${doc.id}`, {});
 }
 
@@ -46,6 +60,29 @@ export function setupCreateDocumentEndpoint(doc: Document) {
   fetchMock.post("path:/api/document", doc);
 }
 
+export function setupCreateDocumentErrorEndpoint({
+  status,
+}: {
+  status: number;
+}) {
+  fetchMock.post("path:/api/document", { status });
+}
+
+const getUpdateDocumentRouteName = (id: DocumentId) => `document-${id}-update`;
+
+/**
+ * Makes PUT requests for the document fail with `status`. Replaces the PUT
+ * route of `setupDocumentEndpoints`, if there is one.
+ */
+export function setupUpdateDocumentErrorEndpoint(
+  id: DocumentId,
+  { status }: { status: number },
+) {
+  const name = getUpdateDocumentRouteName(id);
+  fetchMock.removeRoute(name);
+  fetchMock.put(`path:/api/document/${id}`, { status }, { name });
+}
+
 export function setupListPublicDocumentsEndpoint(
   publicDocuments: GetPublicDocument[],
 ) {
@@ -59,13 +96,13 @@ export function setupPublicDocumentEndpoints(uuid: string, doc: Document) {
 export function setupPublicDocumentCardQueryEndpoint(
   uuid: string,
   cardId: CardId,
-  dataset: Dataset,
+  dataset: MockResponse<Dataset>,
 ) {
   fetchMock.get(`path:/api/public/document/${uuid}/card/${cardId}`, dataset);
 }
 
 export function setupDocumentErrorEndpoint(
-  id: DocumentId,
+  id: DocumentId | BaseEntityId,
   { status }: { status: number },
 ) {
   fetchMock.get(`path:/api/document/${id}`, { status });
@@ -80,4 +117,11 @@ export function setupPublicDocumentErrorEndpoint(
 
 export function setupCopyDocumentEndpoint(id: DocumentId, copy: Document) {
   fetchMock.post(`path:/api/document/${id}/copy`, copy);
+}
+
+export function setupCopyDocumentErrorEndpoint(
+  id: DocumentId,
+  { status }: { status: number },
+) {
+  fetchMock.post(`path:/api/document/${id}/copy`, { status });
 }

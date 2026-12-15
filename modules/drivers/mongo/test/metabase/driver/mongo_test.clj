@@ -28,6 +28,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.match :as match]
+   [metabase.warehouses.models.database :as database]
    [metabase.xrays.automagic-dashboards.core :as magic]
    [taoensso.nippy :as nippy]
    [toucan2.core :as t2])
@@ -46,7 +47,7 @@
    :venues])
 
 ;; ## Tests for connection functions
-(deftest can-connect-test?
+(deftest ^:parallel can-connect-test?
   (mt/test-driver :mongo
     (mt/dataset test-data (mt/db)
       (doseq [{:keys [details expected message]} [{:details  {:host   "localhost"
@@ -113,7 +114,7 @@
                                       {:dropUser cert-subject}))))))
     (is true "Don't try X509 if mongo isn't configured with the necessary certs")))
 
-(deftest database-supports?-test
+(deftest ^:parallel database-supports?-test
   (mt/test-driver :mongo
     (doseq [{:keys [dbms_version expected]}
             [{:dbms_version {:semantic-version [5 0 0 0]}
@@ -138,7 +139,7 @@
     {\"$sort\": {\"_id\": 1}},
     {\"$project\": {\"_id\": false, \"count\": true}}]")
 
-(deftest native-query-test
+(deftest ^:parallel native-query-test
   (mt/test-driver :mongo
     (is (partial=
          {:status    :completed
@@ -214,7 +215,7 @@
                            :rows [[7 10] [50 10] [40 9] [2 8] [5 7]]}}
                  (qp/process-query query)))))))))
 
-(deftest convert-to-native-returns-collection-test
+(deftest ^:parallel convert-to-native-returns-collection-test
   ;; Regression for #80725. The frontend uses this `:collection` to pre-select the source table when
   ;; converting a MongoDB question to native.
   (mt/test-driver :mongo
@@ -226,7 +227,7 @@
                  :collection "venues"}
                 (mt/user-http-request :crowberto :post 200 "dataset/native" query)))))))
 
-(deftest convert-to-native-omits-default-limit-test
+(deftest ^:parallel convert-to-native-omits-default-limit-test
   (mt/test-driver :mongo
     (testing "POST /api/dataset/native compiles without the default `$limit` stage"
       (let [mp    (mt/metadata-provider)
@@ -294,7 +295,7 @@
        [(ObjectId.) 4 4.4 "4" some-date not-uuid some-uuid {"nested_data" not-uuid} {"nested_data_2" some-uuid}]
        [(ObjectId.) 5 5.5 "5" some-date not-uuid some-uuid {"nested_data" not-uuid} {"nested_data_2" some-uuid}]]]]))
 
-(deftest describe-table-test
+(deftest ^:parallel describe-table-test
   (mt/test-driver :mongo
     (is (= {:schema nil
             :name   "venues"
@@ -506,7 +507,7 @@
           (finally
             (t2/delete! :model/Database (mt/id)))))))
 
-(deftest nested-columns-test
+(deftest ^:parallel nested-columns-test
   (mt/test-driver :mongo
     (mt/dataset geographical-tips
       (testing "Can we filter against nested columns?"
@@ -659,7 +660,7 @@
      ["Lucky Pigeon" (ObjectId. "abcdefabcdefabcdefabcdef") #uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]
      ["Unlucky Raven" nil]]]])
 
-(deftest bson-ids-test
+(deftest ^:parallel bson-ids-test
   (mt/test-driver :mongo
     (mt/dataset with-bson-ids
       (testing "BSON IDs"
@@ -753,7 +754,7 @@
                (rows-count {:query      "[{$match: {date: {$gte: ISODate(\"2015-12-20\")}}}]"
                             :collection "checkins"})))))))
 
-(deftest xrays-test
+(deftest ^:parallel xrays-test
   (mt/test-driver :mongo
     (testing "make sure x-rays don't use features that the driver doesn't support"
       (is (nil?
@@ -788,7 +789,7 @@
   (let [oid (ObjectId. "012345678901234567890123")]
     (is (= oid (nippy/thaw (nippy/freeze oid))))))
 
-(deftest native-query-nil-test
+(deftest ^:parallel native-query-nil-test
   (testing "Nil values (like {_id nil} below) should not get removed from native queries"
     (mt/test-driver :mongo
       (is (= [[22]]
@@ -825,7 +826,7 @@
               (log/infof "Inserted %d rows into %s collection %s."
                          (count row-maps) (pr-str database-name) (pr-str collection-name))))
           ;; now sync the Database.
-          (let [db (first (t2/insert-returning-instances! :model/Database {:name database-name, :engine "mongo", :details details}))]
+          (let [db (first (database/create-databases! [{:name database-name, :engine :mongo, :details details}]))]
             (sync/sync-database! (:id db))
             db)))))
 
@@ -899,7 +900,7 @@
     [["House Finch" "sunflower seeds, ants, nettle, dandelion"]
      ["Mourning Dove" "millet seeds, breadcrumbs, ice cream"]]]])
 
-(deftest underscore-filter-test
+(deftest ^:parallel underscore-filter-test
   (testing "Simple `_` columns should be possible to query (#4647)"
     (mt/test-driver :mongo
       (mt/dataset underscore-column
@@ -908,7 +909,7 @@
                 (mt/run-mbql-query bird_species
                   {:filter [:contains $bird_species._ "nett"]}))))))))
 
-(deftest strange-versionArray-test
+(deftest ^:parallel strange-versionArray-test
   (mt/test-driver :mongo
     (testing "Negative values in versionArray are ignored (#29678)"
       (mt/with-dynamic-fn-redefs [mongo.util/run-command (constantly {"version" "4.0.28-23"
@@ -1112,7 +1113,7 @@
   [documents & body]
   `(do-with-describe-table-for-sample ~documents (fn [~'dbfields ~'ftree ~'nested-fields] ~@body)))
 
-(deftest id-field-is-present-test
+(deftest ^:parallel id-field-is-present-test
   (mt/test-driver
     :mongo
     (testing "Ensure _id is present in results"
@@ -1136,7 +1137,7 @@
                    {:database-type "objectId", :database-position 0, :base-type :type/MongoBSONID, :name "_id", :pk? true}}
                  @nested-fields)))))))
 
-(deftest objects-take-precedence-test
+(deftest ^:parallel objects-take-precedence-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
@@ -1162,7 +1163,7 @@
                    :nested-fields #{{:database-type "int", :database-position 3, :base-type :type/Integer, :name "c", :nfc-path ["a" "b" "c"]}}}}}}
              @nested-fields)))))
 
-(deftest nulls-are-last-test
+(deftest ^:parallel nulls-are-last-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
@@ -1182,7 +1183,7 @@
              @nested-fields)))))
 
 ;; This behavior should be changed in future as per issue #59942.
-(deftest most-prevalent-type-used-test
+(deftest ^:parallel most-prevalent-type-used-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
@@ -1201,7 +1202,7 @@
                {:database-type "objectId", :database-position 0, :base-type :type/MongoBSONID, :name "_id", :pk? true}}
              @nested-fields)))))
 
-(deftest deeply-nested-objects-test
+(deftest ^:parallel deeply-nested-objects-test
   (mt/test-driver
     :mongo
     (doseq [[limit expected] [[3 [{:path "_id", :type "objectId", :indices [0]}
@@ -1222,14 +1223,14 @@
                                           "i" 10}}}}}}}]
           (is (=? expected @dbfields)))))))
 
-(deftest empty-collection-handled-gracefully-test
+(deftest ^:parallel empty-collection-handled-gracefully-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
       []
       (is (=? #{} @nested-fields)))))
 
-(deftest dbref-field-test
+(deftest ^:parallel dbref-field-test
   (mt/test-driver :mongo
     (let [id-1 (ObjectId. "68bee671b76da7388a01e6c1")
           id-2 (ObjectId. "68bee676e7c18921ff7dcf04")

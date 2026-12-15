@@ -1,7 +1,7 @@
 (ns metabase.permissions.metric
   "Filters dimensions and dimension-mappings by user permissions at the API boundary.
-   Dimensions are persisted system-wide by `sync-dimensions!`, but returned to individual
-   users filtered by:
+   A metric's dimensions are the same for every user, whether the metric stores them or they are
+   computed when it is read, but they are returned to individual users filtered by:
    1. Field visibility_type (hidden/sensitive excluded)
    2. Table-level view-data permissions
    3. Column-level sandbox restrictions (EE, via defenterprise)"
@@ -44,7 +44,7 @@
 (defn- user-can-access-table?
   "Returns true if the current user has :unrestricted :perms/view-data for the given table."
   [user-id database-id table-id]
-  (perms/user-has-permission-for-table? user-id :perms/view-data :unrestricted database-id table-id))
+  (perms/user-has-permission-for-tables? (perms/user-info user-id) :perms/view-data :unrestricted {table-id database-id}))
 
 ;;; ------------------------------------------------- Sandbox Extension -------------------------------------------------
 
@@ -130,7 +130,7 @@
    same order with `:dimensions`/`:dimension_mappings` filtered.
 
    Same semantics as [[filter-dimensions-for-user]]: superusers bypass all checks; dimensions
-   without a resolvable field ID are conservatively kept."
+   without a resolvable field ID are kept, unless they are orphaned."
   [metrics]
   (if api/*is-superuser?*
     (vec metrics)
@@ -139,15 +139,18 @@
           field-info     (batch-field-info all-field-ids)
           table-ids      (into #{} (keep :table_id) (vals field-info))
           table->db      (batch-table-db-ids table-ids)
-          _              (perms/prime-table-perms-cache {:db-ids    (set (vals table->db))
-                                                         :table-ids table-ids})
           sandbox-map    (sandbox-restricted-fields table-ids)
-          can-access?    (memoize (fn [db-id table-id]
-                                    (user-can-access-table? api/*current-user-id* db-id table-id)))
+          view-data      (perms/table-permissions-for-user (perms/user-info api/*current-user-id*)
+                                                           :perms/view-data
+                                                           (into {} (filter val) table->db))
+          can-access?    (fn [_db-id table-id]
+                           (= :unrestricted (get view-data table-id)))
           allowed?       (fn [dim->field-id dim]
                            (let [fid (get dim->field-id (:id dim))]
                              (if-not fid
-                               true ;; can't resolve field -> keep (conservative)
+                               ;; An orphaned dimension has no column to check, and its column may be one the user
+                               ;; cannot see, so only a superuser gets it. Any other dimension without a Field is kept.
+                               (not= :status/orphaned (:status dim))
                                (let [{:keys [visibility_type table_id]} (get field-info fid)
                                      db-id (get table->db table_id)]
                                  (and
@@ -178,7 +181,7 @@
    3. Sandbox column restrictions (EE)
 
    Superusers bypass all checks. Dimensions without resolvable field IDs are
-   kept (conservative fallback).
+   kept, except orphaned ones: the column of an orphaned dimension cannot be checked.
 
    When filtering many metrics at once, prefer [[filter-dimensions-for-user-batch]] to avoid
    per-metric queries."
