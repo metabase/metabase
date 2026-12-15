@@ -1,0 +1,26 @@
+kind: webhook
+webhook: { type: github, name: github }
+scope: metabase/metabase
+target: ui-release/draft-ui-release
+rule:
+  action: start
+  on_limit: wait
+  when: >-
+    action == 'completed' &&
+    repository.full_name == 'metabase/metabase' &&
+    workflow_run.repository.full_name == 'metabase/metabase' &&
+    workflow_run.head_repository.full_name == 'metabase/metabase' &&
+    workflow.path == '.github/workflows/ui-package-version-bump-pr.yml' &&
+    workflow_run.path == '.github/workflows/ui-package-version-bump-pr.yml' &&
+    workflow_run.event == 'workflow_dispatch' &&
+    workflow_run.status == 'completed' && workflow_run.conclusion == 'success' &&
+    workflow_run.head_branch == 'master' &&
+    contains(['UI Package Version Bump (patch)', 'UI Package Version Bump (minor)', 'UI Package Version Bump (major)'], workflow_run.display_title)
+  map:
+    source: workflow_run.head_sha
+    run: to_string(workflow_run.id)
+    attempt: to_string(workflow_run.run_attempt)
+    actor: workflow_run.actor.login
+    bump: >-
+      (workflow_run.display_title == 'UI Package Version Bump (patch)' && 'patch') ||
+      (workflow_run.display_title == 'UI Package Version Bump (minor)' && 'minor') || 'major'

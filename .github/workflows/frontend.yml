@@ -237,6 +237,8 @@ jobs:
         uses: ./.github/actions/prepare-frontend
       - name: Run CI script tests
         run: bun run test-ci-scripts
+      - name: Run UI release preparation tests
+        run: node --experimental-strip-types --test bin/ui-package/*.test.mjs
       - name: Run create-backport tests
         run: ./.github/actions/create-backport/create-backport-test.sh
 

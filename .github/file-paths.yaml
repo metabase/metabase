@@ -125,8 +125,7 @@ frontend_loki_all:
   - *frontend_sources
   - *frontend_loki_infra
 
-# Everything the ci-scripts jest project runs or depends on.
-# test-unit ignores that project, so this filter is the only thing that reruns it.
+# Inputs to the focused CI script tests. test-unit does not run these tests.
 ci_scripts:
   - *frontend_ci
   - ".nvmrc"
@@ -140,6 +139,8 @@ ci_scripts:
   # exactly the drift it exists to catch, so this follows all of them, not a list.
   - ".github/workflows/*.{yml,yaml}"
   - "metaplow/**"
+  - "bin/ui-package/**"
+  - "frontend/ui-package/scripts/app-allowlist.ts"
   - "deps.edn"
   - ".storybook/story-files.cjs"
   - "e2e/runner/read-spec-paths.js"
