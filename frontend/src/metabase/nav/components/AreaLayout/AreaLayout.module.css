@@ -16,38 +16,13 @@
   transition: opacity 400ms ease;
 }
 
-.icon {
-  color: var(--mb-color-text-secondary);
-}
-
-.tab {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-
-  &:hover {
-    background-color: var(--mb-color-background_surface-hover);
-  }
-
-  &.selected {
-    background-color: var(--mb-color-background_surface-selected);
-  }
-}
-
-.tab,
 .toggle {
   color: var(--mb-color-text-primary);
   position: relative;
   transition: opacity 400ms ease;
 
-  &:hover,
-  &.selected {
+  &:hover {
     color: var(--mb-color-core-brand);
-
-    .icon {
-      color: inherit;
-    }
   }
 }
 
@@ -74,20 +49,6 @@
       }
     }
   }
-}
-
-.groupHeading {
-  color: var(--mb-color-text-secondary);
-  font-weight: 700;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.45px;
-}
-
-.badgeOverlay {
-  position: absolute;
-  top: -0.125rem;
-  right: -0.125rem;
 }
 
 .upperGroup {

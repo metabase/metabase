@@ -112,7 +112,7 @@
                                              :exclusions  [org.clojure/data.avl]}
   medley/medley                             {:mvn/version "1.4.0"}              ; lightweight lib of useful functions
   metabase/connection-pool                  {:mvn/version "1.2.0"}              ; simple wrapper around C3P0. JDBC connection pools
-  metabase/saml20-clj                       {:mvn/version "4.3.0"
+  metabase/saml20-clj                       {:mvn/version "4.3.1"
                                              :exclusions [; EE SAML integration TODO: bump version when we release the library
                                                           org.bouncycastle/bcpkix-jdk15on
                                                           org.bouncycastle/bcprov-jdk15on
@@ -120,7 +120,10 @@
                                                           org.bouncycastle/bcprov-jdk18on]}
   metabase/throttle                         {:mvn/version "1.0.3"}              ; Tools for throttling access to API endpoints and other code pathways
   methodical/methodical                     {:mvn/version "1.0.127"}            ; drop-in replacements for Clojure multimethods and adds several advanced features
-  metosin/malli                             {:mvn/version "0.20.3"}             ; Data-driven Schemas for Clojure/Script and babashka
+  ;; Data-driven Schemas for Clojure/Script and babashka.
+  ;; Points to a commit until a proper version is released.
+  metosin/malli                             {:git/url "https://github.com/metosin/malli"
+                                             :sha "fafce47298f89b947fd5de584cdc64cffff25964"}
   net.carcdr/oidc-provider                  {:mvn/version "0.6.2"}              ; OAuth/OIDC server abstract implementation
   net.cgrand/macrovich                      {:mvn/version "0.2.2"}              ; utils for writing macros for both Clojure & ClojureScript
   net.redhogs.cronparser/cron-parser-core   {:mvn/version "3.5"                 ; describe Cron schedule in human-readable language
@@ -159,7 +162,7 @@
   org.bouncycastle/bcprov-jdk18on           {:mvn/version "1.87"}
   org.clj-commons/claypoole                 {:mvn/version "1.2.2"}              ; Threadpool tools for Clojure
   org.clj-commons/dirigiste                 {:mvn/version "1.0.4"}              ; Instrumented object pooling
-  org.clj-commons/hickory                   {:mvn/version "0.7.7"               ; Parse HTML into Clojure data structures
+  org.clj-commons/hickory                   {:mvn/version "0.7.8"               ; Parse HTML into Clojure data structures
                                              :exclusions [org.jsoup/jsoup]}
   org.clojars.pntblnk/clj-ldap              {:mvn/version "0.0.17"}             ; LDAP client
   org.clojure/clojure                       {:mvn/version "1.12.7"}
@@ -195,7 +198,7 @@
   {:mvn/version "2.7.15"}             ; MySQL/MariaDB driver
   org.mindrot/jbcrypt                       {:mvn/version "0.4"}                ; Crypto library
   org.ow2.asm/asm                           {:mvn/version "9.11.1"}
-  org.postgresql/postgresql                 {:mvn/version "42.7.14"}            ; Postgres driver
+  org.postgresql/postgresql                 {:mvn/version "42.7.15"}            ; Postgres driver
   org.semver4j/semver4j                     {:mvn/version "6.0.0"}              ; Semantic versioning parsing & comparison
   org.slf4j/slf4j-api                       {:mvn/version "2.0.17"}             ; abstraction for logging frameworks -- allows end user to plug in desired logging framework at deployment time
   org.tcrawley/dynapath                     {:mvn/version "1.1.0"}              ; Dynamically add Jars (e.g. Oracle or Vertica) to classpath
@@ -981,7 +984,8 @@
                       metabase.driver.sql.query-processor-test
                       metabase-enterprise.advanced-permissions.models.permissions.block-permissions-test
                       metabase-enterprise.advanced-permissions.query-processor.middleware.permissions-test
-                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test]}}
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-drivers-test]}}
 
   ;; test the notification system
   ;;    clj -X:dev:ee:ee-dev:test:test/notification
@@ -1006,7 +1010,8 @@
                       metabase.driver.sql.query-processor-test
                       metabase-enterprise.advanced-permissions.models.permissions.block-permissions-test
                       metabase-enterprise.advanced-permissions.query-processor.middleware.permissions-test
-                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test]}}
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-drivers-test]}}
 
   ;; test search-related stuff.
   ;;

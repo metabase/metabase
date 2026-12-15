@@ -13,8 +13,9 @@ what and who may depend on whom.**
 ## Hard rules (check these before anything else)
 
 - NEVER add an `export … from` re-export at an old path, and NEVER `export *`
-  from a barrel. Move the code, codemod every call site, delete the old path,
-  all in the same PR.
+  from a module barrel. Move the code, codemod every call site, delete the old
+  path, all in the same PR. (The `index.ts` of a component folder inside a module
+  is different: see `_shared/react-component-structure.md`.)
 - NEVER import past a module's `index.ts` when that module has
   `enforcePublicApi: true`, and never past `metabase/ui`'s index at all. If
   the barrel is heavy, the fix is making the module side-effect free (below),

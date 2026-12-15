@@ -67,11 +67,13 @@ export type TransformTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  can_run: boolean;
   transform?: Transform;
 };
 
@@ -146,6 +148,7 @@ export type CardTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -177,6 +180,7 @@ export type ActionTest = {
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  can_run: boolean;
   action?: WritebackAction;
 };
 
@@ -196,6 +200,7 @@ export type SegmentTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;

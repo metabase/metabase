@@ -332,7 +332,8 @@
    The zero-argument form assumes MCP Apps support.
    Input schemas use OpenAI's strict form by default.
    Set `:standard-input-schemas?` for optional arguments that clients can omit.
-   Set `:json-string-objects?` to publish declared query arguments as JSON strings for classic Copilot."
+   Set `:json-string-objects?` to publish declared query arguments as JSON strings for classic Copilot.
+   Set `:json-string-tool-names` to select individual tools for JSON-text schemas."
   ([]
    ;; Full support because [[tools-hash]] has no session, so the hash must not depend on per-session capabilities.
    (list-tools {:supports-mcp-ui? true}))
@@ -348,7 +349,9 @@
             (filter #(tool-allowed? policy %))
             (map #(cond-> %
                     standard? (assoc :inputSchema (::standard-input-schema %))
-                    (:json-string-objects? options) (assoc :inputSchema (::json-string-object-schema %))))
+                    (or (:json-string-objects? options)
+                        (contains? (:json-string-tool-names options) (:name %)))
+                    (assoc :inputSchema (::json-string-object-schema %))))
             (map #(select-keys % [:name :title :description :inputSchema :outputSchema :annotations
                                   :securitySchemes :_meta])))
            (manifest)))))
