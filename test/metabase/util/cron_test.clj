@@ -132,3 +132,14 @@
           :schedule_minute 0
           :schedule_type   "weekly"}
          (u.cron/cron-string->schedule-map "0 0 16 ? * 3 *"))))
+
+(deftest ^:parallel representable-schedule?-test
+  (testing "hourly, daily, weekly and monthly schedules at second 0 and minute 0"
+    (doseq [s ["0 0 * * * ?" "0 0 * * * ? *" "0 0 8 * * ?" "0 0 8 ? * 2" "0 0 8 1 * ?" "0 0 8 15 * ?" "0 0 8 L * ?"
+               "0 0 8 ? * 2#1" "0 0 8 ? * 2L"]]
+      (testing s
+        (is (true? (u.cron/representable-schedule? s))))))
+  (testing "anything else"
+    (doseq [s ["0 0 8,9 * * ?" "0 */5 * * * ?" "0 0 8 ? * 2-6" "5 0 8 * * ?" "0 15 * * * ?" "not a cron" "" nil]]
+      (testing (pr-str s)
+        (is (false? (u.cron/representable-schedule? s)))))))

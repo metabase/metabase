@@ -176,3 +176,42 @@
                                          (pulse.send/send-pulse! pulse))]
                           (is (empty? (csv-attachments-of captured))
                               "expected CSV attachment to be dropped after subscription creator's perms drift to :no"))))))))))))))
+
+(deftest dashboard-notification-permissions-test
+  (testing "/api/notification with a dashboard payload"
+    (with-subscription-disabled-for-all-users!
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-user-in-groups [group {:name "New Group"}
+                                 user [group]]
+          (notification.tu/with-dashboard-notification
+            [notification {:notification {:creator_id (u/the-id user)}
+                           :subscriptions [{:type          :notification-subscription/cron
+                                            :cron_schedule "0 0 8 * * ?"}]}]
+            (let [body         (-> (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id notification)))
+                                   (dissoc :creator_id))
+                  create-body  {:payload_type  "notification/dashboard"
+                                :payload       (select-keys (:payload body) [:dashboard_id :dashboard_subscription_dashcards])
+                                :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 8 * * ?"}]
+                                :handlers      [{:channel_type "channel/email"
+                                                 :recipients   [{:type "notification-recipient/user" :user_id (u/the-id user)}]}]}
+                  create!      (fn [status]
+                                 (testing "create"
+                                   (mt/user-http-request user :post status "notification" create-body)))
+                  update!      (fn [status]
+                                 (testing "update"
+                                   (mt/user-http-request user :put status (format "notification/%d" (:id notification)) body)))]
+              (testing "user's group has no subscription permissions"
+                (perms/revoke-application-permissions! group :subscription)
+                (testing "should succeed if `advanced-permissions` is disabled"
+                  (mt/with-premium-features #{}
+                    (create! 200)
+                    (update! 200)))
+                (testing "should fail if `advanced-permissions` is enabled"
+                  (mt/with-premium-features #{:advanced-permissions}
+                    (create! 403)
+                    (update! 403))))
+              (testing "user's group with subscription permission"
+                (perms/grant-application-permissions! group :subscription)
+                (mt/with-premium-features #{:advanced-permissions}
+                  (create! 200)
+                  (update! 200))))))))))

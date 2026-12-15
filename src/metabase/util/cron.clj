@@ -170,3 +170,16 @@
      :schedule_frame  (cron-day-of-week+day-of-month->frame day-of-week day-of-month)
      :schedule_hour   (cron->digit hours)
      :schedule_type   (cron->schedule-type hours day-of-month day-of-week)}))
+
+(defn representable-schedule?
+  "True if `cron-string` is one of the hourly, daily, weekly or monthly schedules of a [[ScheduleMap]] that fires at
+  second 0 and minute 0: it survives [[cron-string->schedule-map]] and [[schedule-map->cron-string]] unchanged,
+  year field aside."
+  [cron-string]
+  (try
+    (let [fields (take 6 (str/split cron-string #"\s+"))
+          round  (->> cron-string cron-string->schedule-map schedule-map->cron-string)]
+      (and (= ["0" "0"] (take 2 fields))
+           (= fields (take 6 (str/split round #"\s+")))))
+    (catch Throwable _
+      false)))
