@@ -587,6 +587,50 @@
                   (read-uris
                    {:uris ["metabase://table/99999"]}))))))))
 
+(deftest read-resource-model-with-no-visible-columns-test
+  (testing "a model on a table the user cannot view shows none of its columns (BOT-2560)"
+    (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                               :name          "Orders model"
+                                               :collection_id nil
+                                               :dataset_query (let [mp (mt/metadata-provider)]
+                                                                (lib/query mp
+                                                                           (lib.metadata/table mp (mt/id :orders))))}]
+      (let [read-fields #(mt/with-test-user :rasta
+                           (read-uris {:uris [(str "metabase://model/" model-id "/fields")]}))
+            no-columns? (fn [output]
+                          (doseq [column ["SUBTOTAL" "PRODUCT_ID" "DISCOUNT"]]
+                            (is (not (str/includes? output column)))))]
+        (testing "with no view-data on the database, the read is refused as if the model did not exist"
+          (mt/with-no-data-perms-for-all-users!
+            (let [{[resource] :resources :keys [output]} (read-fields)]
+              (is (str/includes? (str (:error resource)) (str "Model " model-id " was not found")))
+              (no-columns? output))))
+        (testing "with view-data on another table only, the model reads with no columns and no error"
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/view-data :unrestricted)
+            (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/create-queries :query-builder)
+            (let [{[resource] :resources :keys [output]} (read-fields)]
+              (is (nil? (:error resource)))
+              (is (=? {:id model-id :fields []} (get-in resource [:content :structured-output])))
+              (no-columns? output))))))))
+
+(deftest read-resource-metric-dimensions-join-block-test
+  (testing "the dimensions of a metric with a join that has no foreign key hold the join to add"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {metric-id :id}
+                     {:type          :metric
+                      :name          "Orders with reviews"
+                      :database_id   (mt/id)
+                      :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                         (lib/join (lib/join-clause
+                                                    (lib.metadata/table mp (mt/id :reviews))
+                                                    [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                                            (lib.metadata/field mp (mt/id :reviews :product_id)))]))
+                                         (lib/aggregate (lib/count)))}]
+        (mt/with-test-user :crowberto
+          (let [{:keys [output]} (read-uris {:uris [(str "metabase://metric/" metric-id "/dimensions")]})]
+            (is (str/includes? output "require an explicit join"))))))))
+
 (deftest read-question-fields-of-one-physical-field-test
   (testing "Two breakouts of one field get different field IDs, and each one resolves to its own column"
     (mt/with-current-user (mt/user->id :crowberto)

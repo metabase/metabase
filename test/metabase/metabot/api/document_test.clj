@@ -6,12 +6,14 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.llm.test-util :as llm.tu]
+   [metabase.metabot.config :as metabot.config]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.test-util :as mut]
    [metabase.metabot.tools.sql.create :as create-sql-query-tools]
    [metabase.metabot.usage :as metabot.usage]
    [metabase.query-processor :as qp]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -203,6 +205,74 @@
                                       :database_id   (mt/id)
                                       :dataset_query {:stages [{:source-card (:id model)}]}}}
                         response))))))))))
+
+(defn- discovery-then-chart-llm
+  "A stand-in for `openrouter/openrouter` that records each request in `requests`. It answers the first request with a
+  call to the discovery tool that the request offers, the second with a chart on the model `model`, and later ones
+  with a text reply."
+  [requests model]
+  (fn [request]
+    (let [n          (count (swap! requests conj request))
+          tool-names (set (map :tool-name (:tools request)))]
+      (mut/mock-llm-response
+       (case n
+         1 [(if (contains? tool-names "search")
+              {:type :tool-input :id "t1" :function "search" :arguments {:keyword_queries ["orders"]}}
+              {:type :tool-input :id "t1" :function "list_available_data_sources" :arguments {}})]
+         2 [{:type      :tool-input
+             :id        "t2"
+             :function  "document_construct_model_chart"
+             :arguments {:name         "Orders count"
+                         :description  "Count of orders."
+                         :query        {"lib/type" "mbql/query"
+                                        "stages"   [{"lib/type"    "mbql.stage/mbql"
+                                                     "source-card" (:entity_id model)
+                                                     "aggregation" [["count" {}]]}]}
+                         :viz_settings {:chart_type "scalar"}}}]
+         [{:type :text :text "Chart created"}])))))
+
+(deftest generate-content-offers-a-bounded-discovery-tool-test
+  (testing (str "the model finds a source with a search in the Metabot's collection, not with a list of every source "
+                "(BOT-2560)")
+    (let [mp (mt/metadata-provider)]
+      (search.tu/with-legacy-search
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Document bot scope"}
+                       :model/Collection {other-id :id} {:name "Document bot elsewhere"}
+                       :model/Card model-a {:type          :model
+                                            :name          "Orders model"
+                                            :collection_id c-id
+                                            :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}
+                       :model/Card model-u {:type          :model
+                                            :name          "Zebra feed log"
+                                            :description   nil
+                                            :collection_id c-id
+                                            :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                       :model/Card model-b {:type          :model
+                                            :name          "Orders elsewhere"
+                                            :collection_id other-id
+                                            :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}]
+          (mt/with-temp-vals-in-db :model/Metabot (:id (metabot.config/resolve-metabot nil)) {:collection_id c-id}
+            (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                               llm-metabot-provider test-provider]
+              (let [requests (atom [])]
+                (mt/with-dynamic-fn-redefs [openrouter/openrouter (discovery-then-chart-llm requests model-a)]
+                  (let [response                         (mt/user-http-request
+                                                          :crowberto :post 200 "metabot/document/generate-content"
+                                                          {:instructions "Chart the number of orders"})
+                        [first-request second-request]   @requests
+                        first-tools                      (set (map :tool-name (:tools first-request)))]
+                    (testing "the profile offers a search, not the list"
+                      (is (contains? first-tools "search"))
+                      (is (not (contains? first-tools "list_available_data_sources"))))
+                    (testing "the discovery result holds the matching model, and not every model in scope"
+                      (is (input-includes? second-request (str "metabase://model/" (:id model-a))))
+                      (is (not (input-includes? second-request (:name model-u)))))
+                    (testing "the discovery result holds no model outside the Metabot's collection"
+                      (is (not (input-includes? second-request (:name model-b)))))
+                    (is (=? {:error      nil
+                             :draft_card {:name          "Orders count"
+                                          :dataset_query {:stages [{:source-card (:id model-a)}]}}}
+                            response))))))))))))
 
 (deftest generate-content-sql-chart-without-mention-test
   (testing "without an @-mentioned database, the model chooses the database for a SQL chart"
