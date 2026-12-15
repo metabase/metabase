@@ -74,30 +74,30 @@
 
 (deftest delete-dashboards-deletes-their-notifications-test
   (mt/with-temp-scheduler!
-   (task/init! ::task.notification/SendNotifications)
-   (let [made (atom [])
-        make (fn [collection-id] (let [m (make-dashboard! collection-id)] (swap! made conj m) m))]
-    (try
-      (testing "delete-dashboards! deletes the Notifications of the Dashboards, with what hangs off them"
-        (let [gone        (make nil)
-              kept        (make nil)
-              before      (notification-rows (:notification-id gone))
-              kept-before (notification-rows (:notification-id kept))]
-          (is (every? seq (vals before)) "the fixture has every kind of row")
-          (dashboard/delete-dashboards! [(:dashboard-id gone)])
-          (is (every? empty? (vals (notification-rows (:notification-id gone)))))
-          (is (not (t2/exists? :model/NotificationDashboard :id (:nd-id gone))))
-          (testing "and leaves the Notifications of other Dashboards alone"
-            (is (= kept-before (notification-rows (:notification-id kept)))))))
-      (testing "deleting a Collection deletes the Notifications of the Dashboards in it"
-        (mt/with-temp [:model/Collection {coll-id :id} {}]
-          (let [in-coll (make coll-id)]
-            (is (every? seq (vals (notification-rows (:notification-id in-coll)))))
-            (collection/delete-in-collections! :model/Dashboard [coll-id] nil)
-            (is (not (t2/exists? :model/Dashboard :id (:dashboard-id in-coll))))
-            (is (every? empty? (vals (notification-rows (:notification-id in-coll))))))))
-      (finally
-        (run! cleanup! @made))))))
+    (task/init! ::task.notification/SendNotifications)
+    (let [made (atom [])
+          make (fn [collection-id] (let [m (make-dashboard! collection-id)] (swap! made conj m) m))]
+      (try
+        (testing "delete-dashboards! deletes the Notifications of the Dashboards, with what hangs off them"
+          (let [gone        (make nil)
+                kept        (make nil)
+                before      (notification-rows (:notification-id gone))
+                kept-before (notification-rows (:notification-id kept))]
+            (is (every? seq (vals before)) "the fixture has every kind of row")
+            (dashboard/delete-dashboards! [(:dashboard-id gone)])
+            (is (every? empty? (vals (notification-rows (:notification-id gone)))))
+            (is (not (t2/exists? :model/NotificationDashboard :id (:nd-id gone))))
+            (testing "and leaves the Notifications of other Dashboards alone"
+              (is (= kept-before (notification-rows (:notification-id kept)))))))
+        (testing "deleting a Collection deletes the Notifications of the Dashboards in it"
+          (mt/with-temp [:model/Collection {coll-id :id} {}]
+            (let [in-coll (make coll-id)]
+              (is (every? seq (vals (notification-rows (:notification-id in-coll)))))
+              (collection/delete-in-collections! :model/Dashboard [coll-id] nil)
+              (is (not (t2/exists? :model/Dashboard :id (:dashboard-id in-coll))))
+              (is (every? empty? (vals (notification-rows (:notification-id in-coll))))))))
+        (finally
+          (run! cleanup! @made))))))
 
 (deftest remove-dashcards-deletes-notification-dashboard-cards-test
   (let [{:keys [dashcard-id ndc-ids notification-id] :as made} (make-dashboard! nil)]
