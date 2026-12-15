@@ -1,9 +1,9 @@
 {
   "name": "@metabase/embedding-sdk-react",
-  "version": "0.66.0-beta.0",
+  "version": "0.66.0",
   "sdkRelease": {
-    "distTag": "66-beta",
-    "tagAsLatest": false
+    "distTag": "66-stable",
+    "tagAsLatest": true
   },
   "description": "Metabase Embedding SDK for React",
   "bin": "./dist/cli.js",
