@@ -23,6 +23,7 @@ export type InlineExpressionEditorProps = {
   expressionIndex?: number;
   clause: Lib.Expressionable | undefined;
   customName?: string;
+  initialExpressionClause?: Lib.DefinedClauseName;
   isClauseRemoved: boolean;
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
@@ -30,7 +31,6 @@ export type InlineExpressionEditorProps = {
   draftPreview: NotebookStepDraftPreview | undefined;
   previewClauseType: Lib.ClauseType;
   hasExpressionList?: boolean;
-  hasAskAi?: boolean;
   hasUnappliedName?: boolean;
   getDraftQuery: FormulaDraftOptions["getDraftQuery"];
   updateQuery: (query: Lib.Query) => Promise<void>;
@@ -44,6 +44,7 @@ export function InlineExpressionEditor({
   expressionIndex,
   clause,
   customName,
+  initialExpressionClause,
   isClauseRemoved,
   availableColumns,
   availableMetrics,
@@ -51,7 +52,6 @@ export function InlineExpressionEditor({
   draftPreview,
   previewClauseType,
   hasExpressionList = false,
-  hasAskAi = false,
   hasUnappliedName = false,
   getDraftQuery,
   updateQuery,
@@ -101,6 +101,7 @@ export function InlineExpressionEditor({
   const aiGeneration = useAiFormulaGeneration({
     query,
     stageIndex,
+    expressionMode,
     availableColumns,
   });
 
@@ -121,14 +122,11 @@ export function InlineExpressionEditor({
       availableMetrics={availableMetrics}
       database={database}
       reportTimezone={reportTimezone}
-      askAi={
-        hasAskAi
-          ? {
-              generation: aiGeneration,
-              isNewClause: clause === undefined && !isClauseRemoved,
-            }
-          : undefined
-      }
+      initialExpressionClause={initialExpressionClause}
+      askAi={{
+        generation: aiGeneration,
+        isNewClause: clause === undefined && !isClauseRemoved,
+      }}
       expressionListContainer={hasExpressionList ? sidePanelContainer : null}
       onCancel={closeEditor}
       onUnhandledEscape={() => runAfterDiscard(closeEditor)}

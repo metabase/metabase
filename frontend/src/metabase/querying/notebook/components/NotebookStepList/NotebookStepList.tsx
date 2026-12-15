@@ -7,6 +7,7 @@ import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
 import type { NotebookStep as INotebookStep, OpenSteps } from "../../types";
+import { useNotebookEditor } from "../NotebookEditorProvider";
 import { NotebookStep } from "../NotebookStep";
 
 interface NotebookStepListProps {
@@ -46,12 +47,20 @@ export function NotebookStepList({
     INotebookStep["id"] | null
   >(null);
 
+  const { activeEditor } = useNotebookEditor();
+  const editorStepId = activeEditor?.stepId;
+
   const steps = useMemo(() => {
     if (!question) {
       return [];
     }
-    return getQuestionSteps(question, databaseInfo ?? undefined, openSteps);
-  }, [databaseInfo, question, openSteps]);
+    // a step stays while its inline editor is open, even when its last clause is removed
+    const visibleSteps =
+      editorStepId !== undefined
+        ? { ...openSteps, [editorStepId]: true }
+        : openSteps;
+    return getQuestionSteps(question, databaseInfo ?? undefined, visibleSteps);
+  }, [databaseInfo, question, openSteps, editorStepId]);
 
   const handleStepOpen = useCallback((id: INotebookStep["id"]) => {
     setOpenSteps((openSteps) => ({ ...openSteps, [id]: true }));

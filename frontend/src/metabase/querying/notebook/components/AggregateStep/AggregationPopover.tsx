@@ -10,6 +10,7 @@ interface AggregationPopoverProps {
   clauseIndex?: number;
   onQueryChange: (query: Lib.Query) => void;
   onClose: () => void;
+  onOpenExpressionEditor: (clauseName?: Lib.DefinedClauseName) => void;
   readOnly?: boolean;
 }
 
@@ -20,6 +21,7 @@ export function AggregationPopover({
   clauseIndex,
   onQueryChange,
   onClose,
+  onOpenExpressionEditor,
   readOnly,
 }: AggregationPopoverProps) {
   const isUpdate = clause != null && clauseIndex != null;
@@ -41,6 +43,7 @@ export function AggregationPopover({
       allowCustomExpressions
       onQueryChange={onQueryChange}
       onClose={onClose}
+      onOpenExpressionEditor={onOpenExpressionEditor}
       readOnly={readOnly}
     />
   );

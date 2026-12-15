@@ -29,7 +29,7 @@ type UseAskAiOptions = {
 };
 
 /**
- * A new column starts in Ask AI mode when AI is available. An existing one starts in code
+ * A new clause starts in Ask AI mode when AI is available. An existing one starts in code
  * mode. A generated formula that is valid goes into the code and runs.
  */
 export function useAskAi({

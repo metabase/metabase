@@ -25,6 +25,7 @@ import { useFunctionHover } from "../Editor/FunctionHover";
 import { SuggestionPopover } from "../Editor/SuggestionPopover";
 import { useCustomTooltip } from "../Editor/custom-tooltip";
 import { useExtensions } from "../Editor/extensions";
+import { useInitialClause } from "../Editor/utils";
 import { ExpressionListPanel } from "../ExpressionListPanel";
 
 import { AiPrompt } from "./AiPrompt";
@@ -61,6 +62,7 @@ export type FormulaDraftEditorProps = {
   availableMetrics?: Lib.MetricMetadata[];
   database: Database | undefined;
   reportTimezone?: string;
+  initialExpressionClause?: Lib.DefinedClauseName;
   askAi?: { generation: AskAiGeneration; isNewClause: boolean };
   expressionListContainer?: HTMLElement | null;
   onCancel: () => void;
@@ -76,6 +78,7 @@ export function FormulaDraftEditor({
   availableMetrics,
   database,
   reportTimezone,
+  initialExpressionClause,
   askAi,
   expressionListContainer = null,
   onCancel,
@@ -85,6 +88,7 @@ export function FormulaDraftEditor({
   const expressionList = useExpressionList(editorRef);
   const hasExpressionList =
     expressionListContainer !== null && database !== undefined;
+  const insertInitialClause = useInitialClause({ initialExpressionClause });
 
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -298,6 +302,7 @@ export function FormulaDraftEditor({
               indentWithTab={false}
               autoCorrect="off"
               autoFocus={isCodeAutoFocused}
+              onCreateEditor={insertInitialClause}
             />
           )}
         </Box>

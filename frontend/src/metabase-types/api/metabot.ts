@@ -266,7 +266,7 @@ export type GenerateCustomExpressionReference = {
 };
 
 export type GenerateCustomExpressionRequest = {
-  mode: "aggregation" | "expression";
+  mode: "aggregation" | "expression" | "filter";
   prompt: string;
   columns: GenerateCustomExpressionReference[];
   metrics?: GenerateCustomExpressionReference[] | null;

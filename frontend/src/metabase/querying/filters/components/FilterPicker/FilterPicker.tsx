@@ -39,6 +39,8 @@ export type FilterPickerProps = {
   onClose?: () => void;
   onBack?: () => void;
   readOnly?: boolean;
+  // called instead of the picker's editor on a Custom Expression or function pick
+  onOpenExpressionEditor?: (clauseName?: Lib.DefinedClauseName) => void;
 } & Pick<
   FilterColumnPickerProps,
   "withColumnItemIcon" | "withColumnGroupIcon" | "withCustomExpression"
@@ -57,6 +59,7 @@ export function FilterPicker({
   withColumnGroupIcon,
   withCustomExpression,
   readOnly,
+  onOpenExpressionEditor,
 }: FilterPickerProps) {
   const [filter, setFilter] = useState(initialFilter);
   const [column, setColumn] = useState(
@@ -108,6 +111,10 @@ export function FilterPicker({
   }, []);
 
   const handleExpressionSelect = (clause?: Lib.DefinedClauseName) => {
+    if (onOpenExpressionEditor !== undefined) {
+      onOpenExpressionEditor(clause);
+      return;
+    }
     setInitialExpressionClause(clause ?? null);
     startTransition(() => {
       openExpressionEditor();
