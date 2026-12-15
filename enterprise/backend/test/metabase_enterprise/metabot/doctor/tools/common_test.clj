@@ -71,6 +71,8 @@
     (let [url "https://bob:hunter2pass@hooks.example.com/services/T000/B000/SECRETTOKENVALUE123456"]
       (is (= "Invalid webhook URL: [redacted]..."
              (redact (u.str/elide (str "Invalid webhook URL: " url) 80) [url "bob:hunter2pass"])))))
+  (testing "a whole value before the `...` is replaced, and a value earlier in the text too"
+    (is (= "user [redacted] token [redacted]..." (redact "user Bob token S3CRET-T0KEN..." ["bob" "s3cret-t0ken"]))))
   (testing "a long value that is cut is replaced"
     (let [token (apply str (repeat 1000 "aB3+/="))]
       (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))
