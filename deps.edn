@@ -470,8 +470,7 @@
   {:jvm-opts ["-Xmx12g"
               "-Xms12g"
               ;; Replicates the `CI` env var that CI systems set, for local runs. Hawk skips its progress bar when it
-              ;; is set, since progress bars don't suit CI output. Keep the value `true` to match the env var, or
-              ;; environ warns about the two values.
+              ;; is set, since progress bars don't suit CI output.
               "-Dci=true"]}
 
   ;; include EE source code.
