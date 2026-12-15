@@ -33,6 +33,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as notification.models]
    [metabase.parameters.core :as parameters]
    [metabase.parameters.params :as params]
    [metabase.parameters.schema :as parameters.schema]
@@ -727,6 +728,7 @@
   (parameter-card/delete-parameter-cards-for-objects! "dashboard" dashboard-ids [])
   (revision/delete-revisions-for-entities! "Dashboard" dashboard-ids)
   (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets "dashboard" dashboard-ids))
+  (notification.models/delete-notifications-of-dashboards! dashboard-ids)
   (pulse/delete-pulses! (dashboards.db/pulse-ids-for-dashboards dashboard-ids)))
 
 (defn- publish-and-delete-dashboard-dependents!
@@ -736,7 +738,7 @@
   (run! delete-dashboard-dependents! (map vec (partition-all app-db/delete-partition-size (map :id dashboards)))))
 
 (mu/defn delete-dashboards! :- :nil
-  "Delete the Dashboards with `dashboard-ids` along with their ParameterCards, Revisions, cache configs and Pulses,
+  "Delete the Dashboards with `dashboard-ids` along with their ParameterCards, Revisions, cache configs, dashboard Notifications and Pulses,
   which go through their model so that the triggers of their subscriptions are removed too, in one transaction,
   publishing their delete event right before the first statement."
   ([dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]

@@ -1543,6 +1543,26 @@
   [notification-ids :- [:sequential ms/PositiveInt]]
   (mdb/delete-batched! :model/Notification notification-ids {:before-delete delete-cascades-and-publish!}))
 
+(mu/defn delete-notifications-of-dashboards! :- :nil
+  "Delete the dashboard Notifications of the Dashboards with `dashboard-ids`, as [[delete-notifications!]] does."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (when-let [notification-ids (seq (notification.db/dashboard-notification-ids-for-dashboards dashboard-ids))]
+    (delete-notifications! (vec notification-ids))))
+
+(mu/defn delete-notification-dashboard-cards-for-dashcards! :- :nil
+  "Delete the NotificationDashboardCards of the DashboardCards with `dashcard-ids`, logging them to the change log and
+  publishing no event."
+  [dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
+  (when (seq dashcard-ids)
+    (notification.db/delete-notification-dashboard-cards-for-dashcards! dashcard-ids))
+  nil)
+
+(mu/defn log-notification-dashboard-cards-in-tabs! :- :nil
+  "Log to the change log the deletion of the NotificationDashboardCards that the delete of the DashboardTabs with
+  `tab-ids` cascades to."
+  [tab-ids :- [:sequential ms/PositiveInt]]
+  (notification.db/log-notification-dashboard-cards-in-tabs! tab-ids))
+
 (mu/defn delete-notification-recipients! :- :nil
   "Delete the NotificationRecipients with `recipient-ids`, publishing no event as a recipient leaving is upkeep, not a
   change of its Notification."
