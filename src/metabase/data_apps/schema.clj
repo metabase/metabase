@@ -89,7 +89,7 @@
    :entity_id              ms/NanoIdString
    :slug                   ::slug
    :name                   ::name
-   :allowed_hosts          ::allowed-hosts
+   :allowed_hosts          [:schema {:default []} ::allowed-hosts]
    :bundle_path            ::bundle-path
    :bundle                 ::bundle
    :bundle_hash            :string
@@ -177,6 +177,6 @@
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
     properties
-    {:required [:entity_id :slug :name :path :version]
+    {:required [:entity_id :slug :name :path :version :allowed_hosts]
      :optional [:serdes/meta :collection]
-     :non-nil  [:allowed_hosts :description :serdes/resources]})])
+     :non-nil  [:description :serdes/resources]})])
