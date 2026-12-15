@@ -1163,9 +1163,8 @@
                                   (= (:type chunk) :tool-output-available)) (assoc ::trace-id trace-id))))
               outcome  (let [{input :arguments} (into {} (aisdk-xf) chunks)
                              raw                (::raw-arguments input)
-                             ;; Checked before coercion: `coerce-stringified-json` would decode a
-                             ;; double-encoded `{::non-object-arguments "{…}"}` into an object and garble
-                             ;; the message.
+                             ;; Checked before coercion, which would decode a double-encoded
+                             ;; `{::non-object-arguments "{…}"}` into an object and garble the message.
                              unparsed           (unparsed-arguments-outcome input)
                              arguments          (if unparsed
                                                   input
