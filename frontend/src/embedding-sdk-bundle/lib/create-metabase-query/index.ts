@@ -1,16 +1,24 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+import { fetchDevQuestion } from "embedding-sdk-bundle/lib/fetch-dev-resource";
 import { translateEntityId } from "embedding-sdk-bundle/lib/translate-entity-id";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
 import {
   type DynamicQueryInput,
   type QueryInput,
-  type TableQueryInput,
+  type QuestionDefinitionInput,
+  type SourceQueryInput,
   isQueryInput,
+  isQuestionDefinition,
   isQuestionInput,
   isTableInput,
 } from "embedding-sdk-shared/lib/create-metabase-query/input-guards";
 import type { QuestionSchema } from "embedding-sdk-shared/lib/create-metabase-query/schema";
-import { cardApi, selectCard, selectTableQueryMetadata } from "metabase/api";
+import {
+  cardApi,
+  datasetApi,
+  selectCard,
+  selectTableQueryMetadata,
+} from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import { isDataApp, isDataAppDev } from "metabase/embedding-sdk/config";
 import { selectMetadataProviderUnfiltered } from "metabase/metadata-store";
@@ -51,30 +59,82 @@ export const resolveDatasetQuery: ResolveDatasetQuery =
       );
     }
 
-    const { input: sourceInput, card: sourceCard } = await resolveSourceCard(
-      store,
-      input,
-    );
-
-    validateQueryInput(sourceInput);
-    validateDynamicQuery(dynamicQuery);
-
-    await loadSourceMetadata(store, sourceInput, sourceCard);
-
-    return resolveQueryFromLoadedMetadata(
-      sourceInput,
-      dynamicQuery,
-      store.getState(),
-      sourceCard,
-    );
+    return isQuestionDefinition(input)
+      ? resolveQuestionDefinitionQuery(store, input, dynamicQuery)
+      : resolveSourceQuery(
+          store,
+          await resolveSourceCard(store, input),
+          dynamicQuery,
+        );
   };
 
 type SdkState = ReturnType<SdkStore["getState"]>;
 
 type ResolvedSource = {
-  input: QueryInput;
+  input: SourceQueryInput;
   card?: Card;
 };
+
+async function resolveQuestionDefinitionQuery(
+  store: SdkStore,
+  { entityId }: QuestionDefinitionInput,
+  dynamicQuery: DynamicQueryInput | undefined,
+): Promise<DatasetQuery> {
+  return isDataAppDev()
+    ? resolveRepositoryQuery(store, entityId, dynamicQuery)
+    : resolveSourceQuery(
+        store,
+        await resolveDataAppQuestion(store, entityId),
+        dynamicQuery,
+      );
+}
+
+async function resolveRepositoryQuery(
+  store: SdkStore,
+  entityId: string,
+  dynamicQuery: DynamicQueryInput | undefined,
+): Promise<DatasetQuery> {
+  validateDynamicQuery(dynamicQuery);
+
+  const { query: datasetQuery } = await fetchDevQuestion(entityId);
+
+  await runRtkEndpoint(
+    datasetQuery,
+    store.dispatch,
+    datasetApi.endpoints.getAdhocQueryMetadata,
+    { forceRefetch: false },
+  );
+
+  const provider = selectMetadataProviderUnfiltered(
+    store.getState(),
+    datasetQuery.database,
+  );
+  const query = Lib.fromJsQuery(provider, datasetQuery);
+
+  return Lib.toJsQuery(
+    dynamicQuery
+      ? Lib.appendTestStage(query, toResultColumnStageSpec(dynamicQuery))
+      : query,
+  );
+}
+
+async function resolveSourceQuery(
+  store: SdkStore,
+  { input, card }: ResolvedSource,
+  dynamicQuery: DynamicQueryInput | undefined,
+): Promise<DatasetQuery> {
+  validateQueryInput(input);
+  validateDynamicQuery(dynamicQuery);
+
+  await loadSourceMetadata(store, input, card);
+
+  return resolveQueryFromLoadedMetadata(
+    input,
+    dynamicQuery,
+    store.getState(),
+    card,
+  );
+}
 
 /**
  * A card source given by its entity ID, with the card's numeric id: query
@@ -84,10 +144,10 @@ type ResolvedSource = {
  */
 async function resolveSourceCard(
   store: SdkStore,
-  input: QueryInput,
+  input: SourceQueryInput,
 ): Promise<ResolvedSource> {
   if (isTableInput(input) && isDataApp() && !isDataAppDev()) {
-    return resolveDataAppQuestion(store, input);
+    return resolveDataAppQuestion(store, input.entityId);
   }
 
   if (!isQuestionInput(input) || input.source.id !== undefined) {
@@ -104,7 +164,7 @@ async function resolveSourceCard(
 
 async function resolveDataAppQuestion(
   store: SdkStore,
-  { entityId }: TableQueryInput,
+  entityId: string | undefined,
 ): Promise<ResolvedSource> {
   if (entityId === undefined) {
     throw new Error(
@@ -154,7 +214,7 @@ function getQuestionId(source: QuestionSchema): number {
 }
 
 function resolveQueryFromLoadedMetadata(
-  input: QueryInput,
+  input: SourceQueryInput,
   dynamicQuery: DynamicQueryInput | undefined,
   state: SdkState,
   sourceCard: Card | undefined,
@@ -201,7 +261,7 @@ function withoutOrderBys<TStage extends TestStageSpec>({
   return stage;
 }
 
-function toStageSpec(input: QueryInput): TestStageWithSourceSpec {
+function toStageSpec(input: SourceQueryInput): TestStageWithSourceSpec {
   if (!isQuestionInput(input)) {
     const { entityId: _entityId, ...stage } = input;
     return stage;
@@ -287,7 +347,7 @@ function toResultColumnArgSpec(spec: TestOperatorArgSpec): TestOperatorArgSpec {
 
 async function loadSourceMetadata(
   store: SdkStore,
-  input: QueryInput,
+  input: SourceQueryInput,
   sourceCard: Card | undefined,
 ) {
   if (isQuestionInput(input)) {
@@ -326,7 +386,7 @@ function loadCardQueryMetadata(store: SdkStore, id: number) {
 }
 
 function getSourceDatabaseId(
-  input: QueryInput,
+  input: SourceQueryInput,
   state: SdkState,
   sourceCard: Card | undefined,
 ) {

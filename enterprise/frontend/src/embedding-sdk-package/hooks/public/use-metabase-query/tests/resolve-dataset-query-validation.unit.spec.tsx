@@ -212,8 +212,8 @@ describe("resolveDatasetQuery validation", () => {
   // legible for JavaScript apps and hand-built query objects.
   it("rejects table-scoped references in saved question queries", async () => {
     await expect(
-      // @ts-expect-error Segments belong to a table source
       resolveDatasetQueryInBundle(createMockStore())({
+        // @ts-expect-error Segments belong to a table source
         source: TEST_SCHEMA.questions.ordersQuestion,
         filters: [TEST_SCHEMA.tables.orders.segments.completed],
       }),
@@ -222,8 +222,8 @@ describe("resolveDatasetQuery validation", () => {
     );
 
     await expect(
-      // @ts-expect-error Measures belong to a table source
       resolveDatasetQueryInBundle(createMockStore())({
+        // @ts-expect-error Measures belong to a table source
         source: TEST_SCHEMA.questions.ordersQuestion,
         aggregations: [TEST_SCHEMA.tables.orders.measures.revenue],
       }),
@@ -232,8 +232,8 @@ describe("resolveDatasetQuery validation", () => {
     );
 
     await expect(
-      // @ts-expect-error Metrics belong to a table source
       resolveDatasetQueryInBundle(createMockStore())({
+        // @ts-expect-error Metrics belong to a table source
         source: TEST_SCHEMA.questions.ordersQuestion,
         aggregations: [TEST_SCHEMA.metrics.questionRevenue],
       }),

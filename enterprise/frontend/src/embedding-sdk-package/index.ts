@@ -185,6 +185,7 @@ export type {
   SdkActionDefinition,
   SdkActionInput,
   SdkLegacyActionDefinition,
+  SdkTableActionDefinition,
 } from "embedding-sdk-bundle/types";
 export type {
   FieldSchema,

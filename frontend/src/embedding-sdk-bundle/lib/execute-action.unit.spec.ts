@@ -2,6 +2,7 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
+import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { Api } from "metabase/api";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 
@@ -40,37 +41,95 @@ describe("executeAction", () => {
     const definition = {
       entityId: ACTION_ENTITY_ID,
       kind: "row/update" as const,
+      parameters: { id: { jsType: "number", required: true } },
+    };
+    const tableDefinition = {
+      entityId: ACTION_ENTITY_ID,
+      kind: "row/update" as const,
       table: { id: 3 },
     };
 
-    it("runs the saved action its entity ID names in a data app", async () => {
+    it.each([
+      { name: "a definition", actionId: definition },
+      { name: "an older app's table definition", actionId: tableDefinition },
+    ])(
+      "runs the saved action $name names by its entity ID in a data app",
+      async ({ actionId }) => {
+        EMBEDDING_SDK_CONFIG.isDataApp = true;
+        fetchMock.post("path:/api/eid-translation/translate", {
+          entity_ids: {
+            [ACTION_ENTITY_ID]: { id: ACTION_ID, type: "action", status: "ok" },
+          },
+        });
+        fetchMock.post(`path:/api/action/${ACTION_ID}/execute`, {
+          status: 200,
+          body: { "rows-updated": [1] },
+        });
+
+        const result = await executeAction(setup())({
+          actionId,
+          parameters: { id: 1 },
+        });
+
+        expect(result).toEqual({ "rows-updated": [1] });
+        const calls = fetchMock.callHistory.calls(
+          `path:/api/action/${ACTION_ID}/execute`,
+        );
+        expect(calls).toHaveLength(1);
+        expect(JSON.parse(String(calls[0].options.body))).toEqual({
+          parameters: { id: 1 },
+        });
+      },
+    );
+
+    it("runs the action of a definition's file in the repository, without saving it, in the dev preview", async () => {
       EMBEDDING_SDK_CONFIG.isDataApp = true;
-      fetchMock.post("path:/api/eid-translation/translate", {
-        entity_ids: {
-          [ACTION_ENTITY_ID]: { id: ACTION_ID, type: "action", status: "ok" },
-        },
-      });
-      fetchMock.post(`path:/api/action/${ACTION_ID}/execute`, {
+      EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+      fetchMock.get(
+        `path:${DATA_APP_DEV_RESOURCE_PATH}`,
+        { kind: "row/update", table_id: 7 },
+        { query: { model: "action", entity_id: ACTION_ENTITY_ID } },
+      );
+      fetchMock.post("path:/api/action/execute", {
         status: 200,
         body: { "rows-updated": [1] },
       });
 
-      const result = await executeAction(setup())({
+      await executeAction(setup())({
         actionId: definition,
         parameters: { id: 1 },
       });
 
-      expect(result).toEqual({ "rows-updated": [1] });
-      const calls = fetchMock.callHistory.calls(
-        `path:/api/action/${ACTION_ID}/execute`,
-      );
+      const calls = fetchMock.callHistory.calls("path:/api/action/execute");
       expect(calls).toHaveLength(1);
       expect(JSON.parse(String(calls[0].options.body))).toEqual({
+        action: {
+          name: "row/update",
+          type: "implicit",
+          kind: "row/update",
+          table_id: 7,
+        },
         parameters: { id: 1 },
       });
+      expect(
+        fetchMock.callHistory.calls("path:/api/eid-translation/translate"),
+      ).toHaveLength(0);
     });
 
-    it("runs the action itself, without saving it, in the dev preview", async () => {
+    it("explains a definition whose file the repository doesn't have in the dev preview", async () => {
+      EMBEDDING_SDK_CONFIG.isDataApp = true;
+      EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+      fetchMock.get(`path:${DATA_APP_DEV_RESOURCE_PATH}`, {
+        status: 500,
+        body: "No YAML file has the entity_id.",
+      });
+
+      await expect(
+        executeAction(setup())({ actionId: definition, parameters: { id: 1 } }),
+      ).rejects.toThrow("No YAML file has the entity_id.");
+    });
+
+    it("runs an older app's table definition on its table, without saving it, in the dev preview", async () => {
       EMBEDDING_SDK_CONFIG.isDataApp = true;
       EMBEDDING_SDK_CONFIG.isDataAppDev = true;
       fetchMock.post("path:/api/action/execute", {
@@ -79,7 +138,7 @@ describe("executeAction", () => {
       });
 
       await executeAction(setup())({
-        actionId: definition,
+        actionId: tableDefinition,
         parameters: { id: 1 },
       });
 

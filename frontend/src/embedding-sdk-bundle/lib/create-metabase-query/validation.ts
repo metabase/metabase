@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import {
   type DynamicQueryInput,
-  type QueryInput,
   type QuestionQueryInput,
+  type SourceQueryInput,
   type TableQueryInput,
   isCountAggregation,
   isMeasureReference,
@@ -41,7 +41,7 @@ const DYNAMIC_QUERY_KEYS: readonly string[] = [
   "enabled",
 ] satisfies readonly (keyof DynamicQueryInput)[];
 
-export function validateQueryInput(input: QueryInput) {
+export function validateQueryInput(input: SourceQueryInput) {
   if (isQuestionQueryInput(input)) {
     validateLimit(input.limit, "Saved question query");
     validateQuestionScopedInputs(input);
@@ -62,7 +62,9 @@ function validateLimit(limit: number | undefined, context: string) {
   }
 }
 
-function isQuestionQueryInput(input: QueryInput): input is QuestionQueryInput {
+function isQuestionQueryInput(
+  input: SourceQueryInput,
+): input is QuestionQueryInput {
   return input.source.type === "card";
 }
 

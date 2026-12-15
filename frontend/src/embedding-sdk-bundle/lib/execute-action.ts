@@ -1,3 +1,4 @@
+import { fetchDevAction } from "embedding-sdk-bundle/lib/fetch-dev-resource";
 import { translateEntityId } from "embedding-sdk-bundle/lib/translate-entity-id";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
 import type {
@@ -5,6 +6,7 @@ import type {
   SdkActionId,
   SdkActionInput,
   SdkLegacyActionDefinition,
+  SdkTableActionDefinition,
 } from "embedding-sdk-bundle/types/action";
 import {
   executeAction as executeActionMutation,
@@ -53,7 +55,12 @@ const parseActionId = (
 
 const isActionDefinition = (
   input: SdkActionInput,
-): input is SdkActionDefinition => isObject(input) && "entityId" in input;
+): input is SdkActionDefinition | SdkTableActionDefinition =>
+  isObject(input) && "entityId" in input;
+
+const isTableActionDefinition = (
+  definition: SdkActionDefinition | SdkTableActionDefinition,
+): definition is SdkTableActionDefinition => "table" in definition;
 
 const isLegacyActionDefinition = (
   input: SdkActionInput,
@@ -70,21 +77,26 @@ function toRawActionId(input: SdkActionId): SdkActionId {
   return input;
 }
 
+async function resolveDevAction(
+  definition: SdkActionDefinition | SdkTableActionDefinition,
+) {
+  return isTableActionDefinition(definition)
+    ? { kind: definition.kind, table_id: definition.table.id }
+    : fetchDevAction(definition.entityId);
+}
+
 async function executeDefinedAction(
   reduxStore: SdkStore,
-  definition: SdkActionDefinition,
+  definition: SdkActionDefinition | SdkTableActionDefinition,
   parameters: ActionParametersPayload,
 ): Promise<ExecuteActionResult> {
   if (isDataAppDev()) {
+    const { kind, table_id } = await resolveDevAction(definition);
+
     return reduxStore
       .dispatch(
         executeUnsavedActionMutation.initiate({
-          action: {
-            name: definition.kind,
-            type: "implicit",
-            kind: definition.kind,
-            table_id: definition.table.id,
-          },
+          action: { name: kind, type: "implicit", kind, table_id },
           // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
           // endpoint validates the values server-side.
           parameters: parameters as ParametersForActionExecution,

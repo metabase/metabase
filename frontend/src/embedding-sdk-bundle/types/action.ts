@@ -5,10 +5,21 @@ export type SdkActionId = number | SdkEntityId;
 
 /**
  * How a data app names an action: a `defineAction` definition of an implicit
- * action on a table. The dev preview runs it without saving it, and a
- * production build runs the action `entityId` names.
+ * action. The dev preview runs it from its file in the app's repository,
+ * without saving it, and a production build runs the action `entityId` names.
  */
 export type SdkActionDefinition = {
+  entityId: SdkEntityId;
+  kind: "row/create" | "row/update" | "row/delete";
+};
+
+/**
+ * How a data app built against an older SDK names an action: a definition
+ * with the table the dev preview runs it on.
+ *
+ * @deprecated A data app passes a `defineAction` definition without `table`.
+ */
+export type SdkTableActionDefinition = {
   entityId: SdkEntityId;
   kind: "row/create" | "row/update" | "row/delete";
   table: { id: number };
@@ -27,4 +38,5 @@ export type SdkLegacyActionDefinition = {
 export type SdkActionInput =
   | SdkActionId
   | SdkActionDefinition
+  | SdkTableActionDefinition
   | SdkLegacyActionDefinition;
