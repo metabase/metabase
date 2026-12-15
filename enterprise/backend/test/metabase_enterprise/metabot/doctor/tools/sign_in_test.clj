@@ -157,7 +157,7 @@
             (let [jwt (account-block out "wren.jwt@example.com")]
               (is (str/includes? jwt "  - Made or managed by: JWT SSO"))
               (is (re-find #"Sign-in methods: JWT \(added [^,]+, last used \S+\)" jwt))
-              (is (str/includes? jwt "  - Signs in only with SSO: a password reset email")))))))))
+              (is (str/includes? jwt "  - Signs in only with JWT SSO: a password reset email")))))))))
 
 (deftest user-status-not-sso-only-test
   (mt/with-premium-features #{:sso-jwt}
@@ -172,14 +172,14 @@
         (mt/with-temporary-setting-values [jwt-enabled true]
           (let [out (user-status "tern")]
             (testing "an account that never used a password signs in only with SSO"
-              (is (str/includes? (account-block out "tern.jwt@example.com") "  - Signs in only with SSO: ")))
+              (is (str/includes? (account-block out "tern.jwt@example.com") "  - Signs in only with JWT SSO: ")))
             (testing "an account that used a password does not sign in only with SSO"
-              (is (not (str/includes? (account-block out "tern.password@example.com") "Signs in only with SSO")))))))
+              (is (not (str/includes? (account-block out "tern.password@example.com") "Signs in only with")))))))
       (testing "while its SSO method is off, no account signs in only with SSO"
         (mt/with-temporary-setting-values [jwt-enabled false]
           (let [out (user-status "tern")]
             (is (str/includes? (account-block out "tern.jwt@example.com") "  - Made or managed by: JWT SSO"))
-            (is (not (str/includes? out "Signs in only with SSO")))))))))
+            (is (not (str/includes? out "Signs in only with")))))))))
 
 (deftest user-status-scim-on-test
   (mt/with-premium-features #{:scim :sso-jwt}
