@@ -372,8 +372,14 @@
         (update-vals (fn [fvs] (->> fvs (map (juxt :field_id :values)) (into {})))))
    :id))
 
+(defn- readable-transforms-by-id
+  [transform-ids]
+  (->> (t2/select :model/Transform :id [:in transform-ids])
+       (filter mi/can-read?)
+       (u/index-by :id)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (if config/ee-available?
     (mi/instances-with-hydrated-data
@@ -384,7 +390,7 @@
                                                        :from_entity_id [:in table-ids]
                                                        :to_entity_type "transform")
             transform-id->transform  (when-let [transform-ids (seq (vals table-id->transform-id))]
-                                       (t2/select-fn->fn :id identity :model/Transform :id [:in transform-ids]))]
+                                       (readable-transforms-by-id transform-ids))]
         (update-vals table-id->transform-id transform-id->transform))
      :id
      {:default nil})
