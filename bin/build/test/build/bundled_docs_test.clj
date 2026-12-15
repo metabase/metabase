@@ -4,7 +4,8 @@
    [build.uber :as uber]
    [build.uberjar :as uberjar]
    [clojure.java.io :as io]
-   [clojure.test :refer :all])
+   [clojure.test :refer :all]
+   [metabuild-common.core :as u])
   (:import
    (java.io File)
    (java.nio.file Files)
@@ -42,8 +43,7 @@
             (is (= #{"bundled-docs/a.md" "bundled-docs/sub/b.md"}
                    (set (map first (bundled-docs/jar-files :ee)))))))
         (finally
-          (doseq [^File f (reverse (file-seq (io/file root)))]
-            (.delete f)))))))
+          (u/delete-file-if-exists! root))))))
 
 (deftest package-passes-the-docs-to-the-jar-test
   (testing "packaging the EE uberjar adds the docs to it, and packaging the OSS uberjar does not"

@@ -78,9 +78,10 @@
 
 (defn split-frontmatter
   "`[frontmatter body]` of a Markdown text with YAML frontmatter: a first line `---`, the YAML, then a line `---`. The
-  frontmatter is nil when `text` does not start with such a block, and the body is then all of `text`."
+  lines can end with LF or CRLF. The frontmatter is nil when `text` does not start with such a block, and the body is
+  then all of `text`."
   [text]
-  (if-let [[_ frontmatter body] (re-matches #"(?s)\A---\n(.*?)\n---(?:\n|\z)(.*)" text)]
+  (if-let [[_ frontmatter body] (re-matches #"(?s)\A---\r?\n(.*?)\r?\n---(?:\r?\n|\z)(.*)" text)]
     [frontmatter body]
     [nil text]))
 

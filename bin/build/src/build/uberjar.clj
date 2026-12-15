@@ -234,11 +234,11 @@
   reference JDBC classes not bundled due to licensing), so they ship as source and are compiled lazily at runtime. The
   uberjar's exclusions strip every Metabase `.clj` file, so these go in on their own."
   []
-  (for [driver drivers-excluded-from-aot
-        :let   [src-dir (io/file (u/filename u/project-root-directory "modules" "drivers" driver "src"))]
-        :when  (.isDirectory src-dir)
-        entry  (u/relative-files src-dir (constantly true))]
-    entry))
+  (into []
+        (comp (map #(io/file (u/filename u/project-root-directory "modules" "drivers" % "src")))
+              (filter #(.isDirectory ^File %))
+              (mapcat #(u/relative-files % (constantly true))))
+        drivers-excluded-from-aot))
 
 (defn- create-uberjar! [edition basis]
   (u/step "Create uberjar"
