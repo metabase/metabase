@@ -39,6 +39,7 @@
   curation-features
   feature-gates]
  [metabase.queries.db
+  card-ids-for-databases-reducible
   card-newest-runs
   card-newest-success-started-at
   card-query-info
