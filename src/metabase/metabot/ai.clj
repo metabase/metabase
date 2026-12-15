@@ -81,6 +81,12 @@
     :permission :permission/metabot-other-tools
     :trigger    :background}
 
+   :custom-expression/generate
+   {:source     "custom_expression_generate"
+    :model      :llm/mini
+    :permission :permission/metabot-nlq
+    :trigger    :user}
+
    ;; Better Filters, not built yet: here to show what a feature outside Metabot registers.
    :filters/ask-ai
    {:source     "filters_ask_ai"

@@ -55,7 +55,7 @@
     (let [sources (map :source (vals @#'metabot.ai/registry))]
       (is (= (count sources) (count (set sources))))))
   (testing "only user-triggered features count as messages"
-    (is (= #{"filters_ask_ai"} (metabot.ai/message-sources)))))
+    (is (= #{"custom_expression_generate" "filters_ask_ai"} (metabot.ai/message-sources)))))
 
 (deftest render-untrusted-test
   (testing "one block per key, in the map's order, each fenced with the boundary"
