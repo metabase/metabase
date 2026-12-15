@@ -1271,7 +1271,7 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
-(defn- notebook-warning [repaired-query {:keys [path reason rewrite]}]
+(defn- notebook-warning [repaired-query {:keys [path reason]}]
   (let [input-path (repr/original-query-path repaired-query path)]
     (str "The notebook has no control for " (repr/query-path path)
          (when (not= path input-path)
@@ -1284,9 +1284,7 @@
            :join-source " The notebook cannot edit the operations inside this join's source."
            :after-ungrouped-summary " This step follows a summary with no grouping columns."
            :ungrouped-summary " The notebook does not show this step on a summary with no grouping columns."
-           nil)
-         (when (= :remove-clause rewrite)
-           " Safe rewrite: Removing only this clause preserves the result."))))
+           nil))))
 
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
@@ -1382,6 +1380,11 @@
             ;; Check sources after schema validation so an incompatible metric produces a retryable error before execution.
             _metrics-ok   (when-let [bad (incompatible-metrics mp pmbql-query)]
                             (throw (metric-source-error mp {:error :incompatible-metric} incompatible-metric-explanation bad)))
+            ;; Clauses the notebook hides and the result does not need are removed here, so the user can edit the
+            ;; whole query. Asking the model to remove them would cost a call, and a chart already shown would stay.
+            cleaned       (lib/remove-redundant-clauses pmbql-query)
+            removed?      (not= cleaned pmbql-query)
+            pmbql-query   cleaned
             exported-repr (repr.resolve/export-query mp pmbql-query permission-aware-content-store)
             _validated'   (try
                             (repr/validate-query exported-repr)
@@ -1398,9 +1401,9 @@
                   :result-columns (result-columns-for-query pmbql-query mp)
                   ;; For the `agent_used_tool` event only. The model reads `:output`, which does
                   ;; not hold it, and persistence does not store it.
-                  :repairs        (repr.repair/repairs repaired)}
-           (seq warnings) (assoc :notebook-warnings warnings)
-           (some :rewrite diagnostics) (assoc :notebook-rewrite? true))
+                  :repairs        (cond-> (repr.repair/repairs repaired)
+                                    removed? (-> (conj "remove-redundant-notebook-clauses") sort vec))}
+           (seq warnings) (assoc :notebook-warnings warnings))
          :instructions (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
@@ -1518,28 +1521,20 @@
     :queries                [(structured->query-data structured)]
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
-(defn- notebook-warning-instructions [chart-emitted?]
-  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. "
-       (if chart-emitted?
-         (str "Keep this query because its chart has already been emitted. "
-              "Do not rebuild the query to address these notes. Tell the user which parts they cannot edit. ")
-         (str "Apply only changes explicitly marked Safe rewrite, then rebuild the query with those changes. "
-              "Keep every other clause and the working query if no safe rewrite is listed. "
-              "Tell the user which limitations remain. "))
-       "Do not save a question to work around a limitation unless the user asks."))
+(def ^:private notebook-warnings-lead
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Keep this "
+       "query: do not rebuild it to address these notes. Tell the user which parts they cannot edit. Do not save a "
+       "question to work around a limitation unless the user asks."))
 
 (defn notebook-query-output
-  "Wrap the rendered result and instructions for the model, including any XML-escaped notebook warnings.
-  When `:chart-emitted?` is true, the instructions tell the model to keep the delivered query."
-  ([result-xml instruction-text warnings]
-   (notebook-query-output result-xml instruction-text warnings nil))
-  ([result-xml instruction-text warnings {:keys [chart-emitted?]}]
-   (str "<result>\n" result-xml "\n</result>\n"
-        "<instructions>\n"
-        (te/lines instruction-text
-                  (when (seq warnings)
-                    ["" (notebook-warning-instructions chart-emitted?) (map llm-shape/escape-xml-content warnings)]))
-        "\n</instructions>")))
+  "Wrap the rendered result and instructions for the model, including any XML-escaped notebook warnings."
+  [result-xml instruction-text warnings]
+  (str "<result>\n" result-xml "\n</result>\n"
+       "<instructions>\n"
+       (te/lines instruction-text
+                 (when (seq warnings)
+                   ["" notebook-warnings-lead (map llm-shape/escape-xml-content warnings)]))
+       "\n</instructions>"))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------
 
@@ -1598,11 +1593,7 @@
       (if-not show-chart?
         {:output            (notebook-query-output
                              (llm-shape/query->xml (structured->query-data structured))
-                             (if (:notebook-rewrite? structured)
-                               (str "Your query has been created. Follow the safe rewrite below first and "
-                                    "keep its chart hidden by passing `show_chart: false`. "
-                                    "Then use the rebuilt query to read or show the results.")
-                               (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+                             (hidden-chart-instructions (:chart-id chart) (:query-id structured))
                              (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
@@ -1612,8 +1603,7 @@
           {:output            (notebook-query-output
                                (structured->chart-xml structured (:chart-id chart) chart-type)
                                instruction-text
-                               (:notebook-warnings structured)
-                               {:chart-emitted? true})
+                               (:notebook-warnings structured))
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)

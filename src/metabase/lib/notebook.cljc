@@ -155,3 +155,13 @@
                                          (when (zero? index) (join-field-issues stage))
                                          (join-issues stage path)))))
       diagnostics)))
+
+(mu/defn remove-redundant-clauses :- ::query
+  "Remove the clauses that [[hidden-clauses]] marks with a `:rewrite` of `:remove-clause`.
+  The result is unchanged, and so is every stage index, since each such clause is in a stage that keeps its summary."
+  [query :- ::query]
+  (reduce (fn [query {:keys [path rewrite]}]
+            (cond-> query
+              (= :remove-clause rewrite) (update-in (pop path) dissoc (peek path))))
+          query
+          (hidden-clauses query)))

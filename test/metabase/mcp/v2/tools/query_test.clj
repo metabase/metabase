@@ -198,7 +198,7 @@
             (let [run-body (payload (call! sid {:query_handle (:query_handle body)}))]
               (is (= 3 (:returned run-body))))))))))
 
-(deftest hidden-notebook-step-warning-test
+(deftest single-row-summary-limit-test
   (mt/with-full-data-perms-for-all-users!
     (let [user-id (mt/user->id :rasta)]
       (mt/with-current-user user-id
@@ -212,24 +212,20 @@
                     handle (:query_handle body)]
                 (is (string? handle))
                 (is (= (if validate-only? 0 limit) (:returned body)))
-                (if (zero? limit)
-                  (do
-                    (is (nil? (:notebook_warnings body)))
-                    (is (= 0 (:returned (payload (call! sid {:query_handle handle})))))
-                    (is (= 0 (get-in (v2.queries/resolve-query-handle-for-save! sid user-id handle)
-                                     [:query :stages 0 :limit]))))
-                  (let [[warning] (:notebook_warnings body)]
-                    (is (= 1 (count (:notebook_warnings body))))
-                    (is (str/includes? warning "stages[0].limit"))
-                    (is (str/includes? warning "Safe rewrite:"))))))))))))
+                (is (nil? (:notebook_warnings body)))
+                (is (= limit (:returned (payload (call! sid {:query_handle handle})))))
+                (testing "a limit of 0 is kept, and a limit of 1 on one row is removed"
+                  (is (= (when (zero? limit) 0)
+                         (get-in (v2.queries/resolve-query-handle-for-save! sid user-id handle)
+                                 [:query :stages 0 :limit]))))))))))))
 
-(deftest single-row-summary-handle-keeps-only-explicit-sort-test
+(deftest single-row-summary-handle-has-no-sort-test
   (mt/with-full-data-perms-for-all-users!
     (let [user-id (mt/user->id :rasta)]
       (mt/with-current-user user-id
         (mt/with-model-cleanup [:model/McpQueryHandle]
           (doseq [explicit-sort? [false true]]
-            (testing (if explicit-sort? "Keeps the caller's sort" "Leaves a single-row summary unsorted")
+            (testing (if explicit-sort? "Removes the caller's sort, which cannot reorder one row" "Adds no sort")
               (let [session-id (str (random-uuid))
                     query      (orders-query (cond-> {:aggregation [["count" {}]]}
                                                explicit-sort? (assoc :order-by [["asc" {} ["aggregation" {} 0]]])))
@@ -239,9 +235,8 @@
                 (is (= 1 (:returned body)))
                 (is (false? (:truncated body)))
                 (is (nil? (:next_cursor body)))
-                (is (= explicit-sort? (boolean (seq (get-in stored [:stages 0 :order-by])))))
-                (is (= explicit-sort? (boolean (some #(str/includes? % "stages[0].order-by")
-                                                     (:notebook_warnings body)))))))))))))
+                (is (empty? (get-in stored [:stages 0 :order-by])))
+                (is (nil? (:notebook_warnings body)))))))))))
 
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 

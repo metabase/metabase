@@ -126,6 +126,24 @@
   (is (= [{:path [:stages 1 :fields], :reason :later-stage-fields, :rewrite :remove-clause}]
          (diagnostics table {:aggregation [[:count {}]], :fields [[:field {} 2]]}))))
 
+(deftest ^:parallel remove-redundant-clauses-test
+  (let [agg-id (str (random-uuid))
+        stage  (assoc table :aggregation [[:count {:lib/uuid agg-id}]])
+        sorted {:order-by [[:asc {} [:aggregation {} agg-id]]]}]
+    (testing "A sort and a positive limit on one row go, and a limit of 0 stays"
+      (is (= (query stage)
+             (notebook/remove-redundant-clauses (query (merge stage sorted {:limit 1})))))
+      (is (= (query (assoc stage :limit 0))
+             (notebook/remove-redundant-clauses (query (merge stage sorted {:limit 0}))))))
+    (testing "A column selection in a later stage that summarizes goes"
+      (is (= (query table {:aggregation [[:count {}]]})
+             (notebook/remove-redundant-clauses (query table {:aggregation [[:count {}]], :fields [[:field {} 2]]})))))
+    (testing "Clauses that change the result stay"
+      (doseq [q [(query (merge stage sorted {:limit 1, :breakout breakout}))
+                 (query table {:fields [[:field {} 2]]})
+                 (query (assoc table :joins [{:strategy :inner-join, :stages [(assoc summary :limit 1)]}]))]]
+        (is (= q (notebook/remove-redundant-clauses q)))))))
+
 (deftest ^:parallel keep-join-source-clauses-test
   (doseq [strategy [:inner-join :left-join :right-join :full-join]]
     (testing (str strategy)

@@ -1166,7 +1166,9 @@
         (testing (str "single count aggregation, sorting enabled: " ordered?)
           (let [stage  (cond-> {"source-table" ["Sample" "PUBLIC" "ORDERS"]
                                 "aggregation"  ["count" {}]}
-                         ordered? (assoc "order-by" [["desc" {} ["aggregation" {} 0]]]))
+                         ;; A sort on a summary with no grouping is removed, so the sorted case groups too.
+                         ordered? (assoc "order-by" [["desc" {} ["aggregation" {} 0]]]
+                                         "breakout" [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]))
                 result (construct/execute-representations-query
                         (query-data {"lib/type" "mbql/query", "stages" [stage]}))
                 query  (get-in result [:structured-output :query])
@@ -3631,8 +3633,6 @@
           (is (= 2 (count warnings)))
           (is (some #(str/includes? % "stages[0].joins[0].stages[0].aggregation") warnings))
           (is (some #(str/includes? % "stages[0].joins[0].stages[0].breakout") warnings))
-          (is (not-any? #(str/includes? % "Safe rewrite:") warnings))
-          (is (not (get-in result [:structured-output :notebook-rewrite?])))
           (is (=? [:field {:join-alias "First" :base-type :type/Float} "min"]
                   (get-in result [:structured-output :query :stages 0 :expressions 0 3])))))
       (testing "an unknown name is a retryable agent error"
@@ -3669,26 +3669,30 @@
         (is (empty? (:notebook-warnings first-only)))
         (is (= ["TOTAL"] (mapv :name (:result-columns later))))
         (is (= 1 (count (:notebook-warnings later))))
-        (is (not (:notebook-rewrite? later)))
-        (is (not-any? #(str/includes? % "Safe rewrite:") (:notebook-warnings later)))
         (is (some #(str/includes? % "stages[1].fields") (:notebook-warnings later)))))))
 
-(deftest ungrouped-summary-limit-rewrite-test
+(deftest redundant-notebook-clauses-removed-test
   (with-mp-and-stubs!
     (fn []
-      (doseq [limit [0 1]]
-        (testing (str "limit " limit)
-          (let [query {:lib/type "mbql/query"
-                       :stages   [{:lib/type     "mbql.stage/mbql"
-                                   :source-table ["Sample" "PUBLIC" "ORDERS"]
-                                   :aggregation  [["count" {}]]
-                                   :limit        limit}]}
-                result (:structured-output (construct/execute-representations-query query))]
-            (is (= limit (get-in result [:query-json "stages" 0 "limit"])))
-            (is (= (pos? limit) (true? (:notebook-rewrite? result))))
-            (if (zero? limit)
-              (is (empty? (:notebook-warnings result)))
-              (is (str/includes? (first (:notebook-warnings result)) "Safe rewrite:")))))))))
+      (let [construct (fn [clauses]
+                        (:structured-output
+                         (construct/execute-representations-query
+                          {:lib/type "mbql/query"
+                           :stages   [(merge {:lib/type     "mbql.stage/mbql"
+                                              :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                              :aggregation  [["count" {}]]}
+                                             clauses)]})))]
+        (testing "A limit of 0 returns no rows, so it is kept"
+          (let [result (construct {:limit 0})]
+            (is (= 0 (get-in result [:query-json "stages" 0 "limit"])))
+            (is (empty? (:notebook-warnings result)))
+            (is (not-any? #{"remove-redundant-notebook-clauses"} (:repairs result)))))
+        (testing "A sort and a limit of 1 on one row are removed, and the removal is reported as a repair"
+          (let [result (construct {:limit 1, :order-by [["asc" {} ["aggregation" {} 0]]]})
+                stage  (get-in result [:query-json "stages" 0])]
+            (is (not-any? #(contains? stage %) ["limit" "order-by"]))
+            (is (empty? (:notebook-warnings result)))
+            (is (some #{"remove-redundant-notebook-clauses"} (:repairs result)))))))))
 
 (deftest unknown-notebook-restriction-still-warns-test
   (with-mp-and-stubs!
@@ -3715,58 +3719,35 @@
                 (is (< -1
                        (str/index-of output "Notebook editing notes.")
                        (str/index-of output "stages[0].joins[0].stages[0].aggregation")))
-                (is (str/includes? output "stages[0].joins[0].stages[0].breakout")))))
+                (is (str/includes? output "stages[0].joins[0].stages[0].breakout"))
+                (is (str/includes? output "Keep this query: do not rebuild it")))))
           (testing "no notes without warnings"
             (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
                                     "Notebook editing notes")))))))))
 
-(deftest notebook-rewrite-before-chart-only-test
+(deftest redundant-clause-removed-before-delivery-test
   (with-mp-and-stubs!
     (fn []
-      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)]
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)
+                                  shared/tool-offered?             (constantly true)]
         (let [query {:lib/type "mbql/query"
                      :database "Sample"
                      :stages   [{:lib/type     "mbql.stage/mbql"
                                  :source-table ["Sample" "PUBLIC" "ORDERS"]
                                  :aggregation  [["count" {}]]
                                  :limit        1}]}]
-          (doseq [[description tool args chart-emitted?]
+          (doseq [[description tool args chart-shown?]
                   [["Web chart" construct/construct-notebook-query-tool {:show_chart true} true]
                    ["Hidden web query" construct/construct-notebook-query-tool {:show_chart false} false]
                    ["Slack chart" slackbot-query/slackbot-construct-notebook-query-tool {} true]]]
             (testing description
               (let [result (tools/handle tool (assoc args :query query) {})
                     output (tools/render-text (:output result))]
-                (is (= chart-emitted? (boolean (seq (:data-parts result)))))
-                (is (str/includes? output "The notebook has no control for stages[0].limit."))
-                (is (str/includes? output "Safe rewrite:"))
-                (is (= chart-emitted? (str/includes? output "Do not rebuild the query")))
-                (is (= (not chart-emitted?) (str/includes? output "then rebuild the query")))))))))))
-
-(deftest hidden-chart-instructions-follow-safe-rewrite-test
-  (with-mp-and-stubs!
-    (fn []
-      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)
-                                  shared/tool-offered? (constantly true)]
-        (doseq [limit [0 1]]
-          (testing (str "Hidden summary with limit " limit)
-            (let [query  {:lib/type "mbql/query"
-                          :database "Sample"
-                          :stages   [{:lib/type     "mbql.stage/mbql"
-                                      :source-table ["Sample" "PUBLIC" "ORDERS"]
-                                      :aggregation  [["count" {}]]
-                                      :limit        limit}]}
-                  result (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart false} {})
-                  output (tools/render-text (:output result))
-                  query-id (get-in result [:structured-output :query-id])]
-              (if (zero? limit)
-                (do
-                  (is (str/includes? output (str "call `create_chart` with `query_id` `" query-id "`")))
-                  (is (str/includes? output "Don't build the query again."))
-                  (is (not (str/includes? output "keep its chart hidden"))))
-                (do
-                  (is (not (str/includes? output "`create_chart`")))
-                  (is (str/includes? output "keep its chart hidden")))))))))))
+                (is (= chart-shown? (boolean (seq (:data-parts result)))))
+                (is (not (contains? (get-in result [:structured-output :query :stages 0]) :limit)))
+                (is (not (str/includes? output "Notebook editing notes")))
+                (when-not chart-shown?
+                  (is (str/includes? output "Don't build the query again.")))))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"
