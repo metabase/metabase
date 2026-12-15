@@ -2,6 +2,7 @@
   "Diagnostics for operations the notebook cannot expose for editing."
   (:refer-clojure :exclude [empty? some])
   (:require
+   [metabase.lib.binning :as lib.binning]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.stage.util :as lib.stage.util]
    [metabase.lib.util :as lib.util]
@@ -59,21 +60,30 @@
                          (previous-stage-with-clauses stages index))]
     (clause-restriction index (nth stages index) previous-stage clause)))
 
-(defn- join-selects-field? [join field-id]
-  (let [fields (:fields join)]
+(defn- projection-unit [options]
+  (let [unit (:temporal-unit options)]
+    (when-not (= :default unit)
+      unit)))
+
+(defn- join-selects-field? [{:keys [fields]} [_ options field-id]]
+  (let [unit (projection-unit options)]
     (case fields
-      :all        true
+      :all        (and (nil? unit) (nil? (:binning options)))
       (:none nil) false
-      (some #(= field-id (nth % 2)) fields))))
+      (some (fn [[_ selected-options selected-id]]
+              (and (= field-id selected-id)
+                   (= unit (projection-unit selected-options))
+                   (lib.binning/binning= (:binning options) (:binning selected-options))))
+            fields))))
 
 (defn- join-field-issues [{:keys [joins fields]}]
   (let [joins-by-alias (into {} (map (juxt :alias identity)) joins)]
     (keep-indexed
-     (fn [index [operator {:keys [source-field join-alias]} field-id]]
+     (fn [index [operator {:keys [source-field join-alias]} :as field]]
        (when (= :field operator)
          (let [join   (get joins-by-alias join-alias)
                reason (cond
-                        (and join (not (join-selects-field? join field-id))) :explicit-join-field
+                        (and join (not (join-selects-field? join field))) :explicit-join-field
                         (and source-field (nil? join-alias))                :implicit-join-field)]
            (when reason
              {:path [:stages 0 :fields index], :reason reason}))))
