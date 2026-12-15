@@ -1076,8 +1076,8 @@
                       (update (finding :card-test test-id) :errors vec)))
               (is (zero? (analysis-stale :card-test test-id))))))))))
 
-(deftest ^:synchronized unflagged-action-refusals-test
-  (testing "an action test that could not run as written is not reported broken while its database has actions off,
+(deftest ^:synchronized database-setup-hides-no-breakage-test
+  (testing "an action test that could not run as written is reported broken also while its database has actions off,
             or has no writable connection"
     (mt/test-driver :postgres
       (mt/with-premium-features #{:dependencies :transforms-testing :actions}
@@ -1107,14 +1107,14 @@
                    (database/update-databases!
                     [{:id (mt/id) :settings (assoc settings :database-enable-actions false)}])
                    (run-jobs!)
-                   (testing "with actions off, it is not"
-                     (is (= {:result true :errors #{}} (finding :action-test test-id))))))))
+                   (testing "with actions off, it still is"
+                     (is (false? (:result (finding :action-test test-id)))))))))
             (mt/with-actions-test-data-and-actions-enabled
               (broken-action-test!
                (fn [test-id]
                  (run-jobs!)
-                 (testing "without a writable connection, it is not"
-                   (is (= {:result true :errors #{}} (finding :action-test test-id)))))))))))))
+                 (testing "without a writable connection, it still is"
+                   (is (false? (:result (finding :action-test test-id))))))))))))))
 
 (deftest ^:synchronized archived-measure-test
   (testing "the test of an archived measure is not reported broken"

@@ -73,7 +73,6 @@
             (tru "Only query actions can be tested.")
             {})))
   (let [database (data-testing.subject/testable-database (:database_id action))]
-    (data-testing.subject/check-database :action (:id database))
     (assoc (data-testing.subject/compile-query
             (filled-query action parameters)
             #(tru "The action''s query could not be compiled to SQL with the test''s parameter values: {0}"

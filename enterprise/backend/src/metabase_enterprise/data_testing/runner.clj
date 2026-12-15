@@ -522,8 +522,10 @@
   read them, and the labels a message renders them as. `check-fixtures` runs on the inputs before their fixtures are
   read. `check-user` runs on the Database that [[data-testing.subject/database-checked-before-compile]] names, before
   the subject's query is compiled, and on the compiled plan's Database, unless that is the same one, before its SQL
-  is parsed or checked. `check-default-login`, called last with the driver and the Database unless the Database has a
-  workspace schema, is the one check that queries the warehouse.
+  is parsed or checked. With `check-setup?`, the plan also checks how the Database is set up to run tests:
+  [[data-testing.subject/check-database]] and the Database's connections after the subject's query is compiled, and,
+  last, unless the Database has a workspace schema, the default login's table privileges, the one check that queries
+  the warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
 
   Throws a typed refusal of [[metabase-enterprise.data-testing.errors]] for every reason a run would refuse the test,
   so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it.
@@ -535,7 +537,10 @@
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
    {:keys [check-user check-fixtures]}   :- ::checks
-   check-default-login                   :- ifn?]
+   {:keys [check-setup? privilege-verdicts]} :- [:map {:closed true}
+                                                 [:check-setup? :boolean]
+                                                 [:privilege-verdicts {:optional true}
+                                                  [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]]]
   (data-testing.subject/check-not-archived subject-type subject)
   (check-fixtures (:inputs definition))
   (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
@@ -547,7 +552,9 @@
                          (check-user (:id database)))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
-        workspace?     (check-database-connections database)
+        workspace?     (when check-setup?
+                         (data-testing.subject/check-database subject-type (:id database))
+                         (check-database-connections database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
@@ -574,8 +581,8 @@
                                              (:query compiled))
           :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
     ;; Last, since it is the one check that queries the warehouse.
-    (when-not workspace?
-      (check-default-login driver database))
+    (when (and check-setup? (not workspace?))
+      (check-read-only-default-login driver database privilege-verdicts))
     {:driver             driver
      :database           database
      :input->table       input->table
@@ -598,18 +605,19 @@
   (validated-plan subject-type subject definition
                   {:check-user     data-testing.subject/check-not-impersonated
                    :check-fixtures data-testing.fixture/check-readable}
-                  #(check-read-only-default-login %1 %2 nil))
+                  {:check-setup? true})
   nil)
 
 (mu/defn validate-test-for-no-user :- :nil
   "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run, as [[validate-test]] does, but
   without the checks of the current user (whether the user may read the fixtures it names, whether the user's
   connection to the database is impersonated, and the user's sandboxes, which `validate-test` applies when it compiles
-  the subject) and without the query of the default login's table privileges, which connects to the warehouse."
+  the subject) and without the checks of how the Database is set up to run tests, so that a refusal for the setup
+  hides no other refusal."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition no-user-checks (constantly nil))
+  (validated-plan subject-type subject definition no-user-checks {:check-setup? false})
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
@@ -668,7 +676,8 @@
            (validated-plan subject-type subject (test-definition saved-test)
                            {:check-user     check-runnable
                             :check-fixtures data-testing.fixture/check-readable}
-                           #(check-read-only-default-login %1 %2 privilege-verdicts))
+                           {:check-setup?       true
+                            :privilege-verdicts privilege-verdicts})
            (catch clojure.lang.ExceptionInfo e
              ;; A privilege query that failed is recorded as a run with the status `error`, like a run whose query
              ;; fails.

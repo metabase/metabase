@@ -99,6 +99,24 @@
       (is (= {:card #{card-id} :table #{} :test-fixture #{}}
              (dependencies :model/CardTest :card-test test-id))))))
 
+(deftest unparseable-input-sql-keeps-other-edges-test
+  (testing "a saved test whose SQL input does not parse keeps its other edges, and gets none from that SQL"
+    (let [inputs (fn [sql]
+                   [(rows-input (table-ref :people))
+                    (sql-input (table-ref :orders) sql)])]
+      (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/CardTest {parsed :id}  {:card_id      card-id
+                                                    :inputs       (inputs "SELECT * FROM products")
+                                                    :expectations []}
+                     :model/CardTest {broken :id}  {:card_id      card-id
+                                                    :inputs       (inputs "SELECT * FROM (((")
+                                                    :expectations []}]
+        (testing "control: SQL that parses adds the tables it reads"
+          (is (= {:card #{card-id} :table #{(mt/id :people) (mt/id :orders) (mt/id :products)} :test-fixture #{}}
+                 (dependencies :model/CardTest :card-test parsed))))
+        (is (= {:card #{card-id} :table #{(mt/id :people) (mt/id :orders)} :test-fixture #{}}
+               (dependencies :model/CardTest :card-test broken)))))))
+
 (deftest every-subject-type-test
   (testing "each kind of saved test depends on its subject"
     (data-testing.test-util/with-transforms-enabled #{:transforms :transforms-testing}

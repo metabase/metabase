@@ -233,17 +233,18 @@
   `::data-testing.errors/unsupported-driver` when its driver cannot, and `::data-testing.errors/routing-database` when
   it is a router or a destination of database routing."
   [database-id :- [:maybe ::lib.schema.id/database]]
-  ;; through the metadata provider, so that a metadata-provider cache reads each Database once
-  (let [database (api/check-404 (some-> database-id
-                                        lib-be/application-database-metadata-provider
-                                        lib.metadata/database-or-nil))
-        driver   (keyword (:engine database))]
+  ;; through the metadata provider, so that a metadata-provider cache reads each Database, and its routing, once
+  (let [metadata-provider (some-> database-id lib-be/application-database-metadata-provider)
+        database          (api/check-404 (some-> metadata-provider lib.metadata/database-or-nil))
+        driver            (keyword (:engine database))]
     (when-not (driver.u/supports? driver :transforms/testing database)
       (throw (data-testing.errors/ex
               ::data-testing.errors/unsupported-driver
               (tru "This database ({0}) does not support tests." (name driver))
               {:driver driver})))
-    (when (database-routing/db-routing-enabled? database)
+    (when (lib.metadata/general-cached-value metadata-provider
+                                             [::routing-enabled? database-id]
+                                             #(database-routing/db-routing-enabled? database))
       (throw (data-testing.errors/ex
               ::data-testing.errors/routing-database
               (tru "Data tests are not available on databases that use database routing.")
