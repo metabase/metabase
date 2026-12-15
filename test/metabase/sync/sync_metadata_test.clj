@@ -88,9 +88,9 @@
                                   (throw (java.sql.SQLException.
                                           "Connections could not be acquired from the underlying database!"
                                           (com.mchange.v2.resourcepool.CannotAcquireResourceException. "x"))))]
-      (mt/with-log-messages-for-level [messages [metabase.sync.sync-metadata :warn]]
+      (mt/with-log-messages-for-level [messages [metabase.sync.util :warn]]
         (is (thrown? Throwable (sync-metadata/sync-db-metadata! (mt/id))))
-        (is (=? [{:level :warn, :message #"Could not fetch metadata for .*Connections could not be acquired.*"}]
+        (is (=? [{:level :warn, :message #"Error in Sync metadata for .*Connections could not be acquired.*"}]
                 (messages)))))))
 
 (deftest sync-table-metadata-log-context-test
