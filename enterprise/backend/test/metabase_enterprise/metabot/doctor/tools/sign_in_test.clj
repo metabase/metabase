@@ -238,6 +238,32 @@
           (is (str/includes? out (str "JWT group mappings: \"idp-admins\" -> \"" (:name (perms/admin-group)) "\"")))
           (is (not (str/includes? out "0123456789abcdef"))))))))
 
+(deftest sign-in-status-group-mappings-of-a-method-that-is-off-test
+  (testing "the group mappings of a method that is set up but off, with a mapping to no group and to a missing group"
+    (mt/with-premium-features #{:sso-jwt}
+      (mt/with-temporary-setting-values [jwt-identity-provider-uri "https://idp.example.com/sso"
+                                         jwt-shared-secret         "0123456789abcdef0123456789abcdef"
+                                         jwt-enabled               false
+                                         jwt-group-mappings        {"idp-empty" []
+                                                                    "idp-gone"  [Integer/MAX_VALUE]}]
+        (let [out (status-out)]
+          (is (str/includes? out "- JWT: off, set up. `settings` with query \"jwt\" reads its settings"))
+          (is (str/includes? out (str "JWT group mappings: \"idp-empty\" -> no groups; "
+                                      "\"idp-gone\" -> \"group " Integer/MAX_VALUE "\"")))))))
+  (testing "a method that is off and not set up shows no group mappings"
+    (mt/with-premium-features #{:sso-jwt}
+      (mt/with-temporary-setting-values [jwt-identity-provider-uri nil
+                                         jwt-shared-secret         nil
+                                         jwt-group-mappings        {"idp-empty" []}]
+        (is (not (str/includes? (status-out) "JWT group mappings")))))))
+
+(deftest sign-in-status-two-factor-test
+  (testing "the two-factor enforcement"
+    (is (str/includes? (status-out) "- Two-factor authentication: enforcement off\n"))
+    (mt/with-premium-features #{:multi-factor-auth}
+      (mt/with-temporary-setting-values [mfa-enforcement :required]
+        (is (str/includes? (status-out) "- Two-factor authentication: enforcement required\n"))))))
+
 (deftest sign-in-status-ldap-group-mappings-test
   (testing "the LDAP group mappings, whose keys are distinguished names and not keywords"
     (mt/with-temporary-setting-values [ldap-host           "ldap.example.com"
@@ -287,3 +313,12 @@
               (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check the dates"))
               (is (str/includes? out "so the expiry alone does not stop sign-in"))
               (is (not (str/includes? out "signs with a new one"))))))))))
+
+(deftest sign-in-status-unreadable-saml-certificate-test
+  (testing "a certificate that Metabase cannot read"
+    (mt/with-premium-features #{:sso-saml}
+      (mt/with-temporary-setting-values [saml-identity-provider-uri "https://idp.example.com/saml"]
+        ;; The setter refuses such a certificate, but an environment variable sets it with no check.
+        (mt/with-temp-env-var-value! [mb-saml-identity-provider-certificate "not-a-certificate"]
+          (is (str/includes? (status-out) (str "SAML identity provider certificate: set, but Metabase cannot read it "
+                                               "as an X.509 certificate"))))))))
