@@ -28,24 +28,18 @@
        sort
        vec))
 
-(defn- not-loadable-text
-  "The sentence saying that the skill `id` can't be loaded here, without the skills that can."
-  [id]
-  (str "No skill with ID " (pr-str (llm-shape/truncate id max-echoed-id-chars)) " can be loaded here."))
-
-(defn- availability-text [loadable]
-  (if (seq loadable)
-    (str "Skill IDs you can load: " (str/join ", " loadable) ".")
-    "No skills can be loaded here."))
+(defn- availability-text []
+  (let [loadable (loadable-skill-ids)]
+    (if (seq loadable)
+      (str "Skill IDs you can load: " (str/join ", " loadable) ".")
+      "No skills can be loaded here.")))
 
 (tools/defrecoverable unknown-skill!
   "No skill has the requested ID, or the current request may not load it."
-  {:payload [:map {:closed true}
-             [:id       :string]
-             [:loadable [:sequential :string]]]}
-  [{:keys [id loadable]}]
-  ;; A missing skill and a hidden one get the same sentence, so the reply reveals nothing about hidden skills
-  {:message  (str (not-loadable-text id) " " (availability-text loadable))
+  {:payload [:map {:closed true} [:id :string]]}
+  [{:keys [id]}]
+  ;; A missing skill and a hidden one get the same sentence.
+  {:message  (str "No skill with ID " (pr-str (llm-shape/truncate id max-echoed-id-chars)) " can be loaded here.")
    :recovery []})
 
 (tools/defrecoverable already-inlined!
@@ -75,7 +69,7 @@
         (if skill
           (log/info "Skill not available to current request" {:id id})
           (log/info "Unknown skill requested by load_skill"))
-        (unknown-skill! {:id id :loadable (loadable-skill-ids)}))
+        (unknown-skill! {:id id}))
       {:output (format "<skill id=\"%s\">\n%s\n</skill>"
                        (name (:id skill))
                        (metabot.u/apply-application-name (:body skill)))}))
@@ -96,15 +90,10 @@
 
   (compose [_ entries _ctx]
     ;; Attach the list to the first failure so it survives truncation even if inlined skills come first.
-    (let [loadable (some #(get-in % [:error :data :loadable]) entries)
-          outputs  (mapv (fn [{:keys [output error]}]
-                           (if (= ::unknown-skill (:code error))
-                             (not-loadable-text (get-in error [:data :id]))
-                             output))
-                         entries)]
-      {:output (str/join "\n\n"
-                         (cond-> outputs
-                           loadable (update (u/index-of :failed? entries) str " " (availability-text loadable))))})))
+    (let [unknown? (some #(= ::unknown-skill (get-in % [:error :code])) entries)
+          outputs  (cond-> (mapv :output entries)
+                     unknown? (update (u/index-of :failed? entries) str " " (availability-text)))]
+      {:output (str/join "\n\n" outputs)})))
 
 (def load-skill-tool
   "`load_skill`: one skill through [[tools/handle]], several through [[tools/run-batched]]."

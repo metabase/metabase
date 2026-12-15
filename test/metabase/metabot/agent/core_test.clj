@@ -541,6 +541,17 @@
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
 
+(deftest repeated-failure-in-chat-test
+  (mt/as-admin
+    (let [responses (mapv (fn [n]
+                            [{:type      :tool-input
+                              :id        (str "t" n)
+                              :function  "load_skill"
+                              :arguments {:ids ["missing"]}}])
+                          (range 4))]
+      (is (=? {:llm-calls 3, :finish-reason :terminal-error}
+              (turn-outcome (run-turn! :internal "Find a table" responses)))))))
+
 (deftest repeated-skill-failure-test
   (mt/as-admin
     (let [response (fn [n id]
@@ -578,6 +589,11 @@
     (testing "call IDs and parallel execution order can change between retries"
       (let [retry (into (failed-call "c" "read_resource") (failed-call "d" "search"))]
         (is (= 2 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a missing result breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (pop calls)))))
+    (testing "a second identical call in the same step changes the set of retries"
+      (let [retry (into calls (failed-call "c" "search"))]
+        (is (= 1 (:count (#'agent/failure-streak streak retry))))))
     (testing "a successful call breaks the streak"
       (is (nil? (#'agent/failure-streak streak (assoc-in calls [3 :result] {:output "ok"})))))))
 
