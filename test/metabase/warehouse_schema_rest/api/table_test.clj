@@ -455,16 +455,17 @@
 
 (deftest get-table-transform-hydration-test
   (testing "GET /api/table/:id and GET /api/table/by-name hydrate the :transform that writes the Table"
-    (mt/with-temp [:model/Table     {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "transform_target_table"}
-                   :model/Transform transform {:name            "My transform"
+    (mt/with-temp [:model/Table     {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "bird_sightings"}
+                   :model/Transform transform {:name            "Bird sightings"
                                                :source          {:type  :query
-                                                                 :query (lib/native-query (mt/metadata-provider) "SELECT 1")}
-                                               :target          {:type "table" :database (mt/id) :name "transform_target_table"}
+                                                                 :query (lib/native-query (mt/metadata-provider)
+                                                                                          "SELECT 'finch' AS bird")}
+                                               :target          {:type "table" :database (mt/id) :name "bird_sightings"}
                                                :target_table_id table-id}]
       (let [get-table (fn [user]
                         {:by-id   (mt/user-http-request user :get 200 (format "table/%d" table-id))
                          :by-name (mt/user-http-request user :get 200 "table/by-name"
-                                                        :db (:name (mt/db)) :schema "PUBLIC" :table "transform_target_table")})]
+                                                        :db (:name (mt/db)) :schema "PUBLIC" :table "bird_sightings")})]
         (testing "self-hosted without :transforms-basic"
           (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
             (mt/with-premium-features #{}
