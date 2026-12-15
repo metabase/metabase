@@ -1,13 +1,17 @@
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 
-export type OAuthClientEventType = "registered" | "approved" | "denied";
+export type OAuthClientEventType =
+  | "registered"
+  | "approved"
+  | "denied"
+  | "revoked";
 
 /** One row of the OAuth client audit log. Client columns are `null` once the client is deleted. */
 export interface OAuthAuthorization {
   id: number;
   oauth_client_id: number | null;
   client_id: string | null;
-  /** The deciding user; null for `registered` events. */
+  /** The deciding or revoking user; null for `registered` events. */
   user_id: number | null;
   event_type: OAuthClientEventType;
   created_at: string;

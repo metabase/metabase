@@ -8,6 +8,7 @@ export const OAUTH_EVENT_TYPES: OAuthClientEventType[] = [
   "registered",
   "approved",
   "denied",
+  "revoked",
 ];
 
 export function getOAuthEventTypeLabel(
@@ -20,6 +21,8 @@ export function getOAuthEventTypeLabel(
       return t`Approved`;
     case "denied":
       return t`Denied`;
+    case "revoked":
+      return t`Revoked`;
   }
 }
 
