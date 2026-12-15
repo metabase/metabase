@@ -423,7 +423,8 @@
   (mc/decoder [:ref ::lib.schema.test-spec/test-query-spec] spec-transformer))
 
 (def ^:private parse-stage-spec
-  "Parser for a stage of a query-spec; it drops a `:source`, which only the first stage has."
+  "Parser for one stage of a query spec. [[append-test-stage]] ignores its `:source`, which only the first stage of a
+  query has."
   (mc/decoder [:ref ::lib.schema.test-spec/test-stage-spec] spec-transformer))
 
 (mu/defn test-query :- ::lib.schema/query
