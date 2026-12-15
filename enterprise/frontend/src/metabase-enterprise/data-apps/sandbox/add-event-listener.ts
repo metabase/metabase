@@ -6,12 +6,8 @@ import {
 } from "metabase/utils/scripts-sandbox/distortions-event";
 
 /**
- * Event types a data app may listen for on its own `document` and `window`.
- * Headless UI libraries, such as Radix and Base UI under shadcn/ui, listen for
- * them there to close an overlay on Escape, move through a menu with the arrow
- * keys, and keep a popover open while someone types with an IME. Every other
- * type in the shared blocklist, such as `paste`, `input` and `storage`, stays
- * blocked.
+ * Event types a data app may listen for on its own `document` and `window`,
+ * which UI libraries such as Radix use for Escape, arrow keys and IME input.
  */
 export const APP_DOCUMENT_EVENT_TYPES = new Set([
   "keydown",
