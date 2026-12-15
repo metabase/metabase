@@ -3,7 +3,7 @@ import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
 import { match } from "ts-pattern";
 
 import { insertBoolOp } from "../../commands";
-import { getExtensionContext } from "../../context";
+import { getContext } from "../../context";
 import { getTreeIndexAt } from "../../document";
 import {
   commitFilter,
@@ -58,7 +58,7 @@ export const createDraftSuggestion = <F>() => {
     query,
     command,
   }: SuggestionProps<DraftPick<F>, DraftPick<F>>) =>
-    getExtensionContext<F>(editor).onSuggestionChange({
+    getContext<F>(editor).onSuggestionChange({
       editor,
       range,
       query,
@@ -70,7 +70,7 @@ export const createDraftSuggestion = <F>() => {
     priority: 1150,
     addProseMirrorPlugins() {
       const { editor } = this;
-      const context = () => getExtensionContext<F>(editor);
+      const context = () => getContext<F>(editor);
       return [
         Suggestion<DraftPick<F>, DraftPick<F>>({
           editor,

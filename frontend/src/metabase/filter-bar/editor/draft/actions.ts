@@ -3,7 +3,7 @@ import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
-import { getExtensionContext } from "../context";
+import { getContext } from "../context";
 import { getTreeIndexAt, placePill } from "../document";
 import { getPillToken } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
@@ -46,7 +46,7 @@ export const commitFilter = <F>(
   filter: F,
   targetTree: number,
 ) => {
-  const adapter = getExtensionContext<F>(editor).getAdapter();
+  const adapter = getContext<F>(editor).getAdapter();
   const token = pillToken(filter, adapter.tree(targetTree).toPill(filter));
   placePill(editor, range, token, targetTree);
 };
@@ -78,7 +78,7 @@ export const getValueStep = (draft: DraftState) =>
   draft.step === "value" ? getCompleteParts(draft) : null;
 
 export const commitDraft = (editor: Editor, draft: DraftPos) => {
-  const adapter = getExtensionContext(editor).getAdapter();
+  const adapter = getContext(editor).getAdapter();
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
     return false;
@@ -114,7 +114,7 @@ export const pickColumn = (
     });
     return;
   }
-  const adapter = getExtensionContext(editor).getAdapter();
+  const adapter = getContext(editor).getAdapter();
   const operators = adapter.tree(targetTree).operators(column);
   const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
@@ -152,7 +152,7 @@ export const pickExternalEditor = <F>(
   );
   // the deletion can also remove `then`s left at the end of the document
   const pos = Math.min(range.from, editor.state.doc.content.size);
-  getExtensionContext<F>(editor).openExternalEditor({ ...request, pos });
+  getContext<F>(editor).openExternalEditor({ ...request, pos });
 };
 
 export const pickOperator = (
@@ -207,7 +207,7 @@ export const editPill = (
     if (!externalEditor) {
       return false;
     }
-    getExtensionContext(editor).openExternalEditor({
+    getContext(editor).openExternalEditor({
       editor: externalEditor,
       filter: token.filter,
       pos,

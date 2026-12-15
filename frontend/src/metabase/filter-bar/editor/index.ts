@@ -33,4 +33,4 @@ export {
 export type { DraftSuggestion } from "./draft/plugins/suggestion";
 export type { DraftPick } from "./draft/types";
 export { createEditorExtensions } from "./extensions";
-export { type ExtensionContext, getExtensionContext } from "./context";
+export { type EditorContext, getContext } from "./context";

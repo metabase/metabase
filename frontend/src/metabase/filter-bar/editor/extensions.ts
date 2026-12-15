@@ -1,7 +1,7 @@
 import type { AnyExtension } from "@tiptap/core";
 import { UndoRedo } from "@tiptap/extensions";
 
-import type { ExtensionContext } from "./context";
+import type { EditorContext } from "./context";
 import { createDraftKeys } from "./draft/plugins/keys";
 import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
@@ -11,7 +11,7 @@ import { createDraftValuePicker } from "./draft/plugins/value-picker";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";
-import { createContext } from "./plugins/context";
+import { createEditorContext } from "./plugins/context";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
@@ -22,7 +22,7 @@ type EditorExtensionsOptions<F> = {
   caretClassName: string;
   inputClassName?: string;
   nodeViews?: NodeViews;
-  context: ExtensionContext<F>;
+  context: EditorContext<F>;
 };
 
 export const createEditorExtensions = <F>({
@@ -32,7 +32,7 @@ export const createEditorExtensions = <F>({
   context,
 }: EditorExtensionsOptions<F>): AnyExtension[] => {
   return [
-    createContext(context),
+    createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
     UndoRedo,
     createFilterBarKeys(),

@@ -6,7 +6,7 @@ import { useLatest } from "react-use";
 
 import {
   type DraftSuggestion,
-  type ExtensionContext,
+  type EditorContext,
   abandonPickerDraft,
   handleNodeClick,
   hasFocusedValuePicker,
@@ -44,8 +44,8 @@ export const useFilterBarEditor = <F>({
   const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
 
   const adapterRef = useLatest(adapter);
-  const extensionContext = useMemo(
-    (): ExtensionContext<F> => ({
+  const editorContext = useMemo(
+    (): EditorContext<F> => ({
       getAdapter: () => adapterRef.current,
       openExternalEditor: externalEditor.open,
       onSuggestionChange: setSuggestion,
@@ -56,8 +56,8 @@ export const useFilterBarEditor = <F>({
     [adapterRef, externalEditor.open, valuePicker.update],
   );
   const extensions = useMemo(
-    () => createExtensions(extensionContext),
-    [extensionContext],
+    () => createExtensions(editorContext),
+    [editorContext],
   );
 
   const settleDocument = (editor: Editor) => {
