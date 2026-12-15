@@ -535,7 +535,7 @@
              :context context))
 
 (defn- turn-outcome
-  "The LLM call count, the finish reason and the text the user saw, for a turn that [[run-tool-call-turn!]] ran."
+  "Return the LLM call count, finish reason and user-visible text from a [[run-turn!]] result."
   [{:keys [llm-calls parts]}]
   {:llm-calls     llm-calls
    :finish-reason (:finish-reason (last parts))
@@ -543,37 +543,61 @@
 
 (deftest repeated-skill-failure-test
   (mt/as-admin
-    (let [run (fn [ids]
-                (run-turn! :sql "Write a query"
-                           (mapv (fn [n id]
-                                   [(merge {:type :tool-input :id (str "t" n)}
-                                           (if id
-                                             {:function "load_skill" :arguments {:ids [id]}}
-                                             {:function "ask_for_sql_clarification" :arguments {:question "Which table?"}}))])
-                                 (range) ids)
-                           :context {:capabilities ["permission:write_sql_queries"]
-                                     :user_is_viewing sql-editor-viewing}))]
+    (let [response (fn [n id]
+                     [(merge {:type :tool-input, :id (str "t" n)}
+                             (if id
+                               {:function "load_skill", :arguments {:ids [id]}}
+                               {:function "ask_for_sql_clarification", :arguments {:question "Which table?"}}))])
+          run      (fn [ids]
+                     (run-turn! :sql "Write a query" (mapv response (range) ids)
+                                :context {:capabilities    ["permission:write_sql_queries"]
+                                          :user_is_viewing sql-editor-viewing}))]
       (testing "three rejected loads end the turn without another model call (BOT-3019)"
         (let [turn (run (repeat 4 "create-sql-query"))]
-          (is (=? {:llm-calls 3 :finish-reason :terminal-error :text #"(?s).*same step failed repeatedly.*"}
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error, :text #"(?s).*same step failed repeatedly.*"}
                   (turn-outcome turn)))
           (is (= 3 (count (filter #(and (= :tool-output (:type %))
                                         (str/includes? (get-in % [:result :output]) "already in the system prompt"))
                                   (:parts turn)))))))
       (testing "changing arguments resets the count and the model can recover"
-        (is (=? {:llm-calls 5 :finish-reason :terminal-tool}
+        (is (=? {:llm-calls 5, :finish-reason :terminal-tool}
                 (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
 
+(defn- failed-call [id tool]
+  [{:type      :tool-input
+    :id        id
+    :function  tool
+    :arguments {}}
+   {:type   :tool-output
+    :id     id
+    :result {:error {:class :recoverable}, :output "Invalid arguments"}}])
+
 (deftest ^:parallel failure-streak-test
-  (let [failed (fn [id tool]
-                 [{:type :tool-input :id id :function tool :arguments {}}
-                  {:type :tool-output :id id :result {:error {:class :recoverable}}}])
-        calls  (into (failed "a" "search") (failed "b" "read_resource"))
+  (let [calls  (into (failed-call "a" "search") (failed-call "b" "read_resource"))
         streak (#'agent/failure-streak nil calls)]
     (testing "call IDs and parallel execution order can change between retries"
-      (is (= 2 (:count (#'agent/failure-streak streak (into (failed "c" "read_resource") (failed "d" "search")))))))
+      (let [retry (into (failed-call "c" "read_resource") (failed-call "d" "search"))]
+        (is (= 2 (:count (#'agent/failure-streak streak retry))))))
     (testing "a successful call breaks the streak"
       (is (nil? (#'agent/failure-streak streak (assoc-in calls [3 :result] {:output "ok"})))))))
+
+(deftest provider-failure-on-third-attempt-test
+  (mt/as-admin
+    (doseq [[reason part] [[:error  {:type :error, :error "Provider failed"}]
+                           [:length {:type          :usage
+                                     :model         "m"
+                                     :usage         {:promptTokens 1, :completionTokens 64, :totalTokens 65}
+                                     :finish-reason "length"}]]]
+      (testing (str "the retry limit preserves the provider finish reason " reason)
+        (let [calls (atom 0)
+              reply (fn [& _]
+                      (let [n (swap! calls inc)]
+                        (cond-> (failed-call (str "t" n) "load_skill")
+                          (= 3 n) (conj part))))]
+          (mt/with-dynamic-fn-redefs [self/call-llm reply]
+            (let [{:keys [parts]} (run-turn! :sql "Write a query" [])]
+              (is (= 3 @calls))
+              (is (= reason (:finish-reason (last parts)))))))))))
 
 (deftest missing-sql-editor-ends-a-forced-tool-call-turn-test
   (testing "the SQL profile ends the turn when no SQL editor is open, and tells the user why"

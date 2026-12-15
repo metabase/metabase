@@ -288,10 +288,10 @@
 (def ^:private repeated-failure-limit 3)
 
 (defn- failure-streak
-  "Count consecutive steps where the same calls all failed. Parallel calls may arrive in any order."
+  "Return the failed calls and consecutive step count, or nil if any call succeeded or lacks a result.
+  Only the tool names, arguments and number of calls matter across steps."
   [previous parts]
-  (let [inputs  (filter #(= :tool-input (:type %)) parts)
-        outputs (filter #(= :tool-output (:type %)) parts)]
+  (let [{inputs :tool-input, outputs :tool-output} (group-by :type parts)]
     (when (and (seq inputs)
                (every? #(get-in % [:result :error]) outputs)
                (= (set (map :id inputs)) (set (map :id outputs))))
@@ -931,7 +931,9 @@
               terminal-error
               (ended-loop-state loop-state result' :terminal-error terminal-error)
 
-              (and (= repeated-failure-limit (:count streak)) (not (errored? parts)) (not (truncated? parts)))
+              (and (= repeated-failure-limit (:count streak))
+                   (not (errored? parts))
+                   (not (truncated? parts)))
               (ended-loop-state loop-state result' :terminal-error
                                 (tru "I stopped because the same step failed repeatedly. Try rephrasing your request."))
 
