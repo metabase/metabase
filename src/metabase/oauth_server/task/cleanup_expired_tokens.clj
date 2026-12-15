@@ -10,6 +10,7 @@
    [metabase.oauth-server.models.oauth-refresh-token :as oauth-refresh-token]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -27,7 +28,7 @@
   ;; Issue expiry- and revocation-based deletes as separate statements so each can use the appropriate
   ;; index (expiry / revoked_at). A combined `OR` predicate would prevent the planner from using either
   ;; index and degrade into a table scan as these tables grow.
-  (let [now             (System/currentTimeMillis)
+  (let [now             (u/now-epoch-ms)
         codes-expired   (delete-ids! oauth-authorization-code/delete-oauth-authorization-codes!
                                      (oauth-server.db/authorization-code-ids-expired-before now))
         access-expired  (delete-ids! oauth-access-token/delete-oauth-access-tokens!

@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -22,7 +23,7 @@
   "The version of the export that a RemoteSyncObject must have been exported by to be current: the running Metabase
   version, and outside production also the time this namespace loaded, since there the export code changes without it."
   (cond-> config/mb-version-string
-    (not config/is-prod?) (str " " (System/currentTimeMillis))))
+    (not config/is-prod?) (str " " (u/now-epoch-ms))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 

@@ -29,6 +29,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.realize :as t2.realize])
   (:import
+   (java.sql SQLTransientConnectionException)
    (java.time.temporal Temporal)))
 
 (set! *warn-on-reflection* true)
@@ -232,6 +233,8 @@
   entity being synced. Register additional classes with [[register-transient-exception]]."
   [e]
   (or (isa? transient-exception-hierarchy (class e) ::transient-exception)
+      (and (instance? SQLTransientConnectionException e)
+           (= "08006" (.getSQLState ^SQLTransientConnectionException e)))
       (some-> (ex-cause e) recur)))
 
 (defn- customer-environment-sql-exception?
@@ -316,6 +319,8 @@
    :analyze           :fingerprint
    :refingerprint     :fingerprint})
 
+(declare set-initial-database-sync-aborted!)
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
@@ -341,7 +346,12 @@
                          (with-db-logging-disabled
                           (sync-in-context database
                                            (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (database-routing/with-anonymous-router-access (sync-fn))]
+              result (try
+                       (database-routing/with-anonymous-router-access (sync-fn))
+                       (catch Throwable e
+                         (when (#{:sync :sync-metadata} operation)
+                           (set-initial-database-sync-aborted! database e))
+                         (throw e)))]
           (when (instance? Throwable result)
             (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
           result)))))
@@ -559,6 +569,7 @@
   "Step-specific stats a `sync-fn` may add to its `StepRunMetadata`, across all of the sync/analyze steps."
   [:map {:closed true}
    [:added-indexes          {:optional true} :int]
+   [:chained-ctes           {:optional true} :boolean]
    [:cloud                  {:optional true} :boolean]
    [:created                {:optional true} :int]
    [:default-schema         {:optional true} [:maybe :string]]

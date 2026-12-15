@@ -10,6 +10,7 @@ import type { GroupMappings } from "./group";
 import type { MetabotLimitPeriod, MetabotLimitType } from "./metabot";
 import type { NotificationRecipient } from "./notification";
 import type { UserId } from "./user";
+import type { MetabaseInfo } from "./util";
 
 export interface OidcAuthProvider {
   type: "oidc";
@@ -197,9 +198,7 @@ export interface FontFile {
 
 export type FontFormat = "woff" | "woff2" | "truetype";
 
-export interface Version {
-  tag?: string;
-}
+export type Version = Partial<MetabaseInfo["version"]>;
 
 export interface VersionInfoRecord {
   version: string; // tag
@@ -314,6 +313,9 @@ export type TokenStatusFeature = (typeof tokenStatusFeatures)[number];
 export const REMOTE_SYNC_TYPES = ["read-only", "read-write"] as const;
 export type RemoteSyncType = (typeof REMOTE_SYNC_TYPES)[number];
 
+export const GIT_SYNC_MODES = ["git", "folder"] as const;
+export type GitSyncMode = (typeof GIT_SYNC_MODES)[number];
+
 interface TokenStatusStoreUsers {
   email: string;
 }
@@ -357,6 +359,7 @@ export const tokenFeatures = [
   "offer-metabase-ai-managed",
   "metabase-ai-managed",
   "metabot-v3",
+  "metabot-doctor",
   "multi-factor-auth",
   "official_collections",
   "sandboxes",
@@ -712,6 +715,8 @@ export type UserSettings = {
   "expand-bookmarks-in-nav"?: boolean;
   "expand-collections-in-nav"?: boolean;
   "expand-library-in-nav"?: boolean;
+  "expand-official-collections-in-nav"?: boolean;
+  "expand-data-apps-in-nav"?: boolean;
   "browse-filter-only-verified-models"?: boolean;
   "browse-filter-only-verified-metrics"?: boolean;
   "show-updated-permission-modal": boolean;
@@ -790,13 +795,16 @@ export type SyncableEntity =
 export interface EnterpriseSettings extends Settings {
   "application-colors"?: ColorSettings | null;
   "application-logo-url"?: string;
-  "remote-sync-enabled"?: boolean | null;
-  "remote-sync-token"?: string | null;
-  "remote-sync-url"?: string | null;
-  "remote-sync-branch"?: string | null;
-  "remote-sync-type"?: RemoteSyncType | null;
-  "remote-sync-auto-import"?: boolean | null;
-  "remote-sync-auto-import-rate"?: number | null;
+  "git-sync-enabled"?: boolean | null;
+  "git-sync-mode"?: GitSyncMode | null;
+  "git-sync-token"?: string | null;
+  "git-sync-url"?: string | null;
+  "git-sync-branch"?: string | null;
+  "git-sync-type"?: RemoteSyncType | null;
+  "git-sync-auto-import"?: boolean | null;
+  "git-sync-branch-read-only"?: boolean | null;
+  "git-sync-mark-official"?: boolean | null;
+  "git-sync-auto-import-rate"?: number | null;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;
   "landing-page-illustration"?: IllustrationSettingValue;

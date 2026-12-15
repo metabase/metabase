@@ -140,7 +140,7 @@ function renderCollectionLanding({
       }),
     }),
   });
-  setupEnterpriseOnlyPlugin("collections");
+  setupEnterpriseOnlyPlugin("official_collections");
 
   renderWithProviders(
     <>

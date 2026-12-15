@@ -1,0 +1,12 @@
+## Superseded by dx32ga, which switches instances with previously unsynced content to read-write and resets auto-import.
+## Keep this changeset identity for databases that already ran the SQL migration.
+
+databaseChangeLog:
+  - changeSet:
+      id: zecel9
+      author: ranquild
+      validCheckSum: ANY
+      comment: Retired auto-import migration; dx32ga handles previously unsynced content before Library synchronization
+      changes:
+        - empty: {}
+      rollback:

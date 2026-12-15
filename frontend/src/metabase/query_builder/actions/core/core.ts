@@ -42,7 +42,13 @@ import {
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import { isAdHocModelOrMetricQuestion } from "metabase-lib/v1/metadata/utils/models";
-import type { Card, CardId, DashboardTabId } from "metabase-types/api";
+import type {
+  Card,
+  CardId,
+  DashboardTabId,
+  UnsavedCard,
+} from "metabase-types/api";
+import { isSavedCard } from "metabase-types/guards";
 
 import {
   trackNewQuestionSaved,
@@ -124,7 +130,7 @@ export const reloadCard = createThunkAction(RELOAD_CARD, () => {
  *     - `navigateToNewCardInsideQB` is being called (see below)
  */
 export const setCardAndRun = (
-  nextCard: Card,
+  nextCard: Card | UnsavedCard,
   { shouldUpdateUrl = true } = {},
 ) => {
   return async (dispatch: Dispatch, getState: GetState) => {
@@ -139,7 +145,7 @@ export const setCardAndRun = (
         )
       : // Otherwise, use a current card as the original card if the card has been saved
         // This is needed for checking whether the card is in dirty state or not
-        card.id
+        isSavedCard(card)
         ? card
         : null;
 

@@ -9,13 +9,13 @@ import type {
   CreateWorktreeRequest,
   ExportChangesRequest,
   ExportChangesResponse,
-  ExportPreflightRequest,
   ExportPreflightResponse,
   GetBranchesResponse,
   HasRemoteChangesResponse,
   ImportChangesRequest,
   ImportChangesResponse,
   RemoteSyncChangesResponse,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncTask,
   RemoteSyncWorktree,
@@ -43,6 +43,19 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
         ...provideRemoteSyncContentTags(),
       ],
     }),
+    getRemoteSyncHasSyncedContent: builder.query<
+      RemoteSyncHasSyncedContentResponse,
+      void
+    >({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/remote-sync/has-synced-content",
+      }),
+      providesTags: () => [
+        tag("remote-sync-changes"),
+        ...provideRemoteSyncContentTags(),
+      ],
+    }),
     getRemoteSyncIsDirty: builder.query<RemoteSyncIsDirtyResponse, void>({
       query: () => ({
         method: "GET",
@@ -60,14 +73,10 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: () => [tag("remote-sync-remote-changes")],
     }),
-    getExportPreflight: builder.query<
-      ExportPreflightResponse,
-      ExportPreflightRequest
-    >({
-      query: (params) => ({
+    getExportPreflight: builder.query<ExportPreflightResponse, void>({
+      query: () => ({
         method: "GET",
         url: "/api/ee/remote-sync/export-preflight",
-        params,
       }),
       providesTags: () => [
         tag("remote-sync-remote-changes"),
@@ -226,6 +235,7 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
 
 export const {
   useGetRemoteSyncChangesQuery,
+  useGetRemoteSyncHasSyncedContentQuery,
   useGetRemoteSyncIsDirtyQuery,
   useLazyGetRemoteSyncIsDirtyQuery,
   useGetHasRemoteChangesQuery,

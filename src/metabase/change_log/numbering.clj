@@ -12,7 +12,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -40,7 +40,7 @@
         (cluster-lock/with-cluster-lock ::number-entries
           (let [ids (change-log.db/unnumbered-ids batch-size)]
             (when (seq ids)
-              (let [start (max (* 1000 (System/currentTimeMillis))
+              (let [start (max (* 1000 (u/now-epoch-ms))
                                (inc (or (change-log.db/highest-position) 0)))]
                 (doseq [statement-ids (partition-all size ids)]
                   (change-log.db/set-positions! statement-ids start (first ids)))))
@@ -66,11 +66,7 @@
 (defn- start-numbering []
   (let [awake-until (atom nil)]
     {:awake-until awake-until
-     :executor    (doto (Executors/newSingleThreadScheduledExecutor
-                         (reify ThreadFactory
-                           (newThread [_ r]
-                             (doto (Thread. r "change-log-numbering")
-                               (.setDaemon true)))))
+     :executor    (doto (Executors/newSingleThreadScheduledExecutor (u/thread-factory "change-log-numbering"))
                     (.scheduleWithFixedDelay ^Runnable #(number-while-awake! awake-until)
                                              (long interval-ms) (long interval-ms) TimeUnit/MILLISECONDS))}))
 

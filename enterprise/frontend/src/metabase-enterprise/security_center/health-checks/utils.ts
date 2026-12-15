@@ -104,4 +104,5 @@ export const getHealthCheckSettingsUrl = (checkId: HealthCheckId) =>
       Urls.authenticationSettings(),
     )
     .with("supported-version", () => Urls.updatesSettings())
+    .with("notification-channels", () => Urls.securityCenterNotifications())
     .otherwise(() => null);

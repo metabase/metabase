@@ -4923,8 +4923,8 @@
           (is (true? (:collection_preview (card)))))))))
 
 (deftest data-test-run-test
-  (testing "pwaj0l..k4zf7x: transform_test_run becomes data_test_run, and the rollback restores it"
-    (impl/test-migrations ["pwaj0l" "k4zf7x"] [migrate!]
+  (testing "pwaj0l..ks9hno: transform_test_run becomes data_test_run, and the rollback restores it"
+    (impl/test-migrations ["pwaj0l" "ks9hno"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
                                                               :last_name     "Owner"
                                                               :email         "data-test-owner@test.com"
@@ -5020,7 +5020,7 @@
                                      {"remote-sync-type" "read-write"}
                                      false]]]
     (testing (str "tlmp7c: " label)
-      (impl/test-migrations ["tlmp7c"] [migrate!]
+      (impl/test-migrations ["tlmp7c" "tlmp7c"] [migrate!]
         (doseq [[k v] settings]
           (t2/insert! :setting {:key k :value v}))
         (let [insert!    (fn [location entity-id]
@@ -5096,6 +5096,67 @@
             (rollback/rollback-to-deployment! conn liquibase boundary)))
         (testing "rollback drops card_test"
           (is (thrown? Exception (t2/select :card_test))))))))
+
+(deftest action-test-table-test
+  (testing "zr2g4p..5mdmx3: action_test holds the tests of an action, one copy per worktree, and the rollback drops it"
+    (impl/test-migrations ["zr2g4p" "5mdmx3"] [migrate!]
+      (let [user-id     (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                             :last_name     "Owner"
+                                                             :email         "action-test-owner@test.com"
+                                                             :entity_id     (u/generate-nano-id)
+                                                             :date_joined   [:now]
+                                                             :password      "password"
+                                                             :password_salt "salt"})
+            action-id   (t2/insert-returning-pk! :action {:name       "Refund"
+                                                          :type       "query"
+                                                          :entity_id  (u/generate-nano-id)
+                                                          :created_at [:now]
+                                                          :updated_at [:now]})
+            boundary    (with-open [conn (.getConnection (mdb/data-source))]
+                          (liquibase/with-liquibase [liquibase conn]
+                            (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            action-test (fn [entity-id]
+                          {:entity_id    entity-id
+                           :action_id    action-id
+                           :creator_id   user-id
+                           :name         "Refunds one order"
+                           :parameters   "{\"id\":1}"
+                           :inputs       "[]"
+                           :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :action_test (action-test entity-id))]
+          (testing "an action test is stored with its parameter values and timestamps"
+            (is (=? {:action_id action-id :creator_id user-id :entity_id entity-id :parameters "{\"id\":1}"
+                     :created_at some? :updated_at some?}
+                    (t2/select-one :action_test :id test-id))))
+          (testing "an action test may give no parameter values"
+            (is (pos-int? (t2/insert-returning-pk! :action_test (dissoc (action-test (u/generate-nano-id)) :parameters)))))
+          (testing "an action test belongs to the default worktree unless it names another"
+            (is (= 1 (t2/select-one-fn :worktree_id :action_test :id test-id))))
+          (testing "entity_id is unique in a worktree"
+            (is (thrown? Exception (t2/insert! :action_test (action-test entity-id)))))
+          (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "action-test-branch"})
+                copy-id     (t2/insert-returning-pk! :action_test (assoc (action-test entity-id) :worktree_id worktree-id))]
+            (testing "another worktree holds its own copy, with the same entity_id"
+              (is (= #{test-id copy-id} (t2/select-pks-set :action_test :entity_id entity-id))))
+            (testing "deleting a worktree deletes its tests and leaves the others"
+              (t2/delete! :remote_sync_worktree :id worktree-id)
+              (is (= #{test-id} (t2/select-pks-set :action_test :entity_id entity-id)))))
+          (testing "an action test must name a worktree that exists"
+            (is (thrown? Exception (t2/insert! :action_test (assoc (action-test (u/generate-nano-id))
+                                                                   :worktree_id Integer/MAX_VALUE)))))
+          (testing "an action test must name an action that exists"
+            (is (thrown? Exception (t2/insert! :action_test (assoc (action-test (u/generate-nano-id))
+                                                                   :action_id Integer/MAX_VALUE)))))
+          (testing "deleting the action deletes its tests"
+            (t2/delete! :action :id action-id)
+            (is (zero? (t2/count :action_test :action_id action-id)))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops action_test"
+          (is (thrown? Exception (t2/select :action_test))))))))
 
 (deftest workspace-idempotency-key-test
   (testing "wk6itt..kbq7xz: workspace.idempotency_key is unique per creator, and the rollback drops it"
@@ -5229,6 +5290,137 @@
         (testing "rollback drops segment_test"
           (is (thrown? Exception (t2/select :segment_test))))))))
 
+(deftest measure-test-table-test
+  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it with the revisions, suite members and runs of its tests"
+    (impl/test-migrations ["lmkpae" "rklp5n"] [migrate!]
+      (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                              :last_name     "Owner"
+                                                              :email         "measure-test-owner@test.com"
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :date_joined   [:now]
+                                                              :password      "password"
+                                                              :password_salt "salt"})
+            db-id        (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                      :engine     "h2"
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]
+                                                                      :details    "{}"})
+            table-id     (t2/insert-returning-pk! :metabase_table {:name       "customers"
+                                                                   :db_id      db-id
+                                                                   :active     true
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]})
+            measure-id   (t2/insert-returning-pk! :measure {:name       "Active customers"
+                                                            :entity_id  (u/generate-nano-id)
+                                                            :table_id   table-id
+                                                            :creator_id user-id
+                                                            :definition "{}"
+                                                            :created_at [:now]
+                                                            :updated_at [:now]})
+            boundary     (with-open [conn (.getConnection (mdb/data-source))]
+                           (liquibase/with-liquibase [liquibase conn]
+                             (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            measure-test (fn [entity-id]
+                           {:entity_id    entity-id
+                            :measure_id   measure-id
+                            :creator_id   user-id
+                            :name         "Churned customers are excluded"
+                            :inputs       "[]"
+                            :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :measure_test (measure-test entity-id))]
+          (testing "a measure test is stored with its timestamps, in the default worktree, with no now"
+            (is (=? {:measure_id measure-id :creator_id user-id :entity_id entity-id :created_at some? :updated_at some?
+                     :worktree_id 1 :now nil}
+                    (t2/select-one :measure_test :id test-id))))
+          (testing "now stores a moment"
+            (t2/update! :measure_test :id test-id {:now (t/offset-date-time "2026-10-13T00:00:00Z")})
+            (is (some? (t2/select-one-fn :now :measure_test :id test-id))))
+          (testing "entity_id is unique within a worktree"
+            (is (thrown? Exception (t2/insert! :measure_test (measure-test entity-id)))))
+          (testing "a measure test must name a measure that exists"
+            (is (thrown? Exception (t2/insert! :measure_test (assoc (measure-test (u/generate-nano-id))
+                                                                    :measure_id Integer/MAX_VALUE)))))
+          (when (= :postgres (mdb/db-type))
+            (testing "entity_id compares byte by byte"
+              (is (= "C" (:collation_name (t2/query-one {:select [:collation_name]
+                                                         :from   [:information_schema.columns]
+                                                         :where  [:and [:= :table_name "measure_test"] [:= :column_name "entity_id"]]}))))))
+          (testing "deleting the measure deletes its tests"
+            (t2/delete! :measure :id measure-id)
+            (is (nil? (t2/select-one :measure_test :id test-id)))))
+        (let [revision (fn [model] (t2/insert-returning-pk! :revision {:model     model
+                                                                       :model_id  1
+                                                                       :user_id   user-id
+                                                                       :object    "{}"
+                                                                       :timestamp [:now]}))
+              measure-test-revision (revision "MeasureTest")
+              measure-revision      (revision "Measure")
+              suite-id              (t2/insert-returning-pk! :test_suite {:entity_id  (u/generate-nano-id)
+                                                                          :name       "Suite"
+                                                                          :creator_id user-id})
+              member                (fn [test-type position]
+                                      (t2/insert-returning-pk! :test_suite_member {:suite_id       suite-id
+                                                                                   :test_type      test-type
+                                                                                   :test_entity_id (u/generate-nano-id)
+                                                                                   :position       position}))
+              measure-member        (member "measure" 0)
+              segment-member        (member "segment" 1)
+              run                   (fn [test-type]
+                                      (t2/insert-returning-pk! :data_test_run {:test_type test-type
+                                                                               :test_id   Integer/MAX_VALUE
+                                                                               :status    "passed"}))
+              measure-run           (run "measure")
+              segment-run           (run "segment")]
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (testing "rollback drops measure_test"
+            (is (thrown? Exception (t2/select :measure_test))))
+          (testing "rollback deletes the revisions of measure tests, so that a test that reuses an id after a re-upgrade shows none of them"
+            (is (not (t2/exists? :revision :id measure-test-revision))))
+          (testing "control: rollback keeps the revisions of other models"
+            (is (t2/exists? :revision :id measure-revision)))
+          (testing "rollback deletes the suite members and runs of measure tests, since the tests they name are gone"
+            (is (not (t2/exists? :test_suite_member :id measure-member)))
+            (is (not (t2/exists? :data_test_run :id measure-run))))
+          (testing "control: rollback keeps the suite members and the runs of other test types"
+            (is (t2/exists? :test_suite_member :id segment-member))
+            (is (t2/exists? :data_test_run :id segment-run))))))))
+
+(deftest segment-test-revisions-rollback-test
+  (testing "udzfnb: the upgrade changes no revision, and the rollback deletes the revisions of segment tests only"
+    (impl/test-migrations ["udzfnb"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                          :last_name     "Owner"
+                                                          :email         "segment-test-revisions@test.com"
+                                                          :entity_id     (u/generate-nano-id)
+                                                          :date_joined   [:now]
+                                                          :password      "password"
+                                                          :password_salt "salt"})
+            revision (fn [model] (t2/insert-returning-pk! :revision {:model     model
+                                                                     :model_id  1
+                                                                     :user_id   user-id
+                                                                     :object    "{}"
+                                                                     :timestamp [:now]}))
+            segment-test-revision (revision "SegmentTest")
+            segment-revision      (revision "Segment")
+            boundary              (with-open [conn (.getConnection (mdb/data-source))]
+                                    (liquibase/with-liquibase [liquibase conn]
+                                      (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "the upgrade keeps every revision"
+          (is (t2/exists? :revision :id segment-test-revision))
+          (is (t2/exists? :revision :id segment-revision)))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "the rollback deletes the revisions of segment tests"
+          (is (not (t2/exists? :revision :id segment-test-revision))))
+        (testing "control: the rollback keeps the revisions of other models"
+          (is (t2/exists? :revision :id segment-revision)))))))
+
 (deftest backfill-collection-permission-columns-test
   (impl/test-migrations ["fonded" "fonder"] [migrate!]
     (let [group-id      (t2/select-one-fn :id :permissions_group {:order-by [[:id :asc]]})
@@ -5258,7 +5450,7 @@
           (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
 
 (deftest user-settings-id-primary-key-test
-  (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
+  (impl/test-migrations ["zr3x3c" "ks9hno"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5323,7 +5515,7 @@
         (is (not (t2/exists? :metabase_field_user_settings :field_id field-1)))))))
 
 (deftest osi-ai-context-id-primary-key-test
-  (impl/test-migrations ["xdt6kw" "rcp0pz"] [migrate!]
+  (impl/test-migrations ["xdt6kw" "ks9hno"] [migrate!]
     (let [row (fn [entity-type local-id]
                 {:entity_type     entity-type
                  :entity_local_id local-id
@@ -5399,8 +5591,8 @@
         (is (= {} (definition empty-one)))))))
 
 (deftest transform-tag-name-unique-test
-  (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
-    (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
+  (testing "tgn4u7 renames duplicate transform tag names and worktrees make the names unique per worktree"
+    (impl/test-migrations ["tgn4u7" "ks9hno"] [migrate!]
       (let [counter (atom 0)
             insert! (fn [tag-name]
                       (t2/insert-returning-pk! :transform_tag {:name      tag-name
@@ -5452,8 +5644,8 @@
           (is (= "no" (transforms builder-id))))))))
 
 (deftest dashboardcard-series-position-unique-test
-  (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
-    (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
+  (testing "dcs8w3 renumbers duplicate series positions and worktrees make the positions unique per dashcard and worktree"
+    (impl/test-migrations ["dcs8w3" "ks9hno"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                              :last_name   "User"
                                                              :email       "user@example.com"
@@ -5563,7 +5755,7 @@
                    (mapv #(t2/select-one-fn :archived_directly table :id %) ids)))))))))
 
 (deftest drop-table-transform-id-test
-  (impl/test-migrations ["nqeyec" "p7c3vn"] [migrate!]
+  (impl/test-migrations ["nqeyec" "ks9hno"] [migrate!]
     (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                           :last_name   "User"
                                                           :email       "user@example.com"
@@ -5616,7 +5808,7 @@
                (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
 
 (deftest drop-table-collection-id-and-is-published-test
-  (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
+  (impl/test-migrations ["t5r8wm" "ks9hno"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5837,3 +6029,242 @@
       (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
     (testing "next worktree gets new id"
       (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
+
+(deftest metabot-message-prompt-fingerprint-columns-test
+  (testing "kxr5bg to q7d2fz: metabot_message gains four nullable prompt fingerprint columns"
+    (impl/test-migrations ["kxr5bg" "q7d2fz"] [migrate!]
+      (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
+                                                                 :last_name     "Fingerprint"
+                                                                 :email         "prompt-fingerprint@test.com"
+                                                                 :date_joined   [:now]
+                                                                 :password      "password"
+                                                                 :password_salt "salt"
+                                                                 :entity_id     (u/generate-nano-id)})
+            conversation-id (str (random-uuid))
+            _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
+            message-id      (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
+                                                                       :created_at      [:now]
+                                                                       :profile_id      "internal"
+                                                                       :role            "assistant"
+                                                                       :data            "[]"
+                                                                       :total_tokens    0
+                                                                       :data_version    2
+                                                                       :finished        true})
+            columns         [:prompt_template :prompt_template_hash :custom_instructions_hash :tools_hash]
+            ;; Read whole rows: naming a column in the query would make the pre-migration read a SQL error.
+            message         #(t2/select-one :metabot_message :id message-id)]
+        (is (not-any? #(contains? (message) %) columns))
+        (migrate!)
+        (testing "a row from before the migration holds NULL in all four columns and still loads"
+          (is (every? #(contains? (message) %) columns))
+          (is (every? nil? (map (message) columns)))
+          (is (true? (:finished (message)))))
+        (testing "the columns store a template name and three SHA-256 hex strings"
+          (let [values {:prompt_template          "natural-language-querying-fallback.selmer"
+                        :prompt_template_hash     (apply str (repeat 64 "a"))
+                        :custom_instructions_hash (apply str (repeat 64 "b"))
+                        :tools_hash               (apply str (repeat 64 "c"))}]
+            (t2/update! :metabot_message :id message-id values)
+            (is (= values (select-keys (message) columns)))))
+        (testing "rolling back drops the columns and keeps the row"
+          (migrate! :down 64)
+          (is (not-any? #(contains? (message) %) columns))
+          (is (true? (:finished (message)))))))))
+
+(deftest metabot-prompt-snapshot-test
+  (testing "ps4n01 to ps4n06: metabot_prompt_snapshot, and metabot_message.system_prompt_hash with its indexes"
+    (impl/test-migrations ["ps4n01" "ps4n06"] [migrate!]
+      (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
+                                                                 :last_name     "Snapshot"
+                                                                 :email         "prompt-snapshot@test.com"
+                                                                 :date_joined   [:now]
+                                                                 :password      "password"
+                                                                 :password_salt "salt"
+                                                                 :entity_id     (u/generate-nano-id)})
+            conversation-id (str (random-uuid))
+            _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
+            message-id      (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
+                                                                       :created_at      [:now]
+                                                                       :profile_id      "internal"
+                                                                       :role            "assistant"
+                                                                       :data            "[]"
+                                                                       :total_tokens    0
+                                                                       :data_version    2
+                                                                       :finished        true
+                                                                       :tools_hash      (apply str (repeat 64 "c"))})
+            ;; Read whole rows: naming the column in the query would make the pre-migration read a SQL error.
+            message         #(t2/select-one :metabot_message :id message-id)
+            snapshot        (fn [kind hash column text]
+                              {:kind kind :hash hash column text :created_at [:now]})
+            hash-a          (apply str (repeat 64 "a"))]
+        (is (not (contains? (message) :system_prompt_hash)))
+        (migrate!)
+        (testing "a message from before the migration holds NULL in system_prompt_hash and still loads"
+          (is (contains? (message) :system_prompt_hash))
+          (is (nil? (:system_prompt_hash (message))))
+          (is (= (apply str (repeat 64 "c")) (:tools_hash (message)))))
+        (testing "the table stores a long plain text, and a text in the encrypted column"
+          (let [long-text (apply str (repeat 100000 "p"))]
+            (t2/insert! :metabot_prompt_snapshot (snapshot "system_prompt" hash-a :content long-text))
+            (t2/insert! :metabot_prompt_snapshot (snapshot "custom_instructions" hash-a :encrypted_content "secret"))
+            (is (= long-text
+                   (t2/select-one-fn :content :metabot_prompt_snapshot :kind "system_prompt" :hash hash-a)))
+            (is (=? {:content nil :encrypted_content "secret"}
+                    (t2/select-one :metabot_prompt_snapshot :kind "custom_instructions" :hash hash-a)))))
+        (testing "a kind and a hash name one row"
+          (is (thrown? Exception
+                       (t2/insert! :metabot_prompt_snapshot (snapshot "system_prompt" hash-a :content "other"))))
+          (is (= 2 (t2/count :metabot_prompt_snapshot))))
+        (testing "the message stores the hash"
+          (t2/update! :metabot_message :id message-id {:system_prompt_hash hash-a})
+          (is (= hash-a (:system_prompt_hash (message)))))
+        (testing "rolling back drops the table, the column and the indexes, and keeps the message"
+          (migrate! :down 64)
+          (is (thrown? Exception (t2/count :metabot_prompt_snapshot)))
+          (is (not (contains? (message) :system_prompt_hash)))
+          (is (true? (:finished (message)))))))))
+
+(deftest usage-analytics-blanks-stand-in-email-test
+  (impl/test-migrations ["lgpyhk"] [migrate!]
+    (let [user!  (fn [user-type]
+                   (t2/insert-returning-pk! :core_user {:first_name    "Usage"
+                                                        :last_name     "Analytics"
+                                                        :email         (str (mt/random-name) "@test.com")
+                                                        :type          user-type
+                                                        :entity_id     (u/generate-nano-id)
+                                                        :date_joined   [:now]
+                                                        :password      "password"
+                                                        :password_salt "salt"}))
+          person   (user! "personal")
+          api-key  (user! "api-key")
+          stand-in (user! "permission-preview")
+          email    (fn [user-id] (t2/select-one-fn :email :v_users :user_id user-id))]
+      (testing "before, v_users shows a stand-in's email"
+        (is (some? (email stand-in))))
+      (migrate!)
+      (testing "a stand-in's email is blank, as an API key user's is, and a person's shows"
+        (is (nil? (email stand-in)))
+        (is (nil? (email api-key)))
+        (is (= (t2/select-one-fn :email :core_user :id person) (email person)))))))
+
+(deftest usage-analytics-blanks-recipient-external-test
+  (impl/test-migrations ["sseug4" "hoc2fg"] [migrate!]
+    (let [user-id         (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                               :last_name   "User"
+                                                               :email       "user@example.com"
+                                                               :entity_id   (u/generate-nano-id)
+                                                               :date_joined [:now]
+                                                               :password    "password"})
+          pulse-id        (t2/insert-returning-pk! :pulse {:name       "Subscription"
+                                                           :entity_id  (u/generate-nano-id)
+                                                           :creator_id user-id
+                                                           :parameters "[]"
+                                                           :created_at [:now]
+                                                           :updated_at [:now]})
+          _               (t2/insert! :pulse_channel {:pulse_id      pulse-id
+                                                      :entity_id     (u/generate-nano-id)
+                                                      :channel_type  "email"
+                                                      :details       (json/encode {:emails ["user@example.com"]})
+                                                      :schedule_type "daily"
+                                                      :schedule_hour 8
+                                                      :created_at    [:now]
+                                                      :updated_at    [:now]})
+          notification-id (t2/insert-returning-pk! :notification
+                                                   {:payload_type "notification/card"
+                                                    :payload_id   (t2/insert-returning-pk! :notification_card
+                                                                                           {:send_condition "has_result"})
+                                                    :creator_id   user-id
+                                                    :active       true
+                                                    :created_at   [:now]
+                                                    :updated_at   [:now]})
+          _               (t2/insert! :notification_subscription {:notification_id notification-id
+                                                                  :type            "notification-subscription/cron"
+                                                                  :cron_schedule   "0 0 8 * * ? *"
+                                                                  :created_at      [:now]})
+          handler-id      (t2/insert-returning-pk! :notification_handler {:notification_id notification-id
+                                                                          :channel_type    "channel/email"})
+          _               (t2/insert! :notification_recipient [{:notification_handler_id handler-id
+                                                                :type                    "notification-recipient/user"
+                                                                :user_id                 user-id}
+                                                               {:notification_handler_id handler-id
+                                                                :type                    "notification-recipient/raw-value"
+                                                                :details                 (json/encode {:value "user@example.com"})}])
+          subscription    #(t2/select-one :v_subscriptions :entity_id pulse-id)
+          alert           #(t2/select-one :v_alerts :entity_id notification-id)]
+      (testing "before, the views show the stored recipient details"
+        (is (some? (:recipient_external (subscription))))
+        (is (some? (:recipient_external (alert)))))
+      (migrate!)
+      (testing "the views leave recipient details blank and keep the other recipient columns"
+        (is (=? {:recipient_type "email" :recipient_external nil} (subscription)))
+        (is (=? {:recipient_type "channel/email" :recipients "user@example.com" :recipient_external nil} (alert))))
+      (testing "rolling back shows the stored recipient details again"
+        (migrate! :down 64)
+        (is (some? (:recipient_external (subscription))))
+        (is (some? (:recipient_external (alert))))))))
+
+(defn- library-collection-id!
+  "The id of the Library collection, inserted when the database has none."
+  []
+  (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+      (t2/insert-returning-pk! :collection {:name       "Library"
+                                            :slug       "library"
+                                            :location   "/"
+                                            :entity_id  "librarylibrarylibrary"
+                                            :created_at [:now]})))
+
+(defn- insert-snippet!
+  "Inserts a snippet and the user who created it."
+  []
+  (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                     :last_name     "User"
+                                                     :email         "user@example.com"
+                                                     :entity_id     "remotesynctestuser000"
+                                                     :date_joined   [:now]
+                                                     :password      "password"
+                                                     :password_salt "salt"})]
+    (t2/insert! :native_query_snippet {:name       "Snippet"
+                                       :content    "1 = 1"
+                                       :creator_id user-id
+                                       :entity_id  "remotesynctestsnippet"
+                                       :created_at [:now]
+                                       :updated_at [:now]})))
+
+(deftest retired-remote-sync-auto-import-test
+  (impl/test-migrations "zecel9" [migrate!]
+    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
+    (insert-snippet!)
+    (migrate!)
+    (is (= "true" (t2/select-one-fn :value :setting :key "remote-sync-auto-import")))))
+
+(deftest retired-remote-sync-auto-import-before-rename-test
+  (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
+    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
+    (insert-snippet!)
+    (migrate!)
+    (is (= {"git-sync-auto-import" "true"}
+           (t2/select-fn->fn :key :value :setting
+                             :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
+
+(deftest collapsed-migration-checksums-rollback-test
+  (impl/test-migrations "csmr6k" [migrate!]
+    (let [changelog (liquibase/changelog-table-name (mdb/data-source))
+          checksum #(t2/select-one-fn :md5sum changelog :id %)
+          rewritten (checksum "w3nb6y")
+          unchanged (checksum "k4zf7x")
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (some? rewritten))
+      (is (some? unchanged))
+      (migrate!)
+      (testing "the upgrade preserves existing checksums"
+        (is (= rewritten (checksum "w3nb6y"))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback lets older builds recalculate rewritten checksums and preserves unrelated ones"
+        (is (nil? (checksum "w3nb6y")))
+        (is (= unchanged (checksum "k4zf7x")))))))

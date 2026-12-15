@@ -21,6 +21,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.parameters.core :as parameters]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.public-sharing.core :as public-sharing]
    [metabase.queries.models.query :as query]
    [metabase.remote-sync.core :as remote-sync]
@@ -230,10 +231,10 @@
   (and (nil? model-id) (nil? collection-id)))
 
 (defn- collection-writable-fn
-  "A function from one of `actions` to whether the current user can write the Collection it goes in: its own or its
-  model's, the default root for an Action of a model outside one, and otherwise the data actions root, whose Actions
-  remote sync keeps read-only on a read-only instance, with the models and Collections of `actions` read once, when
-  first asked, and a missing one answered with a 404."
+  "A function from one of `actions` to whether the current user can write the Collection the Action goes in: its own
+  Collection or its model's; the root of the default namespace for an Action whose model is in no Collection; and
+  otherwise the root of the data actions namespace, which is read-only where synced content is read-only. Reads the
+  models and Collections of `actions` once, when first asked, and throws a 404 for a missing one."
   [actions]
   (let [loaded       (delay
                        (let [model-ids   (into [] (comp (keep :model_id) (distinct)) actions)
@@ -249,8 +250,7 @@
                           :writable    (into #{} (comp (filter mi/can-write?) (map :id))
                                              (t2/hydrate (vec (vals collections)) :can_write))}))
         default-root (delay (collection/can-write-collection-or-root? nil {:root-namespace nil}))
-        actions-root (delay (and (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns})
-                                 (not (remote-sync/read-only?))))]
+        actions-root (delay (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns}))]
     (fn [{model-id :model_id, own-collection-id :collection_id}]
       (let [{:keys [models collections writable]} @loaded
             collection-id (if model-id
@@ -294,7 +294,7 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/Action :can_write]
   "Whether the current user writes each of `actions`: a superuser, writing its Collection's content, or, for an Action
-  with neither a model nor a Collection, the data actions root on an instance remote sync doesn't keep read-only."
+  with neither a model nor a Collection, the data actions root unless synced content is read-only here."
   [_model _k actions]
   (run! #(when % (check-can-read-keys %)) actions)
   (let [rows          (remove nil? actions)
@@ -303,10 +303,9 @@
                         (collection/content-writable-collection-ids (map :collection_id (remove model-less-root? rows))
                                                                     {:root-namespace nil, :audit-rules? false})
                         #{})
-        root-writable (delay (and (not (remote-sync/read-only?))
-                                  (contains? (collection/content-writable-collection-ids
-                                              [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
-                                             nil)))]
+        root-writable (delay (contains? (collection/content-writable-collection-ids
+                                         [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
+                                        nil))]
     (for [action actions]
       (when action
         (assoc action :can_write (boolean (and superuser?
@@ -1018,12 +1017,23 @@
   (update-actions! [(assoc changes :id id)] opts)
   nil)
 
+(defenterprise delete-action-tests-for-actions!
+  "Delete the tests of the actions with `action-ids`. No-op in OSS."
+  metabase-enterprise.data-testing.models.action-test
+  [_action-ids]
+  nil)
+
 (mu/defn delete-actions! :- :nil
-  "Delete the Actions with `ids`, and their QueryActions and ImplicitActions with them, in one transaction, publishing
-  their delete event right before the first statement."
+  "Delete the Actions with `ids`, and their QueryActions, ImplicitActions and tests with them, in one transaction,
+  publishing their delete event right before the first statement."
   [ids :- [:sequential ::lib.schema.id/action]]
   (mdb/delete-batched! :model/Action ids
-                       {:before-delete #(events/publish-event! :event/action-delete (events/delete-event %))}))
+                       {:before-delete (fn [actions]
+                                         (events/publish-event! :event/action-delete (events/delete-event actions))
+                                         ;; The `action_test.action_id` foreign key cascades, but a cascade neither
+                                         ;; sets the test id of the tests' runs to null nor takes the tests out of
+                                         ;; their suites.
+                                         (delete-action-tests-for-actions! (mapv :id actions)))}))
 
 (mu/defn update-actions-for-models!
   "Move the Actions of the model Cards, the keys of `model-id->collection-id`, to the Collection each maps to, nil for

@@ -1,7 +1,6 @@
 import { useCallback } from "react";
 import { t } from "ttag";
 
-import { Toast } from "metabase/common/components/Toaster/Toaster";
 import { applyDraftParameterValues } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context";
 import {
@@ -12,6 +11,7 @@ import {
 } from "metabase/dashboard/selectors";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setParameterValues } from "metabase/redux/dashboard";
+import { Toast } from "metabase/ui";
 
 import { getFilterChangeDescription } from "./utils";
 
@@ -51,7 +51,6 @@ export function FilterApplyToast({
 
   return (
     <Toast
-      show
       canClose={false}
       data-testid="filter-apply-toast"
       message={filterChangeDescription}

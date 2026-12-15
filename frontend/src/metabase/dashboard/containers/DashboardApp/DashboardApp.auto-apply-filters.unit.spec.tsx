@@ -4,11 +4,14 @@ import fetchMock from "fetch-mock";
 import {
   setupBookmarksEndpoints,
   setupCollectionsEndpoints,
+  setupDashboardParameterValuesEndpoint,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupRevisionsEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -116,7 +119,8 @@ function createDashcard(
   });
 }
 
-const DASHCARD_QUERY_URL = `path:/api/dashboard/${DASHBOARD_ID}/dashcard/3/card/${CARD.id}/query`;
+const DASHCARD = { id: 3, card_id: CARD.id };
+const DASHCARD_QUERY_URL = `path:/api/dashboard/${DASHBOARD_ID}/dashcard/${DASHCARD.id}/card/${DASHCARD.card_id}/query`;
 
 // Product counts of the sample database by category
 const COUNTS: Record<string, number> = {
@@ -156,7 +160,7 @@ function getParameterValue(body: Record<string, unknown>, id: string) {
 // Like the backend, the count depends on the category filter in the request.
 // A request with an unexpected operator fails, so the card shows no count.
 function setupDashcardQueryEndpoint(parameterId: string) {
-  fetchMock.post(DASHCARD_QUERY_URL, (call) => {
+  setupDashcardQueryEndpoints(DASHBOARD_ID, DASHCARD, (call) => {
     const value = getParameterValue(parseBody(call.options.body), parameterId);
     const values: unknown[] = Array.isArray(value) ? value : [];
     const key = values.map(String).sort().join(",");
@@ -178,35 +182,34 @@ function setupDashcardQueryEndpoint(parameterId: string) {
 
 // Like the real API, a GET after a PUT returns the updated dashboard
 function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
-  let persistedDashboard = dashboard;
-  fetchMock.get(
-    `path:/api/dashboard/${dashboard.id}`,
-    () => persistedDashboard,
-  );
-  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
-    // The app builds the body from its own Dashboard state, so it has the
-    // shape of a dashboard update
-    const update = parseBody(call.options.body) as Partial<Dashboard>;
-    persistedDashboard = {
-      ...persistedDashboard,
-      ...update,
-      dashcards:
-        update.dashcards?.map((dashcard) =>
-          createDashcard(dashcard.parameter_mappings ?? []),
-        ) ?? persistedDashboard.dashcards,
-    };
-    return persistedDashboard;
+  setupDashboardStoreEndpoints(dashboard, {
+    updateDashboard: (storedDashboard, body) => {
+      const savedDashcards: unknown[] | undefined = Array.isArray(
+        body.dashcards,
+      )
+        ? body.dashcards
+        : undefined;
+      return Object.assign({}, storedDashboard, body, {
+        dashcards:
+          savedDashcards
+            ?.filter(isObject)
+            .map((dashcard) =>
+              Object.assign({}, createDashcard([]), dashcard),
+            ) ?? storedDashboard.dashcards,
+      });
+    },
   });
 }
 
 function setupParameterValuesEndpoint(parameter: Parameter) {
-  fetchMock.get(
-    `path:/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/values`,
-    {
+  setupDashboardParameterValuesEndpoint({
+    dashboardId: DASHBOARD_ID,
+    parameterId: parameter.id,
+    parameterValues: {
       values: [["Doohickey"], ["Gadget"], ["Gizmo"], ["Widget"]],
       has_more_values: false,
     },
-  );
+  });
 }
 
 interface SetupOpts {

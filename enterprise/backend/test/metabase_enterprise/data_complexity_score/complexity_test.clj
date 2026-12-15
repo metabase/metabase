@@ -29,6 +29,7 @@
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -425,6 +426,40 @@
                   :hidden-published   (in? :table  hidden-pub)})
               "curated Cards (verified / official / library) and published-final Tables are in; uncurated
                entities, a table's data authority, and hidden tables don't count"))))))
+
+(deftest ^:synchronized metabot-catalog-follows-mark-official-test
+  (testing "{:curated-only? true} counts the official content in effect: synced content while git sync marks it as
+           official, and verified content and Official collections otherwise"
+    (mt/with-premium-features #{:content-verification :official-collections :remote-sync}
+      (mt/with-temp
+        [:model/Database   {db-id :id}         {:name "Mark Official DB"}
+         :model/Collection {official :id}      {:name "Mark Official Official" :authority_level "official"}
+         :model/Collection {synced :id}        {:name "Mark Official Synced" :is_remote_synced true}
+         :model/Card       {verified-card :id} {:database_id db-id :type :model :name "mark_official_verified_card"}
+         :model/ModerationReview _             {:moderated_item_id   verified-card
+                                                :moderated_item_type "card"
+                                                :moderator_id        (mt/user->id :crowberto)
+                                                :status              "verified"
+                                                :most_recent         true}
+         :model/Card       {official-card :id} {:database_id db-id :type :model :collection_id official
+                                                :name "mark_official_official_card"}
+         :model/Card       {synced-card :id}   {:database_id db-id :type :model :collection_id synced
+                                                :name "mark_official_synced_card"}
+         :model/Card       {plain-card :id}    {:database_id db-id :type :model :name "mark_official_plain_card"}]
+        (let [label   {verified-card :verified-card
+                       official-card :official-card
+                       synced-card   :synced-card
+                       plain-card    :plain-card}
+              curated #(into #{}
+                             (keep (fn [{:keys [kind id]}] (when (= :model kind) (label id))))
+                             (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil})))]
+          (testing "while git sync marks synced content as official, only the synced card is curated"
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git" git-sync-mark-official true]
+              (is (= #{:synced-card} (curated)))))
+          (testing "while git sync doesn't mark synced content as official, the verified card and the card in an
+                   Official collection are curated"
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git" git-sync-mark-official false]
+              (is (= #{:verified-card :official-card} (curated))))))))))
 
 (deftest ^:synchronized metabot-collection-scope-ids-test
   (testing "nil collection-id returns nil (no Metabot collection scope configured)"
@@ -1399,7 +1434,7 @@
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               ;; Serialize a sibling/cron claim for the same fingerprint, timestamped just now so
               ;; it's well inside the TTL.
-              active-claim (pr-str {:fingerprint current-fp :claimed-at (#'task.complexity-score/now-ms)})
+              active-claim (pr-str {:fingerprint current-fp :claimed-at (u/now-epoch-ms)})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1417,8 +1452,7 @@
         (let [current-fp    (#'task.complexity-score/current-fingerprint)
               ;; 1 hour ago — older than the 30-minute TTL, so this claim is treated as orphaned.
               expired-claim (pr-str {:fingerprint current-fp
-                                     :claimed-at (- (#'task.complexity-score/now-ms)
-                                                    (* 60 60 1000))})
+                                     :claimed-at (u/wallclock-ms-in (- (* 60 60 1000)))})
               scoring-ran?  (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1435,7 +1469,7 @@
         ;; sibling's fresh claim (different :owner). This simulates: our run hung past the 30-min
         ;; TTL → sibling saw an expired claim → sibling wrote its own → our run finally returns.
         (let [sibling-claim (pr-str {:fingerprint (#'task.complexity-score/current-fingerprint)
-                                     :claimed-at  (System/currentTimeMillis)
+                                     :claimed-at  (u/now-epoch-ms)
                                      :owner       "sibling-node-owner-token"})]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1522,7 +1556,7 @@
       (testing "skips when a boot-time run already holds an active claim for the current fingerprint"
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               boot-claim   (pr-str {:fingerprint current-fp
-                                    :claimed-at  (#'task.complexity-score/now-ms)
+                                    :claimed-at  (u/now-epoch-ms)
                                     :owner       "boot-path-owner-token"})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true

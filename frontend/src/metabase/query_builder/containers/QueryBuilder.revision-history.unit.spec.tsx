@@ -2,6 +2,9 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupCardStoreEndpoints,
+  setupGetCardEndpoint,
+  setupRevertRevisionErrorEndpoint,
   setupRevertableRevisionsEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
@@ -66,18 +69,15 @@ async function setupRevisionHistory({ canWrite, revertError }: SetupOpts) {
   let currentCard: Card = card;
 
   // Registered before `setup` so this route wins over its static card mock.
-  fetchMock.get(`path:/api/card/${card.id}`, () => currentCard);
+  setupGetCardEndpoint(card.id, () => currentCard);
   if (revertError) {
     // Registered first, so it answers the revert of this card instead of the
     // route `setupRevertableRevisionsEndpoints` adds.
-    fetchMock.post(
-      "path:/api/revision/revert",
-      {
-        status: revertError.status,
-        body: { message: revertError.message },
-      },
-      { body: { entity: "card", id: card.id }, matchPartialBody: true },
-    );
+    setupRevertRevisionErrorEndpoint({
+      ...revertError,
+      entity: "card",
+      id: card.id,
+    });
   }
   setupRevertableRevisionsEndpoints({
     entity: "card",
@@ -228,32 +228,26 @@ describe("QueryBuilder > last edit info", () => {
         timestamp: "2023-05-18T13:33:30.198622-07:00",
       },
     });
-    let currentCard: Card = card;
 
     // Registered before `setup` so these routes win over its static card mocks.
-    fetchMock.get(`path:/api/card/${card.id}`, () => currentCard);
-    fetchMock.put(`path:/api/card/${card.id}`, (call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      if (
-        typeof body !== "object" ||
-        body === null ||
-        !("name" in body) ||
-        typeof body.name !== "string"
-      ) {
-        return { status: 400, body: {} };
-      }
-      currentCard = {
-        ...currentCard,
-        name: body.name,
-        "last-edit-info": {
-          id: CURRENT_USER.id,
-          email: CURRENT_USER.email,
-          first_name: CURRENT_USER.first_name,
-          last_name: CURRENT_USER.last_name,
-          timestamp: new Date().toISOString(),
-        },
-      };
-      return currentCard;
+    setupCardStoreEndpoints({
+      cards: [card],
+      updateCard: (storedCard, body) => {
+        const name = body.name;
+        return typeof name === "string"
+          ? {
+              ...storedCard,
+              name,
+              "last-edit-info": {
+                id: CURRENT_USER.id,
+                email: CURRENT_USER.email,
+                first_name: CURRENT_USER.first_name,
+                last_name: CURRENT_USER.last_name,
+                timestamp: new Date().toISOString(),
+              },
+            }
+          : undefined;
+      },
     });
     setupListNotificationEndpoints({ card_id: card.id }, []);
 
@@ -295,22 +289,16 @@ describe("QueryBuilder > description", () => {
       description: null,
       can_write: true,
     });
-    let currentCard: Card = card;
 
     // Registered before `setup` so these routes win over its static card mocks.
-    fetchMock.get(`path:/api/card/${card.id}`, () => currentCard);
-    fetchMock.put(`path:/api/card/${card.id}`, (call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      if (
-        typeof body !== "object" ||
-        body === null ||
-        !("description" in body) ||
-        typeof body.description !== "string"
-      ) {
-        return { status: 400, body: {} };
-      }
-      currentCard = { ...currentCard, description: body.description };
-      return currentCard;
+    setupCardStoreEndpoints({
+      cards: [card],
+      updateCard: (storedCard, body) => {
+        const description = body.description;
+        return typeof description === "string"
+          ? { ...storedCard, description }
+          : undefined;
+      },
     });
     setupRevertableRevisionsEndpoints({
       entity: "card",

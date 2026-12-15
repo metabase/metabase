@@ -263,7 +263,7 @@
   [driver :- :keyword
    schema :- [:maybe :string]]
   (let [max-len   (max 1 (or (driver/table-name-length-limit driver) Integer/MAX_VALUE))
-        timestamp (str (System/currentTimeMillis))
+        timestamp (str (u/now-epoch-ms))
         prefix    (str transform-temp-table-prefix "_")
         available (- max-len (count prefix))
         ;; If we don't have enough space, take the later digits of the timestamp

@@ -75,6 +75,7 @@ function setup({
       onPivotToggle={jest.fn<void, []>()}
       onPick={onPick}
       onChange={onChange}
+      onFocusedWellChange={jest.fn<void, [SummaryWellId | null]>()}
     />,
   );
 
