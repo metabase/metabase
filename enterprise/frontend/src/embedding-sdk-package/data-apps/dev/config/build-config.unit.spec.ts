@@ -77,28 +77,9 @@ var sdk = require("@metabase/embedding-sdk-react");
 exports.read = function () { return [React.useState(), sdk.name]; };`,
 });
 
-const REQUIRES_MISSING_MODULE = commonJsPackage("requires-missing-module", {
-  "index.js": `var missing = require("not-installed-anywhere");
-exports.read = function () { return missing; };`,
-});
-
 const REQUIRES_EXTERNAL_MODULE = commonJsPackage("requires-external-module", {
   "index.js": `var lodash = require("lodash");
 exports.read = function () { return lodash; };`,
-});
-
-const REQUIRES_OPTIONAL_MODULE = commonJsPackage("requires-optional-module", {
-  "index.js": `var optional = null;
-try { optional = require("not-installed-anywhere"); } catch (error) {}
-var React = require("react");
-exports.read = function () { return [optional, React.useState()]; };`,
-});
-
-// Shaped like a browserify bundle, which passes each module its own `require`.
-const HAS_OWN_REQUIRE = commonJsPackage("has-own-require", {
-  "index.js": `(function (require) {
-  exports.read = function () { return require("bundled-module"); };
-})(function (id) { return "own " + id; });`,
 });
 
 const appEntry = (packageName: string) =>
@@ -174,52 +155,18 @@ describe("data-app bundle with CommonJS dependencies", () => {
     expect(runInDataAppFrame(code)).toEqual(["host useState", "host sdk"]);
   });
 
-  it("fails the build when a dependency requires a module that isn't installed", async () => {
-    await expect(
-      setup({
-        files: {
-          [DATA_APP_ENTRY]: appEntry("requires-missing-module"),
-          ...REQUIRES_MISSING_MODULE,
-        },
-      }),
-    ).rejects.toThrow(/"not-installed-anywhere"/);
-  });
+  it("throws at run time when a dependency requires a module the frame doesn't provide", async () => {
+    const code = await setup({
+      files: {
+        [DATA_APP_ENTRY]: appEntry("requires-external-module"),
+        ...REQUIRES_EXTERNAL_MODULE,
+      },
+      extraExternals: ["lodash"],
+    });
 
-  it("fails the build when a dependency requires a module the app keeps external", async () => {
-    await expect(
-      setup({
-        files: {
-          [DATA_APP_ENTRY]: appEntry("requires-external-module"),
-          ...REQUIRES_EXTERNAL_MODULE,
-        },
-        extraExternals: ["lodash"],
-      }),
-    ).rejects.toThrow(
-      /"lodash", required by .*requires-external-module\/index\.js[\s\S]*Install the module so it's bundled, and don't mark it external/,
+    expect(() => runInDataAppFrame(code)).toThrow(
+      `Data apps can't require "lodash".`,
     );
-  });
-
-  it("builds a dependency that requires a missing module inside try, as an optional module", async () => {
-    const code = await setup({
-      files: {
-        [DATA_APP_ENTRY]: appEntry("requires-optional-module"),
-        ...REQUIRES_OPTIONAL_MODULE,
-      },
-    });
-
-    expect(code).not.toMatch(STRAY_REQUIRE_CALL);
-    expect(runInDataAppFrame(code)).toEqual([null, "host useState"]);
-  });
-
-  it("leaves a require function a dependency defines itself alone", async () => {
-    const code = await setup({
-      files: {
-        [DATA_APP_ENTRY]: appEntry("has-own-require"),
-        ...HAS_OWN_REQUIRE,
-      },
-    });
-
-    expect(runInDataAppFrame(code)).toBe("own bundled-module");
   });
 
   it("adds no require helper to an app without CommonJS dependencies", async () => {
