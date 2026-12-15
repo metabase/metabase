@@ -2074,9 +2074,9 @@
   notification
   {:team "Gadget"
    :api  #{metabase.notification.api
+           metabase.notification.broken-subscriptions
            metabase.notification.card
            metabase.notification.core
-           metabase.notification.dashboard
            metabase.notification.init
            metabase.notification.models
            metabase.notification.payload.core}

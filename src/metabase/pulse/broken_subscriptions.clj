@@ -6,7 +6,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.channel.email.messages :as messages]
    [metabase.models.interface :as mi]
-   [metabase.notification.dashboard :as notification.dashboard]
+   [metabase.notification.broken-subscriptions :as notification.broken-subscriptions]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as pulse]
    [metabase.util.log :as log]
@@ -222,5 +222,5 @@
   each archived dashboard notification."
   [dashboard-id original-dashboard-params]
   (into (handle-broken-pulses! dashboard-id original-dashboard-params)
-        (notification.dashboard/handle-broken-dashboard-notifications!
+        (notification.broken-subscriptions/handle-broken-dashboard-notifications!
          dashboard-id original-dashboard-params send-in-background!)))

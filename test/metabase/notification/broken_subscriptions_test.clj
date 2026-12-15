@@ -1,9 +1,9 @@
-(ns metabase.notification.dashboard-test
+(ns metabase.notification.broken-subscriptions-test
   (:require
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
    [metabase.events.test-util :as events.tu]
-   [metabase.notification.dashboard :as notification.dashboard]
+   [metabase.notification.broken-subscriptions :as notification.broken-subscriptions]
    [metabase.notification.models :as models.notification]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -54,7 +54,7 @@
   "Handle the broken dashboard notifications of `dashboard-id` as `user-key`, sending at once."
   [user-key dashboard-id]
   (mt/with-current-user (mt/user->id user-key)
-    (notification.dashboard/handle-broken-dashboard-notifications! dashboard-id original-params (fn [f] (f)))))
+    (notification.broken-subscriptions/handle-broken-dashboard-notifications! dashboard-id original-params (fn [f] (f)))))
 
 (defn- active? [notification-id]
   (t2/select-one-fn :active :model/Notification :id notification-id))
@@ -121,7 +121,7 @@
   (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
     (with-notifications [[notification] (create-notifications! 1 dashboard-id [gone] {})]
       (is (nil? (mt/with-current-user (mt/user->id :crowberto)
-                  (notification.dashboard/handle-broken-dashboard-notifications! dashboard-id {} (fn [f] (f))))))
+                  (notification.broken-subscriptions/handle-broken-dashboard-notifications! dashboard-id {} (fn [f] (f))))))
       (is (true? (active? (:id notification)))))))
 
 (deftest group-and-slack-recipients-test
@@ -212,7 +212,7 @@
                                         (fn [_]
                                           (when (= 1 (swap! calls inc))
                                             (throw (ex-info "template failed" {}))))]
-              (mt/with-log-messages-for-level [messages [metabase.notification.dashboard :error]]
+              (mt/with-log-messages-for-level [messages [metabase.notification.broken-subscriptions :error]]
                 (is (= 2 (count (handle! :crowberto dashboard-id))))
                 (is (= 2 @calls))
                 (is (=? [{:level   :error

@@ -1,4 +1,4 @@
-(ns metabase.notification.dashboard
+(ns metabase.notification.broken-subscriptions
   "Dashboard notifications whose stored filters no longer exist on their Dashboard."
   (:require
    [clojure.string :as str]
