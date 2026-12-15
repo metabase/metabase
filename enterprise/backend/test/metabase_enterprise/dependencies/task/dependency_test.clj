@@ -525,13 +525,13 @@
               {:where [:or [:> :fail_count 0] [:= :terminal true]]}))
 
 (deftest ^:synchronized app-db-reachable?-test
-  (is (true? (dependencies.db/app-db-reachable?)))
+  (is (true? (mdb/app-db-reachable?)))
   (testing "inside a transaction a failed statement aborted, the app DB still answers"
     (t2/with-transaction [^java.sql.Connection conn]
       (is (thrown? Exception (t2/query conn {:select [:*] :from [:no_such_table]})))
       (when (= :postgres (mdb/db-type))
         (is (thrown? Exception (t2/query conn {:select [[[:inline 1] :one]]})) "test setup: the transaction is aborted"))
-      (is (true? (dependencies.db/app-db-reachable?)))
+      (is (true? (mdb/app-db-reachable?)))
       (.rollback conn))))
 
 (deftest ^:synchronized failure-while-app-db-unreachable-counts-against-no-entity-test
@@ -540,7 +540,7 @@
     (testing "a read failing while the app DB is unreachable fails the batch, counting against no entity"
       (mt/with-temp [:model/Card {card1-id :id} {:dataset_query (mt/mbql-query orders)}
                      :model/Card {card2-id :id} {:dataset_query (mt/mbql-query products)}]
-        (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+        (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
           (with-card-reads-failing! #{card1-id card2-id} (ex-info "connection lost" {})
             #(dotimes [_ (deps.settings/dependency-max-failures)]
                (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))))
@@ -555,7 +555,7 @@
         (with-card-reads-failing! #{card1-id card2-id} (ex-info "corrupt row" {}) (ex-info "connection lost" {})
           #(dotimes [_ (deps.settings/dependency-max-failures)]
              (let [probes (atom 0)]
-               (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (fn [] (= 1 (swap! probes inc)))]
+               (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (fn [] (= 1 (swap! probes inc)))]
                  (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!)))))))
         (is (not (counted-failure? card1-id card2-id)))))
     (testing "a computation failing while the app DB is unreachable fails the batch, counting against no entity"
@@ -566,7 +566,7 @@
                                                                         (when (= bad-id (:id entity))
                                                                           (throw (ex-info "connection lost" {})))
                                                                         (calculate-deps entity-type entity))]
-            (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+            (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
               (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))
             (is (not (counted-failure? bad-id)))
             (testing "and counts against the entity while the app DB answers, without blocking the rest"

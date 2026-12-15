@@ -87,7 +87,10 @@
 (def ^:private cause-columns
   {:table     [:id :name]
    :card      [:id :name :entity_id]
-   :transform [:id :name :entity_id]})
+   :transform [:id :name :entity_id]
+   :segment   [:id :name :entity_id]
+   :measure   [:id :name :entity_id]
+   :action    [:id :name :entity_id]})
 
 (mu/defn- cause-rows :- [:map-of [:tuple ::lib.schema.validate/source-entity-type ms/PositiveInt] :map]
   "The source entities the `rows` name, keyed by `[type id]`; deleted ones are absent."
