@@ -129,8 +129,9 @@
 
   ([database :- ::lib.schema.metadata/database
     table    :- ::warehouse-schema.schema/table]
-   (database-routing/with-anonymous-router-access
-     (let [remap-table (fetch-metadata/table-remapper database)]
-       (sync-fields/sync-fields-for-table! database table remap-table)
-       (sync-fks/sync-fks-for-table! database table)
-       (sync-indexes/maybe-sync-indexes-for-table! database table remap-table)))))
+   (driver.u/with-database-log-context database
+     (database-routing/with-anonymous-router-access
+       (let [remap-table (fetch-metadata/table-remapper database)]
+         (sync-fields/sync-fields-for-table! database table remap-table)
+         (sync-fks/sync-fks-for-table! database table)
+         (sync-indexes/maybe-sync-indexes-for-table! database table remap-table))))))

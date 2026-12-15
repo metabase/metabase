@@ -11,7 +11,9 @@
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.test.sync :refer [sync-survives-crash?! cache-normal-sync-steps-fixture]]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -90,3 +92,15 @@
         (is (thrown? Throwable (sync-metadata/sync-db-metadata! (mt/id))))
         (is (=? [{:level :warn, :message #"Could not fetch metadata for .*Connections could not be acquired.*"}]
                 (messages)))))))
+
+(deftest sync-table-metadata-log-context-test
+  (testing "sync-table-metadata! runs with the database of the table in the log context"
+    (let [seen (atom nil)]
+      (mt/with-dynamic-fn-redefs [sync-fields/sync-fields-for-table!
+                                  (fn [& _]
+                                    (reset! seen (select-keys (ThreadContext/getImmutableContext)
+                                                              ["mb-db-id" "mb-db-name"]))
+                                    (throw (ex-info "stop here" {})))]
+        (is (thrown-with-msg? Exception #"stop here"
+                              (sync-metadata/sync-table-metadata! (t2/select-one :model/Table :id (mt/id :venues))))))
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
