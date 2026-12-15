@@ -12,6 +12,9 @@
               [:id :int]
               [:archived {:optional true} [:maybe [:boolean {:default false}]]]]
              (models.schema/map-of properties {:required [:id], :optional [:archived]}))))
+    (testing "non-nil keys can be missing but not nil"
+      (is (= [:map {:closed true} [:name {:optional true} :string]]
+             (models.schema/map-of properties {:non-nil [:name]}))))
     (testing "a key without a property is refused"
       (is (thrown-with-msg? Exception #"No such property: :nam"
                             (models.schema/map-of properties {:required [:nam]}))))))

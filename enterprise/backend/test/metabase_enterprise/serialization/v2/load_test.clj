@@ -1707,6 +1707,7 @@
                                {:serdes/meta   timeline-path
                                 :entity_id     timeline-eid
                                 :name          "Included timeline"
+                                :creator_id    email
                                 :collection_id collection-eid}])
               e              (try
                                (serdes.load/load-metabase! archive)
