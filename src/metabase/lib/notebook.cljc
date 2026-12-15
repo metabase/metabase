@@ -86,16 +86,24 @@
              {:path [:stages 0 :fields index], :reason reason}))))
      fields)))
 
-(defn- join-source-issues [stage path]
-  ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
-  (mapcat identity
-          (for [[j join]   (map-indexed vector (:joins stage))
-                [i source] (map-indexed vector (:stages join))
-                :let       [source-path (conj path :joins j :stages i)]]
-            (concat (for [clause (sort (lib.stage.util/stage-clause-keys source))]
-                      {:path   (conj source-path clause)
-                       :reason :join-source})
-                    (join-source-issues source source-path)))))
+(defn- join-issues [stage path]
+  (mapcat
+   (fn [[j {:keys [fields stages]}]]
+     (let [join-path (conj path :joins j)]
+       (concat
+        (when (sequential? fields)
+          (keep-indexed (fn [i field]
+                          (when-not (raw-field? field)
+                            {:path (conj join-path :fields i), :reason :explicit-join-field}))
+                        fields))
+        ;; The picker cannot edit stages inside the join's source.
+        (mapcat (fn [[i source]]
+                  (let [source-path (conj join-path :stages i)]
+                    (concat (for [clause (sort (lib.stage.util/stage-clause-keys source))]
+                              {:path (conj source-path clause), :reason :join-source})
+                            (join-issues source source-path))))
+                (map-indexed vector stages)))))
+   (map-indexed vector (:joins stage))))
 
 ;; A window can depend on sort order and return multiple rows. Saved aggregations can expand into windows.
 (defn- window-or-saved-aggregation? [expression]
@@ -145,5 +153,5 @@
                (if (seq clauses) stage previous-stage)
                (into diagnostics (concat hidden
                                          (when (zero? index) (join-field-issues stage))
-                                         (join-source-issues stage path)))))
+                                         (join-issues stage path)))))
       diagnostics)))

@@ -2124,6 +2124,10 @@ function(bin) {
         mbql->native-rec
         :query)))
 
+(defn- pivot-axis-indices [pivot non-remap-breakouts]
+  (let [index (into {} (map-indexed (fn [i breakout] [(lib.options/uuid breakout) i])) non-remap-breakouts)]
+    [(mapv index (:rows pivot)) (mapv index (:columns pivot))]))
+
 (defn- pivot-projections [n-breakouts projected-fields]
   (into [] cat [(map first (take n-breakouts projected-fields))
                 [lib.pivot/pivot-grouping-column-name]
@@ -2148,15 +2152,12 @@ function(bin) {
         non-remap         (pivot.common/non-remap-positions breakouts)
         orig->new         (pivot.common/remap-original->new-field-positions breakouts)
         non-remap-bos     (mapv breakouts non-remap)
-        nr-idx-by-uuid    (into {} (map-indexed (fn [i b] [(lib.options/uuid b) i])) non-remap-bos)
-        rows-idx          (mapv nr-idx-by-uuid (:rows pivot))
-        cols-idx          (mapv nr-idx-by-uuid (:columns pivot))
-        combos            (pivot.common/breakout-combinations
-                           (count non-remap-bos)
-                           rows-idx
-                           cols-idx
-                           (get pivot :show-row-totals    true)
-                           (get pivot :show-column-totals true))
+        [rows-idx cols-idx] (pivot-axis-indices pivot non-remap-bos)
+        combos            (pivot.common/breakout-combinations (count non-remap-bos)
+                                                              rows-idx
+                                                              cols-idx
+                                                              (:show-row-totals pivot)
+                                                              (:show-column-totals pivot))
         n-breakouts       (count breakouts)
         full-projections  (vec (breakouts-and-ags->projected-fields query stage-number))
         breakout-projs    (subvec full-projections 0 n-breakouts)
@@ -2419,13 +2420,16 @@ function(bin) {
   ([query        :- ::lib.schema/query
     stage-number :- :int
     pipeline-ctx :- ::compiled-pipeline]
-   (if (and (:pivot (lib.util/query-stage query stage-number))
-            (= 0 (effective-pivot-limit query stage-number)))
+   (if-let [pivot (when (= 0 (effective-pivot-limit query stage-number))
+                    (:pivot (lib.util/query-stage query stage-number)))]
      ;; The pivot can exceed the facet size limit before any trailing stage drops the rows.
-     (let [projected-fields (breakouts-and-ags->projected-fields query stage-number)
-           n-breakouts      (count (lib/breakouts query stage-number))]
+     (let [breakouts           (vec (lib/breakouts query stage-number))
+           non-remap-breakouts (mapv breakouts (pivot.common/non-remap-positions breakouts))
+           [rows-idx cols-idx] (pivot-axis-indices pivot non-remap-breakouts)
+           projected-fields    (breakouts-and-ags->projected-fields query stage-number)]
+       (pivot.common/validate-breakout-combinations! (count non-remap-breakouts) rows-idx cols-idx)
        (-> pipeline-ctx
-           (assoc :projections (pivot-projections n-breakouts projected-fields))
+           (assoc :projections (pivot-projections (count breakouts) projected-fields))
            (update :query conj (limit-stage 0))))
      (reduce (mu/fn :- ::compiled-pipeline
                [pipeline-ctx :- ::compiled-pipeline
