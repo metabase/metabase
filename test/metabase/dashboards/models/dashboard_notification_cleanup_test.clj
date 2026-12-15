@@ -7,6 +7,8 @@
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.dashboards.models.dashboard-tab :as dashboard-tab]
    [metabase.events.test-util :as events.tu]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.models :as models.notification]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -31,7 +33,8 @@
                                                                        :display                :table
                                                                        :visualization_settings {}
                                                                        :database_id            (mt/id)
-                                                                       :dataset_query          (mt/mbql-query venues)})
+                                                                       :dataset_query          (let [mp (mt/metadata-provider)]
+                                                                                                 (lib/query mp (lib.metadata/table mp (mt/id :venues))))})
         {dashcard-id :id}  (t2/insert-returning-instance! :model/DashboardCard {:dashboard_id     dashboard-id
                                                                                 :dashboard_tab_id tab-id
                                                                                 :card_id          card-id
