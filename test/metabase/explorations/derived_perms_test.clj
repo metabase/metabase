@@ -314,6 +314,13 @@
         (is (false? (visible? thread :rasta)) "the sandboxed creators' charts block an unsandboxed viewer"))
       (is (= 1 @reads)))))
 
+;; A process-wide cache can refill from the app DB once a minute, so it adds one statement to one measurement at
+;; random. Two measurements in sequence cannot both get that statement.
+(defn- min-of-two
+  "The lower of two statement counts that `measure` returns."
+  [measure]
+  (min (measure) (measure)))
+
 (deftest verdict-cost-grows-only-with-distinct-chart-shapes-test
   (testing "grouping cannot be free: [[visibility-key]] resolves each chart's query, because the
             lens half of the verdict compares *resolved* tables and two charts can share raw
@@ -322,11 +329,12 @@
             would be ~13 queries a chart (~325 for 25)."
     (let [specs   (fn [n] (repeat n {:creator-id (mt/user->id :lucky) :table :venues :token {}}))
           measure (fn [n]
-                    (let [thread (thread-with-snapshots! (specs n))]
-                      (request/with-current-user (mt/user->id :rasta)
-                        (t2/with-call-count [call-count]
-                          (derived-perms/thread-ids-with-visible-derived-data [thread])
-                          (call-count)))))
+                    (min-of-two
+                     #(let [thread (thread-with-snapshots! (specs n))]
+                        (request/with-current-user (mt/user->id :rasta)
+                          (t2/with-call-count [call-count]
+                            (derived-perms/thread-ids-with-visible-derived-data [thread])
+                            (call-count))))))
           _       (measure 1)
           small   (measure 2)
           large   (measure 25)]
@@ -342,16 +350,18 @@
                         (derived-perms/thread-ids-with-visible-derived-data [thread])
                         (call-count))))
           measure (fn [table-keys]
-                    (verdict (thread-with-snapshots! (map #(hash-map :creator-id (mt/user->id :lucky) :table % :token {})
-                                                          table-keys))))]
+                    (min-of-two
+                     #(verdict (thread-with-snapshots! (map (fn [table] {:creator-id (mt/user->id :lucky) :table table :token {}})
+                                                            table-keys)))))]
       (measure (take 2 (drop 6 tables)))
       (let [preprocess! (fn [table-keys]
-                          (lib-be/with-metadata-provider-cache
-                            (let [queries (mapv count-query table-keys)]
-                              (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
-                              (t2/with-call-count [call-count]
+                          (min-of-two
+                           #(lib-be/with-metadata-provider-cache
+                              (let [queries (mapv count-query table-keys)]
                                 (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
-                                (call-count)))))]
+                                (t2/with-call-count [call-count]
+                                  (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
+                                  (call-count))))))]
         (testing "only preprocessing statements that read no metadata grow with the groups"
           (is (= (- (measure (take 6 (drop 2 tables))) (measure (take 2 tables)))
                  (- (preprocess! (take 6 (drop 2 tables))) (preprocess! (take 2 tables))))))))))
@@ -544,8 +554,8 @@
         (perms/set-table-permission! group (mt/id :venues) :perms/create-queries :query-builder)
         (mt/with-model-cleanup [:model/Document :model/Exploration :model/Card]
           (summary-documents-statement-count! 2)
-          (is (= (summary-documents-statement-count! 2)
-                 (summary-documents-statement-count! 6))))))))
+          (is (= (min-of-two #(summary-documents-statement-count! 2))
+                 (min-of-two #(summary-documents-statement-count! 6)))))))))
 
 ;;; --------------------------- Cards scoped to a gated Summary document ---------------------------
 

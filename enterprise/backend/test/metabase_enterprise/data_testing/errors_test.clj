@@ -63,7 +63,10 @@
    ::errors/expectation-failed         422
    ::errors/unsupported-action         422
    ::errors/actions-disabled           422
+   ::errors/routing-database           422
    ::errors/shared-write-login         422
+   ::errors/writable-default-login     422
+   ::errors/privilege-check-failed     422
    ::errors/unsupported-format         501
    ::errors/now-on-native-sql          501})
 
@@ -117,7 +120,10 @@
              ::errors/expectation-failed
              ::errors/unsupported-action
              ::errors/actions-disabled
-             ::errors/shared-write-login}
+             ::errors/routing-database
+             ::errors/shared-write-login
+             ::errors/writable-default-login
+             ::errors/privilege-check-failed}
            (types-with-status 422))))
   (testing "what is not built yet is 501"
     (is (= #{::errors/unsupported-format ::errors/now-on-native-sql}
@@ -163,6 +169,9 @@
    ::errors/unsupported-action         "transform-test.unsupported-action"
    ::errors/actions-disabled           "transform-test.actions-disabled"
    ::errors/shared-write-login         "transform-test.shared-write-login"
+   ::errors/writable-default-login     "transform-test.writable-default-login"
+   ::errors/privilege-check-failed     "transform-test.privilege-check-failed"
+   ::errors/routing-database           "transform-test.routing-database"
    ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"

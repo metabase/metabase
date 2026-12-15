@@ -54,7 +54,6 @@ const QUERY_SOURCE: QueryTransformSource = {
 type SetupOpts = {
   transform?: Transform;
   tests?: TransformTest[];
-  canWrite?: boolean;
 };
 
 function setup({
@@ -64,13 +63,12 @@ function setup({
     source: QUERY_SOURCE,
   }),
   tests = [],
-  canWrite = true,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({
       id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
+      transforms_permissions: "write",
     }),
   ]);
   setupCollectionByIdEndpoint({
@@ -254,10 +252,11 @@ describe("TransformTestListPage", () => {
     ).toHaveAttribute("href", Urls.transformTestRuns(1, 5));
   });
 
-  it(`offers "View runs" and not "Run test" for users who can't edit the transform`, async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
-      tests: [createMockTransformTest({ id: 1, name: "Refunds" })],
-      canWrite: false,
+      tests: [
+        createMockTransformTest({ id: 1, name: "Refunds", can_run: false }),
+      ],
     });
 
     const row = await findRow("Refunds");

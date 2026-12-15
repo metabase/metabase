@@ -481,15 +481,17 @@
 ;;; ----------------------------------------- Creating/Editing a Collection ------------------------------------------
 
 (api.macros/defendpoint :post "/" :- ::Collection
-  "Create a new Collection."
+  "Create a new Collection. Only an admin can set `is_remote_synced`, which a Collection otherwise takes from its
+  parent."
   [_route-params
    _query-params
    body :- [:map {:closed true}
-            [:name            ::collections.schema/collection.name]
-            [:description     {:optional true} [:maybe ms/NonBlankString]]
-            [:parent_id       {:optional true} [:maybe ms/PositiveInt]]
-            [:namespace       {:optional true} [:maybe ms/NonBlankString]]
-            [:authority_level {:optional true} [:maybe collection/AuthorityLevel]]]]
+            [:name             ::collections.schema/collection.name]
+            [:description      {:optional true} [:maybe ms/NonBlankString]]
+            [:parent_id        {:optional true} [:maybe ms/PositiveInt]]
+            [:namespace        {:optional true} [:maybe ms/NonBlankString]]
+            [:authority_level  {:optional true} [:maybe collection/AuthorityLevel]]
+            [:is_remote_synced {:optional true} [:maybe :boolean]]]]
   (collections/create-collection! body))
 
 ;; Update-collection business logic lives in `metabase.collections.update` so that non-REST
