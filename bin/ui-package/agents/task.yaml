@@ -34,7 +34,7 @@ agent:
       Report the PR link and state, or the failed step with the PR link if available. Check for an existing release PR before retrying. Never overwrite a PR, force-push, merge, publish or tag.
 runtime:
   size: large
-  sandbox: open
+  sandbox: restricted
   workspace: { restore: false }
 limits: { max_turns: 1 }
 on_turn_failure: fail
