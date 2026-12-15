@@ -23,6 +23,13 @@
   --filter-bar-pill-shadow: 0 0 transparent;
   --filter-bar-pill-hover-shadow: 0 0 transparent;
   --filter-bar-pill-remove-color: currentcolor;
+  --filter-bar-pill-remove-hover-color: currentcolor;
+  --filter-bar-pill-remove-hover-bg: var(--filter-bar-part-hover-bg);
+  --filter-bar-more-values-bg: var(
+    --mb-color-background_surface-secondary-inverse
+  );
+  --filter-bar-more-values-hover-bg: var(--filter-bar-part-hover-bg);
+  --filter-bar-more-values-color: currentcolor;
   --filter-bar-pill-divider-color: currentcolor;
   --filter-bar-draft-bg: transparent;
   --filter-bar-draft-color: var(--mb-color-core-filter);
