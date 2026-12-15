@@ -57,7 +57,7 @@ export function FormulaDraftPopover({
     onClose,
   });
   const hasUnappliedText = draft.isDirty && draft.source.trim() !== "";
-  const { showModal, closeModal } = useCloseModal({
+  const { showModal, openModal, closeModal } = useCloseModal({
     allowPopoverExit: !hasUnappliedText,
   });
 
@@ -73,9 +73,10 @@ export function FormulaDraftPopover({
         database={database}
         variant="popover"
         onCancel={onCancel}
+        onUnhandledEscape={hasUnappliedText ? openModal : undefined}
       />
       {showModal && (
-        <CloseModal onKeepEditing={closeModal} onDiscardChanges={onCancel} />
+        <CloseModal onKeepEditing={closeModal} onDiscardChanges={onClose} />
       )}
     </Box>
   );
