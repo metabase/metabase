@@ -66,7 +66,7 @@ function getRequiredId(node: AstNode): string | null {
     return null;
   }
 
-  const [argument] = node.arguments;
+  const argument: unknown = node.arguments[0];
 
   return isAstNode(argument) &&
     argument.type === "Literal" &&

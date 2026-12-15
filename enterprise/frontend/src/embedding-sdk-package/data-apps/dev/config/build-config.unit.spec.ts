@@ -34,15 +34,19 @@ interface ProcessWithBuiltins {
   };
 }
 
-// Vite is ESM-only, which Jest's module loader can't load; Node's own `require`
-// can. Plugins that import Vite get the same copy. Jest swaps `node:module` for
-// its own, so it's reached through `process.getBuiltinModule`.
-jest.mock("vite", () =>
-  // The installed @types/node predates `getBuiltinModule` (Node 22.3).
-  (process as NodeJS.Process & ProcessWithBuiltins)
-    .getBuiltinModule("node:module")
-    .createRequire(`${process.cwd()}/`)("vite"),
-);
+// Vite is ESM-only. The harness runner loads it with Node's `require`, but
+// Jest's own runner can't, so there it comes from Node's `require` directly.
+// Jest swaps `node:module` for its own copy, hence `process.getBuiltinModule`.
+jest.mock("vite", () => {
+  try {
+    return jest.requireActual("vite");
+  } catch {
+    // The installed @types/node predates `getBuiltinModule` (Node 22.3).
+    return (process as NodeJS.Process & ProcessWithBuiltins)
+      .getBuiltinModule("node:module")
+      .createRequire(`${process.cwd()}/`)("vite");
+  }
+});
 
 const STRAY_REQUIRE_CALL = /(?<![\w$.])require\s*\(/;
 
