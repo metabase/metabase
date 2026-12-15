@@ -125,9 +125,9 @@
                                                               :channel-type channel-type})
       nil
       (catch Throwable e
+        (log/warnf "Failed to send: %s" (failure-message e))
         (analytics/inc! :metabase-notification/channel-send-error {:payload-type payload-type
                                                                    :channel-type channel-type})
-        (log/warnf "Failed to send: %s" (failure-message e))
         (failure-error e)))))
 
 (defn- handler-failure
