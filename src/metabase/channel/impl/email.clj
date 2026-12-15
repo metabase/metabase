@@ -360,7 +360,11 @@
                                                                           "Unsubscribe")
                                                     :management_url     (if (nil? non-user-email)
                                                                           (urls/notification-management-url)
-                                                                          (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email))
+                                                                          ;; a stored notification's recipients know their handler; a pulse-built one's don't
+                                                                          (if-let [handler-id (:notification_handler_id
+                                                                                               (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
+                                                                            (notification-unsubscribe-url-for-non-user handler-id non-user-email)
+                                                                            (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email)))
                                                     :filters            (when-not attachment_only
                                                                           (some-> (seq top_level_parameters)
                                                                                   (render.util/render-parameters)))})
