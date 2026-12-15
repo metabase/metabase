@@ -12,8 +12,8 @@
   "The docs are not available on this instance.")
 
 (def ^:private max-read-length
-  "The longest text that one `read_doc` call returns, for all its paths together. For a longer page, the model reads a
-  section."
+  "The longest output of one `read_doc` call, for all its paths together: their texts, headers, notes and section
+  lists. For a longer page, the model reads a section."
   40000)
 
 (def ^:private max-read-paths
@@ -74,43 +74,88 @@
         (let [hits (take max-hits structured-output)]
           (recur more (into listed (map hit-ref) hits) (conj blocks (query-block (:query item) hits listed))))))))
 
-(defn- sections-text [sections]
-  (str "Sections of this page (read one with path#anchor):\n"
-       (str/join "\n" (for [[anchor heading] sections] (str "- " anchor ": " heading)))))
+(defn- sections-text
+  "The list of `sections`, the `[anchor heading]` pairs of a page, in at most `max-length` characters. When the list is
+  longer, it ends with the count of the sections that it leaves out."
+  [sections max-length]
+  (let [header "Sections of this page (read one with path#anchor):"
+        lines  (mapv (fn [[anchor heading]] (str "\n- " anchor ": " heading)) sections)
+        all?   (<= (reduce + (count header) (map count lines)) max-length)
+        ;; Room for the line that counts the sections that the list leaves out.
+        room   (if all? max-length (- max-length (count header) 80))
+        shown  (if all?
+                 lines
+                 (loop [[line & more] lines, length 0, shown []]
+                   (if (and line (<= (+ length (count line)) room))
+                     (recur more (+ length (count line)) (conj shown line))
+                     shown)))
+        hidden (- (count lines) (count shown))]
+    (str header (str/join shown)
+         (when (pos? hidden)
+           (str "\n(" hidden " more sections are not listed: search for the one that you need.)")))))
 
-(defn- cut-text
-  "`text` cut at `max-length`, with a note that says whether the cut text is a section (`anchor` is not nil) or the
-  whole page."
-  [text max-length anchor sections]
-  (str (subs text 0 max-length)
-       (if anchor
-         (str "\n\n[The section #" anchor " is cut here, at " max-length " characters. The text after this point "
-              "cannot be read. Its subsections that have an anchor can be read one at a time.]\n")
-         (str "\n\n[The page is cut here, at " max-length " characters.]\n"))
-       (sections-text sections)))
+(defn- cut-note
+  "The note after a text cut at `length`. `shared?` is true when the cut comes from the length limit that the paths of
+  one call share, and the text fits when its path is read alone."
+  [anchor length shared?]
+  (cond
+    shared? (str "\n\n[The " (if anchor (str "section #" anchor) "page") " is cut here, at " length " characters, "
+                 "because the paths of this call share the length limit. Read this path alone to get all of it.]\n")
+    anchor  (str "\n\n[The section #" anchor " is cut here, at " length " characters. The text after this point "
+                 "cannot be read. Its subsections that have an anchor can be read one at a time.]\n")
+    :else   (str "\n\n[The page is cut here, at " length " characters.]\n")))
 
 (defn- doc-text
-  "The text of `doc`, the result of [[doctor.docs/read-doc]] for `path`, with its text cut at `max-length`. `doc` is
-  nil when there is no such page."
-  [path doc max-length]
+  "The output for `path`, from `doc`, the result of [[doctor.docs/read-doc]] (nil when there is no such page), in at
+  most `max-length` characters. `alone-length` is the most that the path gets when it is read alone. A text that does
+  not fit is cut, and a note and the list of the page's sections follow it. The list of a cut text takes at most half
+  of `max-length`, and the list for a missing section at most half of `alone-length`."
+  [path doc max-length alone-length]
   (if-let [{:keys [title url text anchor sections]} doc]
     (if (nil? text)
-      (str "The page \"" title "\" (" (:path doc) ") has no section #" anchor ".\n" (sections-text sections))
-      (str "Page: " title "\nURL to cite: " url "\n\n"
-           (if (< max-length (count text))
-             (cut-text text max-length anchor sections)
-             text)))
+      (let [message (str "The page \"" title "\" (" (:path doc) ") has no section #" anchor ".\n")]
+        (str message (sections-text sections (min (- max-length (count message)) (quot alone-length 2)))))
+      (let [header (str "Page: " title "\nURL to cite: " url "\n\n")
+            full   (+ (count header) (count text))]
+        (if (<= full max-length)
+          (str header text)
+          (let [shared? (<= full alone-length)
+                listed  (sections-text sections (quot max-length 2))
+                ;; The note for `max-length` is at least as long as the note for the shorter length of the cut.
+                length  (max 0 (- max-length (count header) (count listed)
+                                  (count (cut-note anchor max-length shared?))))]
+            (str header (subs text 0 length) (cut-note anchor length shared?) listed)))))
     (str "No doc page at \"" path "\". Use a path that search_docs returned.")))
+
+(defn- doc-element [path body]
+  (str "<doc path=\"" path "\">\n" body "\n</doc>"))
+
+(defn- fair-shares
+  "The part of `budget` for each of `lengths`, in order: a length that fits an equal part of what is left gets all of
+  it, and the longer ones share the rest equally."
+  [lengths budget]
+  (loop [[i & more :as todo] (sort-by #(nth lengths %) (range (count lengths))), left budget, shares {}]
+    (if (nil? i)
+      (mapv shares (range (count lengths)))
+      (let [share (min (nth lengths i) (quot left (count todo)))]
+        (recur more (- left share) (assoc shares i share))))))
 
 (defn- docs-text
   "The output of a `read_doc` call from `entries`, the entries of its paths in order (see [[tools/BatchedTool]]): each
   path in a `<doc>` element. Each entry holds its doc as `:structured-output`, or none when there is no such page.
-  The paths share [[max-read-length]]."
+  The whole output fits in [[max-read-length]]: a path whose output is shorter than an equal part gets all of it, and
+  the longer ones share the rest ([[fair-shares]])."
   [entries]
-  (let [max-length (quot max-read-length (count entries))]
-    (str/join "\n\n" (for [{:keys [item structured-output]} entries
-                           :let [path (:path item)]]
-                       (str "<doc path=\"" path "\">\n" (doc-text path structured-output max-length) "\n</doc>")))))
+  (let [paths    (mapv (comp :path :item) entries)
+        docs     (mapv :structured-output entries)
+        alone    (mapv #(- max-read-length (count (doc-element % ""))) paths)
+        overhead (+ (reduce + (map #(count (doc-element % "")) paths))
+                    (* (count "\n\n") (dec (count entries))))
+        lengths  (mapv #(count (doc-text %1 %2 Long/MAX_VALUE %3)) paths docs alone)
+        shares   (fair-shares lengths (- max-read-length overhead))]
+    (str/join "\n\n" (map (fn [path doc share alone-length]
+                            (doc-element path (doc-text path doc share alone-length)))
+                          paths docs shares alone))))
 
 (defrecord SearchDocsTool []
   tools/Tool
@@ -166,7 +211,7 @@
     (if (doctor.docs/available?)
       (let [doc (doctor.docs/read-doc path)]
         ;; `docs-text` reads the doc of each path, to share the length limit of the call among them.
-        (cond-> (doctor.common/tool-output (doc-text path doc max-read-length))
+        (cond-> (doctor.common/tool-output (doc-text path doc max-read-length max-read-length))
           doc (assoc :structured-output doc)))
       (doctor.common/tool-output no-docs)))
 
