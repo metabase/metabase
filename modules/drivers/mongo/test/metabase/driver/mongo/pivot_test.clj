@@ -148,12 +148,21 @@
       (let [pipeline (compile-pivot q :max-results 10000)]
         (is (= "$limit" (first (keys (last pipeline)))))
         (is (= 10000    (get (last pipeline) "$limit")))))
-    (testing "a zero limit matches no rows"
-      (is (= {"$match" {"$expr" {"$eq" [1 0]}}}
-             (last (compile-pivot (assoc-in q [:stages 0 :limit] 0))))))
     (testing "no effective limit means no tail $limit"
       (let [pipeline (compile-pivot q :max-results nil)]
         (is (not= "$limit" (first (keys (last pipeline)))))))))
+
+(deftest ^:parallel zero-limit-pivot-test
+  (qp.store/with-metadata-provider meta/metadata-provider
+    (binding [driver/*driver* :mongo]
+      (let [query       (with-pivot (two-breakout-orders-count) [0] [1])
+            projections (:projections (mongo.qp/mbql->native query))]
+        (doseq [[label zero-query] [["Stage limit" (assoc-in query [:stages 0 :limit] 0)]
+                                    ["Result constraint" (assoc-in query [:constraints :max-results] 0)]]]
+          (testing label
+            (let [compiled (mongo.qp/mbql->native zero-query)]
+              (is (= [{"$match" {"$expr" {"$eq" [1 0]}}}] (:query compiled)))
+              (is (= projections (:projections compiled))))))))))
 
 ;;; ------------------------------------ $unionWith shape ------------------------------------
 
