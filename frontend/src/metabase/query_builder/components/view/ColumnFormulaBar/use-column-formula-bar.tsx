@@ -13,6 +13,7 @@ import {
   findExpression,
   isDefaultFormulaName,
   trackFormulaBarOpened,
+  trackFormulaBarSubmitted,
 } from "metabase/querying/components/FormulaEditor";
 import { format } from "metabase/querying/expressions";
 import { isNotNull } from "metabase/utils/types";
@@ -209,7 +210,9 @@ export function useColumnFormulaBar({
       // Replacing an unchanged formula still rewrites the clauses that refer to it, so skip it.
       const isChanged =
         openDraft.source !== viewRef.current?.state.doc.toString().trim();
-      if (isChanged) {
+      if (!isChanged) {
+        trackFormulaBarSubmitted("table", "edit", "success");
+      } else {
         const { displayName } = Lib.displayInfo(
           query,
           stageIndex,
@@ -226,6 +229,7 @@ export function useColumnFormulaBar({
             onQuestionChange(question.setQuery(result.query), {
               isNewColumn: false,
             });
+            trackFormulaBarSubmitted("table", "edit", "success");
           }
         });
       }
@@ -234,6 +238,7 @@ export function useColumnFormulaBar({
       const uniqueName = getUniqueExpressionName(query, stageIndex, name);
       const nextQuery = Lib.expression(query, stageIndex, uniqueName, clause);
       onQuestionChange(question.setQuery(nextQuery), { isNewColumn: true });
+      trackFormulaBarSubmitted("table", "new", "success");
     }
     close();
   };

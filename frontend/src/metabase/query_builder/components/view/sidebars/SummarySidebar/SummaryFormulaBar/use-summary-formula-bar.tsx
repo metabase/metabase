@@ -8,6 +8,7 @@ import {
   type NamedExpression,
   isDefaultFormulaName,
   trackFormulaBarOpened,
+  trackFormulaBarSubmitted,
 } from "metabase/querying/components/FormulaEditor";
 import { format } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
@@ -85,14 +86,22 @@ export function useSummaryFormulaBar({
         addSummaryFormula(query, stageIndex, openDraft.wellId, expression),
         openDraft.wellId,
       );
+      trackFormulaBarSubmitted(
+        getFormulaBarLocation(openDraft.wellId),
+        "new",
+        "success",
+      );
     } else if (
       openDraft?.kind === "edit" &&
       openDraft.original.status === "ready" &&
       openFormula
     ) {
+      const { original, wellId } = openDraft;
+      const location = getFormulaBarLocation(wellId);
       // Replacing an unchanged formula still rewrites the clauses that refer to it, so skip it.
-      const { original } = openDraft;
-      if (expression.source !== original.source) {
+      if (expression.source === original.source) {
+        trackFormulaBarSubmitted(location, "edit", "success");
+      } else {
         editSummaryFormula(
           query,
           stageIndex,
@@ -102,6 +111,7 @@ export function useSummaryFormulaBar({
         ).then((result) => {
           if (isCurrentQuery()) {
             onEdit(result.query, result.options);
+            trackFormulaBarSubmitted(location, "edit", "success");
           }
         });
       }

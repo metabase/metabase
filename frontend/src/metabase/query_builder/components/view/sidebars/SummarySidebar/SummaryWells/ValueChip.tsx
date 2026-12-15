@@ -51,11 +51,11 @@ export function ValueChip({
   const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const isFormula = isFormulaValue(item);
   const handleRename = async (name: string) => {
-    trackSummaryItemRenamed("values");
     const result = await renameFormula(query, stageIndex, item.clause, name);
     if (!isCurrentQuery()) {
       return;
     }
+    trackSummaryItemRenamed("values");
     onChange(result.query, {
       isInPlaceColumnChange: true,
       renamedFormulas: result.renamedExpressions,

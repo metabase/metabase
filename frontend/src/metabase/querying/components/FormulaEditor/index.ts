@@ -1,5 +1,5 @@
 export { FormulaEditor } from "./FormulaEditor";
-export { trackFormulaBarOpened } from "./analytics";
+export { trackFormulaBarOpened, trackFormulaBarSubmitted } from "./analytics";
 export type {
   FormulaBarTriggerLocation,
   FormulaBarOpenedEventDetail,

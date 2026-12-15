@@ -61,7 +61,6 @@ export function DimensionChip({
       onStart: () => formulaInput?.closeUnchanged(expression) ?? true,
       onRename: async (name) => {
         const nextName = getUniqueExpressionName(query, stageIndex, name);
-        trackSummaryItemRenamed(wellId);
         const result = await renameFormula(
           query,
           stageIndex,
@@ -71,6 +70,7 @@ export function DimensionChip({
         if (!isCurrentQuery()) {
           return;
         }
+        trackSummaryItemRenamed(wellId);
         onChange(result.query, {
           isInPlaceColumnChange: true,
           renamedFormulas: result.renamedExpressions,
