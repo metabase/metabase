@@ -820,9 +820,10 @@
                           :collection_id nil})
     (let [calls      (atom 0)
           all-scores (mt/original-fn #'search.scoring/all-scores)]
-      (mt/with-dynamic-fn-redefs [search.scoring/all-scores (fn [& args]
-                                                              (swap! calls inc)
-                                                              (apply all-scores args))]
+      (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                  search.scoring/all-scores    (fn [& args]
+                                                                 (swap! calls inc)
+                                                                 (apply all-scores args))]
         (let [response (mt/user-http-request :crowberto :get 200 "search"
                                              :search_engine "appdb" :models "card" :q "pageonly" :offset 1 :limit 1)]
           (is (= 3 (:total response)))
