@@ -58,26 +58,30 @@
                        (ex-info "Slack API error: invalid_auth" {:error-type :slack/invalid-token})))
        (let [out (run-tool doctor.task-history/task-history-tool {:entity_type "card" :entity_id card-id})]
          (is (str/starts-with? out "2 rows match. The newest 2 follow, newest first, one JSON object per line:"))
-         (is (=? [{:task         "channel-send"
-                   :status       "failed"
-                   :run_type     "alert"
-                   :entity_type  "card"
-                   :entity_id    card-id
-                   :entity_name  "Toucan sightings"
-                   :notification_id 42
-                   :task_details {:message       "Slack API error: invalid_auth"
-                                  :ex-data       {:error-type "slack/invalid-token"}
-                                  :original-info {:channel_type "channel/slack"}}}
-                  {:task "notification-send" :status "success" :task_details {:notification_id 42}}]
-                 (rows out)))
-         (is (not-any? #(contains? (:task_details %) :stacktrace) (rows out)))
+         (testing "with no stack trace, and with no key for a nil value"
+           (is (=? [{:task            "channel-send"
+                     :status          "failed"
+                     :run_type        "alert"
+                     :entity_type     "card"
+                     :entity_id       card-id
+                     :entity_name     "Toucan sightings"
+                     :notification_id 42
+                     :db_id           (symbol "nil #_\"key is not present.\"")
+                     :task_details    {:message       "Slack API error: invalid_auth"
+                                       :ex-data       {:error-type "slack/invalid-token"}
+                                       :original-info {:channel_type "channel/slack"}
+                                       :stacktrace    (symbol "nil #_\"key is not present.\"")}}
+                    {:task         "notification-send"
+                     :status       "success"
+                     :db_id        (symbol "nil #_\"key is not present.\"")
+                     :task_details {:notification_id 42
+                                    :stacktrace      (symbol "nil #_\"key is not present.\"")}}]
+                   (rows out))))
          (testing "the columns come in a fixed order, with task_details last"
            (doseq [line (str/split-lines out)
                    :when (str/starts-with? line "{")]
              (is (str/starts-with? line "{\"id\":"))
-             (is (< (str/index-of line "\"entity_name\":") (str/index-of line "\"task_details\":")))))
-         (testing "a nil value is left out"
-           (is (not-any? #(contains? % :db_id) (rows out)))))))))
+             (is (< (str/index-of line "\"entity_name\":") (str/index-of line "\"task_details\":"))))))))))
 
 (deftest task-history-filters-test
   (do-with-toucan-card!
@@ -96,8 +100,17 @@
            (is (= ["channel-send"] (tasks {:task ["channel-send"] :run_type "alert" :notification_id 42})))
            (is (= ["channel-send"] (tasks {:status "failed" :run_type "alert" :notification_id 42})))
            (is (= ["channel-send" "notification-send"] (tasks {:run_type "alert" :entity_id card-id})))
+           (is (= [] (tasks {:entity_type "dashboard" :entity_id card-id})))
            (is (not (contains? (ids {:hours 1 :task ["sync"] :limit 100}) sync-id)))
            (is (contains? (ids {:hours 4 :task ["sync"] :limit 100}) sync-id)))
+         (testing "with both hours and since, it reads from the later of the two"
+           (let [hours-ago #(str (t/minus (t/offset-date-time) (t/hours %)))]
+             (is (not (contains? (ids {:hours 1 :since (hours-ago 4) :task ["sync"] :limit 100}) sync-id)))
+             (is (not (contains? (ids {:hours 4 :since (hours-ago 1) :task ["sync"] :limit 100}) sync-id)))
+             (is (contains? (ids {:hours 4 :since (hours-ago 5) :task ["sync"] :limit 100}) sync-id))))
+         (testing "a blank task name is refused"
+           (is (= "A task name in task is blank. Leave task out to read the rows of all tasks."
+                  (run-tool doctor.task-history/task-history-tool {:task ["sync" " "]}))))
          (testing "it gives at most `limit` rows, and the count of all matches"
            (let [out (run-tool doctor.task-history/task-history-tool {:run_type "alert" :notification_id 42 :limit 1})]
              (is (str/starts-with? out "2 rows match. The newest 1 follow"))

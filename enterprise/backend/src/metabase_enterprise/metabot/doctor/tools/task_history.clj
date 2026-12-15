@@ -16,8 +16,6 @@
    [metabase.task-history.core :as task-history]
    [metabase.util.json :as json]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private default-limit 20)
 
 (def ^:private max-limit 100)
@@ -43,23 +41,26 @@
 
 (defn- filters
   "The filters of [[task-history/matching-rows]] from the tool `args`."
-  [{:keys [task status hours since until run_id run_type entity_type entity_id notification_id]}]
+  [{run-id :run_id, run-type :run_type, entity-type :entity_type, entity-id :entity_id,
+    notification-id :notification_id, :keys [task status hours since until]}]
   ;; alert ids come from the notification table and subscription ids from the pulse table, so one id can name both
-  (when (and notification_id (not (#{"alert" "subscription"} run_type)))
+  (when (and notification-id (not (#{"alert" "subscription"} run-type)))
     (throw (ex-info (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
                          "have the same id.")
                     {::bad-arg true})))
+  (when (some str/blank? task)
+    (throw (ex-info "A task name in task is blank. Leave task out to read the rows of all tasks." {::bad-arg true})))
   (let [since (parse-time "since" since)
         hours (when hours (t/minus (t/offset-date-time) (t/hours hours)))]
     {:tasks           (some-> task set)
      :status          (some-> status keyword)
      :since           (if (and since hours) (t/max since hours) (or since hours))
      :until           (parse-time "until" until)
-     :run-id          run_id
-     :run-type        (some-> run_type keyword)
-     :entity-type     (some-> entity_type keyword)
-     :entity-id       entity_id
-     :notification-id notification_id}))
+     :run-id          run-id
+     :run-type        (some-> run-type keyword)
+     :entity-type     (some-> entity-type keyword)
+     :entity-id       entity-id
+     :notification-id notification-id}))
 
 (defn- row-json
   "One row as a line of JSON, with each string of its `task_details` put through `redactor`, and with no stack trace and

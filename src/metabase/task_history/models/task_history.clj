@@ -117,7 +117,8 @@
   ;; `mu/defn` does not check its arguments in prod, and a `:notification-id` with no `:run-type` mixes alert and
   ;; subscription sends
   (mu/validate-throw ::task-history.schema/task-history.filters filters)
-  (update (task-history.db/task-histories-matching filters limit) :rows #(vec (task-run/with-entity-names %))))
+  {:total (task-history.db/task-history-matching-count filters)
+   :rows  (task-run/with-entity-names (task-history.db/task-histories-matching filters limit))})
 
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
