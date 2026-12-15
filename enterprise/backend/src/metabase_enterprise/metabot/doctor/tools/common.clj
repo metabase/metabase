@@ -83,37 +83,39 @@
   matches the end of many texts that do not quote the value."
   4)
 
-(defn- cut-start-regex
-  "A regex of the starts of `value`, from [[min-cut-length]] characters to all characters but one, at the end of a
-  text that ends with `...`. Each character after the shortest start is in a nested optional group, so the regex grows
-  with the length of `value`. It is nil when `value` is too short."
-  [value]
-  (when (> (count value) min-cut-length)
-    (let [optional (subs value min-cut-length (dec (count value)))]
-      (str (Pattern/quote (subs value 0 min-cut-length))
-           (str/join (map #(str "(?:" (Pattern/quote (str %))) optional))
-           (str/join (repeat (count optional) ")?"))
-           "(?=\\.\\.\\.$)"))))
+(defn- cut-start
+  "The index in `text`, which ends with `...`, where the earliest start of one of the `values` ends the text before the
+  `...`: a start of [[min-cut-length]] characters or more, compared with no regard to case. It is nil when there is
+  none."
+  [^String text values]
+  (let [end (- (count text) 3)]
+    (reduce (fn [found ^String value]
+              (if-let [length (some #(when (.regionMatches text true (- end ^long %) value 0 ^long %) %)
+                                    (range (min (count value) end) (dec min-cut-length) -1))]
+                (min (or found end) (- end ^long length))
+                found))
+            nil
+            values)))
 
 (mu/defn redactor :- ifn?
   "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles one pattern
   once, so a tool that redacts many texts with the same values calls it once. It trims each value and skips nil and
   blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
 
-  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end also matches,
-  from [[min-cut-length]] characters on. The pattern replaces in one pass from the start of the text, and at each
-  place it tries the longest value first. So a user name does not break up the URL that holds it, also when the URL
-  is cut, and no value matches inside an earlier `[redacted]`."
+  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is replaced
+  first, from [[min-cut-length]] characters on, so a user name does not break up the cut URL that holds it. The
+  pattern then replaces in one pass from the start of the text, and at each place it tries the longest value first.
+  So a user name does not break up a URL that holds it, and no value matches inside an earlier `[redacted]`."
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values (->> values (keep u/trimmed-string) distinct (sort-by count >))]
     (if (empty? values)
       identity
-      (let [pattern (Pattern/compile (str/join "|" (mapcat (fn [value]
-                                                             (cons (Pattern/quote value)
-                                                                   (some-> (cut-start-regex value) vector)))
-                                                           values))
-                                     Pattern/CASE_INSENSITIVE)]
-        #(str/replace % pattern "[redacted]")))))
+      (let [pattern (Pattern/compile (str/join "|" (map #(Pattern/quote %) values)) Pattern/CASE_INSENSITIVE)
+            replace #(str/replace % pattern "[redacted]")]
+        (fn [text]
+          (if-let [cut (when (str/ends-with? text "...") (cut-start text values))]
+            (str (replace (subs text 0 cut)) "[redacted]...")
+            (replace text)))))))
 
 (mu/defn parse-url :- [:maybe (ms/InstanceOfClass URL)]
   "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
