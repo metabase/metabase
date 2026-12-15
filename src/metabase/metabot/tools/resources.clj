@@ -1372,20 +1372,12 @@
 
 ;;; ------------------------------------------ The tool ------------------------------------------------------------
 
-(defn- format-with-instructions
-  "Wrap content in `<result>` / `<instructions>` tags."
-  [content instruction-text]
-  (str "<result>\n" content "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
-
 (defn- format-content
   "Render a successful read's structured output as text by `:result-type`."
   [structured]
   (case (:result-type structured)
-    ;; NOTE: keep in sync with agent/tools/metadata.clj/format-field-metadata-output
-    :field-metadata (format-with-instructions
-                     (llm-shape/field-metadata->xml structured)
-                     instructions/field-metadata-instructions)
+    ;; NOTE: keep in sync with metabase.metabot.tools.metadata/format-field-metadata-output
+    :field-metadata (llm-shape/field-metadata->xml structured)
     :entity         (llm-shape/entity->xml structured)
     :metabot-list   (llm-shape/metabot-list->xml structured)
     :metabot-entity (llm-shape/metabot-entity->xml structured)
@@ -1409,9 +1401,10 @@
   "What a caller is told `read_resource` is."
   []
   (str "Read detailed information about Metabase resources. Copy URIs from `search` or navigation results.\n"
-       "Entity IDs are numeric. Use `collection/root` for the root collection. Schema names are case-sensitive\n"
-       "and URI path segments must be URL-encoded.\n\n"
+       "Copy URIs as they are. Entity IDs are numeric, never a `portable_entity_id`. Use `collection/root` for the\n"
+       "root collection. Schema names are case-sensitive and URI path segments must be URL-encoded.\n\n"
        "Shortened URI echoes and error text end with ...[truncated]. Reuse the original URI for another read.\n\n"
+       instructions/field-values-sample-rule "\n\n"
        "SUPPORTED URI FORMS:\n"
        (str/join "\n" (for [[_kind templates] (sort-by key uri-templates)
                             uri templates]
