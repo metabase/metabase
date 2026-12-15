@@ -3686,8 +3686,9 @@
                 result (:structured-output (construct/execute-representations-query query))]
             (is (= limit (get-in result [:query-json "stages" 0 "limit"])))
             (is (= (pos? limit) (true? (:notebook-rewrite? result))))
-            (is (= (pos? limit)
-                   (str/includes? (first (:notebook-warnings result)) "Safe rewrite:")))))))))
+            (if (zero? limit)
+              (is (empty? (:notebook-warnings result)))
+              (is (str/includes? (first (:notebook-warnings result)) "Safe rewrite:")))))))))
 
 (deftest unknown-notebook-restriction-still-warns-test
   (with-mp-and-stubs!
