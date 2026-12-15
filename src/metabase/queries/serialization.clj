@@ -312,7 +312,7 @@
 (defn check-dimensions-format
   "Throws when the Card `row` has only a dimension list of an export made before `curated_dimensions`, which
   [[before-load]] converts with the columns the app DB has for its query."
-  [{:keys [dimensions curated_dimensions]}]
-  (when (and (seq dimensions) (nil? curated_dimensions))
+  [{:keys [dimensions_for_downgrade curated_dimensions]}]
+  (when (and (seq dimensions_for_downgrade) (nil? curated_dimensions))
     (throw (ex-info (tru "The dimensions of this metric are in the format of an earlier version. Import the metric and export it again.")
                     {:status-code 400}))))
