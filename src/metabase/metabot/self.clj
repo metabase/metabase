@@ -171,12 +171,9 @@
     (when-let [raw (or (get headers "retry-after")
                        (get headers "Retry-After"))]
       (let [retry-after (if (sequential? raw) (first raw) raw)]
-        (when (string? retry-after)
-          (try
-            (let [seconds (Long/parseLong retry-after)]
-              (when (<= 0 seconds 60)
-                (* seconds 1000)))
-            (catch NumberFormatException _ nil)))))))
+        (when-let [seconds (when (string? retry-after) (parse-long retry-after))]
+          (when (<= 0 seconds 60)
+            (* seconds 1000)))))))
 
 (defn- retry-delay-ms
   "Calculate retry delay in milliseconds using exponential backoff with jitter.
