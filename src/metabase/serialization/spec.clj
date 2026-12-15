@@ -3,7 +3,17 @@
 
   A spec is a map of:
 
-  - `:schema`, the schema of an exported entity; dev and test check every export against it.
+  - `:schema`, the schema of an exported entity; dev and test check every export against it. It is where the defaults
+    of an entity's keys live: an import gives a key that an entity lacks, or holds nil under, the `:default` of its
+    schema, and refuses an entity without a key that its column needs and no default can supply. An export leaves out
+    the columns that are nil, and the boolean ones at their default, but writes the others even at their default, so
+    that a file keeps its meaning when a default changes. The columns of a model, with their defaults, are defined
+    once, in a schema like `::card.row`. The external schema selects from it and lists the keys it requires with
+    `:require-only`, since only a required key gets its default when it is missing, and the create and update schemas
+    select from it with `:partial`, which drops the defaults and lets a key that is not required be nil, unless it is
+    listed as one that can't be. A default goes in the properties of the value schema itself, like
+    `[:boolean {:default false}]`, and a bare reference gets an `:and` to hold it, like
+    `[:and {:default 1} ::version]`, as `:merge` drops the properties of a `:schema`.
   - `:copy`, the columns exported and imported as they are.
   - `:skip`, the columns that are not serialized (`:id`, `:created_at` and `:updated_at` never are).
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
@@ -13,9 +23,7 @@
     transform with no `:export` is never exported. A transform with `:validates-query?` imports a query that it
     validates against the query schema itself, so an import leaves its column out of the check of the entity
     against `:schema`.
-  - `:defaults`, the default `true` or `false` of boolean columns. An export leaves out the columns that are nil or at
-    their default, and an import sets each column the spec copies or exports that an entity lacks to its default, or
-    to nil.
+  - `:defaults`, the default `true` or `false` of the boolean columns whose key has no default in `:schema`.
   - `:identity`, the columns whose values make the ref of a row, which finds the row an imported row updates,
     `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
@@ -56,6 +64,7 @@
   A method of [[spec]] returns a literal map whose fns are references to fns defined elsewhere, which keeps reading a
   spec cheap."
   (:require
+   [malli.core :as mc]
    [metabase.util.malli.registry :as mr]
    [toucan2.model :as t2.model]))
 
@@ -143,10 +152,34 @@
   [model]
   (:transform (spec-of model)))
 
-(defn defaults
-  "The `:defaults` of the spec of `model`, the map from a boolean column to its default."
+(defn- map-entries
+  "The `[k properties schema]` entries of the compiled map `schema`, across every branch of a `:multi`."
+  [schema]
+  (let [schema (mc/deref-all schema)]
+    (case (mc/type schema)
+      :multi (mapcat (comp map-entries peek) (mc/children schema))
+      :map   (mc/children schema)
+      nil)))
+
+(defn schema-entries
+  "The `[k properties schema]` entries of the `:schema` of the spec of `model`, the keys of its entities, a key once for
+  each branch of a `:multi` that holds it."
   [model]
-  (:defaults (spec-of model)))
+  (let [schema (schema model)]
+    (mr/cached ::schema-entries schema #(vec (map-entries (mr/resolve-schema schema))))))
+
+(defn boolean-defaults
+  "The map from each boolean key of the entities of `model` that has a default in the `:schema` of its spec, or in its
+  `:defaults`, to that default."
+  [model]
+  (into (or (:defaults (spec-of model)) {})
+        (mr/cached ::boolean-defaults (schema model)
+                   (fn []
+                     (into {}
+                           (keep (fn [[k _properties schema]]
+                                   (let [default (:default (mc/properties schema))]
+                                     (when (boolean? default) [k default]))))
+                           (schema-entries model))))))
 
 (defn- call
   "What the fn under `k` in the spec of `model` returns for `args`, or `default` returns for them when the spec has none."

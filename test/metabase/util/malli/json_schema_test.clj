@@ -316,3 +316,14 @@
            (rewrite {:type        "string"
                      :description "Outer."
                      :oneOf       [{:type "integer", :description "An id."} {:type "null"}]})))))
+
+(deftest ^:parallel derived-map-schemas-test
+  (let [properties [:map {:closed true} [:a [:int {:default 1}]] [:b :string]]]
+    (testing "`:require-only` keeps the defaults"
+      (is (=? {:properties {"a" {:type "integer", :default 1}, "b" {:type "string"}}, :required ["a"]}
+              (mu.json-schema/transform [:require-only properties [:a]]))))
+    (testing "`:partial` drops them, and lets the other keys be nil"
+      (is (=? {:properties {"a" {:type "integer"}
+                            "b" {:anyOf [{:type "string"} {:type "null"}]}}
+               :required   ["a"]}
+              (mu.json-schema/transform [:partial properties [:a]]))))))

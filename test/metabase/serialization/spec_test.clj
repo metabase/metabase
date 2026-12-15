@@ -177,4 +177,4 @@
                                          (when (and (some? v) (contains? serialized k))
                                            [k v]))))
                                (table-columns model))]
-          (is (= expected (:defaults spec {}))))))))
+          (is (= expected (serialization.spec/boolean-defaults model))))))))
