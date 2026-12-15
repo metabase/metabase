@@ -43,6 +43,7 @@
    [metabase.query-processor.streaming :as qp.streaming]
    [metabase.request.core :as request]
    [metabase.revisions.core :as revisions]
+   [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru trs tru]]
@@ -692,7 +693,7 @@
           ;; For now, we hard-code all the possible search-model types, and queue them all as this has no extra overhead.
           ;; Ideally this would be DRY with the actual specification some way, but since this is a stop-gap solution, we
           ;; decided not to complicate the solution further to accomplish this.
-          (search/bulk-ingest! (for [search-model ["card" "dataset" "metric"]]
+          (search/bulk-ingest! (for [search-model search.config/card-models]
                                  [search-model [:= :this.id id]])))
         card))))
 
