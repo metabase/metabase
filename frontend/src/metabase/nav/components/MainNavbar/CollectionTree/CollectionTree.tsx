@@ -1,8 +1,7 @@
-import type { NavbarCollection } from "metabase/nav/types";
+import type { CollectionTreeSelection, NavbarCollection } from "../types";
 
 import { CollectionTreeNodeList } from "./CollectionTreeNodeList";
 import { useCollectionTreeExpansion } from "./hooks";
-import type { CollectionTreeSelection } from "./types";
 
 type CollectionTreeProps = {
   collections: NavbarCollection[];

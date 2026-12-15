@@ -66,6 +66,10 @@
   Each profile includes:
   - :name - Keyword identifier for the profile (e.g. :internal)
   - :prompt-template - Selmer template name from resources/metabot/prompts/system/
+  - :prompt-resource - Instead of :prompt-template, the resource path of the Selmer template, for a profile that
+    keeps its prompt with its own code. A profile has exactly one of the two.
+  - :skill-dir - Optional resource directory of the profile's own markdown skills. Only this profile gets them
+    (see [[skills/profile-skills]]). Lets a profile keep its prompt, skills and tools together.
   - :max-iterations - Maximum agent loop iterations
   - :tools - Vector of tool vars (e.g. #'tools/search-tool)
   - :always-on-skills - Optional vector of skill ids (keywords) whose bodies are inlined into this
@@ -103,7 +107,9 @@
   refer to tools the profile actually exposes."
   [profile :- [:map {:closed true}
                [:name :keyword]
-               [:prompt-template :string]
+               [:prompt-template {:optional true} :string]
+               [:prompt-resource {:optional true} :string]
+               [:skill-dir {:optional true} :string]
                [:max-iterations :int]
                [:temperature {:optional true} [:maybe number?]]
                [:tools [:vector tool-var-schema]]
@@ -118,7 +124,9 @@
                [:required-feature {:optional true} :keyword]
                [:eval-only? {:optional true} :boolean]
                [:usage-log? {:optional true} :boolean]]]
-  (let [tool-vars     (:tools profile)
+  (let [own-skills    (some->> (:skill-dir profile) (skills/profile-skills (:name profile)))
+        own-skill-ids (set (map :id own-skills))
+        tool-vars     (:tools profile)
         ;; The declaration, not the var's metadata: a converted tool is a record held by a var and
         ;; carries no `:tool-name` meta, so reading meta made every converted tool in a profile
         ;; report `nil` and the second one look like a duplicate of the first.
@@ -130,15 +138,25 @@
       (let [dups (->> (frequencies tool-name-seq)
                       (filter (fn [[_ cnt]] (< 1 cnt))))]
         (throw (ex-info "Duplicate tool names in profile" {:tool-names (map first dups)}))))
+    (when-not (= 1 (count (keep profile [:prompt-template :prompt-resource])))
+      (throw (ex-info "Profile needs exactly one of :prompt-template and :prompt-resource"
+                      {:profile (:name profile)})))
     (when (and (false? (:skills? profile)) (seq (:always-on-skills profile)))
       (throw (ex-info "Profile disables skills but lists :always-on-skills"
                       {:profile (:name profile) :always-on-skills (:always-on-skills profile)})))
-    (when-let [unknown (seq (remove skills/get-skill (:always-on-skills profile)))]
+    (when (and (false? (:skills? profile)) (:skill-dir profile))
+      (throw (ex-info "Profile disables skills but has a :skill-dir"
+                      {:profile (:name profile) :skill-dir (:skill-dir profile)})))
+    ;; A profile can inline one of its own skills, which are not registered yet.
+    (when-let [unknown (seq (remove #(or (own-skill-ids %) (skills/get-skill %)) (:always-on-skills profile)))]
       (throw (ex-info "Profile references unknown always-on skill ids"
                       {:profile (:name profile) :unknown-skill-ids unknown})))
     (when-let [unknown (seq (remove tool-names (:terminal-tools profile)))]
       (throw (ex-info "Profile lists terminal tools it does not expose"
-                      {:profile (:name profile) :unknown-terminal-tools unknown}))))
+                      {:profile (:name profile) :unknown-terminal-tools unknown})))
+    ;; After every check, so a profile that fails one does not change the skill registry.
+    (when own-skills
+      (skills/register-profile-skills! (:name profile) own-skills)))
   (swap! *profiles assoc (:name profile) profile)
   nil)
 

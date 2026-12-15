@@ -7,7 +7,7 @@
    [metabase.util.log :as log]
    [next.jdbc :as jdbc])
   (:import
-   [java.sql SQLException]))
+   (java.sql SQLException)))
 
 (def ^:private columns
   ;; No serial -- ids are chosen by migration authors

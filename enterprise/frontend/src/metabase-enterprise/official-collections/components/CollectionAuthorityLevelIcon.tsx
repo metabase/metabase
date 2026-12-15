@@ -2,7 +2,7 @@ import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
 import { isOfficialCollection } from "metabase/common/collections/utils";
 import type { CollectionAuthorityLevelIconProps } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Icon } from "metabase/ui";
 import { color } from "metabase/ui/utils/colors";
 
@@ -12,8 +12,8 @@ export const CollectionAuthorityLevelIcon = ({
   archived,
   ...iconProps
 }: CollectionAuthorityLevelIconProps) => {
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-  if (!isOfficialCollection(collection, { isRemoteSyncEnabled })) {
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
+  if (!isOfficialCollection(collection, { isSyncedContentOfficial })) {
     return null;
   }
   const levelColor = OFFICIAL_COLLECTION.color

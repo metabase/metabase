@@ -48,7 +48,7 @@ describe("getActivityTimelineEvents", () => {
       revisions: [CREATED, RENAMED],
       moderationReviews: [VERIFIED],
       currentUser: CURRENT_USER,
-      isRemoteSyncEnabled: false,
+      isSyncedContentOfficial: false,
     });
 
     expect(events.map((event) => event.title)).toEqual([
@@ -58,12 +58,12 @@ describe("getActivityTimelineEvents", () => {
     ]);
   });
 
-  it("leaves moderation reviews out when remote sync is enabled", () => {
+  it("leaves moderation reviews out when synced content is official", () => {
     const events = getActivityTimelineEvents({
       revisions: [CREATED, RENAMED],
       moderationReviews: [VERIFIED],
       currentUser: CURRENT_USER,
-      isRemoteSyncEnabled: true,
+      isSyncedContentOfficial: true,
     });
 
     expect(events.map((event) => event.title)).toEqual([
@@ -76,7 +76,7 @@ describe("getActivityTimelineEvents", () => {
     const events = getActivityTimelineEvents({
       revisions: [CREATED],
       currentUser: CURRENT_USER,
-      isRemoteSyncEnabled: false,
+      isSyncedContentOfficial: false,
     });
 
     expect(events.map((event) => event.title)).toEqual(["You created this"]);

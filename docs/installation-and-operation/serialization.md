@@ -21,7 +21,7 @@ The [Metabase Representation Format](https://github.com/metabase/representations
 ## Serialization use cases
 
 - **Staging environments**. Enable a staging-to-production workflow for important dashboards by exporting from a staging instance of Metabase and then importing them into your production instance(s).
-- **Version control**. Check the exported files into version control and audit changes to them, as the YAML files contained within the export are pretty readable. For a built-in Git workflow with push/pull from the Metabase UI, see [Remote Sync](../data-modeling/semantic-layer/remote-sync.md).
+- **Version control**. Check the exported files into version control and audit changes to them, as the YAML files contained within the export are pretty readable. For a built-in Git workflow with push/pull from the Metabase UI, see [Git integration](../data-modeling/semantic-layer/git-integration.md).
 - **Duplicating assets to other Metabases**. Export the "template" data from a source Metabase and import them to one or more target instances.
 
 Check out our guides for:
@@ -77,6 +77,10 @@ Exports leave out whether a transform job is enabled. When you import, existing 
 ### General Metabase settings that are exported
 
 Here's the list of the general settings Metabase exports in the `settings.yaml` file. For more on Metabase settings, see [Configuring Metabase](../configuring-metabase/start.md).
+
+Metabase leaves out any setting that an [environment variable](../configuring-metabase/environment-variables.md) sets on the source Metabase, so an import doesn't change that setting on the target Metabase.
+
+If target Metabase has an environment variable that sets one of the exported settings, the import can fail. To avoid this, [exclude settings from the export](#skip-settings).
 
 ```
 aggregated-query-row-limit
@@ -175,6 +179,7 @@ Some things to keep in mind when reading or editing exported YAML:
 
 - To preserve a native query's multi-line format, remove trailing whitespace from native queries. If your native query has trailing whitespace, YAML will convert your query to a single string literal (which only affects presentation, not functionality).
 - To keep exported files compact, Metabase omits fields from the YAML when their values match the default. For example, `archived` defaults to `false`, so it won't appear unless the item is archived. Top-level fields with `null` values are also omitted.
+- In a native query, a reference to another question uses the question's Entity ID instead of its numeric ID, like `{% raw %}{{#onou5H28Wvy3kWnjxxdKQ-orders}}{% endraw %}` instead of `{% raw %}{{#5-orders}}{% endraw %}`. On import, Metabase swaps in the question's numeric ID on the target Metabase. Metabase still imports references that use a numeric ID.
 - Fields prefixed with `lib/` (like `lib/type`, `lib/source`) are internal metadata that Metabase generates during export. You don't need to provide or edit them when hand-writing YAML — see the [Metabase Representation Format spec](https://github.com/metabase/representations) for which fields are required vs. informational.
 
 ### Metabase uses Entity IDs to identify Metabase items
@@ -218,7 +223,9 @@ A high-level workflow for using Entity IDs when embedding Metabase in your app w
 
 ### Databases, schemas, tables, and fields are identified by name
 
-By default, Metabase exports some database and data model settings. Exports exclude database connection strings. You can also choose to exclude the data model entirely.
+By default, Metabase exports some database and data model settings. Exports exclude database connection strings, sync schedules, the database version, and the initial sync status. On import, Metabase marks the initial sync of each imported database as finished. You can also choose to exclude the data model entirely.
+
+If an owner](../data-modeling/metadata/managing-tables.md#owner) of a table is a Metabase account, the owner is exported as the owner's email. If no person on the target Metabase has that email, the import creates a deactivated account with that email.
 
 Metabase serializes databases and tables in the `databases` directory. It will include YAML files for every database, table, field, segment, and metric.
 
@@ -638,7 +645,7 @@ We're interested in how we can improve serialization to suit your workflow. [Upv
 
 ## Further reading
 
-- [Remote Sync](../data-modeling/semantic-layer/remote-sync.md)
+- [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization tutorial](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/serialization)
 - [Database routing](../permissions/database-routing.md)
 - [Multiple environments](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/multi-env)

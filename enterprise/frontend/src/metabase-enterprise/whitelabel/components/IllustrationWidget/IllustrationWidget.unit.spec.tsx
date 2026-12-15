@@ -71,7 +71,7 @@ function mockImageDecoding({ isIntact }: { isIntact: boolean }) {
 }
 
 async function selectCustomAndUpload(file: File) {
-  await userEvent.click(screen.getByRole("textbox"));
+  await userEvent.click(screen.getByRole("combobox"));
   await userEvent.click(screen.getByText("Custom"));
   await userEvent.upload(screen.getByTestId("file-input"), file);
 }
@@ -100,7 +100,7 @@ describe("IllustrationWidget", () => {
         name: "login-page-illustration",
         title: "Login page illustration",
       });
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       expect(screen.getByText("Lighthouse")).toBeInTheDocument();
       expect(screen.getByText("No illustration")).toBeInTheDocument();
       expect(screen.getByText("Custom")).toBeInTheDocument();
@@ -111,7 +111,7 @@ describe("IllustrationWidget", () => {
         name: "login-page-illustration",
         title: "Login page illustration",
       });
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       await userEvent.click(screen.getByText("No illustration"));
 
       const [put] = await findRequests("PUT");
@@ -126,7 +126,7 @@ describe("IllustrationWidget", () => {
         name: "login-page-illustration",
         title: "Login page illustration",
       });
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       await userEvent.click(screen.getByText("Custom"));
 
       const puts = await findRequests("PUT");
@@ -146,7 +146,7 @@ describe("IllustrationWidget", () => {
           "login-page-illustration-custom": fakeImage,
         },
       });
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       await userEvent.click(screen.getByText("No illustration"));
 
       const puts = await findRequests("PUT");
@@ -309,10 +309,10 @@ describe("IllustrationWidget", () => {
         name: "login-page-illustration",
         title: "Login page illustration",
       });
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       await userEvent.click(screen.getByText("Lighthouse"));
 
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       await userEvent.click(screen.getByText("Lighthouse"));
 
       const puts = await findRequests("PUT");
@@ -333,7 +333,7 @@ describe("IllustrationWidget", () => {
         },
       });
 
-      await userEvent.click(screen.getByRole("textbox"));
+      await userEvent.click(screen.getByRole("combobox"));
       await userEvent.click(screen.getByText("Custom"));
       expect(screen.queryByText("Custom")).not.toBeInTheDocument();
 
