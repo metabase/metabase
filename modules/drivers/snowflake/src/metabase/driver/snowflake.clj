@@ -57,7 +57,7 @@
 ;; below.
 (defmethod driver/host-carrying-parameters :snowflake
   [_driver]
-  ["proxyHost" "host" "serverURL" "oauthTokenRequestUrl" "oauthAuthorizationUrl"])
+  ["proxyHost" "host" "serverURL" "oauthTokenRequestUrl" "oauthAuthorizationUrl" "workloadIdentityHost"])
 
 (defmethod driver/non-host-parameters :snowflake
   [_driver]

@@ -2334,6 +2334,7 @@
       (testing "an internal host is refused whichever parameter names it"
         (doseq [opts ["authenticator=OAUTH_CLIENT_CREDENTIALS&oauthTokenRequestUrl=http://localhost:18078/steal"
                       "oauthAuthorizationUrl=http://localhost/authorize"
+                      "workloadIdentityHost=localhost"
                       "serverURL=https://localhost/"
                       "authenticator=https://localhost/"
                       "AUTHENTICATOR=http://localhost:8080/okta"]]
