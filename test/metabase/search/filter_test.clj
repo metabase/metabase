@@ -75,7 +75,8 @@
     (is (= (disj search.config/all-models "transform")
            (search.filter/search-context->applicable-models (with-all-models-and-regular-user {:archived? false})))))
   (testing "We only search for certain models in the trash"
-    (is (= #{"dashboard" "dataset" "document" "exploration" "segment" "measure" "collection" "action" "metric" "card"}
+    (is (= #{"dashboard" "dataset" "document" "exploration" "segment" "measure"
+             "product-analysis" "collection" "action" "metric" "card"}
            (search.filter/search-context->applicable-models (with-all-models-and-regular-user {:archived? true})))))
   (testing "Indexed entities and transforms (which are admin-only) are not visible for sandboxed users"
     (is (= (disj search.config/all-models "indexed-entity" "transform")
@@ -140,7 +141,8 @@
                 [:not= :search_index.model "table"]
                 [:= :search_index.archived true]
                 [:= :search_index.curated true]
-                [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
+                [:in :search_index.model ["card" "dataset" "metric" "product-analysis"
+                                          "dashboard" "action" "data-app"]]
                 [:or
                  [:= nil :search_index.dashboard_id]
                  [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]]]
@@ -159,6 +161,7 @@
                            "action"
                            "indexed-entity"
                            "metric"
+                           "product-analysis"
                            "card"}
                    config/ee-available? (conj "data-app"))]
                 [:< [:cast :search_index.model_created_at :date] #t "2024-10-02"]

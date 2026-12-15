@@ -3099,7 +3099,8 @@
   [_model]
   {"card"    (queries.search/card-search-spec "question")
    "dataset" (queries.search/card-search-spec "model")
-   "metric"  (queries.search/card-search-spec "metric")})
+   "metric"  (queries.search/card-search-spec "metric")
+   "product-analysis" (queries.search/card-search-spec "product-analysis")})
 
 (defmethod dependencies/spec :model/Card [_model]
   {:type  :card
@@ -3131,7 +3132,10 @@
               :hydrate queries.collection-items/hydrate-models}
    "metric"  {:rank    4
               :items   queries.db/collection-metric-items
-              :hydrate queries.collection-items/hydrate}})
+              :hydrate queries.collection-items/hydrate}
+   "product-analysis" {:rank    5
+                       :items   queries.db/collection-product-analysis-items
+                       :hydrate queries.collection-items/hydrate}})
 
 (defmethod recent-views/spec :model/Card [_model]
   {"card"    {:load   queries.db/recent-view-cards
@@ -3142,7 +3146,10 @@
               :type   "model"}
    "metric"  {:load   queries.db/recent-view-cards
               :render queries.recent-views/render-metric
-              :type   "metric"}})
+              :type   "metric"}
+   "product-analysis" {:load   queries.db/recent-view-cards
+                       :render queries.recent-views/render-product-analysis
+                       :type   "product-analysis"}})
 
 (defmethod staleness/spec :model/Card [_model]
   {:candidates queries.db/stale-card-candidates
