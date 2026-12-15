@@ -102,6 +102,7 @@
                               :now                              true
                               :regex/lookaheads-and-lookbehinds false
                               :rename                           true
+                              :row-generators                   true
                               :schemas                          true
                               :set-timezone                     true
                               :split-part                       true

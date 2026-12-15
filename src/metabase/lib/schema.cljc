@@ -350,6 +350,13 @@
                           ((every-pred :page :limit) stage) (dissoc :limit)))}
    (complement (every-pred :page :limit))])
 
+(mr/def ::source-sequence
+  "A stage source of one integer column, `:column-name` or `n`, with the rows 0, 1, ..., `:count` - 1, in no
+  particular order. Only databases with the `:row-generators` feature can run it."
+  [:map {:closed true, :decode/normalize common/normalize-map}
+   [:count       pos-int?]
+   [:column-name {:optional true} [:ref ::common/non-blank-string]]])
+
 (mr/def ::stage.mbql
   [:and
    [:merge
@@ -368,6 +375,7 @@
      [:source-table       {:optional true} [:ref ::id/table]]
      [:source-card        {:optional true} [:ref ::id/card]]
      [:source-cte         {:optional true} [:ref ::common/uuid]]
+     [:source-sequence    {:optional true} [:ref ::source-sequence]]
      [:page               {:optional true} [:ref ::page]]
      [:limit              {:optional true} nat-int?]
      [:pivot              {:optional true} [:ref ::pivot]]]]
@@ -399,7 +407,7 @@
         ((some-fn :lib/type #(get % "lib/type")) stage)
         stage
 
-        ((some-fn :source-table :source-card :source-cte) stage)
+        ((some-fn :source-table :source-card :source-cte :source-sequence) stage)
         (assoc stage :lib/type :mbql.stage/mbql)
 
         (:native stage)
@@ -438,10 +446,11 @@
            :json-schema   {}}
    [:mbql.stage/native [:fn {:error/message "Initial native stage"} map?]]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Initial MBQL stage must have exactly one of :source-table, :source-card, or :source-cte"}
+                        {:error/message (str "Initial MBQL stage must have exactly one of :source-table, :source-card,"
+                                             " :source-cte, or :source-sequence")}
                         (fn [stage]
                           (= 1 (count (filter #(contains? stage %)
-                                              [:source-table :source-card :source-cte]))))]]])
+                                              [:source-table :source-card :source-cte :source-sequence]))))]]])
 
 (mr/def ::stage.additional
   [:multi {:dispatch      lib-type
@@ -449,8 +458,9 @@
            :json-schema   {}}
    [:mbql.stage/native (mu/never {:error/message "Native stages are only allowed as the first stage of a query or join."})]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Only the initial stage of a query can have a :source-table, :source-card, or :source-cte"}
-                        (complement (some-fn :source-table :source-card :source-cte))]]])
+                        {:error/message (str "Only the initial stage of a query can have a :source-table, :source-card,"
+                                             " :source-cte, or :source-sequence")}
+                        (complement (some-fn :source-table :source-card :source-cte :source-sequence))]]])
 
 (defn- visible-join-alias?-fn
   "Apparently you're allowed to use a join alias for a join that appeared in any previous stage or the current stage, or

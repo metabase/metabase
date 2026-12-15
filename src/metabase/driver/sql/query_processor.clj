@@ -2211,6 +2211,22 @@
       (throw (ex-info (tru "No CTE registered for UUID {0}" source-cte-uuid)
                       {:uuid source-cte-uuid, :known (set (keys aliases))})))))
 
+;;; ------------------------------------------------- source-sequence ------------------------------------------------
+
+(defmulti sequence->honeysql
+  "HoneySQL for a relation of one integer column named `column-name`, with the rows 0, 1, ..., `row-count` - 1 in any
+  order: the source of a stage with a `:source-sequence`. Implement it for a driver that supports
+  `:row-generators`; there is no default."
+  {:added "0.67.0", :arglists '([driver row-count column-name])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod apply-top-level-clause [:sql :source-sequence]
+  [driver _top-level-clause honeysql-form {source-sequence :source-sequence}]
+  (let [relation     (sequence->honeysql driver (:count source-sequence) (lib/sequence-column-name source-sequence))
+        source-alias (->honeysql driver (h2x/identifier :table-alias source-query-alias))]
+    (update honeysql-form :from (fnil conj []) [relation [source-alias]])))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Building the HoneySQL Form                                           |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -2226,7 +2242,8 @@
             #(vector %2 %1)
             ;; `:pivot` runs AFTER `:order-by` so it can prepend its `GROUPING(...) ASC` primary sort to the existing
             ;; ORDER BY entries.
-            [:source-table :source-cte :breakout :aggregation :fields :filter :filters :joins :order-by :pivot :page :limit])))
+            [:source-table :source-cte :source-sequence :breakout :aggregation :fields :filter :filters :joins :order-by
+             :pivot :page :limit])))
 
 (defn- query->keys-in-application-order
   "Return the keys present in an MBQL `inner-query` in the order they should be processed."
@@ -2515,6 +2532,11 @@
     (cond-> hsql
       (and (map? hsql) (seq @ctes)) (assoc :with @ctes))))
 
+(defn- hoisted-user-ctes
+  "The `WITH` tuples of `user-tuples`, each after the CTEs its body declares."
+  [user-tuples]
+  (into [] (mapcat #(:with (hoist-ctes {:with [%]}))) user-tuples))
+
 (defn- assign-cte-names
   "Gives each stage that compiles to a CTE a unique `::cte-name`. Walks every `:stages` vector in the query —
   top-level, inside joins, inside CTE bodies, and inside set-operation branches — and tags the compiled-stage range
@@ -2635,10 +2657,12 @@
         (set-cte-aliases! (if user-ctes?
                             (build-cte-aliases all-ctes (keep ::cte-name (all-stages query')))
                             {}))
-        (let [main-hsql   (compile-query-like driver query')
-              user-tuples (when user-ctes? (compile-user-ctes driver all-ctes))]
-          (hoist-ctes (cond-> main-hsql
-                        user-ctes? (update :with #(into (vec user-tuples) %))))))
+        ;; Every CTE has to come after the CTEs it reads. A user CTE reads only other user CTEs, which
+        ;; [[all-user-ctes]] sorts, and what its own body declares. A stage CTE, including one hoisted out of a
+        ;; multi-stage join, can read any user CTE, so the user CTEs all come first.
+        (let [main-hsql (hoist-ctes (compile-query-like driver query'))]
+          (cond-> main-hsql
+            user-ctes? (update :with #(into (hoisted-user-ctes (compile-user-ctes driver all-ctes)) %)))))
 
       user-ctes?
       (throw (ex-info (tru "Driver {0} does not support :ctes" driver)

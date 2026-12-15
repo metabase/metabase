@@ -2232,6 +2232,7 @@
      [:source-query {:optional true} [:ref ::SourceQuery]]
      [:source-table {:optional true} [:ref ::SourceTable]]
      [:source-cte   {:optional true} [:ref :metabase.lib.schema.common/uuid]]
+     [:source-sequence {:optional true} [:ref :metabase.lib.schema/source-sequence]]
      [:aggregation  {:optional true} [:ref ::Aggregations]]
      [:breakout     {:optional true} [:ref ::Breakouts]]
      [:expressions  {:optional true} [:ref ::Expressions]]
@@ -2266,9 +2267,10 @@
    ;; CONSTRAINTS
    ;;
    [:fn
-    {:error/message "Query must specify exactly one of `:source-table`, `:source-query`, or `:source-cte`."}
+    {:error/message (str "Query must specify exactly one of `:source-table`, `:source-query`, `:source-cte`, or"
+                         " `:source-sequence`.")}
     (fn [query]
-      (= 1 (count (select-keys query [:source-query :source-table :source-cte]))))]
+      (= 1 (count (select-keys query [:source-query :source-table :source-cte :source-sequence]))))]
    [:ref ::RemoveFieldRefsFromFieldsAlreadyInBreakout]
    ;; `disallowed-keys` will remove these keys if we see them automatically during normalization.
    (lib.schema.common/disallowed-keys

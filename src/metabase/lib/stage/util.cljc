@@ -16,7 +16,7 @@
   [query        :- ::lib.schema/query
    stage-number :- :int]
   (-> (lib.util/query-stage query stage-number)
-      (dissoc :source-table :source-card :source-cte)
+      (dissoc :source-table :source-card :source-cte :source-sequence)
       (->> (m/filter-keys simple-keyword?))
       not-empty
       boolean))

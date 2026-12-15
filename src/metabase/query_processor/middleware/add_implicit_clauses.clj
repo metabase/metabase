@@ -31,7 +31,8 @@
   expressions defined in the stage."
   [query :- ::lib.schema/query
    path  :- ::lib.walk/path
-   {source-table-id :source-table, source-cte-uuid :source-cte, :as stage} :- ::lib.schema/stage]
+   {source-table-id :source-table, source-cte-uuid :source-cte, source-sequence :source-sequence, :as stage}
+   :- ::lib.schema/stage]
   (when (should-add-implicit-fields? stage)
     (let [cols        (cond
                         source-table-id
@@ -41,6 +42,9 @@
                         (for [col (lib/returned-columns
                                    (lib.cte/query-for-cte-body query (lib.cte/find-cte query source-cte-uuid)))]
                           (lib/update-keys-for-col-from-previous-stage col))
+
+                        source-sequence
+                        (lib/sequence-columns source-sequence)
 
                         :else
                         (for [col (lib.walk/apply-f-for-stage-at-path

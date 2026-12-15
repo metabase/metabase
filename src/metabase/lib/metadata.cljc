@@ -211,11 +211,12 @@
 
 (defn- pipeline-stage-0-reachable?
   "A pipeline query-like (has `:stages`) is editable iff stage 0's source is reachable in `query`'s metadata — a
-  `:source-table`, a `:source-card`, a `:source-cte` declared on this query-like, or a native stage on a database
-  with write permissions."
+  `:source-table`, a `:source-card`, a `:source-cte` declared on this query-like, a `:source-sequence`, or a native
+  stage on a database with write permissions."
   [query query-like]
-  (let [{:keys [source-table source-card source-cte] :as stage0} (first (:stages query-like))]
-    (or (and source-table (table query source-table))
+  (let [{:keys [source-table source-card source-cte source-sequence] :as stage0} (first (:stages query-like))]
+    (or (some? source-sequence)
+        (and source-table (table query source-table))
         (and source-card  (card  query source-card))
         (and source-cte   (some #(= (:lib/uuid %) source-cte) (:ctes query-like)))
         (and

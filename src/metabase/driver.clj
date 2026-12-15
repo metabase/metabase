@@ -1187,6 +1187,10 @@
     ;; native query references with `{{#123}}`, always compile with nested subselects.
     :stage-ctes
     ;;
+    ;; Can this driver compile a stage whose source is a sequence of integers, a `:source-sequence`? A `:sql` driver
+    ;; that says yes implements [[metabase.driver.sql.query-processor/sequence->honeysql]].
+    :row-generators
+    ;;
     ;; Does this driver support `UNION ALL` compiled from a `:set-operation` MBQL query with `:op :union-all`?
     :set-operations/union-all
     ;;
