@@ -180,9 +180,11 @@
 
 (defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
-  (search.index/maybe-create-pending!)
+  (when-not (search.index/maybe-create-pending!)
+    (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
   (u/prog1 (populate-index! :search/reindexing)
-    (search.index/activate-table!)))
+    (when-not (search.index/activate-table!)
+      (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)})))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))

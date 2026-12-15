@@ -171,6 +171,21 @@
 
 (defn- ids [xs] (set (map str xs)))
 
+(deftest ^:synchronized failed-worktree-batch-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (do-with-worktree-index!
+       (fn [_]
+         (let [active (search.index/active-table)]
+           (mt/with-temp [:model/Card _ {:name "Failed worktree batch"}]
+             (mt/with-dynamic-fn-redefs [search.index/safe-batch-upsert! (constantly nil)]
+               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to populate"
+                                     (search/build-worktree-index!))))
+             (is (= active (search.index/active-table)))
+             (search/build-worktree-index!)
+             (is (not= active (search.index/active-table))))))))))
+
 (deftest ^:synchronized worktree-index-documents-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     ;; outside the transaction of `mt/with-temp`, which would roll main's index metadata back

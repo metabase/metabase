@@ -554,6 +554,7 @@
   ;; An activation between the two reads leaves the entries out of the table it made active, until they change again
   ;; or the next reindex.
   (let [reindexing? (some? reindex-table)
+        commit?     (and reindexing? (not search.ingestion/*force-sync*))
         do-writes   (fn []
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
@@ -568,10 +569,10 @@
                                         (or active-updated pending-updated)))]
                         (when updated
                           (u/prog1 (->> entries (map :model) frequencies)
-                            (when reindexing?
+                            (when commit?
                               (search.db/commit!))
                             (log/trace "indexed documents for " <>)))))]
-    (if reindexing?
+    (if commit?
       ;; New connection used for performing the updates which commit periodically without impacting any outer transactions.
       (t2/with-connection [_conn (mdb/data-source)]
         (do-writes))
@@ -582,15 +583,24 @@
    Context should be :search/updating or :search/reindexing to help control how to manage the updates"
   [context document-reducible]
   (tracing/with-span :search "search.appdb.index-docs" {:search/context (name context)}
-    (let [reindexing?   (and (= :search/reindexing context) (not search.ingestion/*force-sync*))
+    (let [worktree-build? (and (= :search/reindexing context) (mdb/non-default-worktree?))
+          reindexing?     (and (= :search/reindexing context) (not search.ingestion/*force-sync*))
           ;; Capture the destination table ONCE for the whole reindex: the pending table when a rebuild is
           ;; staging one, otherwise the active table (initial creation populates the freshly-activated table
           ;; directly, with no pending). Resolving this per batch is unsafe -- a concurrent TTL resync of the
           ;; tracked tables can transiently blank :pending, which would otherwise flip the write target to the
           ;; live active table mid-rebuild and silently drop documents from the index we are about to activate.
-          reindex-table (when reindexing? (or (pending-table) (active-table)))]
+          reindex-table   (cond
+                            worktree-build? (or (pending-table)
+                                                (throw (ex-info "Missing pending worktree search index"
+                                                                {:worktree-id (mdb/worktree-id)})))
+                            reindexing?     (or (pending-table) (active-table)))]
       (transduce (comp (partition-all insert-batch-size)
-                       (map (partial batch-update! reindex-table)))
+                       (map (fn [batch]
+                              (or (batch-update! reindex-table batch)
+                                  (when worktree-build?
+                                    (throw (ex-info "Failed to populate worktree search index"
+                                                    {:table reindex-table})))))))
                  (partial merge-with +)
                  document-reducible))))
 
