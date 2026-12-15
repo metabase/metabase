@@ -891,9 +891,9 @@
                                           {:model "dashboard", :id 1, :name "Overview"}]))
       (testing "A separate lookup could miss a concurrent insert that hasn't committed yet"
         (t2/with-call-count [call-count]
-          (is (= 2 (search.db/delete-index-rows! table "card" [1 "2" "3"])))
+          (is (= 2 (specialization/delete-rows! table "card" [1 "2" "3"])))
           (is (= 1 (call-count)))))
-      (is (= 0 (search.db/delete-index-rows! table "card" [1])))
+      (is (= 0 (specialization/delete-rows! table "card" [1])))
       (is (= #{["dashboard" "1"] ["card" "4"]} (t2/select-fn-set (juxt :model :model_id) table))))))
 
 (deftest nullable-timestamps-stay-null-test

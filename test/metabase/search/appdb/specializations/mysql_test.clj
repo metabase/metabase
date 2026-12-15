@@ -38,7 +38,7 @@
       (index-documents! [{:model "card", :id 1, :name "Renamed orders"}])
       (is (= 2 (search.db/index-entry-count table)))
       (is (= "Renamed orders" (:name (search.db/index-row table "card" "1"))))
-      (search.db/delete-index-rows! table "card" ["1"])
+      (specialization/delete-rows! table "card" ["1"])
       (is (= 1 (search.db/index-entry-count table))))))
 
 (deftest delete-during-index-creation-test
@@ -50,7 +50,7 @@
       (t2/query [(format "DROP INDEX %1$s_identity_idx ON %1$s" (name table))])
       (mt/with-partition-size 1
         (t2/with-call-count [call-count]
-          (is (= 2 (search.db/delete-index-rows! table "card" [1 2])))
+          (is (= 2 (specialization/delete-rows! table "card" [1 2])))
           (is (= 4 (call-count)) "Each batch tries the identity index and retries once without the hint"))))))
 
 (deftest delete-concurrent-insert-test
@@ -67,8 +67,8 @@
       (try
         (is (true? (deref inserted 5000 false)))
         (let [deletion (future
-                         (deliver unrelated (search.db/delete-index-rows! table "card" [2]))
-                         (search.db/delete-index-rows! table "card" [1]))]
+                         (deliver unrelated (specialization/delete-rows! table "card" [2]))
+                         (specialization/delete-rows! table "card" [1]))]
           (is (= 0 (deref unrelated 5000 ::timeout)))
           (is (= ::blocked (deref deletion 200 ::blocked)))
           (deliver commit true)

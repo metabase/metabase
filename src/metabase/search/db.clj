@@ -5,7 +5,6 @@
    [honey.sql.helpers :as sql.helpers]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
-   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.collections.curation :as collections.curation]
    [metabase.collections.schema :as collections.schema]
    [metabase.funnysql.schema :as funnysql.schema]
@@ -301,33 +300,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn- delete-index-batch! :- nat-int?
-  [table :- :keyword
-   model :- :string
-   ids   :- [:sequential :string]]
-  (let [query {:delete-from table
-               :where       [:and [:= :model model] [:in :model_id ids]]}]
-    (if (= :mysql (mdb/db-type))
-      ;; MariaDB 10.6 can scan (model, archived) and wait on unrelated records even at READ COMMITTED.
-      (let [index (keyword (str (name table) "_identity_idx"))]
-        (try
-          (t2/query-one (assoc query :delete-from [table :s {:force-index index}]))
-          (catch Exception e
-            ;; A pending table is visible between CREATE TABLE and CREATE UNIQUE INDEX.
-            (if (= :index-not-found (sql-errors/error-kind e))
-              (t2/query-one query)
-              (throw e)))))
-      (t2/query-one query))))
-
-(mu/defn delete-index-rows! :- nat-int?
-  "Delete the rows of the search index `table` for `model` and `model-ids` and return the number deleted."
-  [table     :- [:or :keyword :string]
-   model     :- [:or :keyword :string]
-   model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
   ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
-  (mdb/sum-batched mdb/delete-partition-size
-                   (partial delete-index-batch! (keyword table) (name model))
-                   (map str model-ids)))
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
