@@ -139,6 +139,51 @@ describe("readRepositoryResource", () => {
     ]);
   });
 
+  it("returns the form settings of an action, its visualization_settings, with its kind and table id", async () => {
+    const { resource } = setup({
+      files: {
+        [`${APP_FOLDER}/add_team.yaml`]: `${APP_ACTION_YAML}visualization_settings:
+  fields:
+    id:
+      id: id
+      hidden: true
+    name:
+      id: name
+      hidden: false
+      defaultValue: New team
+`,
+      },
+      model: "action",
+      entityId: ACTION_ENTITY_ID,
+    });
+
+    await expect(resource).resolves.toEqual({
+      kind: "row/create",
+      table_id: 15,
+      visualization_settings: {
+        fields: {
+          id: { id: "id", hidden: true },
+          name: { id: "name", hidden: false, defaultValue: "New team" },
+        },
+      },
+    });
+  });
+
+  it("leaves out visualization_settings that are not an object", async () => {
+    const { resource } = setup({
+      files: {
+        [`${APP_FOLDER}/add_team.yaml`]: `${APP_ACTION_YAML}visualization_settings: null\n`,
+      },
+      model: "action",
+      entityId: ACTION_ENTITY_ID,
+    });
+
+    await expect(resource).resolves.toEqual({
+      kind: "row/create",
+      table_id: 15,
+    });
+  });
+
   it.each([
     {
       where: "another app's collection",

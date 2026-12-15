@@ -19,8 +19,9 @@ export interface ResourceMiddlewareOptions {
 }
 
 /**
- * Serves a question's query, with the instance's ids, or an implicit action's kind and table id, read from the
- * repository's YAML files. It calls the instance with the API key, so it answers only the requests `mayRelay` takes.
+ * Serves a question's query, with the instance's ids, or an implicit action's kind, table id and form settings, read
+ * from the repository's YAML files. It calls the instance with the API key, so it answers only the requests `mayRelay`
+ * takes.
  */
 export const getResourceMiddleware =
   ({

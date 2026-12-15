@@ -93,6 +93,9 @@ const readAction: ReadResource = async (entity, toInstanceQuery) => {
   return {
     kind: implicit.kind,
     table_id: firstEntity(tableQuery.stages)?.["source-table"],
+    ...(isEntity(entity.visualization_settings)
+      ? { visualization_settings: entity.visualization_settings }
+      : {}),
   };
 };
 
