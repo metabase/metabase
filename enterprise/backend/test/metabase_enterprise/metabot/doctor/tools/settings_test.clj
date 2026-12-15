@@ -129,7 +129,19 @@
       (mt/with-temporary-setting-values [notification-link-base-url "https://me:pw@metabase.example.com/base?token=abc"]
         (is (= (str "- notification-link-base-url = \"https://metabase.example.com/base?[query not shown]\"; saved "
                     "in Metabase; internal")
-               (plain-line :notification-link-base-url)))))))
+               (plain-line :notification-link-base-url))))))
+  (testing "a password with an `@`, a `/` or a `?` does not show in part"
+    (doseq [[text expected] {"https://me:p@ssw0rd@host/a.git"    "https://host/a.git"
+                             "https://u:p/w@host.com/x"          "https://host.com/x"
+                             "https://u:p?w@host.com/x?a=b"      "https://host.com/x?[query not shown]"
+                             "https://metabase.example.com/base" "https://metabase.example.com/base"
+                             "see \"https://u:pw@a.example.com\" or https://b.example.com/x"
+                             "see \"https://a.example.com\" or https://b.example.com/x"}]
+      (is (= expected (#'doctor.settings/without-url-credentials text)))))
+  (testing "an `@` in the path or the query string removes the part of the URL before it"
+    (is (= "https://acme/post" (#'doctor.settings/without-url-credentials "https://medium.com/@acme/post")))
+    (is (= "https://example.com"
+           (#'doctor.settings/without-url-credentials "https://host.com/a?email=me@example.com")))))
 
 (deftest value-in-effect-test
   (testing "a value that a getter computes when nothing sets the setting"
