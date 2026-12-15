@@ -105,10 +105,20 @@
   [entity-name]
   (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
 
+(defn- auth-method-name
+  "The auth method of a webhook, by its name in the webhook form. The form stores Basic, Bearer and API Key all as the
+  `auth-method` `header`, and the choice of the admin in `fe-form-type`. The send reads only `auth-method`, so that
+  value shows when it is not `header`, or when the form did not set up the webhook."
+  [{:keys [auth-method fe-form-type]}]
+  (or (when (= "header" auth-method)
+        (get {"basic" "Basic", "bearer" "Bearer", "api-key" "API Key"} fe-form-type))
+      auth-method
+      "none"))
+
 (defn- webhook-line [{channel-name :name :keys [id active details]}]
   (str "- " (quoted-name channel-name) " (channel id " id "), " (if active "active" "inactive")
        ", sends to " (url-origin (:url details))
-       ", auth method " (or (:auth-method details) "none")))
+       ", auth method " (auth-method-name details)))
 
 (defn- webhook-lines []
   (let [webhooks (sort-by :id (filter #(= :channel/http (:type %)) (models.channel/channels)))]
