@@ -644,23 +644,30 @@
   (or (instance? SQLTimeoutException e)
       (contains? #{user-canceled-error-code exceeded-time-limit-error-code} (.getErrorCode e))))
 
+(defn- into-from-statement
+  "Run `sql` as a plain statement and pour its rows through `xform` into `to`."
+  [driver ^Connection conn ^String sql to xform]
+  ;; The Presto client runs a prepared statement as PREPARE, EXECUTE and DEALLOCATE; a plain one is one query.
+  (with-open [stmt (sql-jdbc.execute/statement driver conn)
+              rs   (sql-jdbc.execute/execute-statement! driver stmt sql)]
+    (into to xform (jdbc/reducible-result-set rs {}))))
+
 (defn- schema-tables
-  "Return a reducible of table metadata in the given catalog and schema."
+  "Return table metadata for the given catalog and schema."
   [driver conn catalog schema]
-  (let [sql (describe-schema-sql driver catalog schema)]
-    (log/tracef "Listing tables in %s.%s" catalog schema)
-    (eduction (map (fn [{table-name :table}]
-                     {:name table-name, :schema schema}))
-              (jdbc/reducible-query {:connection conn} sql))))
+  (log/tracef "Listing tables in %s.%s" catalog schema)
+  (into-from-statement driver conn (describe-schema-sql driver catalog schema)
+                       []
+                       (map (fn [{table-name :table}]
+                              {:name table-name, :schema schema}))))
 
 (defn- catalog-schemas
   "Return the schema names to sync in the given catalog."
   [driver conn catalog]
-  (let [sql (describe-catalog-sql driver catalog)]
-    (log/tracef "Listing schemas in catalog %s" catalog)
-    (into []
-          (comp (map :schema) (remove excluded-schemas))
-          (jdbc/reducible-query {:connection conn} sql))))
+  (log/tracef "Listing schemas in catalog %s" catalog)
+  (into-from-statement driver conn (describe-catalog-sql driver catalog)
+                       []
+                       (comp (map :schema) (remove excluded-schemas))))
 
 (defn- probe-abort-error
   [^Throwable e cleanup?]
@@ -721,10 +728,7 @@
          (log/tracef "Running statement in describe-table for %s.%s.%s" catalog schema table-name)
          {:schema schema
           :name   table-name
-          :fields (into
-                   #{}
-                   (map-indexed column->field)
-                   (jdbc/reducible-query {:connection conn} sql))})))))
+          :fields (into-from-statement driver conn sql #{} (map-indexed column->field))})))))
 
 ;;; The Presto JDBC driver DOES NOT support the `.getImportedKeys` method so just return `nil` here so the `:sql-jdbc`
 ;;; implementation doesn't try to use it.
