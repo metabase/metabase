@@ -14,10 +14,8 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.sync.core :as sync]
-   [metabase.sync.util :as sync-util]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (defn- copy-place
@@ -37,9 +35,12 @@
         (ws.db/table-remappings-of-database database-id)))
 
 (defn- target-columns
-  "The top-level Fields of `table`, active or not, as the column metadata of sync, ordered by position."
+  "The top-level Fields of `table`, active or not, as the column metadata of sync: the active ones first, each group
+  ordered by position."
   [table]
-  (vec (for [{:keys [name database_type base_type database_position]} (ws.db/stored-top-level-fields (:id table))]
+  ;; of two Fields whose names differ only in case, the active one is matched first, and gets the column of the copy
+  (vec (for [{:keys [name database_type base_type database_position]}
+             (sort-by (complement :active) (ws.db/stored-top-level-fields (:id table)))]
          {:name              name
           :database-type     (not-empty database_type)
           :base-type         base_type
@@ -102,20 +103,6 @@
         (map (juxt :remapping_target_field_id identity))
         (ws.db/copy-fields field-ids (app-db/copies-worktree-id))))
 
-(defn- refingerprint-copy-field!
-  "Refingerprint `field`, as this thread reads it, from the copy that it shows a column of, save the fingerprint to
-  `copy-field`, the Field of that column with its `:id` and link columns, and return the stats, or the Exception that
-  it threw."
-  [field copy-field]
-  (sync-util/with-error-handling (format "Error refingerprinting the copy of field %s"
-                                         (sync-util/name-for-logging field))
-    (let [;; the sample reads the copy, which the remapping of the Table of `field` names
-          {:keys [rows stats]} (database-routing/with-anonymous-router-access
-                                 (sync/field-fingerprint field (field/table field)))]
-      (app-db/with-copy-rows-scope (:remapping_worktree_id copy-field)
-        (field/update-fields! (mapv #(assoc % :id (:id copy-field)) rows)))
-      stats)))
-
 (defenterprise call-refingerprinting-field
   "Refingerprints the column of the copy that `field` shows when a linked remapping shows one, with the types of
   `field` as this thread reads them, on the stored Field of that column, and calls `refingerprint!` otherwise. Not
@@ -124,7 +111,7 @@
   [field refingerprint!]
   (if-let [copy-field (when (app-db/worktree-copies?)
                         (get (copy-fields #{(:id field)}) (:id field)))]
-    (refingerprint-copy-field! field copy-field)
+    (sync/refingerprint-field! field copy-field)
     (refingerprint!)))
 
 (defenterprise linked-remappings-of-database

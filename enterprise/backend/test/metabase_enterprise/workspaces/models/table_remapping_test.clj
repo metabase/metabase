@@ -77,7 +77,7 @@
                                                                       :base_type     :type/Text
                                                                       :database_type "TEXT"}
                                                                      columns)))
-            ;; a synced copy, which a link takes; an unlink deletes it, so each link below gets one of its own
+            ;; a synced copy, which a link takes; the end of the link deletes it, so each link below gets one of its own
             copy!     (fn []
                         (mdb/with-copy-rows-scope w
                           (let [copy   (t2/insert-returning-pk! :model/Table {:db_id  db,     :schema "PUBLIC"
@@ -111,16 +111,11 @@
             (link! copy)
             (is (= (assoc linked x-production [w production])
                    (field-links db)))))
-        (testing "an unlink deletes the rows of the copy"
-          (table-remapping/unlink-table-remappings! [remapping])
-          (is (= {} (field-links db)))
-          (is (= #{target} (table-ids db))))
-        (testing "so does pointing a linked TableRemapping at another copy"
-          (link! (:copy (copy!)))
+        (testing "pointing a linked TableRemapping at another copy deletes the rows of the copy"
           (table-remapping/upsert-table-remapping! db {:schema "PUBLIC" :table "ORDERS"} {:schema "WS3" :table "ORDERS"})
           (is (= {} (field-links db)))
           (is (= #{target} (table-ids db))))
-        (testing "and the delete of a linked TableRemapping"
+        (testing "and so does the delete of a linked TableRemapping"
           (let [{:keys [copy linked]} (copy!)]
             (link! copy)
             (testing "premise: the link marked them"
@@ -232,11 +227,10 @@
                        (events.tu/statement-count! #(ws.db/link-table-remappings! links (t/offset-date-time))))
             counts   (fn [table-count field-count]
                        (let [links (links! table-count field-count)
-                             ids   (mapv :id links)
                              link  #(events.tu/statement-count! (fn [] (table-remapping/link-table-remappings! links)))]
                          {:link   (- (link) (updates links))
                           :relink (- (link) (updates links))
-                          :unlink (events.tu/statement-count! #(table-remapping/unlink-table-remappings! ids))}))]
+                          :delete (events.tu/statement-count! #(table-remapping/delete-table-remappings-of-database! db))}))]
         (counts 1 1)
         (let [few (counts 2 2)]
           (testing "with more TableRemappings"

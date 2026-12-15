@@ -803,6 +803,18 @@
         (run! delete-level! (deepest-first fields)))))
   nil)
 
+(mu/defn set-copy-links! :- :nil
+  "Write `links` on the Fields of copies of tables in a workspace: for each, its worktree and the top-level Field that
+  it stands in for, or nil. A plain write that publishes no event: it changes no column that a reader of a Field gets."
+  [links :- [:sequential ::warehouse-schema.db/field-copy-link]]
+  (warehouse-schema.db/set-field-copy-links! links))
+
+(mu/defn clear-copy-links-of-tables! :- :nil
+  "Clear, on the Fields of the Tables of copies with `table-ids`, the Field that each stands in for, as
+  [[set-copy-links!]] wrote it. They stay rows of a copy."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (warehouse-schema.db/clear-field-copy-links-of-tables! table-ids))
+
 (mu/defn delete-fields-for-databases! :- :nil
   "Delete the Fields of the Tables of the Databases with `database-ids`, as those Databases are deleted, without reading
   them or publishing events: the childless ones first, one statement per level of nesting, and none at all when the

@@ -146,8 +146,10 @@
 
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes. Checks if can connect to database, returning
-  `:sync/no-connection` if not."
-  [field :- ::warehouse-schema.schema/field]
+  `:sync/no-connection` if not. Saves the fingerprint on `copy-field`, when given, as
+  [[sync.fingerprint/refingerprint-field!]] does."
+  [field      :- ::warehouse-schema.schema/field
+   copy-field :- [:maybe [:map [:id ::lib.schema.id/field] [:remapping_worktree_id pos-int?]]]]
   (let [database (driver.u/lib-database (:db_id (field/table field)))]
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
@@ -158,5 +160,7 @@
       (sync-util/with-error-handling (format "Error refingerprinting field %s"
                                              (sync-util/name-for-logging field))
         (database-routing/with-anonymous-router-access
-          (sync.fingerprint/refingerprint-field! field)))
+          (if copy-field
+            (sync.fingerprint/refingerprint-field! field copy-field)
+            (sync.fingerprint/refingerprint-field! field))))
       :sync/no-connection)))

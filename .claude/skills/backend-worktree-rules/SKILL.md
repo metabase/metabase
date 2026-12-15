@@ -143,34 +143,33 @@ describing the warehouse.
   compare no names and do not read `table_remapping`. The Table of a target takes the copy's `active` and sync state; a
   top-level Field of a target takes the matched copy Field's warehouse columns, analysis and `active`. Copy rows are
   not rows of their own there. A worktree with no row in `remote_sync_worktree` reads no Table and no Field.
-- `:model/Table` and `:model/Field` leave the link columns out of the rows they read, and the change log, SerDes and
-  the audit log skip them; `metabase-enterprise.workspaces.db` reads and writes them on the tables, without the model
-  hooks, in `mdb/with-all-worktrees-scope`, which filters no row: it reads the rows of targets and of the copies of
-  any worktree together. The link writes only the copy's rows, in its transaction, for the Fields that the two Tables
-  have then: each top-level Field of the copy names the top-level Field of the target that sync matches to it by name
-  (`sync/match-fields`: the exact name, then the lower-cased name), or none. One `UPDATE` with `CASE` per partition
-  writes each table. The link marks the copy's Table active. An unlink, and the delete or repointing of a linked
-  remapping, deletes the copy's Table with its Fields (`table/delete-tables!`, in the scope of the copies of its
-  worktree), so that no row of a copy outlives its remapping. A Field
-  that either Table gets after the link reads as stored until the next link.
+- `:model/Table` and `:model/Field` leave the link columns out of the rows they read, and the change log, SerDes and the
+  audit log skip them; `metabase-enterprise.workspaces.db` reads and writes them on the tables, without the model hooks,
+  in `mdb/with-all-worktrees-scope`, which filters no row: it reads the rows of targets and of the copies of any
+  worktree together. The link writes only the copy's rows, in its transaction, for the Fields that the two Tables have
+  then: each top-level Field of the copy names the top-level Field of the target that sync matches to it by name
+  (`sync/match-fields`: the exact name, then the lower-cased name, the active Field before a retired one), or none. One
+  `UPDATE` with `CASE` per partition writes each table. The link marks the copy's Table active. The delete or repointing
+  of a linked remapping ends the link, and deletes the copy's Table with its Fields (`table/delete-tables!`, in the
+  scope of the copies of its worktree), so that no row of a copy outlives its remapping. A Field that either Table gets
+  after the link reads as stored until the next link.
 - A column that only the copy has is a Field of the target too: `sync-copy!` (below) inserts an inactive Field of the
-  target for it (`sync/ensure-fields!`) before the link, which reads active while the copy has the column, and which an
-  unlink leaves. A column that only the target has gets an inactive Field of the copy in the same way, which a later
-  sync of the copy leaves inactive and makes active when the copy gets the column. So each Field view is one
+  target for it (`sync/ensure-fields!`) before the link, which reads active while the copy has the column, and which the
+  end of the link leaves. A column that only the target has gets an inactive Field of the copy in the same way, which a
+  later sync of the copy leaves inactive and makes active when the copy gets the column. So each Field view is one
   `select` over `metabase_field`: keep it without `UNION ALL`, which makes a join through it read every Field.
-- Only the write functions of `metabase-enterprise.workspaces.models.table-remapping` link and unlink
-  (`link-table-remappings!`, `unlink-table-remappings!`), and only they write `remapping_target_table_id` and
-  `remapping_target_field_id`; a copy's row gets `remapping_worktree_id` at its insert, from the copy-rows scope. A
-  link, an unlink and the delete of a linked remapping publish the update event of the target Table with no changed
-  column.
-  `metabase-enterprise.workspaces.table-copy/sync-copy!` syncs a copy, in the scope of the copies of the thread's
-  worktree, and links it. It has no test of the driver. No transform run calls it yet.
+- Only the write functions of `metabase-enterprise.workspaces.models.table-remapping` link (`link-table-remappings!`)
+  and end a link (the upsert that repoints a remapping, and the deletes), and only they write
+  `remapping_target_table_id` and `remapping_target_field_id`; a copy's row gets `remapping_worktree_id` at its insert,
+  from the copy-rows scope. A link and the end of a link publish the update event of the target Table with no changed
+  column. `metabase-enterprise.workspaces.table-copy/sync-copy!` syncs a copy, in the scope of the copies of the
+  thread's worktree, and links it. It has no test of the driver. No transform run calls it yet.
 - Without copies, a scope of one worktree reads the stored Table and Field rows with a filter on
   `remapping_worktree_id is null`, which keeps every row of a copy out; the filter is always on, so a copy row of
   another worktree never reads as a Table of its own.
 - The workspace remapping store (`metabase-enterprise.workspaces.remapping.core`) reads the remappings of the worktree
-  that the thread follows, so the QP and the native SQL rewrite follow them; it writes in the thread's worktree. Functions
-  that read every worktree say so in their name and bind `mdb/with-all-worktrees-scope`, such as
+  that the thread follows, so the QP and the native SQL rewrite follow them; it writes in the thread's worktree.
+  Functions that read every worktree say so in their name and bind `mdb/with-all-worktrees-scope`, such as
   `database-ids-with-remappings-in-any-worktree`.
 - `mdb/with-stored-rows-scope` reads and writes the stored rows that describe the warehouse, in the default worktree:
   no copy in the place of its target, and no row of a copy (a filter on

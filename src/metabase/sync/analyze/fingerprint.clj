@@ -3,8 +3,10 @@
    used for classification. This fingerprint is saved as a column on the Field it belongs to."
   (:require
    [metabase.analyze.core :as analyze]
+   [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.interface :as sync.interface]
@@ -100,7 +102,7 @@
     (cond-> table
       place (merge (select-keys place [:schema :name])))))
 
-(mu/defn sample-fingerprints
+(mu/defn- sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows: `:rows`, the update rows that save them, and
   `:stats`."
   [table  :- ::warehouse-schema.schema/table
@@ -294,7 +296,14 @@
                                    (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count)))))
 
 (mu/defn refingerprint-field!
-  "Refingerprint a field"
-  [field :- ::warehouse-schema.schema/field]
-  (let [table (field/table field)]
-    (fingerprint-fields! table [field])))
+  "Refingerprint `field` from a sample of its Table, and save the fingerprint on it. With `copy-field`, the Field of a
+  copy of the Table in a workspace that stores the column that `field` shows to this thread, save it on that Field,
+  among the rows of the copies of its worktree."
+  ([field :- ::warehouse-schema.schema/field]
+   (fingerprint-fields! (field/table field) [field]))
+  ([field      :- ::warehouse-schema.schema/field
+    copy-field :- [:map [:id ::lib.schema.id/field] [:remapping_worktree_id pos-int?]]]
+   (let [{:keys [rows stats]} (sample-fingerprints (field/table field) [field])]
+     (app-db/with-copy-rows-scope (:remapping_worktree_id copy-field)
+       (sync.updates/update-fields! (mapv #(assoc % :id (:id copy-field)) rows)))
+     stats)))

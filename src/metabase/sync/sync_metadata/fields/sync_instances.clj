@@ -123,7 +123,8 @@
 
 (defn match-fields
   "The Field of `fields` that each column of `field-metadatas` is, as sync matches them: by exact name first, then by
-  lower-cased name, each Field at most once. A map of column metadata to Field, without the columns with no Field."
+  lower-cased name, where of several Fields it is the [[common/preferred-field]]. Each Field is at most one column. A
+  map of column metadata to Field, without the columns with no Field."
   [field-metadatas fields]
   (let [by-name  (into {} (map (juxt :name identity)) fields)
         by-lower (group-by common/canonical-name fields)
@@ -131,7 +132,8 @@
     (first (reduce (fn [[matched used] m]
                      (if (contains? matched m)
                        [matched used]
-                       (if-let [field (some #(when-not (used (:id %)) %) (by-lower (common/canonical-name m)))]
+                       (if-let [field (common/preferred-field (remove (comp used :id)
+                                                                      (by-lower (common/canonical-name m))))]
                          [(assoc matched m field) (conj used (:id field))]
                          [matched used])))
                    [exact (into #{} (map :id) (vals exact))]

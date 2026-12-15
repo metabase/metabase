@@ -33,6 +33,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.workspaces.core :as workspaces]
    [methodical.core :as methodical]
@@ -165,8 +166,8 @@
   "Clear the rows of the targets on the Tables of the copies of `remappings` and on their Fields."
   [remappings]
   (let [ids (copy-table-ids remappings)]
-    (ws.db/clear-table-links! ids)
-    (ws.db/clear-field-links! ids)))
+    (table/clear-copy-links! ids)
+    (field/clear-copy-links-of-tables! ids)))
 
 (defn- call-on-copies
   "Call `f` with the ids of the Tables with `table-ids` that are part of a copy of one worktree, once for each worktree,
@@ -184,12 +185,12 @@
                                               (into [] (comp (mapcat (juxt :from_table_id :to_table_id)) (distinct))
                                                     links)))]
     (clear-links! (concat earlier links))
-    (ws.db/set-table-links! (mapv (fn [{:keys [from_table_id to_table_id worktree_id]}]
-                                    {:id                        to_table_id
-                                     :remapping_worktree_id     worktree_id
-                                     :remapping_target_table_id from_table_id})
-                                  links))
-    (ws.db/set-field-links! (into [] (mapcat #(field-links % table-id->fields)) links))))
+    (table/set-copy-links! (mapv (fn [{:keys [from_table_id to_table_id worktree_id]}]
+                                   {:id                        to_table_id
+                                    :remapping_worktree_id     worktree_id
+                                    :remapping_target_table_id from_table_id})
+                                 links))
+    (field/set-copy-links! (into [] (mapcat #(field-links % table-id->fields)) links))))
 
 (defn- unlinked!
   "Follow the unlinking of `remappings`, linked TableRemappings as they were before the write that unlinked or deleted
@@ -256,17 +257,6 @@
         (call-on-copies copy-ids (fn [ids] (table/update-tables! (mapv (fn [id] {:id id, :active true}) ids))))
         (call-on-copies (copy-table-ids replaced) table/delete-tables!)
         (table/touch-tables! (mapv :from_table_id links)))))
-  nil)
-
-(mu/defn unlink-table-remappings! :- :nil
-  "Unlink the TableRemappings with `ids` in one transaction: readers see their targets as stored again. Deletes the
-  Tables of their copies with their Fields, and publishes the update event of the Tables of their targets."
-  [ids :- [:sequential ms/PositiveInt]]
-  (when (seq ids)
-    (t2/with-transaction [_conn]
-      (let [linked (ws.db/linked-table-remappings-by-ids ids)]
-        (ws.db/unlink-table-remappings! (mapv :id linked))
-        (unlinked! linked))))
   nil)
 
 (mu/defn delete-table-remapping!

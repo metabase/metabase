@@ -204,14 +204,14 @@
                                                   :remapping_target_table_id orders})
            (is (= [[mdb/default-worktree-id orders]] (stored-links other)))))))))
 
-(deftest an-unlink-changes-only-its-worktree-test
+(deftest a-deleted-remapping-changes-only-its-worktree-test
   (do-with-copies!
-   (fn [{:keys [w2 w3 orders r2]}]
+   (fn [{:keys [w2 w3 a orders]}]
      (let [reads    #(vector (table orders) (fields orders))
            before-3 (in-worktree w3 reads)
            before-1 (reads)]
        (mdb/with-worktree-scope w2
-         (table-remapping/unlink-table-remappings! [r2]))
+         (table-remapping/delete-table-remappings-of-database! a))
        (testing "worktree 2 reads the stored rows, as it has no linked copy"
          (is (= before-1 (in-worktree w2 reads))))
        (testing "worktree 3 and the default worktree read as before"

@@ -11,7 +11,6 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze :as analyze]
    [metabase.sync.analyze.data-sensitivity :as data-sensitivity]
-   [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schema :as sync.schema]
@@ -81,10 +80,16 @@
     (sync.field-values/update-field-values-for-table! table)))
 
 (mu/defn refingerprint-field!
-  "Refingerprint a field, usually after its type changes."
-  [field :- ::warehouse-schema.schema/field]
-  (with-sync-rows
-    (sync.sync/refingerprint-field! field)))
+  "Refingerprint a field, usually after its type changes, from its table in the warehouse, on its stored row. With
+  `copy-field`, the Field of a copy of the table in a workspace that stores the column that `field` shows to this
+  thread: sample as this thread reads, which is the copy, and save the fingerprint on that Field. Returns the stats,
+  the Exception of a failure, or `:sync/no-connection`."
+  ([field :- ::warehouse-schema.schema/field]
+   (with-sync-rows
+     (sync.sync/refingerprint-field! field nil)))
+  ([field      :- ::warehouse-schema.schema/field
+    copy-field :- [:map [:id ::lib.schema.id/field] [:remapping_worktree_id pos-int?]]]
+   (sync.sync/refingerprint-field! field copy-field)))
 
 (mu/defn start-initial-sync!
   "Start the first sync of `database`, which a user created through the API when `previous-database` is nil, or
@@ -159,19 +164,12 @@
 
 (mu/defn match-fields :- [:map-of [:map [:name :string]] [:map [:id ::lib.schema.id/field] [:name :string]]]
   "The Field of `fields` that each column of `columns` is, as sync matches a column to a Field by name: by exact name
-  first, then by lower-cased name, each Field at most once, in the order of `columns`. A map of column to Field,
-  without the columns with no Field. Reads nothing."
+  first, then by lower-cased name, where of several Fields it is the active one, or else the newest. Each Field is at
+  most one column, and the columns choose in their order. A map of column to Field, without the columns with no Field.
+  Reads nothing."
   [columns :- [:sequential [:map [:name :string]]]
-   fields  :- [:sequential [:map [:id ::lib.schema.id/field] [:name :string]]]]
+   fields  :- [:sequential [:map [:id ::lib.schema.id/field] [:name :string] [:active :boolean]]]]
   (sync-metadata.fields.sync-instances/match-fields columns fields))
-
-(mu/defn field-fingerprint :- [:map [:rows [:sequential :map]] [:stats :map]]
-  "The fingerprint of `field` from a sample of `table`, its Table, whose schema and name can be those of another table
-  with the column: `:rows`, the Field update rows that save it, and `:stats`, what [[refingerprint-field!]] returns.
-  Saves nothing, and reads the warehouse as its caller does."
-  [field :- ::warehouse-schema.schema/field
-   table :- ::warehouse-schema.schema/table]
-  (sync.fingerprint/sample-fingerprints table [field]))
 
 (mu/defn schedule-database-sync!
   "Request a sync and analysis of the Database with `database-id`."

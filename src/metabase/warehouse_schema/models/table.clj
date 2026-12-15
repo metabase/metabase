@@ -584,6 +584,19 @@
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/table-ids-of-database database-id))
 
+(mu/defn set-copy-links! :- :nil
+  "Write `links` on the Tables of copies of tables in a workspace: for each, its worktree and the Table that it stands
+  in for. A plain write that publishes no event: it changes no column that a reader of a Table gets. The caller
+  publishes the update of the Tables that the copies stand in for ([[touch-tables!]])."
+  [links :- [:sequential ::warehouse-schema.db/table-copy-link]]
+  (warehouse-schema.db/set-table-copy-links! links))
+
+(mu/defn clear-copy-links! :- :nil
+  "Clear, on the Tables of copies with `table-ids`, the Table that each stands in for, as [[set-copy-links!]] wrote
+  it. They stay rows of a copy."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (warehouse-schema.db/clear-table-copy-links! table-ids))
+
 (defmulti delete-for-tables!
   "Delete the rows of `model` that belong to the Table rows `tables`, through the write functions of `model`, as
   [[delete-tables!]] deletes those Tables. Each model of [[table-follower-models]] implements it in its own model file."

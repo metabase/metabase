@@ -415,99 +415,27 @@
   (app-db/update-grouped! :model/TableRemapping (mapv #(assoc % :synced_at synced-at) links))
   nil)
 
-(mu/defn unlink-table-remappings! :- :nil
-  "Clear the Tables of the target and of the copy, and the time of the last sync, of the TableRemappings with `ids`."
-  [ids :- [:sequential ms/PositiveInt]]
-  (run! #(t2/update! :model/TableRemapping :id [:in %] {:from_table_id nil, :to_table_id nil, :synced_at nil})
-        (partition-all app-db/update-partition-size ids))
-  nil)
-
 ;;; ------------------------------------------------- Link columns -------------------------------------------------
 
 ;; The Table and Field rows of the copy of a TableRemapping carry the worktree of the remapping from their insert on,
-;; and a link names on them the rows of the target that they stand in for. These functions write those columns on the
-;; tables, without the hooks of `:model/Table` and `:model/Field`, which leave the columns out of the rows they read: a
-;; link changes no column that a reader of a stored row sees, so it bumps no `updated_at`. They read the rows of
-;; targets and of the copies of any worktree, so they read in the scope of every worktree, which filters no row.
-
-(mr/def ::table-link
-  "The link columns of the Table of a copy: the worktree of its TableRemapping and the Table of its target."
-  [:map {:closed true}
-   [:id                        ::lib.schema.id/table]
-   [:remapping_worktree_id     pos-int?]
-   [:remapping_target_table_id ::lib.schema.id/table]])
-
-(mr/def ::field-link
-  "The link columns of a Field of a copy: the worktree of its TableRemapping, and the top-level Field of the target
-  that it stands in for, or nil."
-  [:map {:closed true}
-   [:id                        ::lib.schema.id/field]
-   [:remapping_worktree_id     pos-int?]
-   [:remapping_target_field_id [:maybe ::lib.schema.id/field]]])
-
-(defn- by-id-clause
-  "The expression that gives each of `links` the value under `k`, by its id, or NULL."
-  [links k]
-  (let [named (filter k links)]
-    (if (seq named)
-      (into [:case] (mapcat (fn [link] [[:= :id (:id link)] (k link)])) named)
-      nil)))
+;; and a link names on them the rows of the target that they stand in for. The write functions of `:model/Table` and
+;; `:model/Field` write those columns. These functions read the rows of targets and of the copies of any worktree, so
+;; they read in the scope of every worktree, which filters no row.
 
 (mu/defn stored-fields-of-tables :- [:sequential [:map
                                                   [:id                ::lib.schema.id/field]
                                                   [:table_id          ::lib.schema.id/table]
                                                   [:name              :string]
                                                   [:parent_id         [:maybe ::lib.schema.id/field]]
-                                                  [:database_position [:maybe :int]]]]
+                                                  [:database_position [:maybe :int]]
+                                                  [:active            :boolean]]]
   "The Field rows of the Tables with `table-ids`, Tables of targets or of copies, active or not, nested ones too,
-  each with its `:id`, `:table_id`, `:name`, `:parent_id` and `:database_position`."
+  each with its `:id`, `:table_id`, `:name`, `:parent_id`, `:database_position` and `:active`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/with-all-worktrees-scope
-    (app-db/select-batched #(t2/select [:model/Field :id :table_id :name :parent_id :database_position]
+    (app-db/select-batched #(t2/select [:model/Field :id :table_id :name :parent_id :database_position :active]
                                        :table_id [:in %])
                            table-ids)))
-
-(defn- update-links!
-  "Update the table of `model`, without its hooks, once per partition of `xs`: the rows whose `column` is one of
-  `(->values partition)` get `(changes partition)`. Writes in the scope of every worktree, which alone writes the
-  rows of the copies of any worktree."
-  [model column xs ->values changes]
-  (app-db/with-all-worktrees-scope
-    #_{:clj-kondo/ignore [:metabase/change-log-raw-write]} ; the change log skips the link columns
-    (run! #(t2/update! (t2/table-name model) {column [:in (->values %)]} (changes %))
-          (partition-all app-db/update-partition-size xs))))
-
-(mu/defn set-table-links! :- :nil
-  "Write the link columns of `links`, one statement per partition."
-  [links :- [:sequential ::table-link]]
-  (update-links! :model/Table :id links #(mapv :id %)
-                 (fn [part]
-                   {:remapping_worktree_id     (by-id-clause part :remapping_worktree_id)
-                    :remapping_target_table_id (by-id-clause part :remapping_target_table_id)}))
-  nil)
-
-(mu/defn set-field-links! :- :nil
-  "Write the link columns of `links`, one statement per partition."
-  [links :- [:sequential ::field-link]]
-  (update-links! :model/Field :id links #(mapv :id %)
-                 (fn [part]
-                   {:remapping_worktree_id     (by-id-clause part :remapping_worktree_id)
-                    :remapping_target_field_id (by-id-clause part :remapping_target_field_id)}))
-  nil)
-
-(mu/defn clear-table-links! :- :nil
-  "Clear the Table of the target on the Tables of copies with `table-ids`, which stay rows of a copy."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (update-links! :model/Table :id table-ids identity
-                 (constantly {:remapping_target_table_id nil}))
-  nil)
-
-(mu/defn clear-field-links! :- :nil
-  "Clear the Field of the target on the Fields of the Tables of copies with `table-ids`, which stay rows of a copy."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (update-links! :model/Field :table_id table-ids identity
-                 (constantly {:remapping_target_field_id nil}))
-  nil)
 
 (mu/defn copy-worktree-ids :- [:map-of ::lib.schema.id/table pos-int?]
   "The worktree of the copy that each of the Tables with `table-ids` is the Table of, by Table id, without the Tables

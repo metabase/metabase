@@ -4,7 +4,6 @@
   whose stored rows do not change but for an inactive Field for each column that only the copy has."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.table-copy :as ws.table-copy]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
@@ -157,20 +156,21 @@
          (is (contains? (columns table-id) "SCORE"))
          (is (= [1001.0 1100.0] (value-range (get (fields table-id) "TOTAL")))))))))
 
-(deftest an-unlink-leaves-the-inactive-fields-test
+(deftest a-deleted-remapping-leaves-the-inactive-fields-test
   (copy.tu/do-with-copied-table!
    warehouse "ORDERS"
    (fn [database table-id]
      (let [shown (ids (fields table-id))]
-       (table-remapping/unlink-table-remappings! (t2/select-pks-vec :table_remapping :database_id (:id database)))
-       (testing "after an unlink the table has production's columns again, and the Fields of the columns that only the
-                 copy had stay, inactive"
+       (ws.table-remapping/clear-mappings-for-db! (:id database))
+       (testing "after the delete of its remapping the table has production's columns again, and the Fields of the
+                 columns that only the copy had stay, inactive"
          (is (= #{"ID" "TOTAL" "CREATED_AT" "EMAIL"} (set (keys (columns table-id)))))
          (is (= {} (copy-worktrees database)) "the rows of the copy are deleted")
          (is (= shown (ids (stored-fields table-id))))
          (is (= {"SCORE" false, "SEGMENT" false, "NOTE" false, "LATITUDE" false}
                 (update-vals (select-keys (fields table-id) ["SCORE" "SEGMENT" "NOTE" "LATITUDE"]) :active))))
        (testing "a later run shows the columns under the same ids"
+         (copy.tu/remap! database "ORDERS")
          (copy.tu/sync-copy! database "ORDERS")
          (is (= shown (ids (fields table-id))))
          (is (contains? (columns table-id) "SCORE")))))))
@@ -228,6 +228,25 @@
                stores no other Field for it, and a reader gets the Field with the type that the copy has"
        (is (= {"ID" :type/Integer, "Total" :type/Text} (columns table-id)))
        (is (= {"ID" :type/Integer, "Total" :type/Integer} (update-vals (stored-fields table-id) :base_type)))))))
+
+(deftest a-copy-column-is-the-column-of-the-active-field-test
+  (doseq [[retired active age] [["Total" "total" "newer"]
+                                ["total" "Total" "older"]]]
+    (testing (str "a column whose name differs in case from those of an active Field and of a retired Field, the " age
+                  " of the two, is, as for sync, the column of the active Field")
+      (copy.tu/do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT, \"total\" INT, \"Total\" INT)"
+        "CREATE SCHEMA WS"
+        "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, TOTAL VARCHAR(9))"]
+       (fn [database]
+         (sync/sync-database! (:id database))
+         (t2/delete! :model/Table :db_id (:id database) :schema "WS")
+         (let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")]
+           ;; a sync keeps both Fields while the table has a column of either name, so retire one here
+           (is (= 1 (t2/update! :model/Field :table_id table-id :name retired {:active false})))
+           (copy.tu/remap! database "ORDERS")
+           (copy.tu/sync-copy! database "ORDERS")
+           (is (= {"ID" :type/Integer, active :type/Text} (columns table-id)))))))))
 
 (deftest a-run-with-no-remapping-links-no-copy-test
   (copy.tu/do-with-warehouse!
@@ -579,6 +598,28 @@
                  (workspaces/call-refingerprinting-field total #(sync/refingerprint-field! total))))
          (is (= [501.0 600.0] (value-range (t2/select-one :model/Field :id (:id total))))))))))
 
+(deftest refingerprinting-the-field-of-a-stub-database-test
+  (let [refingerprint (fn [database field]
+                        (t2/update! :model/Database :id (:id database) {:is_stub true})
+                        (workspaces/call-refingerprinting-field field #(sync/refingerprint-field! field)))]
+    (testing "the refingerprint of a Field of a stub Database connects to no warehouse"
+      (testing "control: a Field of a table with no copy"
+        (copy.tu/do-with-warehouse!
+         warehouse
+         (fn [database]
+           (sync/sync-database! (:id database))
+           (is (= :sync/no-connection
+                  (refingerprint database
+                                 (t2/select-one :model/Field
+                                                :table_id (t2/select-one-pk :model/Table
+                                                                            :db_id (:id database) :name "ORDERS")
+                                                :name "TOTAL")))))))
+      (testing "a Field of a copied table"
+        (copy.tu/do-with-copied-table!
+         warehouse "ORDERS"
+         (fn [database table-id]
+           (is (= :sync/no-connection (refingerprint database (get (fields table-id) "SCORE"))))))))))
+
 ;;; --------------------------------------------------- Write functions ---------------------------------------------------
 
 (defn- table-touches!
@@ -596,23 +637,18 @@
       thunk)
     @touched))
 
-(deftest links-and-unlinks-publish-the-update-of-the-table-test
+(deftest a-link-and-its-end-publish-the-update-of-the-table-test
   (copy.tu/do-with-warehouse!
    warehouse
    (fn [database]
      (sync/sync-database! (:id database))
      (copy.tu/remap! database "ORDERS")
-     (let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")
-           ids      #(t2/select-pks-vec :table_remapping :database_id (:id database))]
+     (let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")]
        (testing "the first link"
          (is (= #{table-id} (table-touches! #(copy.tu/sync-copy! database "ORDERS")))))
        (testing "a link of a later run"
          (is (= #{table-id} (table-touches! #(copy.tu/sync-copy! database "ORDERS")))))
-       (testing "an unlink"
-         (is (= #{table-id} (table-touches! #(table-remapping/unlink-table-remappings! (ids)))))
-         (is (= #{} (table-touches! #(table-remapping/unlink-table-remappings! (ids))))))
        (testing "a remapping that points at another copy is not linked any more"
-         (copy.tu/sync-copy! database "ORDERS")
          (is (= #{table-id}
                 (table-touches! #(ws.table-remapping/add-mapping! (:id database)
                                                                   {:db "" :schema "PUBLIC" :table "ORDERS"}
