@@ -1,15 +1,18 @@
 import { handleLoadedByEntityId } from "metabase/api/utils/lifecycle";
 import type {
   BaseEntityId,
+  CreateTransformTestRequest,
   ListTransformTestsRequest,
   RunTransformTestResponse,
   TransformTest,
   TransformTestId,
+  UpdateTransformTestRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
 import {
   idTag,
+  invalidateTags,
   listTag,
   provideTransformTestListTags,
   provideTransformTestTags,
@@ -60,6 +63,44 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
         listTag("data-test-run"),
       ],
     }),
+    createTransformTest: builder.mutation<
+      TransformTest,
+      CreateTransformTestRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/transform-test",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("transform-test")]),
+    }),
+    updateTransformTest: builder.mutation<
+      TransformTest,
+      UpdateTransformTestRequest
+    >({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/transform-test/${id}`,
+        body,
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [
+          listTag("transform-test"),
+          idTag("transform-test", id),
+        ]),
+    }),
+    deleteTransformTest: builder.mutation<void, TransformTestId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/transform-test/${id}`,
+      }),
+      invalidatesTags: (_, error, id) =>
+        invalidateTags(error, [
+          listTag("transform-test"),
+          idTag("transform-test", id),
+        ]),
+    }),
   }),
 });
 
@@ -68,4 +109,7 @@ export const {
   useGetTransformTestQuery,
   useLazyGetTransformTestQuery,
   useRunTransformTestMutation,
+  useCreateTransformTestMutation,
+  useUpdateTransformTestMutation,
+  useDeleteTransformTestMutation,
 } = transformTestApi;
