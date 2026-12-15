@@ -70,10 +70,10 @@
 
 (mu/defn- reactivation-row :- :map
   "The update that reactivates `field`, described by `field-metadata`. A `field` without `has_field_values` gets the
-  one a newly inserted Field gets."
+  one a newly inserted Field gets, when `field-metadata` is present."
   [field          :- ::warehouse-schema.schema/field
-   field-metadata :- ::sync.schema/table-metadata-field]
-  (let [has-field-values (when (nil? (:has_field_values field))
+   field-metadata :- [:maybe ::sync.schema/table-metadata-field]]
+  (let [has-field-values (when (and (nil? (:has_field_values field)) field-metadata)
                            (inferred-has-field-values field-metadata))]
     (cond-> {:id (u/the-id field) :active true}
       has-field-values (assoc :has_field_values has-field-values))))
