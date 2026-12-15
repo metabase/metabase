@@ -147,22 +147,23 @@
   []
   (boolean
    (if api/*current-user-id*
-     (let [attributes     (api/current-user-attributes)
-           routes-user?   (fn [attribute-name]
-                            (let [value (get attributes attribute-name)]
-                              (if (nil? value)
-                                (not api/*is-superuser?*)
-                                (not= "__METABASE_ROUTER__" value))))
-           routing-db-ids (into []
-                                (keep (fn [[db-id attribute-name]]
-                                        (when (routes-user? attribute-name)
-                                          db-id)))
-                                (database-routing.db/all-router-user-attributes))]
-       (boolean
-        (some #(not= :blocked %)
-              (vals (perms/some-table-in-database-permissions-for-user (perms/user-info api/*current-user-id*)
-                                                                       :perms/view-data
-                                                                       routing-db-ids)))))
+     (let [attributes        (api/current-user-attributes)
+           routes-on-value?  (fn [value]
+                               (if (nil? value)
+                                 (not api/*is-superuser?*)
+                                 (not= "__METABASE_ROUTER__" value)))]
+       ;; An admin needs an explicit routing value. If none of their attributes can route them,
+       ;; no configured router can change the answer.
+       (when (or (not api/*is-superuser?*) (some routes-on-value? (vals attributes)))
+         (let [routing-db-ids (into []
+                                    (keep (fn [[db-id attribute-name]]
+                                            (when (routes-on-value? (get attributes attribute-name))
+                                              db-id)))
+                                    (database-routing.db/all-router-user-attributes))]
+           (some #(not= :blocked %)
+                 (vals (perms/some-table-in-database-permissions-for-user (perms/user-info api/*current-user-id*)
+                                                                          :perms/view-data
+                                                                          routing-db-ids))))))
      ;; If no *current-user-id* is bound we can't check for routing, so we should throw in this case to avoid
      ;; returning `false` for users who should actually be routed.
      (throw (ex-info (str (tru "No current user found"))

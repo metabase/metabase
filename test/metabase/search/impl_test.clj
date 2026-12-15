@@ -129,6 +129,16 @@
               (is (= [5 15] [small-rows large-rows]))
               (is (= small-calls large-calls)))))))))
 
+(deftest card-read-hydration-test
+  (let [rows [(t2/instance :model/Card {:id 1 :model "card"})
+              (t2/instance :model/Card {:id 2 :model "dataset"})
+              (t2/instance :model/Card {:id 3 :model "metric"})]]
+    (with-redefs [t2/hydrate (fn [instances & checks]
+                               (is (= [:can_read] checks))
+                               (map #(vary-meta % assoc :can_read false) instances))]
+      (is (= {[:model/Card 3] {:can_read false}}
+             (#'search.impl/model-check-answers :read rows))))))
+
 (deftest created-at-correctness-test
   (let [search-term   "created-at-filtering"
         new           #t "2023-05-04T10:00Z[UTC]"

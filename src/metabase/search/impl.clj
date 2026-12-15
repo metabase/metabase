@@ -335,6 +335,9 @@
                                                                (get archived-checks model))))]
                     (for [row (apply t2/hydrate
                                      (cond->> rows
+                                       ;; Metrics share the Card model, but only metrics use the extra
+                                       ;; read check in check-permissions-for-model.
+                                       (and (= phase :read) (= model :model/Card)) (filter #(= "metric" (:model %)))
                                        (= model :model/Table)    (map #(assoc % :db_id (:database_id %)))
                                        (= model :model/Document) with-exploration-ids)
                                      checks)]
