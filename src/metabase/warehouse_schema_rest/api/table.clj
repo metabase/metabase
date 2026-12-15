@@ -14,7 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
-   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -217,18 +217,10 @@
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]])
 
-(mr/def ::required-filter-default
-  "The default value of a Table's required filter: a relative date, as the value and unit that Lib's relative date
-  filter takes."
-  [:map {:closed true}
-   [:type  [:= "relative-date"]]
-   [:value :int]
-   [:unit  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units)))]])
-
 (def ^:private required-filter-entries
   "The required filter and default segment of a Table, as optional `:map` entries, which the bulk update leaves out."
   [[:required_filter_field_id {:optional true} [:maybe ms/PositiveInt]]
-   [:required_filter_default  {:optional true} [:maybe ::required-filter-default]]
+   [:required_filter_default  {:optional true} [:maybe ::lib.schema.metadata/table.required-filter-default]]
    [:default_segment_id       {:optional true} [:maybe ms/PositiveInt]]])
 
 (def ^:private TableUpdateBodySingle
