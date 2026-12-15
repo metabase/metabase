@@ -6,6 +6,7 @@
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
 (mr/def ::drill.dimension
@@ -151,3 +152,9 @@
           (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
           (cond-> breakout (add-breakout "breakout" breakout))
           (add-breakout "periods" nil)))))
+
+(mu/defn validate! :- ::lib.schema/analysis-state
+  "Throw an exception if the analysis state is invalid"
+  [analysis-state :- ::lib.schema/analysis-state]
+  ;; do we need other validations beyond what the malli schema gives us?
+  analysis-state)

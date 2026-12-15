@@ -2963,9 +2963,61 @@
   [the-query stage-number suggested-name]
   (lib.expression/unique-expression-name the-query stage-number suggested-name))
 
-(defn ^:export analysis-state-to-mbql
-  "Convert an analysis state to an MBQL query."
-  [analysis-state]
-  (-> (js->clj analysis-state)
-      (->> (lib.normalize/normalize :metabase.lib.analysis/analysis-state))
-      lib.analysis/->mbql))
+(def ^:export analysis-compile-to-query
+  "Use the planner to compile the analysis state to a query."
+  lib.analysis/->mbql)
+
+(defn ^:export analysis-from-js-analysis
+  "Take a JS analysis object and turn it into an analysis state."
+  [metadata-provider js-analysis]
+  (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis-state
+                                          (js->clj js-analysis))]
+    (update analysis :base-query (partial lib.core/query metadata-provider))))
+
+(defn ^:export analysis-to-js-analysis
+  "Turn an analysis into a JS object."
+  [analysis]
+  (clj->js analysis))
+
+(defn ^:export analysis-display-info
+  "Return display info for analysis."
+  [analysis]
+  #js {"kind" (name (:kind analysis))
+       "date_range" (:date-range analysis)
+       ;; unclear what it's expecting here; we don't have anything like this
+       ;; "counting" "???"
+       "granularity" (name (:granularity analysis))
+       "columns.person" (:columns.person analysis)
+       "columns.timestamp" (:columns.timestamp analysis)
+       "breakout" (:breakout analysis) ; opaque
+       "drill" (clj->js (:drill analysis))
+       "display.settings" (clj->js (:display.settings analysis))
+       "display.colors" (clj->js (:display.colors analysis))
+       ;; kind-specific fields:
+       "habit.active" (:habit.active analysis) ; opaque
+       "habit.values" (name (:habit.values analysis))})
+
+(defn ^:export analysis-update
+  "Merge fields into the analysis state and validate the result."
+  [analysis update-fields]
+  (doto (lib.normalize/normalize :metabase.lib.analysis/analysis-state
+                                 (merge analysis (js->clj update-fields)))
+    (lib.analysis/validate!)))
+
+;; for the time being these just return the base query; may change in the future
+(defn ^:export analysis-filter-query
+  "Return the query used for filters."
+  [analysis]
+  (:base-query analysis))
+
+(defn ^:export analysis-breakout-query
+  "Return the query used for breakouts."
+  [analysis]
+  (:base-query analysis))
+
+(defn ^:export analysis-event-query
+  "Return the query used for events."
+  [analysis]
+  (update (:base-query analysis) :stages
+          (fn _remove-filters [stages] (map #(dissoc % :filters) stages))))
+
