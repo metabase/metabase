@@ -31,16 +31,6 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private plain-types
-  "The setting types whose values cannot hold a secret, so their values always show. Metabase also stores them
-  without encryption by default."
-  #{:boolean :integer :positive-integer :double :keyword :timestamp})
-
-(def ^:private not-read
-  "Settings whose getter reaches outside Metabase. The tool does not read their values. `git-sync-type` opens the git
-  repository."
-  #{:git-sync-type})
-
 (def ^:private max-described
   "The most settings for which a call also shows the first sentence of the description."
   12)
@@ -61,30 +51,15 @@
   []
   (into (sorted-map) (filter (comp site-wide? val)) @setting/registered-settings))
 
-(defn- value-disclosure
-  "What the tool shows of the value of `setting`, one of [[disclosure/disclosures]]. A text setting with no decision
-  in [[disclosure/text-settings]] does not show its value."
-  [{setting-name :name :keys [sensitive? type] :as _setting}]
-  (cond
-    sensitive?                   :secret
-    (not-read setting-name)      :withheld
-    (plain-types type)           :show
-    :else                        (get disclosure/text-settings setting-name :withheld)))
-
-(defn- value-source
-  "Where the value of `setting` comes from: `:env`, `:database`, `:default`, or nil when it has no value."
-  [setting]
-  (#{:env :database :default} (setting/get-raw-value-source setting)))
-
 (defn- explicitly-set?
   "Whether an environment variable or a value saved in Metabase sets `setting`. A default does not set it."
   [setting]
-  (contains? #{:env :database} (value-source setting)))
+  (contains? #{:env :database} (setting/get-raw-value-source setting)))
 
 (mu/defn source-text :- :string
   "Where the value of `setting`, a setting definition, comes from, as text."
   [setting :- [:map [:name :keyword]]]
-  (case (value-source setting)
+  (case (setting/get-raw-value-source setting)
     :env      (str "set by the environment variable " (first (setting/env-var-source setting))
                    " on this node, so it cannot be changed in Admin settings")
     :database "saved in Metabase"
@@ -148,21 +123,21 @@
   "The first sentence of the English description of `setting`."
   [{:keys [description]}]
   (let [text (binding [i18n/*user-locale* "en"]
-               (str/replace (str (if (fn? description) (description) description)) #"\s+" " "))]
+               (str/replace (str (description)) #"\s+" " "))]
     (u.str/elide (first (str/split text #"(?<=\.)\s" 2)) 200)))
 
 (defn- setting-line
   "The line of `setting`, with the first sentence of its description when `describe?`."
-  [{setting-name :name :keys [type] :as setting} describe?]
-  (let [kind  (value-disclosure setting)
+  [{setting-name :name :as setting} describe?]
+  (let [kind  (disclosure/disclosure setting)
         value (when (= :show kind) (read-value setting))
         kind  (cond
-                (= ::unreadable value)                                     :unreadable
-                (and (= :show kind) (plain-types type) (not (plain-value? value))) :withheld
-                :else                                                      kind)]
+                (= ::unreadable value)                                                         :unreadable
+                (and (= :show kind) (disclosure/plain-type? setting) (not (plain-value? value))) :withheld
+                :else                                                                          kind)]
     (str "- " (name setting-name)
          (if (= :show kind)
-           (if (and (nil? value) (nil? (value-source setting)))
+           (if (and (nil? value) (nil? (setting/get-raw-value-source setting)))
              ": no value"
              (str " = " (value-text value) "; " (source-text setting) (override-text setting value)))
            (str ": " (source-text setting) "; "
@@ -212,7 +187,7 @@
 (defn- missing-line
   "The line for `k`, a name that is not a setting that the tool reads."
   [settings k]
-  (let [registered (some-> (str/replace (str/trim k) #"^:" "") keyword (@setting/registered-settings))]
+  (let [registered (by-key @setting/registered-settings k)]
     (str "- " (doctor.common/quoted-name k) ": "
          (cond
            (= :only (:user-local registered))
@@ -234,9 +209,10 @@
                   (str ". Near names: " (str/join ", " near))))))))
 
 (defn- ordered
-  "`found` with the settings that are set first, then by name."
+  "`found` with the settings that are set first, else in the same order."
   [found]
-  (sort-by (juxt (complement explicitly-set?) :name) found))
+  (let [{is-set true not-set false} (group-by explicitly-set? found)]
+    (concat is-set not-set)))
 
 (defn- found-settings
   "The title of the result, the settings that it has, and the names in `ks` that are not settings that the tool reads."
@@ -258,22 +234,21 @@
 (defn- settings-text
   "The lines of the settings that `args` select, at most `:limit` of them when it is given."
   [{:keys [limit] :as args}]
-  (setting/with-user-local-values {}
-    (let [settings              (readable-settings)
-          [title found missing] (found-settings settings args)
-          shown                 (cond->> found limit (take limit))
-          more                  (- (count found) (count shown))]
-      (str/join
-       "\n"
-       (concat
-        [(str title " (" (count found) (when (pos? more) (str ", " (count shown) " shown")) "). Each line: "
-              "the name, the value in effect, and where the value comes from.")]
-        (map #(setting-line % (<= (count shown) max-described)) shown)
-        (when (and (empty? found) (empty? missing))
-          ["- none. Call again with other words, or with fewer of them."])
-        (map (partial missing-line settings) missing)
-        (when (pos? more)
-          [(str "(" more " more. Call again with a higher `limit` or with none to see them.)")]))))))
+  (let [settings              (readable-settings)
+        [title found missing] (found-settings settings args)
+        shown                 (cond->> found limit (take limit))
+        more                  (- (count found) (count shown))]
+    (str/join
+     "\n"
+     (concat
+      [(str title " (" (count found) (when (pos? more) (str ", " (count shown) " shown")) "). Each line: "
+            "the name, the value in effect, and where the value comes from.")]
+      (map #(setting-line % (<= (count shown) max-described)) shown)
+      (when (and (empty? found) (empty? missing))
+        ["- none. Call again with other words, or with fewer of them."])
+      (map (partial missing-line settings) missing)
+      (when (pos? more)
+        [(str "(" more " more. Call again with a higher `limit` or with none to see them.)")])))))
 
 (defrecord SettingsTool []
   tools/Tool
