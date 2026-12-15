@@ -251,7 +251,7 @@
               (oidc/authorize provider parsed (str (:metabase-user-id request)))
               (oidc/deny-authorization provider parsed "access_denied" "User denied the request"))]
     ;; Record an audit event for the user's decision on this client's registration.
-    (client-event/record-decision! (:client_id parsed) (:metabase-user-id request) approved)
+    (client-event/record-decision! (:metabase-user-id request) (:client_id parsed) approved)
     (-> {:status  302
          :headers {"Location" url}
          :body    ""}

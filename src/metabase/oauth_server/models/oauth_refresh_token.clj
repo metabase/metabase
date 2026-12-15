@@ -37,6 +37,13 @@
   [user-ids :- [:sequential {:min 1} ::lib.schema.id/user]]
   (oauth-server.db/revoke-refresh-tokens-for-users! user-ids))
 
+(mu/defn revoke-oauth-refresh-tokens-of-grant!
+  "Revoke the unrevoked OAuthRefreshTokens of the grant of the User with `user-id` to the client `client-id`, returning
+  the number revoked."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (oauth-server.db/revoke-refresh-tokens-of-grant! user-id client-id))
+
 (mu/defn delete-oauth-refresh-tokens! :- :nil
   "Delete the OAuthRefreshTokens with `ids` in one transaction."
   [ids :- [:sequential ms/PositiveInt]]

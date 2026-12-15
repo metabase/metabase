@@ -190,9 +190,17 @@
     (when (str/starts-with? (u/lower-case-en auth) "bearer ")
       (str/trim (subs auth 7)))))
 
+(defn access-token-unrevoked?
+  "Whether the OAuthAccessToken with `access-token-id` still exists, neither it nor its user's grant to its client is
+  revoked, and its client still exists. For a credential minted from the token. Its expiry is not checked: such a
+  credential has its own, and a client replaces an expired token without the user doing anything."
+  [access-token-id]
+  (boolean (some-> (oauth-server.db/unrevoked-access-token-client-id access-token-id)
+                   oauth-server.db/oauth-client-exists?)))
+
 (defn resolve-access-token
   "Validate an OAuth bearer access token string against the token store. Returns
-   `{:user-id <int> :scopes <set-of-strings>}` on success, or nil on failure (unknown,
+   `{:user-id <int> :scopes <set-of-strings> :access-token-id <int>}` on success, or nil on failure (unknown,
    expired, or revoked token, a token with no associated user, or a token whose user has since
    been deactivated).
 
@@ -218,8 +226,9 @@
                      (oauth-server.db/oauth-client-exists? (:client-id token-data)))
             (when-let [user-id (some-> (:user-id token-data) parse-long)]
               (when (oauth-server.db/active-user-exists? user-id)
-                {:user-id user-id
-                 :scopes  (or (some->> (:scope token-data) (into #{})) #{})}))))))))
+                {:user-id         user-id
+                 :scopes          (or (some->> (:scope token-data) (into #{})) #{})
+                 :access-token-id (:id token-data)}))))))))
 
 (defenterprise jwt-bearer-grant-enabled?
   "Return whether JWT authentication is enabled and configured.
