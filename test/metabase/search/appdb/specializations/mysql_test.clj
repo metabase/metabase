@@ -41,6 +41,40 @@
       (search.db/delete-index-rows! table "card" ["1"])
       (is (= 1 (search.db/index-entry-count table))))))
 
+(deftest delete-during-index-creation-test
+  (search.index/with-temp-index-table
+    (let [table (search.index/active-table)]
+      (index-documents! [{:model "card", :id 1, :name "Orders"}])
+      ;; Another node can discover the table between CREATE TABLE and CREATE UNIQUE INDEX.
+      (t2/query [(format "DROP INDEX %1$s_identity_idx ON %1$s" (name table))])
+      (t2/with-call-count [call-count]
+        (is (= 1 (search.db/delete-index-rows! table "card" [1])))
+        (is (= 2 (call-count)) "Try the identity index first and retry once without the hint")))))
+
+(deftest delete-concurrent-insert-test
+  (search.index/with-temp-index-table
+    (let [table     (search.index/active-table)
+          inserted  (promise)
+          unrelated (promise)
+          commit    (promise)
+          writer    (future
+                      (t2/with-transaction [_]
+                        (index-documents! [{:model "card", :id 1, :name "Orders"}])
+                        (deliver inserted true)
+                        (deref commit 15000 ::timeout)))]
+      (try
+        (is (true? (deref inserted 5000 false)))
+        (let [deletion (future
+                         (deliver unrelated (search.db/delete-index-rows! table "card" [2]))
+                         (search.db/delete-index-rows! table "card" [1]))]
+          (is (= 0 (deref unrelated 5000 ::timeout)))
+          (is (= ::blocked (deref deletion 200 ::blocked)))
+          (deliver commit true)
+          (is (= 1 (deref deletion 5000 ::timeout))))
+        (finally
+          (deliver commit true)
+          (is (true? (deref writer 5000 false))))))))
+
 (deftest view-count-percentiles-test
   (search.index/with-temp-index-table
     (index-documents! [{:model      "card"
