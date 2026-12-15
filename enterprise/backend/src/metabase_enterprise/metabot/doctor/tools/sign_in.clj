@@ -200,8 +200,8 @@
        [(tenant-line user (get tenants tenant-id))])
      [(sign-in-method-line identities slack-links-only?)]
      (when (sso-only? user identities)
-       [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
-             "reset link")])
+       [(str "  - Signs in only with " (some-> (get sso-sources (name (:sso_source user))) (str " ")) "SSO: a password "
+             "reset email tells this person to sign in with SSO, and has no reset link")])
      (when (contains? reset-ids id)
        [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set "
              "a new one from a reset link")])
