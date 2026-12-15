@@ -22,7 +22,7 @@ const getPromptKind = (state: EditorState): PromptKind | null => {
   return isCaretAtEnd(state) ? "short" : null;
 };
 
-/* Adds hint text at the end of the Bar (like an input's placeholder) */
+/** Adds hint text at the end of the Bar (like an input's placeholder) */
 export const createPrompt = (className: string) =>
   Extension.create({
     name: "prompt",

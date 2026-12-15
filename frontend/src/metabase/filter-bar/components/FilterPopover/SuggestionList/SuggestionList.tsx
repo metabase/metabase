@@ -156,8 +156,8 @@ export const SuggestionList = <T,>({
     const firstItemIndex = optionsRef.current.findIndex(
       ({ type }) => type === "item",
     );
-    const hasNoSelection = query === "" && initialSelection === "none";
-    if (firstItemIndex < 0 || hasNoSelection) {
+    const shouldStartUnselected = query === "" && initialSelection === "none";
+    if (firstItemIndex < 0 || shouldStartUnselected) {
       resetSelectedOption();
       return;
     }
