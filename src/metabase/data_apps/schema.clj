@@ -123,32 +123,33 @@
    [:app     ::data-app]
    [:preview ::data-app-preview]])
 
+(def ^:private unnormalized-properties
+  "The [[properties]] as a caller gives them, before the hooks of the model normalize them."
+  (assoc properties
+         :slug          :string
+         :name          :string
+         :allowed_hosts [:sequential :string]
+         :bundle_path   :string
+         :bundle        [:or bytes? :string]
+         :description   :string
+         :version       :int))
+
 (mr/def ::data-app.update
   "What an update of a data app takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id ms/PositiveInt]
-   [:entity_id              {:optional true} [:maybe :string]]
-   [:slug                   {:optional true} :string]
-   [:name                   {:optional true} :string]
-   [:allowed_hosts          {:optional true} [:maybe [:sequential :string]]]
-   [:bundle_path            {:optional true} :string]
-   [:bundle                 {:optional true} [:maybe [:or bytes? :string]]]
-   [:enabled                {:optional true} [:maybe :boolean]]
-   [:created_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:description            {:optional true} [:maybe :string]]
-   [:version                {:optional true} [:maybe :int]]
-   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
+  (models.schema/map-of
+   unnormalized-properties
+   {:required [:id]
+    :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
+               :resource_collection_id]
+    :non-nil  [:slug :name :bundle_path]}))
 
 (mr/def ::data-app.create
-  "What creating a DataApp takes, as a caller gives it, before the hooks of the model normalize it: the columns of an
-  update without the `:id`, and the slug, name and bundle path."
-  [:merge
-   (mut/dissoc ::data-app.update :id)
-   [:map
-    [:slug        :string]
-    [:name        :string]
-    [:bundle_path :string]]])
+  "What creating a data app takes: its slug, name and bundle path, and the other columns, each optional."
+  (models.schema/map-of
+   unnormalized-properties
+   {:required [:slug :name :bundle_path]
+    :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
+               :resource_collection_id]}))
 
 (mr/def ::query-stage-spec
   "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table

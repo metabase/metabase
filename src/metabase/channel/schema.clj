@@ -143,28 +143,34 @@
   "The `:details` column of a ChannelTemplate, decoded. Only email templates exist."
   ::channel-template.email-details)
 
+(def ^:private channel-template-properties
+  "The schema of each property of a ChannelTemplate."
+  {:name         :string
+   :channel_type [:or :keyword :string]
+   :details      ::channel-template.details
+   :created_at   ms/TemporalInstant
+   :updated_at   ms/TemporalInstant
+   :id           ms/PositiveInt})
+
 (mr/def ::channel-template
   "A ChannelTemplate as selected from the app DB: every column of `:channel_template`."
-  [:merge
-   ::channel-template.update
-   [:map {:closed true}
-    [:id           ms/PositiveInt]]])
+  (models.schema/map-of
+   channel-template-properties
+   {:required [:id]
+    :optional [:name :channel_type :details :created_at :updated_at]}))
 
 (mr/def ::channel-template.update
   "What an update (or insert) of a ChannelTemplate accepts: every column of `:channel_template` except `id`, all optional."
-  [:map {:closed true}
-   [:name         {:optional true} [:maybe :string]]
-   [:channel_type {:optional true} [:maybe [:or :keyword :string]]]
-   [:details      {:optional true} [:maybe ::channel-template.details]]
-   [:created_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at   {:optional true} [:maybe ms/TemporalInstant]]])
+  (models.schema/map-of
+   channel-template-properties
+   {:optional [:name :channel_type :details :created_at :updated_at]}))
 
 (mr/def ::channel-template.create
   "What a caller gives to create a ChannelTemplate."
-  [:map {:closed true}
-   [:channel_type                  [:or :keyword :string]]
-   [:name         {:optional true} [:maybe :string]]
-   [:details      {:optional true} [:maybe ::channel-template.details]]])
+  (models.schema/map-of
+   channel-template-properties
+   {:required [:channel_type]
+    :optional [:name :details]}))
 
 (mr/def ::external-channel
   "A Channel as serialization writes it, with portable references in place of ids."

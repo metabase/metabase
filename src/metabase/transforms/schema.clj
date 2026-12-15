@@ -235,30 +235,38 @@
    [:source      ::transform-source]
    [:target      ::transform-target]])
 
+(def ^:private transform-dag-run-properties
+  "The schema of each property of a TransformDagRun."
+  {:source_transform_id        ::lib.schema.id/transform
+   :source_transform_name      :string
+   :source_transform_entity_id :string
+   :direction                  [:or :keyword :string]
+   :transform_count            :int
+   :status                     [:or :keyword :string]
+   :is_active                  :boolean
+   :start_time                 ms/TemporalInstant
+   :end_time                   ms/TemporalInstant
+   :message                    :string
+   :user_id                    ::lib.schema.id/user
+   :last_heartbeat             ms/TemporalInstant
+   :created_at                 ms/TemporalInstant
+   :updated_at                 ms/TemporalInstant
+   :id                         ms/PositiveInt})
+
 (mr/def ::transform-dag-run
   "A TransformDagRun as selected from the app DB: every column of `:transform_dag_run`."
-  [:merge
-   ::transform-dag-run.update
-   [:map {:closed true}
-    [:id                         ms/PositiveInt]]])
+  (models.schema/map-of
+   transform-dag-run-properties
+   {:required [:id]
+    :optional [:source_transform_id :source_transform_name :source_transform_entity_id :direction :transform_count
+               :status :is_active :start_time :end_time :message :user_id :last_heartbeat :created_at :updated_at]}))
 
 (mr/def ::transform-dag-run.update
   "What an update (or insert) of a TransformDagRun accepts: every column of `:transform_dag_run` except `id`, all optional."
-  [:map {:closed true}
-   [:source_transform_id        {:optional true} [:maybe ::lib.schema.id/transform]]
-   [:source_transform_name      {:optional true} [:maybe :string]]
-   [:source_transform_entity_id {:optional true} [:maybe :string]]
-   [:direction                  {:optional true} [:maybe [:or :keyword :string]]]
-   [:transform_count            {:optional true} [:maybe :int]]
-   [:status                     {:optional true} [:maybe [:or :keyword :string]]]
-   [:is_active                  {:optional true} [:maybe :boolean]]
-   [:start_time                 {:optional true} [:maybe ms/TemporalInstant]]
-   [:end_time                   {:optional true} [:maybe ms/TemporalInstant]]
-   [:message                    {:optional true} [:maybe :string]]
-   [:user_id                    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:last_heartbeat             {:optional true} [:maybe ms/TemporalInstant]]
-   [:created_at                 {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at                 {:optional true} [:maybe ms/TemporalInstant]]])
+  (models.schema/map-of
+   transform-dag-run-properties
+   {:optional [:source_transform_id :source_transform_name :source_transform_entity_id :direction :transform_count
+               :status :is_active :start_time :end_time :message :user_id :last_heartbeat :created_at :updated_at]}))
 
 (def ^:private transform-job-properties
   "The schema of each property of a TransformJob, with the keys that hydration and serialization add."
@@ -312,28 +320,36 @@
     :optional [:description :entity_id :built_in_type :ui_display_type]
     :non-nil  [:tag_ids]}))
 
+(def ^:private transform-job-run-properties
+  "The schema of each property of a TransformJobRun."
+  {:job_id         ms/PositiveInt
+   :run_method     [:or :keyword :string]
+   :status         [:or :keyword :string]
+   :is_active      :boolean
+   :start_time     ms/TemporalInstant
+   :end_time       ms/TemporalInstant
+   :message        :string
+   :created_at     ms/TemporalInstant
+   :updated_at     ms/TemporalInstant
+   :last_heartbeat ms/TemporalInstant
+   :job_name       :string
+   :job_entity_id  :string
+   :id             ms/PositiveInt})
+
 (mr/def ::transform-job-run
   "A TransformJobRun as selected from the app DB: every column of `:transform_job_run`."
-  [:merge
-   ::transform-job-run.update
-   [:map {:closed true}
-    [:id             ms/PositiveInt]]])
+  (models.schema/map-of
+   transform-job-run-properties
+   {:required [:id]
+    :optional [:job_id :run_method :status :is_active :start_time :end_time :message :created_at :updated_at
+               :last_heartbeat :job_name :job_entity_id]}))
 
 (mr/def ::transform-job-run.update
   "What an update (or insert) of a TransformJobRun accepts: every column of `:transform_job_run` except `id`, all optional."
-  [:map {:closed true}
-   [:job_id         {:optional true} [:maybe ms/PositiveInt]]
-   [:run_method     {:optional true} [:maybe [:or :keyword :string]]]
-   [:status         {:optional true} [:maybe [:or :keyword :string]]]
-   [:is_active      {:optional true} [:maybe :boolean]]
-   [:start_time     {:optional true} [:maybe ms/TemporalInstant]]
-   [:end_time       {:optional true} [:maybe ms/TemporalInstant]]
-   [:message        {:optional true} [:maybe :string]]
-   [:created_at     {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at     {:optional true} [:maybe ms/TemporalInstant]]
-   [:last_heartbeat {:optional true} [:maybe ms/TemporalInstant]]
-   [:job_name       {:optional true} [:maybe :string]]
-   [:job_entity_id  {:optional true} [:maybe :string]]])
+  (models.schema/map-of
+   transform-job-run-properties
+   {:optional [:job_id :run_method :status :is_active :start_time :end_time :message :created_at :updated_at
+               :last_heartbeat :job_name :job_entity_id]}))
 
 (def ^:private transform-job-transform-tag-properties
   "The schema of each property of a TransformJobTransformTag, with the keys that hydration and serialization add."
@@ -364,45 +380,60 @@
    {:required [:job_id :tag_id :position]
     :optional [:entity_id]}))
 
+(def ^:private transform-run-properties
+  "The schema of each property of a TransformRun."
+  {:transform_id               ::lib.schema.id/transform
+   :run_method                 [:or :keyword :string]
+   :status                     [:or :keyword :string]
+   :is_active                  :boolean
+   :start_time                 ms/TemporalInstant
+   :end_time                   ms/TemporalInstant
+   :message                    :string
+   :user_id                    ::lib.schema.id/user
+   :transform_name             :string
+   :transform_entity_id        :string
+   :checkpoint_filter_field_id ::lib.schema.id/field
+   :checkpoint_lo_value        :string
+   :checkpoint_hi_value        :string
+   :metered_as                 :string
+   :last_heartbeat             ms/TemporalInstant
+   :job_run_id                 ms/PositiveInt
+   :dag_run_id                 ms/PositiveInt
+   :id                         ms/PositiveInt})
+
 (mr/def ::transform-run
   "A TransformRun as selected from the app DB: every column of `:transform_run`."
-  [:merge
-   ::transform-run.update
-   [:map {:closed true}
-    [:id                         ms/PositiveInt]]])
+  (models.schema/map-of
+   transform-run-properties
+   {:required [:id]
+    :optional [:transform_id :run_method :status :is_active :start_time :end_time :message :user_id
+               :transform_name :transform_entity_id :checkpoint_filter_field_id :checkpoint_lo_value
+               :checkpoint_hi_value :metered_as :last_heartbeat :job_run_id :dag_run_id]}))
 
 (mr/def ::transform-run.update
   "What an update (or insert) of a TransformRun accepts: every column of `:transform_run` except `id`, all optional."
-  [:map {:closed true}
-   [:transform_id               {:optional true} [:maybe ::lib.schema.id/transform]]
-   [:run_method                 {:optional true} [:maybe [:or :keyword :string]]]
-   [:status                     {:optional true} [:maybe [:or :keyword :string]]]
-   [:is_active                  {:optional true} [:maybe :boolean]]
-   [:start_time                 {:optional true} [:maybe ms/TemporalInstant]]
-   [:end_time                   {:optional true} [:maybe ms/TemporalInstant]]
-   [:message                    {:optional true} [:maybe :string]]
-   [:user_id                    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:transform_name             {:optional true} [:maybe :string]]
-   [:transform_entity_id        {:optional true} [:maybe :string]]
-   [:checkpoint_filter_field_id {:optional true} [:maybe ::lib.schema.id/field]]
-   [:checkpoint_lo_value        {:optional true} [:maybe :string]]
-   [:checkpoint_hi_value        {:optional true} [:maybe :string]]
-   [:metered_as                 {:optional true} [:maybe :string]]
-   [:last_heartbeat             {:optional true} [:maybe ms/TemporalInstant]]
-   [:job_run_id                 {:optional true} [:maybe ms/PositiveInt]]
-   [:dag_run_id                 {:optional true} [:maybe ms/PositiveInt]]])
+  (models.schema/map-of
+   transform-run-properties
+   {:optional [:transform_id :run_method :status :is_active :start_time :end_time :message :user_id
+               :transform_name :transform_entity_id :checkpoint_filter_field_id :checkpoint_lo_value
+               :checkpoint_hi_value :metered_as :last_heartbeat :job_run_id :dag_run_id]}))
+
+(def ^:private transform-run-cancelation-properties
+  "The schema of each property of a TransformRunCancelation."
+  {:run_id ms/PositiveInt
+   :time   ms/TemporalInstant})
 
 (mr/def ::transform-run-cancelation
   "A TransformRunCancelation as selected from the app DB: every column of `:transform_run_cancelation`."
-  [:merge
-   ::transform-run-cancelation.update
-   [:map {:closed true}]])
+  (models.schema/map-of
+   transform-run-cancelation-properties
+   {:optional [:run_id :time]}))
 
 (mr/def ::transform-run-cancelation.update
   "What an update (or insert) of a TransformRunCancelation accepts: every column of `:transform_run_cancelation` except `id`, all optional."
-  [:map {:closed true}
-   [:run_id {:optional true} [:maybe ms/PositiveInt]]
-   [:time   {:optional true} [:maybe ms/TemporalInstant]]])
+  (models.schema/map-of
+   transform-run-cancelation-properties
+   {:optional [:run_id :time]}))
 
 (def ^:private transform-tag-properties
   "The schema of each property of a TransformTag, with the keys that hydration and serialization add."
