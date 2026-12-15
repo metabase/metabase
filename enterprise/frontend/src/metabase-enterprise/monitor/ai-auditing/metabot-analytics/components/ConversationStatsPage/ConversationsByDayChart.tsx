@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import type { DateFilterValue } from "metabase/date-filters";
 import { dayjs } from "metabase/dayjs";
-import type { DateFilterValue } from "metabase/querying/common/types";
 import { Skeleton, useMantineTheme } from "metabase/ui";
 import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import { findColumn } from "metabase-enterprise/monitor/query-utils";

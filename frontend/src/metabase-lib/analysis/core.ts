@@ -3,9 +3,11 @@ import { t } from "ttag";
 import * as ML from "cljs/metabase.lib.js";
 // The date range is a stopgap that crosses the module tiers: the backend's
 // date parser doesn't run in cljs, so the frontend's parser builds the filter.
-import type { DatePickerValue } from "metabase/querying/common/types";
-import { getDateFilterClause } from "metabase/querying/filters/utils/dates";
-import { deserializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
+import {
+  type DatePickerValue,
+  deserializeDateParameterValue,
+  getDateFilterClause,
+} from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import type {
   DatasetQuery,

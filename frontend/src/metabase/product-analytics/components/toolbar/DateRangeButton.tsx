@@ -1,9 +1,11 @@
 import { useState } from "react";
 
+import {
+  type DatePickerOperator,
+  getDateFilterDisplayName,
+  serializeDateParameterValue,
+} from "metabase/date-filters";
 import { DatePicker } from "metabase/querying/common/components/DatePicker";
-import type { DatePickerOperator } from "metabase/querying/common/types";
-import { getDateFilterDisplayName } from "metabase/querying/filters/utils/dates";
-import { serializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
 import { Button, Icon, Popover } from "metabase/ui";
 
 import { parseDateRange } from "../../date-range";

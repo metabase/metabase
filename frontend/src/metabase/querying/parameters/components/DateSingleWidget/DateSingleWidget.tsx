@@ -2,15 +2,15 @@ import { useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
+import {
+  deserializeDateParameterValue,
+  serializeDateParameterValue,
+} from "metabase/date-filters";
 import { dayjs } from "metabase/dayjs";
 import {
   SingleDatePicker,
   type SingleDatePickerValue,
 } from "metabase/querying/common/components/DatePicker/SpecificDatePicker/SingleDatePicker";
-import {
-  deserializeDateParameterValue,
-  serializeDateParameterValue,
-} from "metabase/querying/parameters/utils/parsing";
 import { Button } from "metabase/ui";
 import type { ParameterValueOrArray } from "metabase-types/api";
 

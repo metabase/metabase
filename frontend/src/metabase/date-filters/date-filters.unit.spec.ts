@@ -1,7 +1,3 @@
-import type {
-  DateFilterValue,
-  DatePickerTruncationUnit,
-} from "metabase/querying/common/types";
 import { setLocalization } from "metabase/utils/i18n";
 import * as Lib from "metabase-lib";
 import {
@@ -11,11 +7,9 @@ import {
 } from "metabase-lib/test-helpers";
 import type { DateFormattingSettings } from "metabase-types/api";
 
-import {
-  formatDate,
-  getDateFilterClause,
-  getDateFilterDisplayName,
-} from "./dates";
+import { formatDate, getDateFilterDisplayName } from "./display-name";
+import { getDateFilterClause } from "./filter-clauses";
+import type { DateFilterValue, DatePickerTruncationUnit } from "./types";
 
 type DateFilterClauseCase = {
   value: DateFilterValue;

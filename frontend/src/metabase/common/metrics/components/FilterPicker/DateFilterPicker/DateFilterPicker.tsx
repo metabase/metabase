@@ -6,8 +6,8 @@ import {
   getDatePickerUnits,
   getDatePickerValue,
 } from "metabase/common/metrics/utils/dates";
+import type { DatePickerValue } from "metabase/date-filters";
 import { DatePicker } from "metabase/querying/common/components/DatePicker";
-import type { DatePickerValue } from "metabase/querying/common/types";
 import { Button, Flex, PopoverBackButton } from "metabase/ui";
 import * as LibMetric from "metabase-lib/metric";
 

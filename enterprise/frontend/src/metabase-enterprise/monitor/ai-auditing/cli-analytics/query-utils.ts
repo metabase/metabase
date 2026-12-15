@@ -1,4 +1,4 @@
-import type { DateFilterValue } from "metabase/querying/common/types";
+import type { DateFilterValue } from "metabase/date-filters";
 import {
   applyDateFilter,
   applyIdFilter,

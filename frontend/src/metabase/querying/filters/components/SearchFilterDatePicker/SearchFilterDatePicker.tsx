@@ -2,7 +2,7 @@ import type {
   DatePickerOperator,
   DatePickerShortcut,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import { DateAllOptionsWidget } from "metabase/querying/parameters/components/DateAllOptionsWidget";
 
 const OPERATORS: DatePickerOperator[] = ["=", ">", "<", "between"];

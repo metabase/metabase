@@ -1,5 +1,7 @@
-import type { DatePickerValue } from "metabase/querying/common/types";
-import { deserializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
+import {
+  type DatePickerValue,
+  deserializeDateParameterValue,
+} from "metabase/date-filters";
 
 /**
  * The date picker value of a date range stored in the format dashboard date

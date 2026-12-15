@@ -5,10 +5,10 @@ import { getErrorMessage } from "metabase/api/utils";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { useToast } from "metabase/common/hooks";
 import { useUrlState } from "metabase/common/hooks/use-url-state";
+import { serializeDateParameterValue } from "metabase/date-filters";
 import { dayjs } from "metabase/dayjs";
 import { MonitorHeaderTitle } from "metabase/monitor/components/MonitorHeaderTitle";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
-import { serializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
 import {
   Navigate,
   queryToSearch,

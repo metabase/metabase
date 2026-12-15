@@ -1,11 +1,11 @@
-import { dayjs } from "metabase/dayjs";
 import type {
   DatePickerOperator,
   DatePickerUnit,
   DatePickerValue,
   SpecificDatePickerOperator,
   SpecificDatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
+import { dayjs } from "metabase/dayjs";
 
 import { TABS } from "./constants";
 import type { Tab } from "./types";
