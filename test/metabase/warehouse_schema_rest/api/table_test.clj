@@ -452,6 +452,23 @@
         (mt/with-premium-features #{:hosting}
           (is (nil? (:transform (mt/user-http-request :crowberto :get 200 (format "table/%d/query_metadata" table-id))))))))))
 
+(deftest get-table-transform-hydration-test
+  (testing "GET /api/table/:id hydrates the source :transform based on transforms availability, as query_metadata does"
+    (mt/with-temp [:model/Table     {table-id :id} {:db_id (mt/id)}
+                   :model/Transform transform {:name            "My transform"
+                                               :source          {:type  :query
+                                                                 :query (lib/native-query (mt/metadata-provider) "SELECT 1")}
+                                               :target          {:type "table" :database (mt/id) :name "my_transform_table"}
+                                               :target_table_id table-id}]
+      (testing "self-hosted (not hosted) without :transforms-basic still hydrates the source transform"
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-premium-features #{}
+            (is (=? {:transform {:id (:id transform)}}
+                    (mt/user-http-request :crowberto :get 200 (format "table/%d" table-id)))))))
+      (testing "hosted instance without :transforms-basic does not hydrate the source transform"
+        (mt/with-premium-features #{:hosting}
+          (is (nil? (:transform (mt/user-http-request :crowberto :get 200 (format "table/%d" table-id))))))))))
+
 (deftest fk-target-permissions-test
   (testing "GET /api/table/:id/query_metadata"
     (testing (str "Check that FK fields belonging to Tables we don't have permissions for don't come back as hydrated "

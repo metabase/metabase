@@ -133,10 +133,12 @@
   [id {:keys [include_editable_data_model]}]
   (let [api-perm-check-fn (if include_editable_data_model
                             schema.table/check-data-model-perms
-                            api/read-check)]
+                            api/read-check)
+        hydration-keys    (cond-> [:db :pk_field :collection]
+                            (premium-features/any-transforms-enabled?) (conj :transform))]
     (-> (api/check-404 (warehouse-schema-rest.db/table id))
         api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
+        (#(apply t2/hydrate % hydration-keys))
         schema.table/present-table)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
