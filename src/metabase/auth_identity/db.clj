@@ -46,8 +46,7 @@
   "The user id, provider and times of each AuthIdentity of the Users with `user-ids`, without the credentials and the
   metadata."
   [user-ids :- [:set ::lib.schema.id/user]]
-  (mdb/select-batched #(t2/select [:model/AuthIdentity :user_id :provider :created_at :last_used_at :expires_at
-                                   :confirmed_at]
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :user_id :provider :created_at :last_used_at :confirmed_at]
                                   :user_id [:in %]
                                   {:order-by [[:id :asc]]})
                       user-ids))

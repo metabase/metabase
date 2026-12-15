@@ -89,13 +89,12 @@
   (testing "an account that SCIM manages, and an account that signs in only with its SSO method"
     (mt/with-premium-features #{:sso-jwt}
       (mt/with-temporary-setting-values [jwt-enabled true]
-        (mt/with-temp [:model/User {scim-id :id} {:first_name "Wren" :last_name "Scim" :email "wren.scim@example.com"
-                                                  :sso_source :scim}
+        (mt/with-temp [:model/User _ {:first_name "Wren" :last_name "Scim" :email "wren.scim@example.com"
+                                      :sso_source :scim}
                        :model/User {jwt-id :id} {:first_name "Wren" :last_name "Jwt" :email "wren.jwt@example.com"
                                                  :sso_source :jwt}
                        :model/AuthIdentity _ {:user_id jwt-id :provider "jwt" :last_used_at (t/instant)}]
           (let [out (user-status "wren")]
-            (is (some? scim-id))
             (is (str/includes? (account-block out "wren.scim@example.com") "  - Made or managed by: SCIM."))
             (let [jwt (account-block out "wren.jwt@example.com")]
               (is (str/includes? jwt "  - Made or managed by: JWT SSO"))
