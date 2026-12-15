@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.oauth-server.db :as oauth-server.db]
+   [metabase.oauth-server.display :as display]
    [metabase.request.current :as request]
    [metabase.util.json :as json]
    [metabase.util.malli.schema :as ms]))
@@ -18,7 +19,8 @@
       (select-keys [:id :oauth_client_id :client_id :event_type :created_at
                     :client_name :client_uri :registration_type :application_type :redirect_uris
                     :user_id :user_email :user_first_name :user_last_name])
-      (update :redirect_uris #(some-> % json/decode))))
+      (update :redirect_uris #(some-> % json/decode))
+      (update :client_name display/client-display-name)))
 
 (api.macros/defendpoint :get "/authorizations"
   :- [:map
@@ -26,13 +28,13 @@
       [:limit  ms/PositiveInt]
       [:offset ms/IntGreaterThanOrEqualToZero]
       [:data   [:sequential :map]]]
-  "List OAuth dynamic client registration events (registered, approved, or denied), newest first.
-   Joins client info and, for decision events, the deciding user. Superuser only."
+  "List OAuth dynamic client registration events (registered, approved, denied, or revoked), newest first.
+   Joins client info and, for decision and revocation events, the acting user. Superuser only."
   {:paging [:limit :offset]}
   [_route-params
    {:keys [client-id event-type]} :- [:map {:closed true}
                                       [:client-id  {:optional true} [:maybe ms/NonBlankString]]
-                                      [:event-type {:optional true} [:maybe [:enum "registered" "approved" "denied"]]]]]
+                                      [:event-type {:optional true} [:maybe [:enum "registered" "approved" "denied" "revoked"]]]]]
   (api/check-superuser)
   (let [limit  (or (request/limit) 50)
         offset (or (request/offset) 0)

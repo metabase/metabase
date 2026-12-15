@@ -5,12 +5,13 @@
    [buddy.core.mac :as mac]
    [buddy.core.nonce :as nonce]
    [clojure.string :as str]
-   [metabase.api-scope.core :as api-scope]
    [metabase.api.macros :as api.macros]
    [metabase.mcp.core :as mcp]
    [metabase.oauth-server.consent-page :as consent-page]
    [metabase.oauth-server.core :as oauth-server]
    [metabase.oauth-server.db :as oauth-server.db]
+   [metabase.oauth-server.display :as display]
+   [metabase.oauth-server.grants :as grants]
    [metabase.oauth-server.jwt-bearer :as jwt-bearer]
    [metabase.oauth-server.models.oauth-client-event :as client-event]
    [metabase.oauth-server.settings :as oauth-settings]
@@ -99,14 +100,6 @@
    :scope
    :state])
 
-(defn- truncate
-  "Truncate a string to `max-len` characters, appending \"...\" if truncated."
-  [s max-len]
-  {:pre [(> max-len 3)]}
-  (if (> (count s) max-len)
-    (str (subs s 0 (- max-len 3)) "...")
-    s))
-
 (defn- scope-tokens
   "Split a space-separated OAuth `scope` value into its distinct scope strings, in first-seen order. Returns nil when
   blank."
@@ -116,23 +109,13 @@
 
 (defn- requested-scope-descriptions
   "Turn the space-separated OAuth `scope` value into a vector of `{:scope :description :full-access? :locked?}` maps for
-   the consent page, so the user sees exactly what the client is asking for. Scopes in [[metabase.mcp.core/v2-scopes]] come
-   first in that order, then the rest in request order. `:locked?` marks an MCP baseline scope, which is always granted;
-   `:full-access?` marks the full account access scope. Falls back to the raw scope string when a scope has no
-   registered human-readable description. Returns nil when no scope was requested."
+   the consent page, so the user sees exactly what the client is asking for, described and ordered by
+   [[metabase.oauth-server.display/scope-descriptions]]. `:locked?` marks an MCP baseline scope, which is always
+   granted. Returns nil when no scope was requested."
   [scope-param]
   (when-let [scopes (scope-tokens scope-param)]
-    (let [rank (zipmap (mcp/v2-scopes) (range))]
-      (->> scopes
-           ;; `sort-by` is stable, so unranked scopes keep their request order
-           (sort-by #(rank % (count rank)))
-           (mapv (fn [s]
-                   {:scope        s
-                    :description  (or (some-> (api-scope/scope-description s) str) s)
-                    ;; Flag the broad first-party grant so the consent page can warn about it without
-                    ;; hardcoding the scope string in the view.
-                    :full-access? (= s oauth-server/full-access-scope)
-                    :locked?      (mcp/v2-baseline-scope? s)}))))))
+    (mapv #(assoc % :locked? (mcp/v2-baseline-scope? (:scope %)))
+          (display/scope-descriptions scopes))))
 
 (defn- form-values
   "A form field that may repeat, as a vector: Ring decodes one value to a string and several to a vector."
@@ -239,10 +222,8 @@
   "Whether `request` may consent to an authorization request. Only a personal user that a login session authenticated
   may."
   [request]
-  (boolean
-   (when-let [user-id (and (:metabase/authed-session-key-hash request)
-                           (:metabase-user-id request))]
-     (oauth-server.db/personal-user? user-id))))
+  (and (request/login-session? request)
+       (oauth-server.db/personal-user? (:metabase-user-id request))))
 
 (defn- redirect-authorization-decision
   "Issue a 302 redirect for an approved or denied authorization decision, clearing the CSRF cookie."
@@ -251,7 +232,9 @@
               (oidc/authorize provider parsed (str (:metabase-user-id request)))
               (oidc/deny-authorization provider parsed "access_denied" "User denied the request"))]
     ;; Record an audit event for the user's decision on this client's registration.
-    (client-event/record-decision! (:client_id parsed) (:metabase-user-id request) approved)
+    (if approved
+      (grants/record-approval! (:metabase-user-id request) (:client_id parsed))
+      (client-event/record-denial! (:client_id parsed) (:metabase-user-id request)))
     (-> {:status  302
          :headers {"Location" url}
          :body    ""}
@@ -744,11 +727,13 @@
          ;; the page's inline script is nonce'd, so it needs the nonce in `script-src`
          mw.security/script-nonce-response-key true
          :body                                 (consent-page/render-consent-page
-                                                {:client-name  (some-> (:client-name client) (truncate 64))
+                                                {:client-name  (display/client-display-name (:client-name client))
                                                  :nonce        (:nonce request)
                                                  :csrf-token   csrf-token
                                                  :params-sig   params-sig
                                                  :scopes       (requested-scope-descriptions (:scope oauth-params))
+                                                 :redirects-to (display/redirect-destinations
+                                                                (some-> (:redirect_uri oauth-params) not-empty vector))
                                                  :oauth-params oauth-params})}
         (response/set-cookie csrf-cookie-name csrf-token (csrf-cookie-opts 600)))))
 
