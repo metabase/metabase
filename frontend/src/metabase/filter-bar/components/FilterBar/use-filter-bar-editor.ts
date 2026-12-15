@@ -1,5 +1,4 @@
 import type { Editor } from "@tiptap/core";
-import type { Node as PmNode } from "@tiptap/pm/model";
 import { useEditor, useEditorState } from "@tiptap/react";
 import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
@@ -8,7 +7,6 @@ import {
   type DraftSuggestion,
   type EditorContext,
   abandonPickerDraft,
-  handleNodeClick,
   hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
@@ -100,12 +98,6 @@ export const useFilterBarEditor = <F>({
     () => ({
       formatValues: (treeIndex: number, parts: FilterParts) =>
         adapter.tree(treeIndex).formatValues(parts),
-      onNodeClick: (
-        editor: Editor,
-        node: PmNode,
-        pos: number,
-        event: MouseEvent,
-      ) => handleNodeClick(editor, node, pos, event),
     }),
     [adapter],
   );
