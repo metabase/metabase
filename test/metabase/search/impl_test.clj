@@ -129,15 +129,23 @@
               (is (= [5 15] [small-rows large-rows]))
               (is (= small-calls large-calls)))))))))
 
-(deftest card-read-hydration-test
-  (let [rows [(t2/instance :model/Card {:id 1 :model "card"})
-              (t2/instance :model/Card {:id 2 :model "dataset"})
-              (t2/instance :model/Card {:id 3 :model "metric"})]]
-    (with-redefs [t2/hydrate (fn [instances & checks]
-                               (is (= [:can_read] checks))
-                               (map #(vary-meta % assoc :can_read false) instances))]
-      (is (= {[:model/Card 3] {:can_read false}}
-             (#'search.impl/model-check-answers :read rows))))))
+(deftest card-permission-hydration-test
+  (mt/with-test-user :crowberto
+    (let [card   (fn [id model]
+                   (t2/instance :model/Card {:id            id
+                                             :model         model
+                                             :collection_id nil
+                                             :document_id   nil}))
+          rows   [(card 1 "card") (card 2 "dataset") (card 3 "metric")]
+          writes {[:model/Card 1] {:can_write true}
+                  [:model/Card 2] {:can_write true}
+                  [:model/Card 3] {:can_write true}}]
+      (testing "Only active metrics need a read check"
+        (is (= {[:model/Card 3] {:can_read true}}
+               (#'search.impl/model-check-answers :read rows))))
+      (testing "Page and archived checks need write access for every Card"
+        (is (= writes (#'search.impl/model-check-answers :page rows)))
+        (is (= writes (#'search.impl/model-check-answers :archived rows)))))))
 
 (deftest created-at-correctness-test
   (let [search-term   "created-at-filtering"
