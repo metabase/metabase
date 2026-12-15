@@ -296,3 +296,11 @@
                                        {:additive additive})]
             (log/info marker))
           (is (= 1 (count (logged))) (str "additive " additive)))))))
+
+(deftest ^:parallel ns-under?-test
+  (are [ns-name logger-name expected] (= expected (logger/ns-under? ns-name logger-name))
+    "metabase.task" "metabase.task"                true
+    "metabase.task" "metabase.task.sync-databases" true
+    "metabase.task" "metabase.task-history"        false
+    "metabase.task" "metabase"                     false
+    'metabase.task  'metabase.task.sync            true))

@@ -354,6 +354,16 @@
   "The valid log levels, from least verbose to most verbose."
   (keys keyword->Level))
 
+(defn ns-under?
+  "True when `logger-name` names the namespace `ns-name` or a namespace under it. It compares whole name parts, so
+  `metabase.task-history` is not under `metabase.task`."
+  [ns-name logger-name]
+  (let [ns-name     (str ns-name)
+        logger-name (str logger-name)]
+    (and (str/starts-with? logger-name ns-name)
+         (or (= (count logger-name) (count ns-name))
+             (= \. (.charAt logger-name (count ns-name)))))))
+
 (defn- ->Level
   "Conversion from a keyword log level to the Log4J constance mapped to that log level. Not intended for use outside of
   the [[with-log-messages-for-level]] macro."
