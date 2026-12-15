@@ -37,7 +37,7 @@
              (apply mt/user-http-request :crowberto request))))))))
 
 (deftest crud-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-model-cleanup [:model/TestFixture]
       (let [created (mt/user-http-request :crowberto :post 200 "ee/test-fixture" (body "orders two rows"))
             path    (str "ee/test-fixture/" (:id created))]
@@ -73,7 +73,7 @@
           (mt/user-http-request :crowberto :get 404 path))))))
 
 (deftest refused-bodies-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/TestFixture {fixture-id :id} {:name "taken"}
                    :model/TestFixture {other-id :id}   {:name "other"}]
       (let [fixtures (t2/count :model/TestFixture)]
@@ -131,7 +131,7 @@
         (is (not (t2/exists? :model/TestFixture :id used-id)))))))
 
 (deftest delete-in-use-lists-readable-tests-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection  {coll-id :id}                     {}
                      :model/Collection  {hidden-coll-id :id}              {}
@@ -162,7 +162,7 @@
             (is (t2/exists? :model/TestFixture :id fixture-id))))))))
 
 (deftest permissions-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (mt/with-temp [:model/TestFixture {fixture-id :id} {:name "Fixture"}]
       (let [path (str "ee/test-fixture/" fixture-id)]
         (testing "a user who cannot enter Data Studio is refused by every endpoint"
@@ -181,7 +181,7 @@
               (mt/user-http-request :lucky :delete 204 path))))))))
 
 (deftest read-only-remote-sync-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/TestFixture fixture {:name "Fixture"}]
       (remote-sync.tu/with-remote-sync ["file:///nonexistent/remote-sync-test-fixture" :read-only]
         (let [path (str "ee/test-fixture/" (:id fixture))]
@@ -194,7 +194,7 @@
             (mt/user-http-request :crowberto :get 200 path)))))))
 
 (deftest audit-events-test
-  (mt/with-premium-features #{:audit-app :transforms-testing}
+  (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
     (mt/with-model-cleanup [:model/TestFixture]
       (let [{id :id} (mt/user-http-request :crowberto :post 200 "ee/test-fixture" (body "Audited"))]
         (testing "create names the acting user and the fixture, and redacts its rows"

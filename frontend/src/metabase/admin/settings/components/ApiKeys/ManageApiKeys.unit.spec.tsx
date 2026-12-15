@@ -124,7 +124,7 @@ async function fillCreateForm({
   // Blur the select
   await userEvent.click(await screen.findByText(/We don't version/));
   expect(
-    await screen.findByRole("textbox", {
+    await screen.findByRole("combobox", {
       name: /group this key should belong to/i,
     }),
   ).not.toHaveAttribute("data-error");

@@ -1,9 +1,11 @@
 import { BACKEND_PORT } from "../../../constants/backend-port.js";
 
+const CLIENT_PORT = Number(process.env.CLIENT_PORT) || 4400;
+
 const BASE_ENV = {
   WATCH: process.env.HOST_APP_ENVIRONMENT === "development" ? "true" : "false",
   MB_PORT: BACKEND_PORT,
-  CLIENT_PORT: 4400,
+  CLIENT_PORT,
 };
 
 const BASE_SETUP_CONFIG = {

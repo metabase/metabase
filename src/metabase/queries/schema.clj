@@ -72,6 +72,9 @@
     [:persisted/state       {:optional true} [:maybe :string]]
     [:persisted/table_name  {:optional true} [:maybe :string]]
     [:dashboardcard_id      {:optional true} [:maybe ::lib.schema.id/dashcard]]
+    ;; the dimension list of a metric, as [[metabase.metrics.core/with-dimensions]] computes it
+    [:dimensions            {:optional true} [:maybe [:sequential ::card.dimension]]]
+    [:dimension_mappings    {:optional true} [:maybe [:sequential ::card.dimension-mapping]]]
     [:collection            {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
     [:creator               {:optional true} [:maybe :metabase.users.schema/user]]
     [:dashboard             {:optional true} [:maybe [:ref :metabase.dashboards.schema/dashboard]]]
@@ -98,6 +101,8 @@
     [:is_remote_synced      {:optional true} :boolean]
     [:authority_level           {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_name           {:optional true} [:maybe :string]]
+    [:curated                   {:optional true} :boolean]
+    [:collection_is_personal    {:optional true} :boolean]
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_is_remote_synced {:optional true} [:maybe :boolean]]
     [:dashboard_name            {:optional true} [:maybe :string]]
@@ -169,12 +174,17 @@
   ::parameters.schema/parameter-mapping)
 
 (mr/def ::card.dimension
-  "One entry of the `:dimensions` column of a Card, decoded."
+  "One entry of the `:dimensions` of a metric Card. That key holds the dimension list computed for a reader of the
+  metric, or the list in an export made before `:curated_dimensions` existed."
   ::lib-metric.schema/dimension)
 
 (mr/def ::card.dimension-mapping
-  "One entry of the `:dimension_mappings` column of a Card, decoded."
+  "One entry of the `:dimension_mappings` of a metric Card, the other half of its `:dimensions`."
   ::lib-metric.schema/dimension-mapping)
+
+(mr/def ::card.curated-dimension
+  "One entry of the `:curated_dimensions` column of a Card, decoded."
+  ::lib-metric.schema/curated-dimension)
 
 (mr/def ::card.name
   ms/NonBlankString)
@@ -219,13 +229,11 @@
    [:dataset_query_metrics_v2_migration_backup {:optional true} [:maybe :string]]
    [:source_card_id                            {:optional true} [:maybe ::lib.schema.id/card]]
    [:dashboard_id                              {:optional true} [:maybe ::lib.schema.id/dashboard]]
-   [:card_schema                               {:optional true} [:maybe :int]]
    [:document_id                               {:optional true} [:maybe ::lib.schema.id/document]]
    [:legacy_query                              {:optional true} [:maybe :string]]
    [:embedding_type                            {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
    [:public_uuid_prefix                        {:optional true} [:maybe :string]]
-   [:dimensions                                {:optional true} [:maybe [:sequential ::card.dimension]]]
-   [:dimension_mappings                        {:optional true} [:maybe [:sequential ::card.dimension-mapping]]]
+   [:curated_dimensions                        {:optional true} [:maybe [:sequential ::card.curated-dimension]]]
    [:metabot_conversation_id                   {:optional true} [:maybe :string]]
    [:metabot_chart_id                          {:optional true} [:maybe :string]]
    [:verified-result-metadata?                 {:optional true} :boolean]])
@@ -248,7 +256,7 @@
                               (assoc :type (if (:dataset snapshot) :model :question)))))}
    ::card.update
    [:name :description :display :type :dataset_query :visualization_settings :parameters :parameter_mappings :cache_ttl
-    :result_metadata :card_schema :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
+    :result_metadata :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
     :archived :archived_directly :dataset_query_metrics_v2_migration_backup]])
 
 (mr/def ::parameter-card.update
@@ -424,8 +432,8 @@
    [:merge
     [:select-keys ::card [:archived :archived_directly :collection_position :description :display
                           :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
-                          :card_schema :result_metadata :database_id :collection_id :dimensions :creator_id
-                          :dataset_query :dimension_mappings :parameter_mappings :visualization_settings :parameters
-                          :dashboard_id :made_public_by_id :document_id]]
+                          :result_metadata :database_id :collection_id :creator_id :dataset_query
+                          :curated_dimensions :parameter_mappings :visualization_settings :parameters :dashboard_id
+                          :made_public_by_id :document_id :dimensions :dimension_mappings]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])

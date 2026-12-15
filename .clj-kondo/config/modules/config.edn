@@ -518,7 +518,8 @@
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
                     :model/DashboardBookmark
-                    :model/DocumentBookmark}
+                    :model/DocumentBookmark
+                    :model/ExplorationBookmark}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -1682,7 +1683,7 @@
   measures
   {:team "UX West"
    :module-exports #{measures.schema}
-   :api  #{metabase.measures.api metabase.measures.init}
+   :api  #{metabase.measures.api metabase.measures.core metabase.measures.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -2389,8 +2390,7 @@
 
   queries
   {:team "Querying"
-   :api  #{metabase.queries.card-schema
-           metabase.queries.core
+   :api  #{metabase.queries.core
            metabase.queries.init
            metabase.queries.models.card
            metabase.queries.models.parameter-card
@@ -2630,7 +2630,10 @@
    :ns-prefix "metabase.query-processor.middleware.cache-backend"
    :api       #{metabase.query-processor.middleware.cache-backend.db
                 metabase.query-processor.middleware.cache-backend.interface}
-   :uses      #{cache premium-features util}
+   :uses      #{cache
+                lib.schema
+                premium-features
+                util}
    :model-imports #{:model/QueryCache}}
 
   query-processor.driver-api
@@ -2843,6 +2846,7 @@
                     :model/Document
                     :model/DocumentBookmark
                     :model/Exploration
+                    :model/ExplorationBookmark
                     :model/Measure
                     :model/ModelIndex
                     :model/ModerationReview
@@ -2875,7 +2879,7 @@
   {:team "UX West"
    :module-exports #{segments.rest
                      segments.schema}
-   :api  #{metabase.segments.init}
+   :api  #{metabase.segments.core metabase.segments.init}
    :uses #{api.eid-translation
            app-db
            audit-app
@@ -3741,6 +3745,7 @@
            app-db
            audit-app
            change-log
+           dependencies
            driver
            events
            lib
@@ -3843,7 +3848,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync
@@ -3879,6 +3883,7 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
            funnysql
@@ -3996,11 +4001,13 @@
            api-keys
            app-db
            driver
+           global-system
            lib
            lib.schema
            permissions
            premium-features
            sample-data
+           server
            settings
            setup
            sso.auth-identity
@@ -4311,7 +4318,6 @@
            models
            permissions
            premium-features
-           queries
            remote-sync
            search
            serialization
@@ -4377,12 +4383,14 @@
            audit-app
            collections
            database-routing
+           dependencies
            driver
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           measures
            measures.schema
            model-persistence
            models
@@ -4395,16 +4403,18 @@
            request
            revisions
            run-tracking
+           segments
            segments.schema
            serialization
            settings
            sql-tools
            sql-tools.parsing
            task
+           transforms
            transforms.base
            transforms.schema
            util
-           workspaces}
+           enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
@@ -4490,6 +4500,7 @@
            util
            util.config
            util.graph
+           enterprise/data-testing
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card

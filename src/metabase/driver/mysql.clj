@@ -319,10 +319,11 @@
   [driver hsql-form amount unit]
   (h2x/add-interval-honeysql-form driver hsql-form amount unit))
 
+;; MySQL has CTEs from 8.0. MariaDB is always on. Unknown version means off.
 (defmethod driver/database-supports? [:mysql :stage-ctes]
   [_driver _feature db]
-  (not (and (mysql? db)
-            (some-> db :dbms-version :semantic-version first (< 8)))))
+  (boolean (or (mariadb? db)
+               (some-> db :dbms-version :semantic-version (driver.u/semantic-version-gte [8])))))
 
 ;; now() returns current timestamp in seconds resolution; now(6) returns it in nanosecond resolution
 (defmethod sql.qp/current-datetime-honeysql-form :mysql

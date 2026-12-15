@@ -647,7 +647,7 @@
 (defn- uncurated-source!
   "Reject the query: a curated-only Metabot may not read `uncurated`, the `[kind id]` pairs it names."
   [uncurated]
-  (throw (ex-info (str "This Metabot only uses curated content (verified, official, or Library content), "
+  (throw (ex-info (str "This Metabot only uses curated content, "
                        "and the query reads a table, model, or metric that is not curated.")
                   {:agent-error? true
                    :status-code  400
@@ -1535,7 +1535,7 @@
   (te/lines
    "Your query has been created."
    ""
-   (instructions/query-hidden-instructions-for query-id)
+   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
 

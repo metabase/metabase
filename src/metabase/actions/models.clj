@@ -1061,6 +1061,11 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (actions.db/action-ids-of-databases database-ids))
 
+(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (actions.db/model-implicit-action-ids-of-databases database-ids))
+
 (defmethod database/delete-for-databases! :model/Action
   [_model databases]
   (delete-actions! (action-ids-of-databases (mapv :id databases))))

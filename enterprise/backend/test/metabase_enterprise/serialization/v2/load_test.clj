@@ -16,6 +16,7 @@
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -1738,7 +1739,6 @@
                                                     :display       :table
                                                     :entity_id     "0123456789abcdef_0123"
                                                     :type          :question
-                                                    :card_schema   24
                                                     :name          "Some card"
                                                     :table_id      ["my-db" nil "CUSTOMERS"]
                                                     :visualization_settings {}}])]
@@ -1752,7 +1752,6 @@
                                                     :display       :table
                                                     :entity_id     "0123456789abcdef_0123"
                                                     :type          :question
-                                                    :card_schema   24
                                                     :name          "Some card"
                                                     :table_id      ["bad-db" nil "CUSTOMERS"]
                                                     :visualization_settings {}}])
@@ -1825,7 +1824,6 @@
           :display       :table
           :entity_id     eid
           :type          :question
-          :card_schema   24
           :name          "Some card"
           :visualization_settings
           {:table.columns   [{:name "STATE" :fieldRef ["field" field-ref nil] :enabled true}]
@@ -2462,11 +2460,13 @@
 (deftest with-dbs-works-as-expected-test
   (ts/with-dbs [source-db dest-db]
     (ts/with-db source-db
+      (is (mdb/db-is-set-up?))
       (mt/with-temp
         [:model/Card _ {:name "MY CARD"}]
         (testing "card is available in the source db"
           (is (some? (t2/select-one :model/Card :name "MY CARD"))))
         (ts/with-db dest-db
+          (is (mdb/db-is-set-up?))
           (testing "card should not be available in the dest db"
             (is (nil? (t2/select-one :model/Card :name "MY CARD")))))))))
 

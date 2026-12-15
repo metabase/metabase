@@ -69,9 +69,9 @@ There are three options for changing snippet folder permissions:
 
 If someone has [row and column security](./row-and-column-security.md) on any table, they can't view, create, or edit snippets, whatever their folder permissions are.
 
-### Snippets are read-only when remote sync is in Read-only mode
+### Snippets are read-only when Metabase publishes from Git
 
-If you [sync your Library with Git](../data-modeling/semantic-layer/remote-sync.md), SQL snippets sync along with it. When your Metabase is in [Read-only mode](../data-modeling/semantic-layer/remote-sync.md#remote-sync-has-two-modes-for-different-roles), no one can create or edit snippets, including people with curate access to a folder.
+If you [sync your Library with Git](../data-modeling/semantic-layer/git-integration.md), SQL snippets sync along with it. When your Metabase [publishes from Git](../data-modeling/semantic-layer/git-integration.md#git-integration-has-two-modes-for-different-roles), no one can create or edit snippets, including people with curate access to a folder.
 
 ### Archiving does not affect permissions
 
