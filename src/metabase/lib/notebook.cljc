@@ -21,8 +21,8 @@
   [:enum :later-stage-fields :after-ungrouped-summary :ungrouped-summary])
 
 (mr/def ::reason
-  "Why the notebook hides a clause: a step restriction, or `:join-source` for any clause inside a join's source."
-  [:or ::step-restriction [:= :join-source]])
+  "Why the notebook hides a clause or field selection."
+  [:or ::step-restriction [:enum :implicit-join-field :join-source]])
 
 (defn- ungrouped-summary? [stage]
   (and (seq (:aggregation stage)) (empty? (:breakout stage))))
@@ -56,6 +56,12 @@
         previous-stage (when (summary-following-clauses clause)
                          (previous-stage-with-clauses stages index))]
     (clause-restriction index (nth stages index) previous-stage clause)))
+
+(defn- implicit-join-field-issues [stage]
+  (keep-indexed (fn [index [_ {:keys [source-field]}]]
+                  (when source-field
+                    {:path [:stages 0 :fields index], :reason :implicit-join-field}))
+                (:fields stage)))
 
 (defn- join-source-issues [stage path]
   ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
@@ -114,5 +120,7 @@
         (recur (inc index)
                more
                (if (seq clauses) stage previous-stage)
-               (into diagnostics (concat hidden (join-source-issues stage path)))))
+               (into diagnostics (concat hidden
+                                         (when (zero? index) (implicit-join-field-issues stage))
+                                         (join-source-issues stage path)))))
       diagnostics)))

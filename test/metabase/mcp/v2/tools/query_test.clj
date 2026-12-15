@@ -836,7 +836,13 @@
                                                 {:aggregation [["measure" {} measure-id]]})}))]
           (testing "a numeric measure ref executes"
             (is (= 1 (:returned body)))
-            (is (pos-int? (ffirst (:rows body))))))))))
+            (is (pos-int? (ffirst (:rows body)))))
+          (testing "the response describes the hidden sort added to the stored query"
+            (let [stored (:query (v2.queries/resolve-query-handle-for-save!
+                                  sid (mt/user->id :rasta) (:query_handle body)))]
+              (is (seq (get-in stored [:stages 0 :order-by])))
+              (is (= ["The notebook has no control for stages[0].order-by added by MCP for paging."]
+                     (:notebook_warnings body))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest numeric-segment-ref-executes-test

@@ -90,6 +90,15 @@ describe("raw data query", () => {
   const [dataStep] = steps;
 
   describe("getQuestionSteps", () => {
+    it("shows an existing zero limit", () => {
+      const query = Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 0 }],
+      });
+      expect(
+        getQuestionStepsForMBQLQuery(query).map((step) => step.type),
+      ).toEqual(["data", "limit"]);
+    });
+
     it("should return data step with actions", () => {
       expect(steps.length).toBe(1);
       expect(dataStep.type).toBe("data");

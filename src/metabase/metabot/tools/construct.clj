@@ -1278,6 +1278,7 @@
          "."
          (case reason
            :later-stage-fields " The notebook's Data step can select columns only in the first stage."
+           :implicit-join-field " The notebook's Data step cannot select columns from an implicit join."
            :join-source " The notebook cannot edit the operations inside this join's source."
            :after-ungrouped-summary " This step follows a summary with no grouping columns."
            :ungrouped-summary " The notebook does not show this step on a summary with no grouping columns."
