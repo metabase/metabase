@@ -19,9 +19,9 @@ import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
+  CardNotification,
   ChannelSpec,
   GoalValue,
-  Notification,
   NotificationChannel,
   UserListResult,
   VisualizationSettings,
@@ -1048,7 +1048,7 @@ function setup({
   isSlackSetup?: boolean;
   isHttpSetup?: boolean;
   webhooksResult?: NotificationChannel[];
-  editingNotification?: Notification;
+  editingNotification?: CardNotification;
   onAlertCreatedMock?: jest.Mock;
   onAlertUpdatedMock?: jest.Mock;
   cardType?: "question" | "model" | "metric";

@@ -9,7 +9,8 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { useToast } from "metabase/common/hooks/use-toast";
 import { DeleteAlertConfirmModal } from "metabase/notifications/modals/DeleteAlertConfirmModal";
 import { useSearchParams } from "metabase/router";
-import type { Notification } from "metabase-types/api";
+import type { CardNotification } from "metabase-types/api";
+import { isCardNotification } from "metabase-types/guards";
 
 import { getAlertId } from "../../selectors";
 
@@ -38,7 +39,7 @@ export const DeleteAlertModal = ({
   } = useGetNotificationQuery(id || skipToken);
   const [updateNotification] = useUpdateNotificationMutation();
 
-  const handleDelete = async (itemToDelete: Notification) => {
+  const handleDelete = async (itemToDelete: CardNotification) => {
     const result = await updateNotification({
       ...itemToDelete,
       active: false,
@@ -59,7 +60,7 @@ export const DeleteAlertModal = ({
   return (
     <LoadingAndErrorWrapper loading={isLoading} error={error}>
       {() =>
-        notification ? (
+        notification && isCardNotification(notification) ? (
           <DeleteAlertConfirmModal
             title={
               hasUnsubscribed

@@ -5,14 +5,21 @@ import type {
   AdminNotificationCountsResponse,
   AdminNotificationDetail,
   AdminNotificationListResponse,
+  CreateNotificationRequest,
+  DashboardId,
+  DashboardNotification,
   ListNotificationsRequest,
   Notification,
   NotificationId,
+  SendNotificationResponse,
   UndoUnsubscribeResponse,
   UnsubscribeResponse,
   UserId,
 } from "metabase-types/api";
-import { createMockNotification } from "metabase-types/api/mocks";
+import {
+  createMockDashboardNotification,
+  createMockNotification,
+} from "metabase-types/api/mocks";
 
 import type { MockResponse } from "./types";
 
@@ -60,11 +67,37 @@ export const setupListUserNotificationsEndpoint = (
   });
 };
 
+export const setupListDashboardNotificationsEndpoint = (
+  { dashboard_id }: { dashboard_id: DashboardId },
+  notifications: MockResponse<DashboardNotification[]>,
+) => {
+  fetchMock.get("path:/api/notification", notifications, {
+    query: { dashboard_id: dashboard_id.toString() },
+  });
+};
+
+export const setupGetNotificationEndpoint = (notification: Notification) => {
+  fetchMock.get(`path:/api/notification/${notification.id}`, notification);
+};
+
 export const setupCreateNotificationEndpoint = () => {
   fetchMock.post("path:/api/notification", ({ options }) => {
-    // Unjustified type cast. FIXME
-    return createMockNotification(JSON.parse(options.body as string));
+    // the body is the CreateNotificationRequest sent by the client under test
+    const body = JSON.parse(String(options.body)) as CreateNotificationRequest;
+    return body.payload_type === "notification/dashboard"
+      ? createMockDashboardNotification(body)
+      : createMockNotification(body);
   });
+};
+
+export const setupUpdateNotificationEndpoint = (notification: Notification) => {
+  fetchMock.put(`path:/api/notification/${notification.id}`, notification);
+};
+
+export const setupSendUnsavedNotificationEndpoint = (
+  response: SendNotificationResponse = { status: "sent" },
+) => {
+  fetchMock.post("path:/api/notification/send", response);
 };
 
 export const setupAdminNotificationCountsEndpoint = (

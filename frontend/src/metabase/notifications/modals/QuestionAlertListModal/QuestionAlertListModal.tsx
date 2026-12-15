@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { usePreviousDistinct } from "react-use";
 import { t } from "ttag";
 
@@ -11,7 +11,11 @@ import { useToast } from "metabase/common/hooks/use-toast";
 import { DeleteAlertConfirmModal } from "metabase/notifications/modals/DeleteAlertConfirmModal";
 import { UnsubscribeConfirmModal } from "metabase/notifications/modals/UnsubscribeConfirmModal";
 import type Question from "metabase-lib/v1/Question";
-import type { Notification, VisualizationSettings } from "metabase-types/api";
+import type {
+  CardNotification,
+  VisualizationSettings,
+} from "metabase-types/api";
+import { isCardNotification } from "metabase-types/guards";
 
 import { CreateOrEditQuestionAlertModal } from "../CreateOrEditQuestionAlertModal";
 
@@ -37,15 +41,17 @@ export const QuestionAlertListModal = ({
   onAlertCreated?: () => void;
   onAlertUpdated?: () => void;
 }) => {
-  const [editingItem, setEditingItem] = useState<Notification | null>(null);
+  const [editingItem, setEditingItem] = useState<CardNotification | null>(null);
 
   const [sendToast] = useToast();
 
-  const { data: questionNotifications, isFetching } = useListNotificationsQuery(
-    {
-      card_id: question.id(),
-      include_inactive: false,
-    },
+  const { data: notifications, isFetching } = useListNotificationsQuery({
+    card_id: question.id(),
+    include_inactive: false,
+  });
+  const questionNotifications = useMemo(
+    () => notifications?.filter(isCardNotification),
+    [notifications],
   );
 
   const [updateNotification] = useUpdateNotificationMutation();
@@ -87,7 +93,7 @@ export const QuestionAlertListModal = ({
     }
   };
 
-  const handleDelete = async (itemToDelete: Notification) => {
+  const handleDelete = async (itemToDelete: CardNotification) => {
     const result = await updateNotification({
       ...itemToDelete,
       active: false,
@@ -112,7 +118,7 @@ export const QuestionAlertListModal = ({
     }
   };
 
-  const handleUnsubscribe = async (alert: Notification) => {
+  const handleUnsubscribe = async (alert: CardNotification) => {
     const result = await unsubscribe(alert.id);
 
     if (result.error) {
@@ -143,16 +149,16 @@ export const QuestionAlertListModal = ({
           opened
           questionAlerts={questionNotifications}
           onCreate={() => setActiveModal("create-modal")}
-          onEdit={(notification: Notification) => {
+          onEdit={(notification: CardNotification) => {
             setEditingItem(notification);
             setActiveModal("update-modal");
           }}
           onClose={onClose}
-          onDelete={(notification: Notification) => {
+          onDelete={(notification: CardNotification) => {
             setEditingItem(notification);
             setActiveModal("delete-confirm-modal");
           }}
-          onUnsubscribe={(notification: Notification) => {
+          onUnsubscribe={(notification: CardNotification) => {
             setEditingItem(notification);
             setActiveModal("unsubscribe-confirm-modal");
           }}
@@ -198,7 +204,7 @@ export const QuestionAlertListModal = ({
 };
 
 function getDefaultActiveModal(
-  questionNotifications: Notification[],
+  questionNotifications: CardNotification[],
 ): AlertModalMode {
   return questionNotifications.length === 0 ? "create-modal" : "list-modal";
 }

@@ -7,6 +7,8 @@ import type {
   AdminNotificationListResponse,
   BulkNotificationPayload,
   CreateNotificationRequest,
+  DashboardNotification,
+  ListDashboardNotificationsRequest,
   ListNotificationsRequest,
   Notification,
   NotificationId,
@@ -35,6 +37,18 @@ export const notificationApi = Api.injectEndpoints({
     listNotifications: builder.query<
       Notification[],
       ListNotificationsRequest | void
+    >({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/notification",
+        params,
+      }),
+      providesTags: (notifications = []) =>
+        provideNotificationListTags(notifications),
+    }),
+    listDashboardNotifications: builder.query<
+      DashboardNotification[],
+      ListDashboardNotificationsRequest
     >({
       query: (params) => ({
         method: "GET",
@@ -186,6 +200,7 @@ export const invalidateNotificationsApiCache = () => {
 
 export const {
   useListNotificationsQuery,
+  useListDashboardNotificationsQuery,
   useGetNotificationQuery,
   useCreateNotificationMutation,
   useUpdateNotificationMutation,
