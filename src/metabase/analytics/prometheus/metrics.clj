@@ -619,6 +619,18 @@
                          {:description "Duration in milliseconds of sql-tools operations."
                           :labels [:parser :operation]
                           :buckets [1 5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
+   ;; Source swap metrics
+   (prometheus/counter :metabase-source-swap/native-table-replacements
+                       {:description "Number of table replacements in native SQL by a source swap, by driver."
+                        :labels [:driver]})
+   (prometheus/counter :metabase-source-swap/in-place-rename-failures
+                       {:description (str "Table replacements in native SQL that could not rename the tables in place, "
+                                          "by driver and reason.")
+                        :labels [:driver :reason]})
+   (prometheus/counter :metabase-source-swap/regenerating-rename-failures
+                       {:description (str "Table replacements in native SQL that failed to rename the tables by "
+                                          "regenerating the SQL, by driver.")
+                        :labels [:driver]})
    ;; Pivot query processor metrics
    (prometheus/counter :metabase-query-processor-pivot/queries-finished
                        {:description "Pivot queries that reached a terminal state, by path and outcome."

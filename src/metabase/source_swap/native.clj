@@ -1,6 +1,7 @@
 (ns metabase.source-swap.native
   (:require
    [clojure.string :as str]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.driver.sql.util :as sql.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -252,23 +253,29 @@
     (let [{renamed :sql, :keys [reason detail]} (sql-tools/swap-tables driver sql tables opts)]
       (u/prog1 renamed
         (when-not renamed
+          (analytics/inc! :metabase-source-swap/in-place-rename-failures {:driver driver :reason reason})
           (log/debugf "Cannot rename tables in place (reason: %s, detail: %s), regenerating the SQL instead"
                       reason detail))))
     (catch Exception e
+      (analytics/inc! :metabase-source-swap/in-place-rename-failures {:driver driver :reason "exception"})
       (log/debug e "Renaming tables in place failed, regenerating the SQL instead")
       nil)))
 
 (defn- rename-tables-by-regenerating
   "Rename tables in placeholder `sql` by regenerating it from its AST, losing the original formatting."
   [driver tables sql]
-  (sql-tools/replace-names
-   driver
-   sql
-   {:tables tables}
-   ;; allow-unused? needed when new-table contains special chars
-   ;; like {{#123}} which aren't valid SQL identifiers, and also when
-   ;; only one of the two keys (qualified/unqualified) matches.
-   {:allow-unused? true}))
+  (try
+    (sql-tools/replace-names
+     driver
+     sql
+     {:tables tables}
+     ;; allow-unused? needed when new-table contains special chars
+     ;; like {{#123}} which aren't valid SQL identifiers, and also when
+     ;; only one of the two keys (qualified/unqualified) matches.
+     {:allow-unused? true})
+    (catch Throwable e
+      (analytics/inc! :metabase-source-swap/regenerating-rename-failures {:driver driver})
+      (throw e))))
 
 (defn- replace-table-in-native-sql
   "Replace table names in native SQL, preserving template tags.
@@ -283,6 +290,7 @@
    When old-table has a schema and new-table doesn't, the schema is actively cleared
    (e.g., `FROM public.orders` → `FROM new_orders`, not `FROM public.new_orders`)."
   [driver sql old-table new-table]
+  (analytics/inc! :metabase-source-swap/native-table-replacements {:driver driver})
   (let [{placeholder-sql :sql
          placeholders :placeholders} (sql->placeholders sql)
         ;; Normalize both to maps

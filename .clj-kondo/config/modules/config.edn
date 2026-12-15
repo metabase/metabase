@@ -1548,7 +1548,8 @@
    :api  #{metabase.source-swap.core
            metabase.source-swap.schema
            metabase.source-swap.util}
-   :uses #{driver
+   :uses #{analytics.interface
+           driver
            lib
            lib.metadata
            lib.schema
