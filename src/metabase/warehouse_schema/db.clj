@@ -16,6 +16,7 @@
    [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouse-schema.user-settings :as user-settings]
@@ -173,11 +174,6 @@
   [field-id :- ::lib.schema.id/field]
   (t2/select-one [:model/Field :base_type :visibility_type :has_field_values :preview_display] :id field-id))
 
-(mu/defn field-ids-for-table
-  "The IDs of the Fields of the ::warehouse-schema.schema/table with `table-id`."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-pks-set :model/Field {:where [:= :table_id table-id]}))
-
 (mu/defn active-field-ids-for-table
   "The IDs of the active Fields of the ::warehouse-schema.schema/table with `table-id`."
   [table-id :- ::lib.schema.id/table]
@@ -228,17 +224,17 @@
 
 (mu/defn field-fk-target-column :- :keyword
   "The indexed column of the Field table aliased `table-alias` holding the FK target stored on a Field's row, for a
-  lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` of the view in
-  a worktree other than the default one, and `fk_target_field_id` otherwise."
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` where this
+  thread reads Fields through a view ([[app-db/reads-field-view?]]), and `fk_target_field_id` otherwise."
   [table-alias :- :keyword]
-  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :field_fk_target_field_id :fk_target_field_id)))
+  (u/qualified-key table-alias (if (app-db/reads-field-view?) :field_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn settings-fk-target-column :- :keyword
   "The indexed column of the Field table aliased `table-alias` holding the FK target a user set for a Field, for a
-  lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` of the view
-  in a worktree other than the default one, and `fk_target_field_id` otherwise."
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` where this
+  thread reads Fields through a view ([[app-db/reads-field-view?]]), and `fk_target_field_id` otherwise."
   [table-alias :- :keyword]
-  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
+  (u/qualified-key table-alias (if (app-db/reads-field-view?) :settings_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn targeting-field-ids-query :- [:fn map?]
   "The query of the ids of the Fields whose FK target is one of `field-ids`, as one SELECT. An id can appear once for
@@ -1113,3 +1109,74 @@
   statement that publishes no event, returning the number updated."
   [count->ids :- [:map-of ms/PositiveInt [:sequential ms/PositiveInt]]]
   (app-db/increment-counts! :model/Table :view_count count->ids))
+
+;;; --------------------------------------------- Copies in a workspace ---------------------------------------------
+
+;; The Table and Field rows of a copy of a table in a workspace carry the worktree of the copy, and a link names on
+;; them the rows of the table that they stand in for. These statements write those columns without the hooks of
+;; `:model/Table` and `:model/Field`, which leave the columns out of the rows they read: a link changes no column that
+;; a reader of a stored row gets, so it bumps no `updated_at`. They write the rows of the copies of any worktree, so
+;; they run in the scope of every worktree, which filters no row.
+
+(mr/def ::table-copy-link
+  "The link columns of the Table of a copy: its worktree and the Table that it stands in for."
+  [:map {:closed true}
+   [:id                        ::lib.schema.id/table]
+   [:remapping_worktree_id     pos-int?]
+   [:remapping_target_table_id ::lib.schema.id/table]])
+
+(mr/def ::field-copy-link
+  "The link columns of a Field of a copy: its worktree, and the top-level Field that it stands in for, or nil."
+  [:map {:closed true}
+   [:id                        ::lib.schema.id/field]
+   [:remapping_worktree_id     pos-int?]
+   [:remapping_target_field_id [:maybe ::lib.schema.id/field]]])
+
+(defn- by-id-clause
+  "The expression that gives each of `links` the value under `k`, by its id, or NULL."
+  [links k]
+  (let [named (filter k links)]
+    (if (seq named)
+      (into [:case] (mapcat (fn [link] [[:= :id (:id link)] (k link)])) named)
+      nil)))
+
+(defn- update-copy-links!
+  "Update the table of `model` once per partition of `xs`: the rows whose `column` is one of `(->values partition)` get
+  `(changes partition)`."
+  [model column xs ->values changes]
+  (app-db/with-all-worktrees-scope
+    #_{:clj-kondo/ignore [:metabase/change-log-raw-write]} ; the change log leaves out the link columns
+    (run! #(t2/update! (t2/table-name model) {column [:in (->values %)]} (changes %))
+          (partition-all app-db/update-partition-size xs))))
+
+(mu/defn set-table-copy-links! :- :nil
+  "Write the link columns of `links` on the Tables of copies, one statement per partition."
+  [links :- [:sequential ::table-copy-link]]
+  (update-copy-links! :model/Table :id links #(mapv :id %)
+                      (fn [part]
+                        {:remapping_worktree_id     (by-id-clause part :remapping_worktree_id)
+                         :remapping_target_table_id (by-id-clause part :remapping_target_table_id)}))
+  nil)
+
+(mu/defn set-field-copy-links! :- :nil
+  "Write the link columns of `links` on the Fields of copies, one statement per partition."
+  [links :- [:sequential ::field-copy-link]]
+  (update-copy-links! :model/Field :id links #(mapv :id %)
+                      (fn [part]
+                        {:remapping_worktree_id     (by-id-clause part :remapping_worktree_id)
+                         :remapping_target_field_id (by-id-clause part :remapping_target_field_id)}))
+  nil)
+
+(mu/defn clear-table-copy-links! :- :nil
+  "Clear the Table that each of the Tables of copies with `table-ids` stands in for. They stay rows of a copy."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (update-copy-links! :model/Table :id table-ids identity
+                      (constantly {:remapping_target_table_id nil}))
+  nil)
+
+(mu/defn clear-field-copy-links-of-tables! :- :nil
+  "Clear the Field that each Field of the Tables of copies with `table-ids` stands in for. They stay rows of a copy."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (update-copy-links! :model/Field :table_id table-ids identity
+                      (constantly {:remapping_target_field_id nil}))
+  nil)

@@ -1,0 +1,136 @@
+## The Table row of a copy of a table in a workspace has the schema and the name of its target: where the copy is in
+## the warehouse is in table_remapping alone, for every driver (see 20261211_workspace_copies.yaml for the copies).
+##
+## v_worktree_table names the columns of metabase_table, so an app DB refuses to drop one of them while the view
+## exists. The first changeset drops the view and the last one makes it again, as its next version: the rows that are no
+## part of a copy, with the columns of the copies, and the flag that a worktree can set read as a boolean on every
+## app DB (on MySQL and MariaDB, COALESCE of two BIT columns returns bytes, which read as true whatever the value).
+
+databaseChangeLog:
+  - changeSet:
+      id: fy77j7
+      author: nvoxland
+      comment: Drop v_worktree_table, which names the column of metabase_table that the next changesets make again
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  # The keys of metabase_table let each worktree have one row of a copy with the names of a Table. Of the three keys
+  # on those names, idx_unique_table stays, and its helper column tells a copy's row from the Table's and from the
+  # copies of other worktrees. The two older keys go: they cannot tell those rows apart, and idx_unique_table has held
+  # what both hold, for every row that is no defective duplicate, since it was added.
+  - changeSet:
+      id: hq7m2c
+      author: nvoxland
+      comment: Drop the key on the schema and name of a Table that idx_unique_table replaces
+      changes:
+        - dropUniqueConstraint:
+            tableName: metabase_table
+            constraintName: idx_uniq_table_db_id_schema_name
+      rollback:
+        - addUniqueConstraint:
+            tableName: metabase_table
+            columnNames: db_id, schema, name
+            constraintName: idx_uniq_table_db_id_schema_name
+
+  - changeSet:
+      id: w3k8tn
+      author: nvoxland
+      dbms: postgresql
+      comment: Drop the key on the name of a Table without a schema that idx_unique_table replaces
+      changes:
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_uniq_table_db_id_schema_name_2col;
+      rollback:
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX IF NOT EXISTS idx_uniq_table_db_id_schema_name_2col
+              ON metabase_table (db_id, name) WHERE schema IS NULL;
+
+  # A generated column cannot get another expression on every supported app DB, so the column and its key are made
+  # again. On PostgreSQL, MySQL and MariaDB the column is stored, so this writes every row of metabase_table.
+  - changeSet:
+      id: p5d1xv
+      author: nvoxland
+      comment: Give the row of a copy a place of its own, for its worktree, in the key of metabase_table
+      changes:
+        - sql:
+            dbms: postgresql
+            sql: >-
+              ALTER TABLE metabase_table DROP CONSTRAINT idx_unique_table;
+              ALTER TABLE metabase_table DROP COLUMN unique_table_helper;
+              ALTER TABLE metabase_table ADD COLUMN unique_table_helper CHARACTER VARYING(280) GENERATED ALWAYS AS (
+                CASE WHEN is_defective_duplicate = TRUE THEN NULL
+                     WHEN remapping_worktree_id IS NOT NULL
+                     THEN COALESCE(schema, '') || ' @worktree ' || CAST(remapping_worktree_id AS CHARACTER VARYING)
+                     ELSE COALESCE(schema, '') END
+              ) STORED;
+              ALTER TABLE metabase_table ADD CONSTRAINT idx_unique_table UNIQUE (db_id, name, unique_table_helper);
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE metabase_table DROP INDEX idx_unique_table, DROP COLUMN unique_table_helper;
+              ALTER TABLE metabase_table ADD COLUMN unique_table_helper VARCHAR(280) GENERATED ALWAYS AS (
+                CASE WHEN is_defective_duplicate = TRUE THEN NULL
+                     WHEN remapping_worktree_id IS NOT NULL
+                     THEN CONCAT(COALESCE(`schema`, ''), ' @worktree ', remapping_worktree_id)
+                     ELSE COALESCE(`schema`, '') END
+              ) STORED, ADD CONSTRAINT idx_unique_table UNIQUE (db_id, name, unique_table_helper);
+        - sql:
+            dbms: h2
+            sql: >-
+              ALTER TABLE metabase_table DROP CONSTRAINT idx_unique_table;
+              ALTER TABLE metabase_table DROP COLUMN unique_table_helper;
+              ALTER TABLE metabase_table ADD COLUMN unique_table_helper CHARACTER VARYING(280) GENERATED ALWAYS AS (
+                CASE WHEN is_defective_duplicate = TRUE THEN NULL
+                     WHEN remapping_worktree_id IS NOT NULL
+                     THEN COALESCE(schema, '') || ' @worktree ' || CAST(remapping_worktree_id AS CHARACTER VARYING)
+                     ELSE COALESCE(schema, '') END
+              );
+              ALTER TABLE metabase_table ADD CONSTRAINT idx_unique_table UNIQUE (db_id, name, unique_table_helper);
+      rollback:
+        # The older key cannot hold the row of a copy beside the Table whose names it has, and the older version reads
+        # every row as a Table. The rows of the Fields of a copy go with it, by their foreign key.
+        - sql:
+            sql: DELETE FROM metabase_table WHERE remapping_worktree_id IS NOT NULL;
+        - sql:
+            dbms: postgresql
+            sql: >-
+              ALTER TABLE metabase_table DROP CONSTRAINT idx_unique_table;
+              ALTER TABLE metabase_table DROP COLUMN unique_table_helper;
+              ALTER TABLE metabase_table ADD COLUMN unique_table_helper CHARACTER VARYING(254) GENERATED ALWAYS AS (
+                CASE WHEN is_defective_duplicate = TRUE THEN NULL ELSE COALESCE(schema, '') END
+              ) STORED;
+              ALTER TABLE metabase_table ADD CONSTRAINT idx_unique_table UNIQUE (db_id, name, unique_table_helper);
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE metabase_table DROP INDEX idx_unique_table, DROP COLUMN unique_table_helper;
+              ALTER TABLE metabase_table ADD COLUMN unique_table_helper VARCHAR(254) GENERATED ALWAYS AS (
+                CASE WHEN is_defective_duplicate = TRUE THEN NULL ELSE COALESCE(`schema`, '') END
+              ) STORED, ADD CONSTRAINT idx_unique_table UNIQUE (db_id, name, unique_table_helper);
+        - sql:
+            dbms: h2
+            sql: >-
+              ALTER TABLE metabase_table DROP CONSTRAINT idx_unique_table;
+              ALTER TABLE metabase_table DROP COLUMN unique_table_helper;
+              ALTER TABLE metabase_table ADD COLUMN unique_table_helper CHARACTER VARYING(254) GENERATED ALWAYS AS (
+                CASE WHEN is_defective_duplicate = TRUE THEN NULL ELSE COALESCE(schema, '') END
+              );
+              ALTER TABLE metabase_table ADD CONSTRAINT idx_unique_table UNIQUE (db_id, name, unique_table_helper);
+
+  - changeSet:
+      id: lzgmpr
+      author: nvoxland
+      comment: Add v_worktree_table again, without the rows of copies and with the columns of the copies
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table

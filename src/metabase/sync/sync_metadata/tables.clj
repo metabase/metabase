@@ -5,6 +5,7 @@
    [clojure.set :as set]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -26,6 +27,7 @@
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.models.database :as database]
+   [metabase.workspaces.core :as workspaces]
    [metabase.workspaces.table-remapping :as ws.table-remapping])
   (:import
    (clojure.lang ITransientSet)))
@@ -173,6 +175,20 @@
   [database :- ::lib.schema.metadata/database
    table    :- ::sync.schema/table-metadata]
   (insert-table! database table {:sample? (sync.db/database-sample? (:id database))}))
+
+(mu/defn ensure-table! :- ::warehouse-schema.schema/table
+  "The Table named `name` in `schema` of `database`, active or not, inserted inactive when there is none, so that no one
+  lists it until a sync finds it."
+  [database                        :- ::lib.schema.metadata/database
+   {:keys [schema] table-name :name} :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+  (sql-errors/call-retrying-duplicate-keys
+   #(or (sync.db/table-by-schema-and-name (:id database) schema table-name)
+        (first (table/create-tables!
+                [(assoc (new-table-row database
+                                       {:schema schema, :name table-name, :is_writable false}
+                                       {:sample? false})
+                        :active false
+                        :initial_sync_status "complete")])))))
 
 (mu/defn- reactivation-changes :- :map
   "The changes that mark `existing`, an inactive Table instance we already hold, active again and refresh its
@@ -385,15 +401,17 @@
 
 (mu/defn- archive-tables! :- :int
   "Archive the Tables deactivated for longer than the configured threshold, suffixing their names and skipping
-  provisional transform targets, with one update call, or one Table at a time when it fails so that a name clash fails
-  only its own Table, and return the number archived."
+  provisional transform targets and the Tables that readers see a copy in a workspace in the place of, which they list
+  under their names, with one update call, or one Table at a time when it fails so that a name clash fails only its own
+  Table, and return the number archived."
   [database :- ::lib.schema.metadata/database]
   (let [;; we use UTC offset time for suffix, may not match db time but
         ;; it doesn't matter much, the source of time truth is `archived_at`,
         ;; we're just using this as a cheap namespace
         suffix (str "__mbarchiv__" (.toEpochSecond (t/offset-date-time)))
         [amount unit] archive-tables-threshold
-        tables-to-archive (sync.db/tables-to-archive (u/the-id database) amount unit)
+        linked            (workspaces/linked-table-ids-of-database (u/the-id database))
+        tables-to-archive (remove (comp linked :id) (sync.db/tables-to-archive (u/the-id database) amount unit))
         archive-row       (fn [table] {:id (:id table) :archived_at (t/offset-date-time) :name (str (:name table) suffix)})
         rows              (into []
                                 (keep (fn [table]
@@ -494,11 +512,15 @@
   every table reconciled this sync (accumulated by [[sync-table-batch!]], including the injected
   workspace-canonical tuples). Streams the active app-DB table ids and retires, a batch at a time, the
   ones not in `seen` -- so we never hold either the full active set or the full retire set in memory.
+  Keeps the Tables that readers see a copy in a workspace in the place of: the warehouse may lack such a Table.
   Returns the number retired."
   [database :- ::lib.schema.metadata/database
    seen     :- [:set ::lib.schema.id/table]]
   (transduce
-   (comp (map :id) (remove seen) (partition-all table-sync-batch-size))
+   (comp (map :id)
+         (remove seen)
+         (remove (workspaces/linked-table-ids-of-database (u/the-id database)))
+         (partition-all table-sync-batch-size))
    (completing (fn [retired batch]
                  (retire-tables! (set batch))
                  (+ retired (count batch))))

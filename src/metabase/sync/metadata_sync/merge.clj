@@ -20,6 +20,7 @@
    [metabase.sync.metadata-sync.hashes :as hashes]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.tables :as tables]
+   [metabase.sync.sync-metadata.fields.common :as sync-metadata.fields.common]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -288,12 +289,6 @@
 
 ;;; ------------------------------------------------ Updates ------------------------------------------------
 
-(defn- preferred-field
-  "The Field among `fields`, which have one path, that an entry merges into: the active one, or else the newest."
-  [fields]
-  (or (m/find-first :active fields)
-      (last (sort-by :id fields))))
-
 (defn- lower-path [path]
   (some->> path (mapv u/lower-case-en)))
 
@@ -316,7 +311,7 @@
                                                      (->> (index (key-fn (nth field-entries i)))
                                                           (remove (comp used :id))
                                                           (filter #(= (:parent_id %) (parent-id matches i)))
-                                                          preferred-field))]
+                                                          sync-metadata.fields.common/preferred-field))]
                                    [(assoc matches i match) (conj used (:id match))]
                                    [matches used]))
                                [matches used]

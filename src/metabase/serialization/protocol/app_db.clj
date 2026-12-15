@@ -194,20 +194,24 @@
       (f))))
 
 (def store
-  "The store of the application database."
+  "The store of the application database. In one worktree it reads the stored Table and Field rows
+  ([[mdb/with-stored-rows]]), also in its transactions, and not the copies of tables in a workspace in the place of
+  their targets, which stay on this instance."
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
       (let [cols (protocol.util/select-columns columns [(serialization.spec/primary-key model)])]
-        (protocol.util/in-batches pks #(serialization.db/rows-by-pks model % cols))))
+        (mdb/with-stored-rows
+          (protocol.util/in-batches pks (fn [batch] (serialization.db/rows-by-pks model batch cols))))))
     (select-by-refs [_ model refs columns]
-      (rows-by-refs model refs columns))
+      (mdb/with-stored-rows (rows-by-refs model refs columns)))
     (select-by-parent-pks [_ model parent-pks columns]
-      (rows-by-parent-pks model parent-pks columns))
+      (mdb/with-stored-rows (rows-by-parent-pks model parent-pks columns)))
     (transact [_ {:keys [isolation retries]} f]
       (let [run (fn []
-                  (if (= isolation :repeatable-read)
-                    (serialization.db/do-in-repeatable-read-transaction f)
-                    (serialization.db/do-in-transaction f)))]
+                  (mdb/with-stored-rows
+                    (if (= isolation :repeatable-read)
+                      (serialization.db/do-in-repeatable-read-transaction f)
+                      (serialization.db/do-in-transaction f))))]
         (if retries
           (with-retries retries run)
           (run))))))

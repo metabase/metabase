@@ -1,0 +1,58 @@
+## A remote sync worktree other than the default one reads Tables and Fields through v_worktree_table and
+## v_worktree_field, which overlay the stored rows with its user settings. With the copies of tables in workspaces
+## (see 20261211_workspace_copies.yaml):
+##
+## - v_worktree_field, like v_worktree_table (see 20261213_workspace_copy_names.yaml), leaves out the rows of copies,
+##   has the columns of the copies, and reads the flag that a worktree can set as a boolean on every app DB.
+## - v_worktree_table_copies and v_worktree_field_copies are what a worktree with copies reads in their place: each
+##   target with what sync writes about a table and its columns from the worktree's copy of it, if any. The default
+##   worktree reads its stored rows through them, with no user settings over them.
+
+databaseChangeLog:
+  - changeSet:
+      id: m42og8
+      author: nvoxland
+      comment: Drop v_worktree_field, to make it again with the columns of the copies
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: 7mdkm8
+      author: nvoxland
+      comment: Add v_worktree_field again, without the rows of copies and with the columns of the copies
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v3/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+
+  - changeSet:
+      id: sxsv6j
+      author: nvoxland
+      comment: Add v_worktree_table_copies, the Tables of each worktree with its copies in the place of their targets
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table_copies/v1/worktree_table_copies.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table_copies
+
+  - changeSet:
+      id: y2kzpp
+      author: nvoxland
+      comment: Add v_worktree_field_copies, the Fields of each worktree with its copies in the place of their targets
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field_copies/v1/worktree_field_copies.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field_copies

@@ -6,6 +6,8 @@
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
+   [metabase.warehouse-schema.models.field :as field]
+   [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2]))
 
 (deftest ^:synchronized reads-over-partitions-test
@@ -84,3 +86,51 @@
             (is (= {stored [nil nil] added [nil nil]}
                    (t2/select-fn->fn :field_id (juxt :semantic_type :fk_target_field_id)
                                      :model/FieldUserSettings :field_id [:in [stored added]])))))))))
+
+(deftest ^:synchronized copy-links-over-partitions-test
+  (mt/with-temp [:model/Database {db :id} {}
+                 :model/Table    {t1 :id} {:db_id db, :name "T1"}
+                 :model/Table    {t2 :id} {:db_id db, :name "T2"}
+                 :model/Table    {t3 :id} {:db_id db, :name "T3"}
+                 :model/Field    {f1 :id} {:table_id t1, :name "F"}
+                 :model/Field    {f2 :id} {:table_id t2, :name "F"}
+                 :model/Field    {f3 :id} {:table_id t3, :name "F"}
+                 :model/Field    {x1 :id} {:table_id t1, :name "X"}
+                 :model/Field    {x2 :id} {:table_id t2, :name "X"}
+                 :model/Field    {x3 :id} {:table_id t3, :name "X"}]
+    (let [;; the rows of targets and of copies
+          stored      (fn [table target-column where]
+                        (mdb/with-all-worktrees-scope
+                          (apply t2/select-fn->fn :id (juxt :remapping_worktree_id target-column) table where)))
+          table-links #(stored :metabase_table :remapping_target_table_id [:id [:in [t1 t2 t3]]])
+          field-links #(stored :metabase_field :remapping_target_field_id [:table_id [:in [t1 t2 t3]]])
+          ;; in the scope of every worktree, as the links make `t2` and `t3` rows of copies
+          updated-at  #(mdb/with-all-worktrees-scope
+                         (t2/select-fn->fn :id :updated_at :model/Table :id [:in [t1 t2 t3]]))
+          before      (updated-at)
+          ;; the copies of two worktrees; `remapping_worktree_id` has no foreign key
+          other       99]
+      (testing "a write of Table links over partitions writes every row, and no other"
+        (mt/with-partition-size 2
+          (table/set-copy-links! [{:id t2, :remapping_worktree_id 1, :remapping_target_table_id t1}
+                                  {:id t3, :remapping_worktree_id other, :remapping_target_table_id t1}]))
+        (is (= {t1 [nil nil], t2 [1 t1], t3 [other t1]} (table-links))))
+      (testing "a write of Field links over partitions writes every row, and no other"
+        (mt/with-partition-size 2
+          (field/set-copy-links! [{:id x2, :remapping_worktree_id 1, :remapping_target_field_id f1}
+                                  {:id f2, :remapping_worktree_id 1, :remapping_target_field_id nil}
+                                  {:id x3, :remapping_worktree_id other, :remapping_target_field_id f1}
+                                  {:id f3, :remapping_worktree_id other, :remapping_target_field_id nil}]))
+        (is (= {f1 [nil nil], x1 [nil nil]
+                x2 [1 f1], f2 [1 nil], x3 [other f1], f3 [other nil]}
+               (field-links))))
+      (testing "a clear over partitions clears the target on every row of the Tables, which stay rows of a copy"
+        (mt/with-partition-size 2
+          (table/clear-copy-links! [t1 t2 t3])
+          (field/clear-copy-links-of-tables! [t1 t2 t3]))
+        (is (= {t1 [nil nil], t2 [1 nil], t3 [other nil]} (table-links)))
+        (is (= {f1 [nil nil], x1 [nil nil]
+                x2 [1 nil], f2 [1 nil], x3 [other nil], f3 [other nil]}
+               (field-links))))
+      (testing "a link changes no column that a reader of a stored row gets"
+        (is (= before (updated-at)))))))

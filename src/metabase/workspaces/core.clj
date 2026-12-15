@@ -68,6 +68,38 @@
   [_stored-schema _new-schema]
   nil)
 
+(defenterprise call-refingerprinting-field
+  "Make a new fingerprint of `field`, usually after its type changed, and return its stats, or the Exception or
+  `:sync/no-connection` of a failure. Calls `refingerprint!`, which makes it from the table in the warehouse, unless a
+  transform wrote a copy of the table into the workspace: those who read that copy get the fingerprint of the copy. The
+  OSS fallback always calls `refingerprint!`."
+  metabase-enterprise.workspaces.table-copy
+  [_field refingerprint!]
+  (refingerprint!))
+
+(defenterprise linked-remappings-of-database
+  "The remappings of tables of the Database with `_database-id` to the copies that transforms wrote into a workspace
+  and that a reader in the worktree of this thread sees in the place of the tables, each as `[id synced-at]`, the time
+  of the last sync of the copy in milliseconds, ordered by id. A later run that writes a copy again changes its time. The OSS fallback is empty."
+  metabase-enterprise.workspaces.table-copy
+  [_database-id]
+  [])
+
+(defenterprise linked-table-ids-of-database
+  "The ids of the Tables of the Database with `_database-id` that have a copy that a transform wrote into a workspace
+  and that readers of some worktree see in their place. The OSS fallback is empty."
+  metabase-enterprise.workspaces.table-copy
+  [_database-id]
+  #{})
+
+(defenterprise copy-field-ids
+  "A map from Field id to the id of the Field of a copy that stands in for it, for each of the Fields with `_field-ids`
+  whose Table has a linked copy that this thread follows (by `metabase.app-db.core/copies-worktree-id`). The Field of the copy holds
+  the fingerprint and the list values. The OSS fallback is empty."
+  metabase-enterprise.workspaces.table-copy
+  [_field-ids]
+  {})
+
 (defn check-not-in-workspace-mode!
   "Throws an HTTP 400 `ex-info` if this instance is running in workspace mode.
 

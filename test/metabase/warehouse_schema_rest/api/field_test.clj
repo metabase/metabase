@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -1351,3 +1352,36 @@
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1 "one"] [2 "two"]]})))
               (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))
+
+(def ^:private copied-orders
+  "A production table, and a copy of it with another range."
+  ["CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, TOTAL INT)"
+   "INSERT INTO PUBLIC.ORDERS SELECT X, X FROM SYSTEM_RANGE(1, 100)"
+   "CREATE SCHEMA WS"
+   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, TOTAL INT)"
+   "INSERT INTO WS.PUBLIC__ORDERS SELECT X, 1000 + X FROM SYSTEM_RANGE(1, 100)"])
+
+(defn- earliest-after-coercion-of-copied-field!
+  "The earliest date of the fingerprint of TOTAL, a Field of a Table that readers see a copy of, read after crowberto
+  coerces TOTAL to a date, with `request-options`, if any, sent with each request."
+  [& request-options]
+  (mt/with-additional-premium-features #{:workspaces}
+    ((requiring-resolve 'metabase-enterprise.workspaces.table-copy-test-util/do-with-copied-table!)
+     copied-orders "ORDERS"
+     (fn [_database table-id]
+       (let [path    (str "field/" (t2/select-one-pk :model/Field :table_id table-id :name "TOTAL"))
+             request #(apply mt/user-http-request :crowberto %1 200 path (concat request-options %&))]
+         (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+           (request :put {:coercion_strategy "Coercion/UNIXSeconds->DateTime"}))
+         (get-in (request :get) [:fingerprint :type :type/DateTime :earliest]))))))
+
+(deftest refingerprint-of-a-copied-field-is-read-in-every-worktree-test
+  (when config/ee-available?
+    (testing "after a type change of a Field of a copied Table, the new fingerprint is that of the copy"
+      (testing "in the default worktree"
+        (is (= "1970-01-01T00:16:41Z" (earliest-after-coercion-of-copied-field!))))
+      (testing "in another worktree, which has the copy"
+        (worktree.tu/with-worktree [worktree-id]
+          (is (= "1970-01-01T00:16:41Z"
+                 (mdb/with-worktree-scope worktree-id
+                   (earliest-after-coercion-of-copied-field! (worktree.tu/worktree-request-options worktree-id))))))))))

@@ -11,6 +11,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.format :as app-db.format]
    [metabase.app-db.query :as mdb.query]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -184,14 +185,16 @@
   [model   :- :keyword
    updates :- Rows]
   (let [pk-columns (t2/primary-keys model)]
+    ;; Toucan writes only the columns that differ from the row it read, so each update reads the stored row, which is
+    ;; the row that it writes, and not a copy in the place of that row
     (if (= (count pk-columns) 1)
       (let [pk (first pk-columns)]
         (doseq [[changes pks] (grouped-updates updates pk #(dissoc % pk))
                 pks           (partition-all mdb.query/update-partition-size pks)]
-          (t2/update! model pk [:in (vec pks)] changes)))
+          (mdb.worktree/with-stored-rows (t2/update! model pk [:in (vec pks)] changes))))
       (doseq [[changes pks] (grouped-updates updates (apply juxt pk-columns) #(apply dissoc % pk-columns))
               pk            pks]
-        (t2/update! model :toucan/pk pk changes)))))
+        (mdb.worktree/with-stored-rows (t2/update! model :toucan/pk pk changes))))))
 
 (mu/defn insert-returning-instances!
   "Insert the `rows` of `model` with one statement for each set of columns they have, and return the new instances in
@@ -240,7 +243,7 @@
   stored before and, with `reread?`, after."
   [model pk updates {:keys [before-update reread?]}]
   (let [pks        (mapv pk updates)
-        id->stored (t2/select-pk->fn identity model pk [:in pks])
+        id->stored (mdb.worktree/with-stored-rows (t2/select-pk->fn identity model pk [:in pks]))
         updates    (or (when before-update (before-update updates id->stored))
                        updates)]
     (update-grouped! model updates)

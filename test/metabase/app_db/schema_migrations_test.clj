@@ -6268,3 +6268,333 @@
       (testing "rollback lets older builds recalculate rewritten checksums and preserves unrelated ones"
         (is (nil? (checksum "w3nb6y")))
         (is (= unchanged (checksum "k4zf7x")))))))
+
+(defn- deployment-boundary
+  "The id of the newest deployment the app DB recorded, to roll back to."
+  []
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [liquibase conn]
+      (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase)))))))
+
+(defn- roll-back-to-deployment! [boundary]
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [liquibase conn]
+      (rollback/rollback-to-deployment! conn liquibase boundary))))
+
+(deftest table-remapping-links-test
+  (testing "cw949r..4gstt7: a table_remapping belongs to a worktree, and two worktrees can link copies of one target"
+    (impl/test-migrations ["cw949r" "4gstt7"] [migrate!]
+      (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                   :engine     "h2"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+            table     (fn [schema table-name]
+                        (t2/insert-returning-pk! :metabase_table {:db_id      db-id
+                                                                  :schema     schema
+                                                                  :name       table-name
+                                                                  :active     true
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]}))
+            field     (fn [table-id field-name]
+                        (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                                  :name          field-name
+                                                                  :base_type     "type/Text"
+                                                                  :database_type "X"
+                                                                  :created_at    [:now]
+                                                                  :updated_at    [:now]}))
+            remapping (fn [to-schema & [columns]]
+                        (t2/insert-returning-pk! :table_remapping (merge {:database_id     db-id
+                                                                          :from_db         ""
+                                                                          :from_schema     "PUBLIC"
+                                                                          :from_table_name "ORDERS"
+                                                                          :to_db           ""
+                                                                          :to_schema       to-schema
+                                                                          :to_table_name   "ORDERS"
+                                                                          :created_at      [:now]}
+                                                                         columns)))
+            existing  (remapping "WS")
+            target    (table "PUBLIC" "ORDERS")
+            copy-a    (table "WS_A" "ORDERS")
+            copy-b    (table "WS_B" "ORDERS")
+            [f x-a x-b] [(field target "F") (field copy-a "F") (field copy-b "F")]
+            boundary  (deployment-boundary)]
+        (migrate!)
+        (let [w (t2/insert-returning-pk! :remote_sync_worktree {:branch "copies"})]
+          (testing "an existing table_remapping belongs to the default worktree"
+            (is (= [1] (t2/select-fn-vec :worktree_id :table_remapping :id existing))))
+          (testing "another worktree has a remapping of the same source and the same target Table"
+            (t2/update! :table_remapping :id existing {:from_table_id target, :to_table_id copy-a})
+            (let [other (remapping "WS" {:worktree_id w, :from_table_id target, :to_table_id copy-b})]
+              (is (= #{existing other} (t2/select-pks-set :table_remapping :from_table_id target)))))
+          (testing "but one worktree has one remapping of a source, and one of a target Table"
+            (is (thrown? Exception (remapping "WS")))
+            (is (thrown? Exception (remapping "WS_C" {:from_db "x", :from_table_id target}))))
+          (testing "each worktree marks a copy of the target"
+            (t2/update! :metabase_table :id copy-a {:remapping_worktree_id 1, :remapping_target_table_id target})
+            (t2/update! :metabase_table :id copy-b {:remapping_worktree_id w, :remapping_target_table_id target})
+            (t2/update! :metabase_field :id x-a {:remapping_worktree_id 1, :remapping_target_field_id f})
+            (t2/update! :metabase_field :id x-b {:remapping_worktree_id w, :remapping_target_field_id f})
+            (is (= {copy-a [1 target], copy-b [w target]}
+                   (t2/select-fn->fn :id (juxt :remapping_worktree_id :remapping_target_table_id) :metabase_table
+                                     :id [:in [copy-a copy-b]]))))
+          (testing "and only one in a worktree"
+            (let [copy-c (table "WS_C" "ORDERS")
+                  x-c    (field copy-c "F")]
+              (is (thrown? Exception (t2/update! :metabase_table :id copy-c {:remapping_worktree_id     w
+                                                                             :remapping_target_table_id target})))
+              (is (thrown? Exception (t2/update! :metabase_field :id x-c {:remapping_worktree_id     w
+                                                                          :remapping_target_field_id f})))))
+          (testing "deleting the target clears the target ids of the remappings; the rows of a copy keep their marks
+                   and the ids of their deleted targets, which have no foreign key"
+            (t2/delete! :metabase_field :id f)
+            (t2/delete! :metabase_table :id target)
+            (is (= {copy-a [1 target], copy-b [w target]}
+                   (t2/select-fn->fn :id (juxt :remapping_worktree_id :remapping_target_table_id) :metabase_table
+                                     :id [:in [copy-a copy-b]])))
+            (is (= {x-a [1 f], x-b [w f]}
+                   (t2/select-fn->fn :id (juxt :remapping_worktree_id :remapping_target_field_id) :metabase_field
+                                     :id [:in [x-a x-b]])))
+            (is (= #{nil} (t2/select-fn-set :from_table_id :table_remapping :database_id db-id))))
+          (testing "deleting a worktree deletes its remappings, and leaves the marks of its copy"
+            (t2/delete! :remote_sync_worktree :id w)
+            (is (= [existing] (t2/select-pks-vec :table_remapping :database_id db-id)))
+            (is (= [w] (t2/select-fn-vec :remapping_worktree_id :metabase_table :id copy-b)))))
+        (roll-back-to-deployment! boundary)
+        (testing "the rollback drops the columns of the copies and of table_remapping"
+          ;; the catalog spans every database on a shared MySQL server, so keep to this app DB's schema
+          (let [in-this-schema (fn [where]
+                                 (case (mdb/db-type)
+                                   :mysql    [:and where [:= :table_schema [:database]]]
+                                   :postgres [:and where [:= :table_schema [:current_schema]]]
+                                   where))]
+            (is (= #{}
+                   (into #{}
+                         (map (comp u/lower-case-en first vals))
+                         (t2/query {:select [:column_name]
+                                    :from   [:information_schema.columns]
+                                    :where  (in-this-schema
+                                             [:or
+                                              [:and
+                                               [:= [:lower :table_name] "table_remapping"]
+                                               [:in [:lower :column_name]
+                                                ["worktree_id" "from_table_id" "to_table_id" "synced_at"]]]
+                                              [:and
+                                               [:in [:lower :table_name] ["metabase_table" "metabase_field"]]
+                                               [:in [:lower :column_name]
+                                                ["remapping_worktree_id" "remapping_target_table_id"
+                                                 "remapping_target_field_id"]]]])}))))
+            (is (= [existing] (t2/select-pks-vec :table_remapping :database_id db-id)))))))))
+
+(deftest a-copy-repeats-the-names-of-its-target-test
+  (testing "hq7m2c..p5d1xv: a Table row that is part of a copy repeats the schema and name of its target"
+    (impl/test-migrations ["hq7m2c" "p5d1xv"] [migrate!]
+      (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            table    (fn [schema table-name & [columns]]
+                       (t2/insert-returning-pk! :metabase_table (merge {:db_id      db-id
+                                                                        :schema     schema
+                                                                        :name       table-name
+                                                                        :active     true
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       columns)))
+            helper   (fn [table-id]
+                       (t2/select-one-fn :unique_table_helper :metabase_table :id table-id))
+            in       (table "PUBLIC" "ORDERS")
+            none     (table nil "ORDERS")
+            boundary (deployment-boundary)]
+        (testing "before the migration, no second row has the names of a Table"
+          (is (thrown? Exception (table "PUBLIC" "ORDERS" {:remapping_worktree_id 2})))
+          (is (thrown? Exception (table nil "ORDERS" {:remapping_worktree_id 2}))))
+        (migrate!)
+        (testing "a Table that is no part of a copy keeps its place in the key"
+          (is (= "PUBLIC" (helper in)))
+          (is (= "" (helper none)))
+          (is (thrown? Exception (table "PUBLIC" "ORDERS")))
+          (is (thrown? Exception (table nil "ORDERS")))
+          (is (thrown? Exception (table "" "ORDERS"))))
+        (testing "each worktree has one row of a copy with the names of the target, with or without a schema"
+          (let [copies [(table "PUBLIC" "ORDERS" {:remapping_worktree_id 1})
+                        (table "PUBLIC" "ORDERS" {:remapping_worktree_id 2})
+                        (table nil "ORDERS" {:remapping_worktree_id 1})
+                        (table nil "ORDERS" {:remapping_worktree_id 2})]]
+            (is (= 4 (count (set (map helper copies)))))
+            (is (not-any? #{"PUBLIC" ""} (map helper copies))))
+          (is (thrown? Exception (table "PUBLIC" "ORDERS" {:remapping_worktree_id 1})))
+          (is (thrown? Exception (table nil "ORDERS" {:remapping_worktree_id 2}))))
+        (testing (str "a Table cannot become a copy that its worktree already has, and a copy cannot become a second Table "
+                      "with the names of a Table")
+          (let [other (table "PUBLIC" "OTHER")]
+            (t2/update! :metabase_table :id other {:remapping_worktree_id 1})
+            (is (thrown? Exception (t2/update! :metabase_table :id other {:name "ORDERS"})))
+            (is (thrown? Exception (t2/update! :metabase_table :remapping_worktree_id 1 :schema "PUBLIC"
+                                               :name "ORDERS" {:remapping_worktree_id nil})))))
+        (testing "a defective duplicate stays out of the key"
+          (is (nil? (helper (table "PUBLIC" "ORDERS" {:is_defective_duplicate true})))))
+        (t2/delete! :metabase_table :db_id db-id :id [:not-in [in none]])
+        (roll-back-to-deployment! boundary)
+        (testing "after the rollback, no second row has the names of a Table"
+          (is (= "PUBLIC" (helper in)))
+          (is (= "" (helper none)))
+          (is (thrown? Exception (table "PUBLIC" "ORDERS")))
+          (is (thrown? Exception (table nil "ORDERS"))))))))
+
+(defn- unique-keys-of-metabase-table
+  "The lower-cased names of the unique keys of `metabase_table` in the app DB."
+  []
+  (into (sorted-set)
+        (map (comp u/lower-case-en first vals))
+        (t2/query {:select [:constraint_name]
+                   :from   [:information_schema.table_constraints]
+                   ;; the catalog spans every database on a shared MySQL server, so keep to this app DB's schema
+                   :where  (cond-> [:and
+                                    [:= [:lower :table_name] "metabase_table"]
+                                    [:= [:lower :constraint_type] "unique"]]
+                             (= (mdb/db-type) :mysql)    (conj [:= :table_schema [:database]])
+                             (= (mdb/db-type) :postgres) (conj [:= :table_schema [:current_schema]]))})))
+
+(deftest a-rollback-deletes-the-rows-of-copies-test
+  (testing "cw949r..p5d1xv: a rollback succeeds while Table and Field rows of copies exist, and deletes those rows"
+    (impl/test-migrations ["cw949r" "p5d1xv"] [migrate!]
+      (let [db-id       (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                     :engine     "h2"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+            table       (fn [table-name & [columns]]
+                          (t2/insert-returning-pk! :metabase_table (merge {:db_id      db-id
+                                                                           :schema     "PUBLIC"
+                                                                           :name       table-name
+                                                                           :active     true
+                                                                           :created_at [:now]
+                                                                           :updated_at [:now]}
+                                                                          columns)))
+            field       (fn [table-id & [columns]]
+                          (t2/insert-returning-pk! :metabase_field (merge {:table_id      table-id
+                                                                           :name          "F"
+                                                                           :base_type     "type/Text"
+                                                                           :database_type "X"
+                                                                           :created_at    [:now]
+                                                                           :updated_at    [:now]}
+                                                                          columns)))
+            remapping   (fn [to-schema & [columns]]
+                          (t2/insert-returning-pk! :table_remapping (merge {:database_id     db-id
+                                                                            :from_db         ""
+                                                                            :from_schema     "PUBLIC"
+                                                                            :from_table_name "ORDERS"
+                                                                            :to_db           ""
+                                                                            :to_schema       to-schema
+                                                                            :to_table_name   "PUBLIC__ORDERS"
+                                                                            :created_at      [:now]}
+                                                                           columns)))
+            target      (table "ORDERS")
+            f           (field target)
+            people      (table "PEOPLE")
+            existing    (remapping "WS")
+            keys-before (unique-keys-of-metabase-table)
+            boundary    (deployment-boundary)]
+        (migrate!)
+        (let [w      (t2/insert-returning-pk! :remote_sync_worktree {:branch "copies"})
+              ;; the rows of a copy of the target in each of two worktrees, as the sync of a copy writes them
+              copy   (fn [worktree-id]
+                       (u/prog1 (table "ORDERS" {:remapping_worktree_id     worktree-id
+                                                 :remapping_target_table_id target})
+                         (field <> {:remapping_worktree_id worktree-id, :remapping_target_field_id f})))
+              copy-1 (copy 1)
+              copy-w (copy w)]
+          (t2/update! :table_remapping :id existing {:from_table_id target, :to_table_id copy-1})
+          (remapping "WS_W" {:worktree_id w, :from_table_id target, :to_table_id copy-w})
+          (testing "premise: before the rollback, each copy has a Table row with the names of the target, and a Field row"
+            (is (= {target nil, copy-1 1, copy-w w}
+                   (t2/select-pk->fn :remapping_worktree_id :metabase_table :db_id db-id :name "ORDERS")))
+            (is (= {copy-1 1, copy-w w}
+                   (t2/select-fn->fn :table_id :remapping_worktree_id :metabase_field
+                                     :table_id [:in [copy-1 copy-w]]))))
+          (testing "the rollback succeeds"
+            (is (= :rolled-back (do (roll-back-to-deployment! boundary) :rolled-back))))
+          (testing "after the rollback, the Tables and Fields that describe the warehouse are left, and no row of a copy"
+            (is (= {target "PUBLIC", people "PUBLIC"}
+                   (t2/select-pk->fn :unique_table_helper :metabase_table :db_id db-id)))
+            (is (= #{f} (t2/select-pks-set :metabase_field :table_id [:in [target copy-1 copy-w]]))))
+          (testing "after the rollback, metabase_table has the unique keys that it had before the upgrade"
+            (is (= keys-before (unique-keys-of-metabase-table)))
+            (is (thrown? Exception (table "ORDERS")))))))))
+
+(deftest worktree-views-of-copies-test
+  (testing "fy77j7..y2kzpp: the worktree views leave out the rows of copies, and two views show the copies of a worktree"
+    (impl/test-migrations ["fy77j7" "y2kzpp"] [migrate!]
+      (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            table    (fn [table-name & [columns]]
+                       (t2/insert-returning-pk! :metabase_table (merge {:db_id      db-id
+                                                                        :schema     "PUBLIC"
+                                                                        :name       table-name
+                                                                        :active     true
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       columns)))
+            field    (fn [table-id & [columns]]
+                       (t2/insert-returning-pk! :metabase_field (merge {:table_id      table-id
+                                                                        :name          "F"
+                                                                        :base_type     "type/Text"
+                                                                        :database_type "X"
+                                                                        :created_at    [:now]
+                                                                        :updated_at    [:now]}
+                                                                       columns)))
+            w        (t2/insert-returning-pk! :remote_sync_worktree {:branch "copies"})
+            target   (table "ORDERS")
+            f        (field target)
+            ;; the rows of a copy of the target in the worktree, inactive and with another type; before the migration
+            ;; of the key of Table names, no second row has the names of a Table
+            copy     (table "ORDERS_COPY" {:remapping_worktree_id w, :remapping_target_table_id target, :active false})
+            x        (field copy {:remapping_worktree_id     w
+                                  :remapping_target_field_id f
+                                  :base_type                 "type/Integer"})
+            ids      (fn [view worktree-id column parent]
+                       (t2/select-pks-set view :worktree_id worktree-id column parent))
+            row      (fn [view worktree-id id]
+                       (t2/select-one view :worktree_id worktree-id :id id))
+            falsy?   #(contains? #{false 0} %)
+            boundary (deployment-boundary)]
+        (t2/insert! :metabase_table_user_settings {:table_id target, :worktree_id w, :display_name "Mine"})
+        (testing "premise: before the migration, the views read the rows of a copy as Tables and Fields"
+          (is (= #{target copy} (ids :v_worktree_table w :db_id db-id)))
+          (is (= #{f x} (ids :v_worktree_field w :table_id [:in [target copy]]))))
+        (migrate!)
+        (testing "the Table and Field views leave out the rows of copies, and keep the worktree's user settings"
+          (is (= #{target} (ids :v_worktree_table w :db_id db-id)))
+          (is (= #{f} (ids :v_worktree_field w :table_id [:in [target copy]])))
+          (is (=? {:display_name "Mine", :active true, :remapping_worktree_id nil}
+                  (row :v_worktree_table w target)))
+          (is (=? {:base_type "type/Text", :remapping_target_field_id nil}
+                  (row :v_worktree_field w f))))
+        (testing "a flag that a worktree can set and has not set reads as the stored value"
+          (is (falsy? (:show_in_getting_started (row :v_worktree_table w target))))
+          (is (falsy? (:json_unfolding (row :v_worktree_field w f)))))
+        (testing "the views of the copies show the copy of a worktree in the place of its target, to that worktree"
+          (is (= #{target} (ids :v_worktree_table_copies w :db_id db-id)))
+          (is (= #{f} (ids :v_worktree_field_copies w :table_id [:in [target copy]])))
+          (is (=? {:display_name "Mine", :remapping_worktree_id nil}
+                  (row :v_worktree_table_copies w target)))
+          (is (falsy? (:active (row :v_worktree_table_copies w target))))
+          (is (=? {:base_type "type/Integer", :effective_type "type/Integer", :table_id target}
+                  (row :v_worktree_field_copies w f))))
+        (testing "the default worktree, which has no copy, reads the stored rows through them"
+          (is (= #{target} (ids :v_worktree_table_copies 1 :db_id db-id)))
+          (is (=? {:display_name nil} (row :v_worktree_table_copies 1 target)))
+          (is (not (falsy? (:active (row :v_worktree_table_copies 1 target)))))
+          (is (=? {:base_type "type/Text"} (row :v_worktree_field_copies 1 f))))
+        (t2/delete! :metabase_table :id copy)
+        (roll-back-to-deployment! boundary)
+        (testing "the rollback drops the views of the copies, and the Table and Field views have their older columns"
+          (is (thrown? Exception (t2/select-one :v_worktree_table_copies :id target)))
+          (is (thrown? Exception (t2/select-one :v_worktree_field_copies :id f)))
+          (is (not (contains? (row :v_worktree_table w target) :remapping_worktree_id)))
+          (is (not (contains? (row :v_worktree_field w f) :remapping_worktree_id))))))))

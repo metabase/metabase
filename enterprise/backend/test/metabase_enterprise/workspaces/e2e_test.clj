@@ -34,6 +34,7 @@
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -302,18 +303,6 @@
 ;; `^:synchronized` because the `workspaces-enabled` setting is process-wide state
 ;; backed by the shared test app DB; running concurrently with other workspace-mode
 ;; tests would cross-pollute.
-(defn- with-redshift-describe-filter-disabled
-  "Redshift test infra normally filters describe-database to only return tables
-   prefixed by dataset name (`<dataset>_<name>`). Workspace e2e creates tables
-   with non-conforming names (`x_input_table_<run-id>`), so disable the filter
-   for the duration of `thunk`. No-op for non-Redshift drivers."
-  [thunk]
-  (if (= :redshift driver/*driver*)
-    (with-bindings* {(requiring-resolve 'metabase.test.data.redshift/*override-describe-database-to-filter-by-db-name?*)
-                     false}
-      thunk)
-    (thunk)))
-
 ;; one end-to-end lifecycle per driver: create, provision, transform, remap, read, destroy share state step to step
 #_{:clj-kondo/ignore [:metabase/i-like-making-cams-eyes-bleed-with-horrifically-long-tests]}
 (deftest ^:synchronized workspace-full-e2e-test
@@ -329,7 +318,7 @@
         ;; can warm up. Bumping the timeout matches the production default and
         ;; gives the cold call room to complete.
         (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-          (with-redshift-describe-filter-disabled
+          (ws.tu/with-redshift-describe-filter-disabled
             (fn []
               (testing "transform run on a workspaced DB → app db + describe-database stay in the input schema"
                 (let [admin-driver driver/*driver*

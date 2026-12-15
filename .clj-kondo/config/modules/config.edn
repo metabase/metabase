@@ -1803,6 +1803,7 @@
               util
               util.config
               warehouses
+              workspaces
               xrays}
    :model-exports #{:model/AiUsageLog
                     :model/Metabot
@@ -2165,7 +2166,8 @@
            query-processor
            util
            util.classloader
-           warehouses.schema}
+           warehouses.schema
+           workspaces}
    :model-imports #{:model/Card
                     :model/Dashboard
                     :model/Database
@@ -2997,7 +2999,8 @@
            tracing
            users
            util
-           util.config}
+           util.config
+           workspaces}
    :model-imports #{:model/ApiKey :model/User}}
 
   session
@@ -3899,6 +3902,7 @@
            util
            warehouses
            warehouses.schema
+           workspaces
            xrays}
    :model-imports #{:model/Collection
                     :model/Database
@@ -5301,13 +5305,16 @@
            sample-data
            settings
            sql-tools
+           sync
            transforms
            util
            warehouses
+           warehouses.schema
            warehouses.secrets
            workspaces}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
+                    :model/Field
                     :model/Table
                     :model/User}}}
 

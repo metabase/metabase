@@ -62,12 +62,22 @@
  [mdb.worktree
   all-worktrees-scope
   check-default-worktree
+  copies-deleted!
+  copies-worktree-id
+  copies-written!
+  copy-rows-scope?
   default-worktree-id
   default-worktree-scope
   do-with-worktree-scope
+  read-copies?
+  reads-field-view?
   with-all-worktrees-scope
+  with-copy-rows-scope
   with-default-worktree-scope
+  with-stored-rows
+  with-stored-rows-scope
   with-worktree-scope
+  worktree-copies?
   worktree-id
   non-default-worktree?
   worktree-scope]

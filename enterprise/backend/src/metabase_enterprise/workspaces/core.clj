@@ -255,7 +255,7 @@
   nil)
 
 (defn clear-instance-workspace!
-  "Turn `workspaces-enabled` off and delete every `:model/TableRemapping` row.
+  "Turn `workspaces-enabled` off and delete every `:model/TableRemapping` row of the worktree of this thread.
    Leaves each database's `database-workspace-schema` in place; it has no effect
    while the instance is not a workspace. Throws a 400 when `MB_WORKSPACES_ENABLED=true`,
    since that value wins over the stored one."

@@ -295,6 +295,16 @@
                                      {:where [:in [:lower :name] %]})
                          (distinct lower-names)))
 
+(mu/defn top-level-fields-by-lower-name
+  "The top-level Fields of the Table with `table-id`, active or not, whose lower-cased name is one of `lower-names`."
+  [table-id    :- ::lib.schema.id/table
+   lower-names :- [:sequential :string]]
+  (app-db/select-batched #(t2/select :model/Field
+                                     :table_id table-id
+                                     :parent_id nil
+                                     {:where [:in [:lower :name] %]})
+                         (distinct lower-names)))
+
 (mu/defn inactive-top-level-fields-by-lower-name-for-tables
   "The inactive top-level Fields of the Tables with `table-ids` whose lower-cased name is one of `lower-names`, each
   with its lower-cased name as the database computes it under `:lower_name`."

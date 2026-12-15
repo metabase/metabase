@@ -1,6 +1,9 @@
 (ns metabase.serialization.protocol.app-db-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
+   [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
@@ -8,6 +11,7 @@
    [metabase.test :as mt]
    [metabase.users.models.user]
    [metabase.util :as u]
+   [metabase.warehouse-schema.workspace-copy-test-util :refer [link-tables! with-copies-read]]
    [toucan2.core :as t2]))
 
 (comment metabase.users.models.user/keep-me)
@@ -174,3 +178,73 @@
       (testing "of Databases, by name"
         (is (= {"serdes-db" db-id}
                (update-vals (protocol/select-by-refs store :model/Database #{"serdes-db" "missing"} [:id]) :id)))))))
+
+(def ^:private copy-field
+  {:name "AMOUNT" :base_type :type/Text :database_type "VARCHAR"})
+
+(deftest default-worktree-reads-stored-tables-and-fields-test
+  (testing "in the default worktree, the store reads the stored Tables and Fields, not the copies linked to them"
+    (with-copies-read
+      (mt/with-temp [:model/Database db         {:name "serdes-db"}
+                     :model/Table    orders     {:db_id (:id db) :name "ORDERS" :schema "PUBLIC"}
+                     :model/Field    {amount :id} {:table_id (:id orders) :name "AMOUNT" :base_type :type/Integer
+                                                   :database_type "INTEGER"}
+                     :model/Table    orders-copy {:db_id (:id db) :name "PUBLIC__ORDERS" :schema "WS"}
+                     :model/Field    _          (assoc copy-field :table_id (:id orders-copy))
+                     :model/Table    new-table  {:db_id (:id db) :name "NEW" :schema "PUBLIC" :active false}
+                     :model/Table    new-copy   {:db_id (:id db) :name "PUBLIC__NEW" :schema "WS"}]
+        (link-tables! orders orders-copy)
+        (link-tables! new-table new-copy)
+        (testing "premise: this thread reads the copies"
+          (is (=? {:base_type :type/Text :database_type "VARCHAR"} (t2/select-one :model/Field :id amount)))
+          (is (true? (t2/select-one-fn :active :model/Table :id (:id new-table))))
+          (is (nil? (t2/select-one :model/Table :id (:id new-copy)))))
+        (let [stored-field {:base_type :type/Integer :database_type "INTEGER"}
+              copy-ref     ["serdes-db" "WS" "PUBLIC__ORDERS" "AMOUNT"]]
+          (testing "by primary key"
+            (is (=? stored-field (first (protocol/select-by-pks store :model/Field #{amount} nil))))
+            (is (false? (:active (first (protocol/select-by-pks store :model/Table #{(:id new-table)} nil))))))
+          (testing "by ref"
+            (is (=? stored-field
+                    (get (protocol/select-by-refs store :model/Field #{["serdes-db" "PUBLIC" "ORDERS" "AMOUNT"]} nil)
+                         ["serdes-db" "PUBLIC" "ORDERS" "AMOUNT"])))
+            (is (false? (:active (get (protocol/select-by-refs store :model/Table #{["serdes-db" "PUBLIC" "NEW"]} nil)
+                                      ["serdes-db" "PUBLIC" "NEW"])))))
+          (testing "no row of a copy, which is no stored row that describes the warehouse"
+            (is (nil? (get (protocol/select-by-refs store :model/Field #{copy-ref} nil) copy-ref)))
+            (is (= [] (protocol/select-by-pks store :model/Table #{(:id new-copy)} nil))))
+          (testing "in an export, whose rows are read in the store's transaction"
+            (is (=? stored-field (serialization/with-export-transaction
+                                   (t2/select-one :model/Field :id amount))))))))))
+
+(deftest other-worktree-reads-stored-fields-test
+  (when config/ee-available?
+    (testing "in another worktree, the store reads the stored Fields, not the copies linked to them"
+      (with-copies-read
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "serdes-store-branch"}
+                       :model/Database           db                {:name "serdes-db"}
+                       :model/Table              orders            {:db_id (:id db) :name "ORDERS" :schema "PUBLIC"}
+                       :model/Field              {amount :id}      {:table_id      (:id orders)
+                                                                    :name          "AMOUNT"
+                                                                    :base_type     :type/Integer
+                                                                    :database_type "INTEGER"}
+                       :model/Table              orders-copy       {:db_id (:id db) :name "PUBLIC__ORDERS" :schema "WS"}
+                       :model/Field              _                 (assoc copy-field :table_id (:id orders-copy))]
+          (mdb/with-worktree-scope worktree-id
+            (link-tables! orders orders-copy))
+          (let [stored-field {:base_type :type/Integer :database_type "INTEGER"}
+                types        #(select-keys % [:base_type :database_type])
+                store-reads  (fn []
+                               {:by-pk     (types (first (protocol/select-by-pks store :model/Field #{amount} nil)))
+                                :in-export (types (serialization/with-export-transaction
+                                                    (t2/select-one :model/Field :id amount)))})]
+            (testing "premise: a thread in the other worktree reads the copy"
+              (is (=? {:base_type :type/Text :database_type "VARCHAR"}
+                      (mdb/with-worktree-scope worktree-id
+                        (t2/select-one :model/Field :id amount)))))
+            (testing "control: in the default worktree"
+              (is (= {:by-pk stored-field :in-export stored-field}
+                     (mdb/with-default-worktree-scope (store-reads)))))
+            (testing "in the other worktree"
+              (is (= {:by-pk stored-field :in-export stored-field}
+                     (mdb/with-worktree-scope worktree-id (store-reads)))))))))))

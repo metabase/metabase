@@ -7,6 +7,7 @@
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.workspaces.core :as ws]))
 
 (set! *warn-on-reflection* true)
@@ -61,36 +62,50 @@
    {:db (:to_db row)   :schema (:to_schema row)   :table (:to_table_name row)}])
 
 (defn- may-have-remappings?
-  "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
-  knows. Every QP run and every synced table asks, so on an instance without remappings the answer must usually cost
-  no query; see [[table-remapping/database-ids-with-remappings]] for when it queries.
+  "False when `db-id` has no TableRemapping that this thread follows, as far as it can tell without a query. Every QP
+  run and every synced table asks, so on an instance without remappings the answer must usually cost no query.
 
-  In workspace mode the answer is always true and the caller queries: transforms on any node insert rows, and a
-  node does not see another node's write.
+  In a worktree other than the default one, it is whether that worktree has a remapping, in any Database, as the scope
+  of this thread read it from the app DB ([[app-db/worktree-copies?]]).
 
-  Outside workspace mode the cache can miss rows that another node inserted, for at most one minute after this node
-  last filled it. Rows can exist outside workspace mode: after a restart that drops `MB_WORKSPACES_ENABLED`, or
-  sets it to `false` over a stored `true` (the env var is never stored in the app DB), and after a run that records its
-  row while `workspaces-enabled` is turned off. The same window
-  applies while another node is in workspace mode and this one is not yet: until this node's settings cache picks up
-  a runtime change, or during a rolling restart that adds or removes `MB_WORKSPACES_ENABLED`. A change of the
-  `workspaces-enabled` setting that this node sees drops the cache."
+  Elsewhere: in workspace mode the answer is always true and the caller queries: transforms on any node insert rows, and
+  a node does not see another node's write. Outside workspace mode it is whether this process's cache of the Database
+  ids with remappings has `db-id`; see [[table-remapping/database-ids-with-remappings-in-any-worktree]] for when it
+  queries. The cache can miss rows that another node inserted, for at most one minute after this node last filled it.
+  Rows can exist outside workspace mode: after a restart that drops `MB_WORKSPACES_ENABLED`, or sets it to `false` over
+  a stored `true` (the env var is never stored in the app DB), and after a run that records its row while
+  `workspaces-enabled` is turned off. The same window applies while another node is in workspace mode and this one is
+  not yet: until this node's settings cache picks up a runtime change, or during a rolling restart that adds or removes
+  `MB_WORKSPACES_ENABLED`. A change of the `workspaces-enabled` setting that this node sees drops the cache."
   [db-id]
-  (or (ws/workspace-mode?)
-      (contains? (table-remapping/database-ids-with-remappings) db-id)))
+  (if (app-db/non-default-worktree?)
+    (app-db/worktree-copies?)
+    (or (ws/workspace-mode?)
+        (contains? (table-remapping/database-ids-with-remappings-in-any-worktree) db-id))))
+
+(defmacro ^:private with-remappings-scope
+  "Run `body` in the worktree whose TableRemappings this thread follows, its own, or the default worktree in the scope
+  of every worktree."
+  [& body]
+  `(app-db/with-worktree-scope (app-db/copies-worktree-id) ~@body))
 
 (defrecord AppDBRemappingStore []
+  ;; reads follow the remappings of the worktree of the thread, or of the default worktree in the scope of every
+  ;; worktree ([[app-db/copies-worktree-id]]); writes keep to the worktree of the thread
   RemappingStore
   (enabled-for-db?* [_ db-id]
     (and (may-have-remappings? db-id)
-         (ws.db/table-remappings-exist? db-id)))
+         (with-remappings-scope
+           (ws.db/table-remappings-exist? db-id))))
   (remappings-for-db* [_ db-id]
     (if (may-have-remappings? db-id)
-      (into {} (map row->spec-pair) (ws.db/table-remappings-of-database db-id))
+      (into {} (map row->spec-pair) (with-remappings-scope
+                                      (ws.db/table-remappings-of-database db-id)))
       {}))
   (get-mapping* [_ db-id {:keys [db schema table]}]
     (when (may-have-remappings? db-id)
-      (when-let [row (ws.db/table-remapping db-id {:db db :schema schema :table table})]
+      (when-let [row (with-remappings-scope
+                       (ws.db/table-remapping db-id {:db db :schema schema :table table}))]
         {:db (:to_db row) :schema (:to_schema row) :table (:to_table_name row)})))
   (insert-mapping!* [_ db-id from-spec to-spec]
     (table-remapping/upsert-table-remapping! db-id from-spec to-spec))

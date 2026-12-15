@@ -25,7 +25,7 @@
                                 :discouraged-java-method                                   7
                                 :duplicate-require                                         1
                                 :main-without-gen-class                                    1
-                                :metabase/change-log-raw-write                             8
+                                :metabase/change-log-raw-write                             9
                                 :metabase/discourage-dynamic-vars                          280
                                 :metabase/discourage-thread-factory                        3
                                 :metabase/discourage-wall-clock-arithmetic                 2

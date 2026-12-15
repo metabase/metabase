@@ -1,6 +1,7 @@
 (ns metabase.sync.sync-metadata.fields.common
   "Schemas and functions shared by different `metabase.sync.sync-metadata.fields.*` namespaces."
   (:require
+   [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.schema :as sync.schema]
    [metabase.sync.util :as sync-util]
@@ -54,6 +55,13 @@
   case differences when syncing, e.g. we will consider `field` and `field` to mean the same thing."
   [field]
   (u/lower-case-en (:name field)))
+
+(defn preferred-field
+  "The Field among `fields`, which one column can be, that sync takes for the column: the active one, or else the
+  newest. Nil for no Fields."
+  [fields]
+  (or (m/find-first :active fields)
+      (last (sort-by :id fields))))
 
 (mu/defn semantic-type :- [:maybe ms/FieldSemanticOrRelationType]
   "Determine a the appropriate `semantic-type` for a Field with `field-metadata`."

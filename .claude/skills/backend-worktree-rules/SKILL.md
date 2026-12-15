@@ -30,7 +30,8 @@ A new table fails the test until it lands in one of these, so decide in the same
 Follow `resources/migrations/2026/20261128_remote_sync_worktrees.yaml`, which works on every app DB:
 
 - `worktree_id INTEGER DEFAULT 1 NOT NULL`;
-- `idx_<table>_worktree_id`, created before the foreign key so that MySQL makes no index of its own;
+- `idx_<table>_worktree_id`, or `idx_<table>_worktree_<column>` for an index on `(worktree_id, <column>)` that also
+  serves the queries of one worktree, created before the foreign key so that MySQL makes no index of its own;
 - `fk_<table>_worktree_id` → `remote_sync_worktree (id)` `ON DELETE CASCADE`, logs included, which a deleted worktree
   takes with it; a job that sweeps such rows by age, a cleanup or a run timeout, takes `:worktree-scope :each`;
 - every constraint and index named explicitly (`uq_`, `fk_`, `idx_`), at most 63 characters.
@@ -45,9 +46,12 @@ function's check: it reads the referenced rows through its `db.clj`, in the work
 Every unique key but the primary key ends with `worktree_id`, since a worktree's copy repeats `entity_id`, names and
 paths. Every app DB constraint has a name, on H2 too. On H2, dropping a unique key hands its index to a foreign key on
 the same leading column, which keeps the old uniqueness: drop that foreign key first and add it again after the new key.
-`metabase.app-db.schema-worktrees-test` checks these rules, and that `v_worktree_table`/`v_worktree_field` have the
-columns of their tables plus `worktree_id`, `v_worktree_field` with two more: `field_fk_target_field_id` and
-`settings_fk_target_field_id`, the stored and the user-set FK target.
+`metabase.app-db.schema-worktrees-test` checks these rules, and that the views that stand in for `metabase_table` and
+`metabase_field` have the columns of their tables plus `worktree_id`: `v_worktree_table`/`v_worktree_field`, and
+`v_worktree_table_copies`/`v_worktree_field_copies`, which show the copies of tables (see Copies of tables in a
+workspace). The Field views have two more: `field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and
+the user-set FK target. Each view names every column of its table, so a new column needs a new version of both views
+of that table.
 
 ## Models and upserts
 
@@ -64,8 +68,9 @@ writes its value.
 `metabase.app-db.worktree/*scope*` is the worktree a thread works in: the default one by default, another one, or every
 worktree at once. Bind it with `mdb/with-worktree-scope` and a worktree id, `mdb/with-default-worktree-scope` or
 `mdb/with-all-worktrees-scope`; requests bind it from `remote_sync_worktree_user` or the `X-Metabase-Worktree-Id`
-header, and every worktree while no worktree but the default one exists. Setup, migrations and the app DB copy run in
-every worktree.
+header, and every worktree while no worktree but the default one exists, unless workspace mode is on
+(`workspaces/workspace-mode?`), in which the default worktree can have copies (below) and a request runs in it. Setup,
+migrations and the app DB copy run in every worktree.
 
 Every Quartz job (`task/defjob`) names its `:worktree-scope`: `:main` runs it in the default worktree, the main app,
 and `:each` runs it once in each worktree, the default one first, for a sweep of rows every worktree keeps for itself
@@ -73,18 +78,124 @@ and `:each` runs it once in each worktree, the default one first, for a sweep of
 feature a worktree can't run on its own schedule, such as alerts, subscriptions, model indexes or transforms, is
 refused there, or ignored, as model persistence is.
 
-Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
-queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
-than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox
-filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into
-inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
-or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in
-`mdb/setup-db!`; until then queries are not filtered.
+Every Honey SQL query a model compiles goes through `metabase.app-db.worktree/sandbox-worktree-query`, which
+`metabase.app-db.query` calls before Funny SQL compiles the query. It reads the app DB only for the copies fact of the
+scope (below), and only when the query names `metabase_table` or `metabase_field`: the sandbox forces the substitution
+of those tables, a delay, when it meets one. It gives `funnysql/sandbox-query` a `worktree_id` row filter for each
+hooked table, plus, in a worktree other than the default one, `v_worktree_table`/`v_worktree_field` in place of
+`metabase_table`/`metabase_field`: the rows that are no part of a copy, with the values of the worktree's row of
+`metabase_table_user_settings` or `metabase_field_user_settings` over the synced ones. The sandbox filters reads (FROM,
+joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into inserted rows. It
+throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list or selecting `*`,
+and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in `mdb/setup-db!`; until
+then queries are not filtered.
 
-In a worktree other than the default one, `v_worktree_field` computes `fk_target_field_id`, so no index serves a filter
-on it. A query that finds Fields by their FK target filters on `fk_target_field_id` and, for the index, on the column
-that `warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the view's
-`field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, or in the default
-worktree both `fk_target_field_id`. It takes one UNION ALL branch or one EXISTS per distinct column, and keeps the
+## Copies of tables in a workspace
+
+A transform run on a workspace writes a copy of its target table and leaves the target as it is. The copy has a
+Table row and Field rows of its own, which plain sync writes. A row of `table_remapping` belongs to a worktree
+(`:hook/worktree-id`) and holds the Tables of both sides: `from_table_id`, the target, and `to_table_id`, the copy,
+with `synced_at`, the time of the copy's last sync. A remapping is linked when both ids are set. Its unique keys end
+with `worktree_id`, so each worktree has its own copy of a target. The stored Table and Field rows of the target keep
+describing the warehouse.
+
+- The rows of a copy hold no place in the warehouse. The Table row of a copy has the `schema` and `name` of its target,
+  and `to_db`, `to_schema` and `to_table_name` of the remapping alone say where the copy is, on every driver. Sync
+  finds the warehouse table of a copy's row as it finds any remapped table (`sync/fetch_metadata`), and the query
+  processor rewrites the queries that analysis runs. Never store the copy's own schema or name on its rows: a Table
+  row has two levels, and a copy on MySQL, SQL Server or BigQuery is in another database or project.
+- The rows of a copy name their worktree and their target: `metabase_table.remapping_worktree_id` and
+  `remapping_target_table_id`; `metabase_field.remapping_worktree_id` and `remapping_target_field_id`. The target's
+  rows have none. A copy's rows get `remapping_worktree_id` at their insert, from the scope (below), and keep it for
+  their life; the link writes the target ids. Unique keys
+  `(remapping_target_*_id, remapping_worktree_id)` allow one copy of a target per worktree. None of
+  these columns is a foreign key. A key from `metabase_table` or `metabase_field` to itself puts the delete of a Table
+  or a Database that has a copy over the 30 tables of a cascade on MySQL 9, and a key to `remote_sync_worktree` adds
+  the Tables and every table under them to the delete of a worktree. When the target is deleted, the rows of the copy
+  keep their columns: the id of a deleted row joins no row, so the copy stays hidden, and the next sync of a copy of
+  those names in that worktree takes its rows again.
+- The key of Table names is `idx_unique_table (db_id, name, unique_table_helper)` alone. The generated
+  `unique_table_helper` is the schema for a row that is no part of a copy, and the schema with the worktree for a
+  copy's row, so each worktree has at most one copy's row with the names of a Table, and sync's insert of a Table
+  (`ensure-table!`) retries on the key for a copy as for a Table. Add no other unique key on the names of a Table.
+- `mdb/with-copy-rows-scope` with a worktree id reads and writes the Table and Field rows of the copies of that
+  worktree as they are stored, and no other Table or Field row; a row inserted in it is a copy's row of that worktree.
+  Of the scopes of one worktree, it is the only one that finds a copy's Table by name (the scope of every worktree
+  finds it beside the target's row), and it is the scope in which a copy is synced. The functions of
+  `metabase.sync.core` keep it when their caller has bound it, and `mdb/with-stored-rows` does too.
+- A thread follows the remappings and copies of its own worktree (`mdb/copies-worktree-id`), and of the default
+  worktree in the scope of every worktree. A worktree follows no copy and no remapping of another worktree, and a table
+  that it has no copy of is the real table.
+- The copies fact: whether the worktree of a scope has copies (`mdb/worktree-copies?`), false in the scope of every
+  worktree. A scope of one worktree reads it at its first use, at most once, through the multimethod
+  `mdb/read-copies?`, whose method in the TableRemapping model reads whether the worktree has a remapping, and for the
+  default worktree only in workspace mode; with no method it is false. A nested scope of the same worktree, and a
+  future that inherits the scope, share it; nothing keeps it after the scope ends, and a thread with no bound scope
+  reads it at each use. The write functions of the TableRemapping model correct it: an upsert and a link set it
+  (`mdb/copies-written!`), until a rollback of the open transaction; a delete clears it (`mdb/copies-deleted!`), so
+  the next use reads it again. A scope reads its own writes, also in a transaction, and sees the writes of another
+  thread or node only when it starts after them.
+- While the worktree has copies, a scope of it reads `v_worktree_table_copies`/`v_worktree_field_copies` in place of
+  `metabase_table`/`metabase_field`, the default worktree too. Each view is one `select`: for each worktree, the stored
+  rows with no `remapping_worktree_id`, left-joined once to the copy row of that worktree, on the whole unique key of
+  the copies, and to the worktree's user settings. The default worktree gets its stored rows with no user settings over
+  them, as it reads them without copies. Never join with `OR` or a `CASE`: one reader follows one worktree. The views
+  compare no names and do not read `table_remapping`. The Table of a target takes the copy's `active` and sync state; a
+  top-level Field of a target takes the matched copy Field's warehouse columns, analysis and `active`. Copy rows are
+  not rows of their own there. A worktree with no row in `remote_sync_worktree` reads no Table and no Field.
+- `:model/Table` and `:model/Field` leave the link columns out of the rows they read, and the change log, SerDes and the
+  audit log skip them. `metabase-enterprise.workspaces.db` reads them on the tables, and the write functions of the two
+  models write them (`table/set-copy-links!`, `table/clear-copy-links!`, `field/set-copy-links!`,
+  `field/clear-copy-links-of-tables!`), both without the model hooks and in `mdb/with-all-worktrees-scope`, which
+  filters no row: the rows of targets and of the copies of any worktree are read and written together. The link writes
+  only the copy's rows, in its transaction, for the Fields that the two Tables have
+  then: each top-level Field of the copy names the top-level Field of the target that sync matches to it by name
+  (`sync/match-fields`: the exact name, then the lower-cased name, the active Field before a retired one), or none. One
+  `UPDATE` with `CASE` per partition writes each table. The link marks the copy's Table active. The delete or repointing
+  of a linked remapping ends the link, and deletes the copy's Table with its Fields (`table/delete-tables!`, in the
+  scope of the copies of its worktree), so that no row of a copy outlives its remapping. A Field that either Table gets
+  after the link reads as stored until the next link.
+- A column that only the copy has is a Field of the target too: `sync-copy!` (below) inserts an inactive Field of the
+  target for it (`sync/ensure-fields!`) before the link, which reads active while the copy has the column, and which the
+  end of the link leaves. A column that only the target has gets an inactive Field of the copy in the same way, which a
+  later sync of the copy leaves inactive and makes active when the copy gets the column. So each Field view is one
+  `select` over `metabase_field`: keep it without `UNION ALL`, which makes a join through it read every Field.
+- Only the write functions of `metabase-enterprise.workspaces.models.table-remapping` link (`link-table-remappings!`)
+  and end a link (the upsert that repoints a remapping, and the deletes), and only they write
+  `remapping_target_table_id` and `remapping_target_field_id`; a copy's row gets `remapping_worktree_id` at its insert,
+  from the copy-rows scope. A link and the end of a link publish the update event of the target Table with no changed
+  column. `metabase-enterprise.workspaces.table-copy/sync-copy!` syncs a copy, in the scope of the copies of the
+  thread's worktree, and links it. It has no test of the driver. No transform run calls it yet.
+- Without copies, a scope of one worktree reads the stored Table and Field rows with a filter on
+  `remapping_worktree_id is null`, which keeps every row of a copy out; the filter is always on, so a copy row of
+  another worktree never reads as a Table of its own.
+- The workspace remapping store (`metabase-enterprise.workspaces.remapping.core`) reads the remappings of the worktree
+  that the thread follows, so the QP and the native SQL rewrite follow them; it writes in the thread's worktree.
+  Functions that read every worktree say so in their name and bind `mdb/with-all-worktrees-scope`, such as
+  `database-ids-with-remappings-in-any-worktree`.
+- `mdb/with-stored-rows-scope` reads and writes the stored rows that describe the warehouse, in the default worktree:
+  no copy in the place of its target, and no row of a copy (a filter on
+  `remapping_worktree_id is null`, which also keeps an update or delete by id off a copy's row). Sync, its jobs, the
+  copy of metadata between Metabases, and code that compares rows with the warehouse or reads a row in order to write
+  it run in it; a write of a Table or Field compares its changes with the stored row. `mdb/with-stored-rows` does the
+  same in the thread's own worktree, keeps a copy-rows scope, and changes nothing in the scope of every worktree; the
+  serialization store reads through it. So a full sync and the metadata copy
+  never read or write a copy's row, and never list a copy as a Table.
+- A full sync neither retires nor archives a Table that a linked remapping of any worktree names as its target
+  (`workspaces/linked-table-ids-of-database`): the warehouse may have no table of that name.
+- A driver that samples a table by its schema and name, with no query to remap (`driver/table-rows-sample`), gets the
+  names that the remapping gives (`sync/analyze/fingerprint`). The `db` level is not passed to it.
+- The list values of a Field of a linked target are the full FieldValues of the copy's Field of the worktree that the
+  thread follows (`workspaces/copy-field-ids` maps the ids). The key of cached results takes that worktree, when it is
+  not the default one, and the `[id synced_at]` pairs of that worktree's linked remappings in the Database of
+  the query, so two worktrees that follow different remappings get different keys. The update event of the target
+  Table marks what depends on it.
+
+The Field views compute `fk_target_field_id`, so no index serves a filter on it where a thread reads Fields through a
+view (`mdb/reads-field-view?`): in a worktree other than the default one, and in the default one while it has copies.
+A query that finds Fields by their FK target filters on `fk_target_field_id` and, for the index, on the column that
+`warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the view's
+`field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, or where the
+thread reads the table both `fk_target_field_id`. It takes one UNION ALL branch or one EXISTS per distinct column, and keeps the
 branches of a UNION ALL that returns rows disjoint. `warehouse-schema/targeting-field-ids-query` is that query for the
 ids of the Fields that target given Fields. `:model/Field` drops the two view columns from the rows it reads.

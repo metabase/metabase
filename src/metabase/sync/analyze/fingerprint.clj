@@ -3,8 +3,10 @@
    used for classification. This fingerprint is saved as a column on the Field it belongs to."
   (:require
    [metabase.analyze.core :as analyze]
+   [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.interface :as sync.interface]
@@ -18,6 +20,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [redux.core :as redux]))
 
 (defn incomplete-analysis-kvs
@@ -90,6 +93,15 @@
   issues when syncing."
   1234)
 
+(defn- with-warehouse-names
+  "`table` with the schema and name of the warehouse table that its workspace remapping gives, or as it is with none.
+  For a driver that samples a table by those names, and not with a query, which the query processor remaps."
+  [table]
+  (let [place (ws.table-remapping/workspace-remap-schema+name (:db_id table)
+                                                              {:schema (:schema table) :name (:name table)})]
+    (cond-> table
+      place (merge (select-keys place [:schema :name])))))
+
 (mu/defn- sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows: `:rows`, the update rows that save them, and
   `:stats`."
@@ -104,7 +116,7 @@
         driver (driver.u/database->driver (:db_id table))
         opts {:truncation-size *truncation-size*}]
     (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table (:name table) :sync/field-count (count fields)}
-      (driver/table-rows-sample driver table fields rff opts))))
+      (driver/table-rows-sample driver (with-warehouse-names table) fields rff opts))))
 
 (mu/defn- fingerprint-fields!
   "Fingerprint `fields` of `table` from a sample of its rows and save the fingerprints, returning their stats."
@@ -284,7 +296,14 @@
                                    (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count)))))
 
 (mu/defn refingerprint-field!
-  "Refingerprint a field"
-  [field :- ::warehouse-schema.schema/field]
-  (let [table (field/table field)]
-    (fingerprint-fields! table [field])))
+  "Refingerprint `field` from a sample of its Table, and save the fingerprint on it. With `copy-field`, the Field of a
+  copy of the Table in a workspace that stores the column that `field` shows to this thread, save it on that Field,
+  among the rows of the copies of its worktree."
+  ([field :- ::warehouse-schema.schema/field]
+   (fingerprint-fields! (field/table field) [field]))
+  ([field      :- ::warehouse-schema.schema/field
+    copy-field :- [:map [:id ::lib.schema.id/field] [:remapping_worktree_id pos-int?]]]
+   (let [{:keys [rows stats]} (sample-fingerprints (field/table field) [field])]
+     (app-db/with-copy-rows-scope (:remapping_worktree_id copy-field)
+       (sync.updates/update-fields! (mapv #(assoc % :id (:id copy-field)) rows)))
+     stats)))

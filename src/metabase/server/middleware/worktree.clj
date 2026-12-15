@@ -1,13 +1,18 @@
 (ns metabase.server.middleware.worktree
-  "Runs a request in a remote sync worktree: in the default worktree without a user, so that a health check or a public
-  link reads no worktree row, across every worktree while none but the default one exists, else in the worktree its
-  `X-Metabase-Worktree-Id` header names, which only superusers can send, else in the one a superuser checked out, else
-  in the default worktree."
+  "Runs a request in a remote sync worktree, the first of:
+    - the worktree that its `X-Metabase-Worktree-Id` header names, which only superusers can send;
+    - the default worktree, without a user, so that a health check or a public link reads no worktree row;
+    - every worktree, while none but the default one exists, unless this instance is in workspace mode, in which the
+      default worktree can have copies of tables in a workspace, which the scope of every worktree reads beside their
+      targets;
+    - the worktree that a superuser checked out;
+    - the default worktree."
   (:require
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -39,7 +44,9 @@
   (cond
     value                                       (header-scope value)
     (nil? api/*current-user-id*)                {:worktree-id mdb/default-worktree-id}
-    (every? :is_default (remote-sync/worktrees)) {:worktree-id :all}
+    (every? :is_default (remote-sync/worktrees)) {:worktree-id (if (workspaces/workspace-mode?)
+                                                                 mdb/default-worktree-id
+                                                                 :all)}
     (and api/*is-superuser?*
          (remote-sync/worktrees-enabled?))      {:worktree-id (remote-sync/user-worktree-id api/*current-user-id*)}
     :else                                       {:worktree-id mdb/default-worktree-id}))

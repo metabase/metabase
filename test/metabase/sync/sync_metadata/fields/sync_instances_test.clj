@@ -238,3 +238,23 @@
         (let [at-limit   (field (apply str (repeat 254 "a")))
               over-limit (field (apply str (repeat 255 "a")))]
           (is (= #{at-limit} (remove-too-long table #{at-limit over-limit}))))))))
+
+(deftest match-fields-test
+  (let [column  {:name "TOTAL"}
+        matched (fn [fields]
+                  (:id (get (sync-instances/match-fields [column] fields) column)))]
+    (testing "a column is the Field with its exact name, also when a Field of another case is active"
+      (is (= 1 (matched [{:id 1, :name "TOTAL", :active false} {:id 2, :name "total", :active true}]))))
+    (testing "a column that Fields match only in another case is the active one of them, older or newer"
+      (is (= 2 (matched [{:id 1, :name "Total", :active false} {:id 2, :name "total", :active true}])))
+      (is (= 1 (matched [{:id 1, :name "total", :active true} {:id 2, :name "Total", :active false}])))
+      (is (= 1 (matched [{:id 2, :name "Total", :active false} {:id 1, :name "total", :active true}]))))
+    (testing "and the newest of them when none is active, in whatever order the Fields come"
+      (is (= 2 (matched [{:id 1, :name "Total", :active false} {:id 2, :name "total", :active false}])))
+      (is (= 2 (matched [{:id 2, :name "total", :active false} {:id 1, :name "Total", :active false}]))))
+    (testing "a column with no Field of its name in any case has none"
+      (is (nil? (matched [{:id 1, :name "OTHER", :active true}]))))
+    (testing "each Field is at most one column"
+      (let [columns [{:name "Total"} {:name "TOTAL"}]]
+        (is (= {{:name "Total"} 1}
+               (update-vals (sync-instances/match-fields columns [{:id 1, :name "total", :active true}]) :id)))))))
