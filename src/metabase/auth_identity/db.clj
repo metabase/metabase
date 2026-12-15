@@ -42,6 +42,16 @@
     (throw (ex-info "provider must be a string" {:provider provider})))
   (t2/exists? :model/AuthIdentity :user_id (long user-id) :provider provider))
 
+(mu/defn auth-identities-of-users :- [:sequential :map]
+  "The user id, provider and times of each AuthIdentity of the Users with `user-ids`, without the credentials and the
+  metadata."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :user_id :provider :created_at :last_used_at :expires_at
+                                   :confirmed_at]
+                                  :user_id [:in %]
+                                  {:order-by [[:id :asc]]})
+                      user-ids))
+
 (mu/defn user-ids-with-used-password :- [:set ::lib.schema.id/user]
   "The ids among `user-ids` of the Users whose `password` AuthIdentity has been used to log in."
   [user-ids :- [:set ::lib.schema.id/user]]

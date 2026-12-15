@@ -4717,10 +4717,15 @@
            logger
            metabot
            notification
+           permissions
            premium-features
            pulse
            queries
+           settings
+           sso
+           sso.auth-identity
            task.history
+           users
            util
            util.config
            warehouses
