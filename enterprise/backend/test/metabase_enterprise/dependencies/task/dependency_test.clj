@@ -891,14 +891,16 @@
        (let [base (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                       (lib/aggregate (lib/count)))]
          (mt/with-temp [:model/Card {card-id :id} {:type :metric :dataset_query base}]
-           ;; Set the mappings after insert: a freshly-inserted metric with nil `:dimensions` counts as
-           ;; uncurated, so the after-insert dimension auto-sync would seed dimensions from the query and
-           ;; overwrite mappings passed to with-temp. A plain update sticks — the after-update hook only
-           ;; re-syncs when `:dataset_query` changes.
-           (card/update-cards! [{:id card-id :dimension_mappings [{:type         :table
-                                                                   :dimension-id "550e8400-e29b-41d4-a716-446655440000"
-                                                                   :table-id     (mt/id :categories)
-                                                                   :target       (lib/ref (lib.metadata/field mp (mt/id :categories :name)))}]}])
+           (deps.test/synchronously-run-dependency-job!)
+           (is (not (pending? :card card-id)))
+           (is (not (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
+                                :to_entity_type :table :to_entity_id (mt/id :categories))))
+           ;; `CATEGORIES.NAME` is reached through the foreign key `VENUES.CATEGORY_ID`.
+           (card/update-cards! [{:id                 card-id
+                                 :curated_dimensions [{:id     "550e8400-e29b-41d4-a716-446655440000"
+                                                       :name   "NAME"
+                                                       :column "NAME"
+                                                       :fk     "CATEGORY_ID"}]}])
            (assert-pending :card card-id)
            (deps.test/synchronously-run-dependency-job!)
            (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id

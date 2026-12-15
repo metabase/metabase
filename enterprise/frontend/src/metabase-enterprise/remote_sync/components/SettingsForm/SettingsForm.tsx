@@ -4,12 +4,7 @@ import { useMemo, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import {
-  skipToken,
-  useListCollectionItemsQuery,
-  useListCollectionsQuery,
-} from "metabase/api";
-import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
+import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
@@ -19,7 +14,6 @@ import {
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
-import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   getSettings,
@@ -34,17 +28,14 @@ import {
 } from "metabase/settings-components";
 import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
-  useCreateLibraryMutation,
-  useGetLibraryCollectionQuery,
+  useGetRemoteSyncHasSyncedContentQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type {
-  Collection,
   CollectionItem,
-  GetLibraryCollectionResponse,
+  GitSyncMode,
   ListCollectionItemsRequest,
-  ListCollectionsRequest,
   RemoteSyncTaskId,
 } from "metabase-types/api";
 import { isRemoteSyncUnsyncedDependenciesError } from "metabase-types/guards";
@@ -59,7 +50,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
-import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
+import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
@@ -73,7 +64,6 @@ import {
   getAdvancedDescription,
   getInitialValues,
   getSettingsRequest,
-  isLibraryCreated,
   isSyncableRootCollection,
 } from "./utils";
 
@@ -88,15 +78,6 @@ const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   models: ["collection"],
 };
 
-const OFFICIAL_COLLECTIONS_REQUEST: ListCollectionsRequest = {
-  "authority-level": OFFICIAL_COLLECTION.type,
-};
-
-const OFFICIAL_TENANT_COLLECTIONS_REQUEST: ListCollectionsRequest = {
-  "authority-level": OFFICIAL_COLLECTION.type,
-  namespace: "shared-tenant-collection",
-};
-
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
   onSaved?: () => void;
@@ -105,55 +86,62 @@ type SettingsFormProps = {
 
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
-  const isEnabled = useSetting("remote-sync-enabled");
-  const settingsResult = useGetAdminSettingsDetailsQuery();
-  const libraryResult = useGetLibraryCollectionQuery();
-  const rootItemsResult = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
-  const tenantItemsResult = useListCollectionItemsQuery(
+  const isEnabled = useSetting("git-sync-enabled");
+  const mode = useSetting("git-sync-mode") ?? "git";
+  const {
+    data: settingsDetails,
+    error: settingsDetailsError,
+    isLoading: isLoadingSettingsDetails,
+  } = useGetAdminSettingsDetailsQuery();
+  const {
+    data: rootItems,
+    error: rootItemsError,
+    isLoading: isLoadingRootItems,
+  } = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const {
+    data: tenantItems,
+    error: tenantItemsError,
+    isLoading: isLoadingTenantItems,
+  } = useListCollectionItemsQuery(
     isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
   );
-  const worktreesResult = useListWorktreesQuery();
-  const shouldLoadOfficialCollections =
-    props.triggeredFrom === "admin-settings" &&
-    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled;
-  const officialCollectionsResult = useListCollectionsQuery(
-    shouldLoadOfficialCollections ? OFFICIAL_COLLECTIONS_REQUEST : skipToken,
-  );
-  const officialTenantCollectionsResult = useListCollectionsQuery(
-    shouldLoadOfficialCollections && isTenantsEnabled
-      ? OFFICIAL_TENANT_COLLECTIONS_REQUEST
-      : skipToken,
-  );
-  const results = [
-    settingsResult,
-    libraryResult,
-    rootItemsResult,
-    tenantItemsResult,
-    worktreesResult,
-    officialCollectionsResult,
-    officialTenantCollectionsResult,
-  ];
-  const isLoading = results.some((result) => result.isLoading);
-  const error = results.find(
-    (result) => result.data === undefined && result.error !== undefined,
-  )?.error;
+  const {
+    data: worktrees,
+    error: worktreesError,
+    isLoading: isLoadingWorktrees,
+  } = useListWorktreesQuery();
+  const {
+    data: syncedContent,
+    error: syncedContentError,
+    isLoading: isLoadingSyncedContent,
+  } = useGetRemoteSyncHasSyncedContentQuery();
+  const isLoading =
+    isLoadingSettingsDetails ||
+    isLoadingRootItems ||
+    isLoadingTenantItems ||
+    isLoadingWorktrees ||
+    isLoadingSyncedContent;
+  const error =
+    (settingsDetails === undefined ? settingsDetailsError : undefined) ??
+    (rootItems === undefined ? rootItemsError : undefined) ??
+    (tenantItems === undefined ? tenantItemsError : undefined) ??
+    (worktrees === undefined ? worktreesError : undefined) ??
+    (syncedContent === undefined ? syncedContentError : undefined);
 
   if (isLoading || error !== undefined) {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
-  const worktrees = worktreesResult.data ?? [];
-
   return (
     <LoadedSettingsForm
       {...props}
-      library={libraryResult.data}
-      rootCollections={rootItemsResult.data?.data ?? []}
-      tenantCollections={tenantItemsResult.data?.data ?? []}
-      officialCollections={officialCollectionsResult.data ?? []}
-      officialTenantCollections={officialTenantCollectionsResult.data ?? []}
+      mode={mode}
+      rootCollections={rootItems?.data ?? []}
+      tenantCollections={tenantItems?.data ?? []}
+      hasSyncedContent={syncedContent?.has_synced_content ?? false}
       hasNonDefaultWorktrees={
-        isEnabled === true && worktrees.some((worktree) => !worktree.is_default)
+        isEnabled === true &&
+        (worktrees ?? []).some((worktree) => !worktree.is_default)
       }
     />
   );
@@ -161,11 +149,10 @@ export function SettingsForm(props: SettingsFormProps) {
 
 type LoadedSettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
-  library: GetLibraryCollectionResponse | undefined;
+  mode: GitSyncMode;
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  officialCollections: Collection[];
-  officialTenantCollections: Collection[];
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
@@ -173,11 +160,10 @@ type LoadedSettingsFormProps = {
 
 function LoadedSettingsForm({
   triggeredFrom,
-  library,
+  mode,
   rootCollections,
   tenantCollections,
-  officialCollections,
-  officialTenantCollections,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
   onSaved,
   onCancel,
@@ -197,7 +183,6 @@ function LoadedSettingsForm({
   );
   const [updateSettings, { error: updateError, reset: resetUpdate }] =
     useUpdateRemoteSyncSettingsMutation();
-  const [createLibrary] = useCreateLibraryMutation();
   const [taskId, setTaskId] = useState<RemoteSyncTaskId | null>(null);
   const unsyncedDependencies = isRemoteSyncUnsyncedDependenciesError(
     updateError,
@@ -207,19 +192,8 @@ function LoadedSettingsForm({
 
   const [sendToast] = useToast();
 
-  const getLibrary = async (values: SettingsFormValues) => {
-    if (isLibraryCreated(library) || values.type === "read-only") {
-      return library;
-    }
-    return createLibrary().unwrap();
-  };
-
   const handleSubmit = async (values: SettingsFormValues) => {
-    const request = getSettingsRequest(
-      values,
-      collections,
-      await getLibrary(values),
-    );
+    const request = getSettingsRequest(values, collections, mode);
     const { task_id } = await updateSettings(request).unwrap();
     trackRemoteSyncSettingsChanged({ triggeredFrom });
     if (initialValues.url !== "" && values.branch !== initialValues.branch) {
@@ -249,17 +223,19 @@ function LoadedSettingsForm({
           {match(triggeredFrom)
             .with("admin-settings", () => (
               <PageFormBody
+                mode={mode}
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
-                officialCollections={officialCollections}
-                officialTenantCollections={officialTenantCollections}
+                hasSyncedContent={hasSyncedContent}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
               />
             ))
             .with("data-studio", () => (
               <ModalFormBody
+                mode={mode}
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasSyncedContent={hasSyncedContent}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
                 onCancel={onCancel}
               />
@@ -285,57 +261,60 @@ function LoadedSettingsForm({
 }
 
 type PageFormBodyProps = {
+  mode: GitSyncMode;
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  officialCollections: Collection[];
-  officialTenantCollections: Collection[];
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
 };
 
 function PageFormBody({
+  mode,
   regularCollections,
   tenantCollections,
-  officialCollections,
-  officialTenantCollections,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
-  const autoImportRate = useSetting("remote-sync-auto-import-rate");
+  const autoImportRate = useSetting("git-sync-auto-import-rate");
 
   return (
     <Form>
       <Stack gap="xl">
+        {mode === "git" && (
+          <SettingsSection
+            title={t`How do you want to sync with git?`}
+            titleProps={SETTINGS_CARD_TITLE_PROPS}
+            stackProps={SETTINGS_CARD_STACK_PROPS}
+          >
+            <SyncTypeRadioGroup
+              hasSyncedContent={hasSyncedContent}
+              hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+            />
+          </SettingsSection>
+        )}
         <SettingsSection
-          title={t`How do you want to sync with git?`}
+          title={getConnectionTitle(mode)}
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <SyncTypeRadioGroup hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
+          <ConnectionSection mode={mode} />
         </SettingsSection>
-        <SettingsSection
-          title={t`Connect to a repository`}
-          titleProps={SETTINGS_CARD_TITLE_PROPS}
-          stackProps={SETTINGS_CARD_STACK_PROPS}
-        >
-          <ConnectionSection />
-        </SettingsSection>
-        <OfficialCollectionsWarning
-          syncType={values.type}
-          protectMainBranch={values.protectMainBranch}
-          collectionIds={values.collectionIds}
-          collections={officialCollections}
-          tenantCollections={officialTenantCollections}
-        />
         <CollapsibleSettingsSection
           title={t`Advanced`}
-          description={getAdvancedDescription(values, autoImportRate)}
+          description={getAdvancedDescription(values, autoImportRate, mode)}
         >
           <Stack gap="xl">
+            <MarkOfficialSwitch />
             <SyncSection
+              mode={mode}
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
             />
-            <ActionsSection hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
+            <ActionsSection
+              mode={mode}
+              hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+            />
           </Stack>
         </CollapsibleSettingsSection>
         <FormFooter />
@@ -345,27 +324,35 @@ function PageFormBody({
 }
 
 type ModalFormBodyProps = {
+  mode: GitSyncMode;
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasSyncedContent: boolean;
   hasNonDefaultWorktrees: boolean;
   onCancel?: () => void;
 };
 
 function ModalFormBody({
+  mode,
   regularCollections,
   tenantCollections,
+  hasSyncedContent,
   hasNonDefaultWorktrees,
   onCancel,
 }: ModalFormBodyProps) {
   return (
     <Form>
       <Stack gap="lg">
-        <SyncTypeRadioGroup
-          label={t`How do you want to sync with git?`}
-          hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-        />
-        <ConnectionSection />
+        {mode === "git" && (
+          <SyncTypeRadioGroup
+            label={t`How do you want to sync with git?`}
+            hasSyncedContent={hasSyncedContent}
+            hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+          />
+        )}
+        <ConnectionSection mode={mode} />
         <SyncSection
+          mode={mode}
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
         />
@@ -375,22 +362,35 @@ function ModalFormBody({
   );
 }
 
-function ConnectionSection() {
+type ConnectionSectionProps = {
+  mode: GitSyncMode;
+};
+
+function ConnectionSection({ mode }: ConnectionSectionProps) {
   return (
     <>
-      <UrlInput />
-      <TokenInput />
+      <UrlInput mode={mode} />
+      {mode === "git" && <TokenInput />}
       <TestConnectionButton />
     </>
   );
 }
 
+function getConnectionTitle(mode: GitSyncMode): string {
+  return match(mode)
+    .with("git", () => t`Connect to a repository`)
+    .with("folder", () => t`Connect to a folder`)
+    .exhaustive();
+}
+
 type SyncSectionProps = {
+  mode: GitSyncMode;
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
 };
 
 function SyncSection({
+  mode,
   regularCollections,
   tenantCollections,
 }: SyncSectionProps) {
@@ -398,7 +398,7 @@ function SyncSection({
 
   return (
     <>
-      <BranchInput />
+      {mode === "git" && <BranchInput />}
       {match(values.type)
         .with("read-write", () => (
           <>
@@ -411,7 +411,7 @@ function SyncSection({
             )}
           </>
         ))
-        .with("read-only", () => <AutoImportSwitch />)
+        .with("read-only", () => <AutoImportSwitch mode={mode} />)
         .exhaustive()}
     </>
   );
@@ -439,11 +439,12 @@ function CollectionsSection({
 }
 
 type ActionsSectionProps = {
+  mode: GitSyncMode;
   hasNonDefaultWorktrees: boolean;
 };
 
-function ActionsSection({ hasNonDefaultWorktrees }: ActionsSectionProps) {
-  const isEnabled = useSetting("remote-sync-enabled");
+function ActionsSection({ mode, hasNonDefaultWorktrees }: ActionsSectionProps) {
+  const isEnabled = useSetting("git-sync-enabled");
   const isReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (!isEnabled) {
@@ -457,21 +458,38 @@ function ActionsSection({ hasNonDefaultWorktrees }: ActionsSectionProps) {
         <>
           <ActionRow
             title={t`Pull changes now`}
-            description={t`Get the latest content from the branch without waiting for the next automatic pull.`}
+            description={getPullChangesDescription(mode)}
             action={<PullChangesButton />}
           />
-          <Divider />
+          {mode === "git" && <Divider />}
         </>
       )}
-      <ActionRow
-        title={t`Turn off git integration`}
-        description={t`Content stays on this instance, but it won't sync with the repository any more.`}
-        action={
-          <TurnOffButton hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
-        }
-      />
+      {mode === "git" && (
+        <ActionRow
+          title={t`Turn off git integration`}
+          description={t`Content stays on this instance, but it won't sync with the repository any more.`}
+          action={
+            <TurnOffButton hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
+          }
+        />
+      )}
     </>
   );
+}
+
+function getPullChangesDescription(mode: GitSyncMode): string {
+  return match(mode)
+    .with(
+      "git",
+      () =>
+        t`Get the latest content from the branch without waiting for the next automatic pull.`,
+    )
+    .with(
+      "folder",
+      () =>
+        t`Get the latest content from the folder without waiting for the next automatic pull.`,
+    )
+    .exhaustive();
 }
 
 type ActionRowProps = {
@@ -500,7 +518,7 @@ type FormFooterProps = {
 
 function FormFooter({ onCancel }: FormFooterProps) {
   const { values, dirty } = useFormikContext<SettingsFormValues>();
-  const isEnabled = useSetting("remote-sync-enabled");
+  const isEnabled = useSetting("git-sync-enabled");
 
   return (
     <>

@@ -42,7 +42,7 @@ export function setAdHocFilter(
   }
 
   if (timeBucket) {
-    cy.findByRole("textbox", { name: "Unit" })
+    cy.findByRole("combobox", { name: "Unit" })
       .should("have.value", "days")
       .click();
 

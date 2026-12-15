@@ -1,6 +1,7 @@
 import fetchMock, { type RouteResponse } from "fetch-mock";
 
 import type {
+  BaseEntityId,
   CollectionId,
   DagTransform,
   Dataset,
@@ -57,6 +58,13 @@ export function setupCreateTransformEndpoint(
   response: MockResponse<Transform>,
 ) {
   fetchMock.post("path:/api/transform", response);
+}
+
+export function setupGetTransformByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  transform: Transform,
+) {
+  fetchMock.get(`path:/api/transform/${entityId}`, transform);
 }
 
 export function setupUpdateTransformEndpoint(

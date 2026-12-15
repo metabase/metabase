@@ -131,6 +131,20 @@
                            (contains? i->allowed i) (assoc k (i->allowed i)))))
           answered)))
 
+(methodical/defmethod t2/batched-hydrate [:model/ActionTest :can_run]
+  "Add whether the current user passes the checks of a run of each action test that the saved-test models share, and
+  its action is a query action."
+  [model k action-tests]
+  (let [answered   (vec (next-method model k action-tests))
+        id->action (u/index-by :id (data-testing.db/actions-by-ids
+                                    (into [] (comp (filter k) (map :action_id) (distinct)) answered)))]
+    (into []
+          (map (fn [action-test]
+                 (cond-> action-test
+                   (get action-test k)
+                   (assoc k (= :query (some-> (id->action (:action_id action-test)) :type keyword))))))
+          answered)))
+
 (defmethod mi/can-create? :model/ActionTest
   [_model instance]
   (boolean (some-> (:action_id instance) can-save-test?)))
@@ -162,8 +176,11 @@
 (mu/defn create-action-tests! :- [:sequential ::data-testing.schema/action-test]
   "Insert the ActionTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/action-test.create]]
-  (data-testing.models/create-saved-tests! :model/ActionTest rows))
+  ([rows :- [:sequential ::data-testing.schema/action-test.create]]
+   (create-action-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/action-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/ActionTest rows opts)))
 
 (mu/defn update-action-tests! :- :nil
   "Apply the changes in each of `rows`, the id of an ActionTest and the columns to change, which the column transforms
@@ -210,7 +227,7 @@
 
 (defmethod serialization/spec :model/ActionTest [_]
   {:schema              ::data-testing.schema/external-action-test
-   :insert!             create-action-tests!
+   :insert!             #(create-action-tests! % {:writer :import})
    :update!             #(do (update-action-tests! % {:writer :import}) %)
    :delete!             delete-action-tests!
    :copy                [:entity_id :name :description :parameters :inputs :expectations]

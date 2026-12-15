@@ -24,6 +24,7 @@
    [metabase.graph.core :as graph]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
@@ -127,37 +128,17 @@
   (fn [_card target-schema-version]
     target-schema-version))
 
-;;; ------------------------------------------------- Dimension Transforms -------------------------------------------------
-
-;;; ------------------------------------------------- Metric Dimension Persistence --------------------------------------------------
-
 (declare update-cards!)
 
-(defmethod metrics/save-dimensions! :metadata/metric
-  [metric dimensions dimension-mappings]
-  (when-let [metric-id (:id metric)]
-    (update-cards! [{:id metric-id :dimensions         dimensions
-                     :dimension_mappings dimension-mappings}])))
-
-(defmethod metrics/dimensions-initialized? :metadata/metric
-  [metric]
-  (some? (:dimensions (queries.db/raw-card-dimensions (:id metric)))))
-
-(defmethod metrics/initialized-dimension-ids :metadata/metric
-  [_metadata-type metrics]
-  (queries.db/card-ids-with-raw-dimensions (into [] (keep :id) metrics)))
-
-(defmethod metrics/save-all-dimensions! :metadata/metric
-  [_metadata-type changes]
-  (update-cards! (into []
-                       (keep (fn [[metric dimensions dimension-mappings]]
-                               (when-let [metric-id (:id metric)]
-                                 {:id                 metric-id
-                                  :dimensions         dimensions
-                                  :dimension_mappings dimension-mappings
-                                  :updated_at         :updated_at})))
-                       changes)
-                 {:writer :sync}))
+;; A metric stores its dimension list as curated dimensions. A list in the earlier format, in `dimensions` and
+;; `dimension_mappings`, is replaced by the curated list that the edit of it gives.
+(mu/defmethod metrics/save-curated-dimensions! :metadata/metric
+  [metric             :- [:map [:id ::lib.schema.id/card]]
+   curated-dimensions :- ::lib-metric.schema/curated-dimensions]
+  (update-cards! [{:id                 (:id metric)
+                   :curated_dimensions curated-dimensions
+                   :dimensions         nil
+                   :dimension_mappings nil}]))
 
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
@@ -170,6 +151,7 @@
    :parameters             parameters/transform-parameters
    :parameter_mappings     parameters/transform-parameter-mappings
    :type                   mi/transform-keyword
+   :curated_dimensions     metrics/transform-curated-dimensions
    :dimensions             metrics/transform-dimensions
    :dimension_mappings     metrics/transform-dimension-mappings})
 
@@ -671,46 +653,28 @@
   card)
 
 ;; Schema upgrade: 23 to 24 ==========================================================================================
-;; Curated metric dimensions. New metrics seed their own-table columns only, with joined/FK
-;; columns available to add on demand. But metrics created before curated dimensions shipped implicitly
-;; exposed EVERY breakoutable column (own-table + implicitly-joined), and existing dashboard filters may
-;; be mapped to those joined columns. This schema upgrade modernizes a pre-curation metric in one of two ways.
+;; Curated metric dimensions. A metric created before curated dimensions shipped (a pre-curation metric) implicitly
+;; exposed every breakoutable column (own-table + implicitly-joined), and may store all of them as its `:dimensions`.
 ;;
-;; `:dimensions` which were set before schema 24 do not have the correct `:default` set, and the representation differs
-;; slightly from the current form. The `:default` is inferred from the single breakout on the metric's query, or left
-;; unset if there's no breakout.
+;; This schema upgrade modernizes the `:dimensions` a pre-curation metric stores. They do not have the correct
+;; `:default` set, and the representation differs slightly from the current form. The `:default` is inferred from the
+;; single breakout on the metric's query, or left unset if there's no breakout.
 ;;
-;; When the metric's `:dimensions` have never been set, we backfill the complete implicitly-joined dimension set,
-;; preserving the pre-curation behavior for those metrics.
-;;
-;; This runs on every read of an un-curated metric and persists nothing, so the dimension ids it hands out have to
-;; be the same every time — hence the `:entity_id` seed and `:entity_id`'s place in
-;; [[card-schema/schema-upgrade-triggers]]. See `metabase.lib-metric.dimension.jvm/dimension-id`.
+;; A metric that stores no `:dimensions` is left as it is, whenever it was created: it shows its curated list, or else
+;; its default dimension list, which is computed when a reader needs it, is never stored, and holds the own-table and
+;; explicitly joined columns only.
+;; See [[metabase.lib-metric.core/default-dimensions]]. Nothing is computed here, so a reader that loads many metrics
+;; and does not use their dimensions pays nothing for them (#83937).
 (defmethod upgrade-card-schema-to 24
-  [{:keys [dataset_query dimensions entity_id] :as card} _schema-version]
-  (cond
-    ;; The caller declared it does not read a metric's dimensions, so don't pay to backfill them.
-    ;; See [[card-schema/*skip-dimension-backfill?*]].
-    card-schema/*skip-dimension-backfill?*    card
-
-    (not= :metric (keyword (:type card))) card   ; Ignore non-:metric cards
-    (empty? dataset_query)                card   ; And those without real queries
-
-    ;; Metric with `:dimensions` not populated at all, so generate them.
-    ;; We generate the legacy, "full" dimensions, selecting all breakoutable columns as a dimension.
-    ;; (In contrast, a newly created metric starts with only its *own* table's columns as dimensions.)
-    (nil? dimensions)
-    (let [{:keys [dimensions dimension-mappings]} (metrics/compute-full-dimension-set entity_id dataset_query)]
-      (assoc card :dimensions dimensions :dimension_mappings dimension-mappings))
-
-    ;; Metric with legacy `:dimensions` already set.
-    ;; Update their (pre-curation) representation to the current form, then populate the `:default` flag based on
-    ;; the breakout in the query.
-    :else
+  [{dataset-query :dataset_query, :keys [dimensions] :as card} _schema-version]
+  (if (or (not= :metric (keyword (:type card)))
+          (empty? dataset-query)
+          (nil? dimensions))
+    card
     (update card :dimensions #(-> %
                                   metrics/modernize-pre-curation-dimensions
                                   (metrics/recover-pre-curation-default-dimension (:dimension_mappings card)
-                                                                                  dataset_query)))))
+                                                                                  dataset-query)))))
 
 (defn- schema-governed-select?
   "Whether `card` is a Card row SELECTed with any [[card-schema/schema-governed-columns]], and therefore holds a
@@ -724,7 +688,7 @@
   `:id` is required as well, and not as a formality: Card *revisions* are Card-shaped maps that go through this
   same after-select, and the `:model/Card` revision spec deliberately drops `:id`, `:dimensions`, and
   `:dimension_mappings` from the snapshot it stores. Those are historical records rather than live rows, so they
-  are left alone here; upgrading one would mean recomputing a dimension set for a card as it looked in the past."
+  are left alone here."
   [card]
   (boolean (and (:id card)
                 (some #(contains? card %) card-schema/schema-governed-columns))))
@@ -911,17 +875,31 @@
   [card previous-card]
   (timelines-readable? (revealed-timeline-ids card previous-card)))
 
+(defn- goal-view-changed?
+  "Whether `card` draws other goals than `other-card`, by [[dynamic-goals/card-goal-view]]."
+  [card other-card]
+  (not= (dynamic-goals/card-goal-view card) (dynamic-goals/card-goal-view other-card)))
+
+(defn- copied-touched-references
+  "The `[type id column]` of every goal, hidden ones included, of each Card of `pairs`, `[card copy-source]` pairs,
+  that [[goal-view-changed?]] over its copy source."
+  [pairs]
+  (into #{}
+        (comp (filter (fn [[card copy-source]] (and copy-source (goal-view-changed? card copy-source))))
+              (mapcat (comp dynamic-goals/goal-references :visualization_settings first)))
+        pairs))
+
 (declare copied-goal-entries goal-references-readable?)
 
 (defn can-create-all?
   "Whether the current user can create each of `entries`, `[card copy-source]` pairs, as [[mi/can-create?]] answers
-  for one Card, from one read of their Collections, one of the timelines they newly show and one per type of the
-  entities their goals newly reference, false when one cannot or a Collection does not exist, which asking one by one
-  answers with its error."
+  for one Card, false also when a Collection does not exist, which asking one by one answers with its error. The goal
+  check covers the goals each Card newly references, and every goal of a copy that [[goal-view-changed?]] over its
+  source. One read for the Collections, one for the timelines and one per type of goal entity."
   [entries]
   (and (collection/can-write-all-collections-or-root? (map (comp :collection_id first) entries) {:root-namespace nil})
        (timelines-readable? (into #{} (mapcat (fn [[card copy-source]] (revealed-timeline-ids card copy-source))) entries))
-       (goal-references-readable? (copied-goal-entries entries))))
+       (goal-references-readable? (copied-goal-entries entries) (copied-touched-references entries))))
 
 (defn readable-cards-by-id
   "A map of id to the Card, hydrated with `:can_read`, for the Cards with `card-ids`, from one read, or nil when one does
@@ -1116,18 +1094,60 @@
             (and (= "card" entity-type) (card-reads-parameters? entity))
             :reads-parameters)))))
 
+(defn- reference-access-problem
+  "What keeps the current user from using the entity of the goal reference `[entity-type id]`, given `sources`, as
+  [[goal-sources]] returns them: `:unreadable` or `:unqueryable-measure`, or nil, also when it is missing or
+  malformed."
+  [sources [entity-type id]]
+  (some->> (get-in sources [entity-type id]) (goal-access-problem sources entity-type)))
+
+(defn- touched-only-references
+  "The distinct `[entity-type id]` of `touched-refs`, `[type id column]` triples, that `added-refs` lacks, for the
+  entity types a goal can reference."
+  [touched-refs added-refs]
+  (let [added (set added-refs)]
+    (into []
+          (comp (filter (comp dynamic-goals/goal-entity-types first)) (map pop) (distinct) (remove added))
+          touched-refs)))
+
+(defn- first-goal-reference-problem
+  "`[sources goal-ref problem]` for the first new goal reference of `entries` that `added-rule` refuses, else for the
+  first goal of `touched-refs` that [[reference-access-problem]] refuses, or nil. `sources` are their entities, read
+  once by [[goal-sources]]."
+  [added-rule entries touched-refs]
+  (let [added   (entries-goal-references entries)
+        touched (touched-only-references touched-refs added)]
+    (when (or (seq added) (seq touched))
+      (let [sources       (goal-sources (into added touched))
+            first-problem (fn [rule refs]
+                            (some (fn [goal-ref]
+                                    (when-let [problem (rule sources goal-ref)]
+                                      [sources goal-ref problem]))
+                                  refs))]
+        (or (first-problem added-rule added)
+            (first-problem reference-access-problem touched))))))
+
 (defn- goal-references-readable?
-  "Whether the current user can read every entity that the new goal references of `entries` name, and query the Table
-  of each Measure among them. True when no user is bound. A malformed or missing reference passes here:
-  [[check-new-goal-references]] refuses it."
-  [entries]
-  (let [refs (entries-goal-references entries)]
-    (or (empty? refs)
-        (not api/*current-user-id*)
-        (let [sources (goal-sources refs)]
-          (not-any? (fn [[entity-type id]]
-                      (some->> (get-in sources [entity-type id]) (goal-access-problem sources entity-type)))
-                    refs)))))
+  "Whether the current user can read every entity that the new goal references of `entries` and the goals of
+  `touched-refs` name, and query the Table of each Measure among them. True when no user is bound. A malformed or
+  missing reference passes here: [[check-new-goal-references]] refuses a new one."
+  [entries touched-refs]
+  (or (not api/*current-user-id*)
+      (not (first-goal-reference-problem reference-access-problem entries touched-refs))))
+
+(defn- throw-goal-reference-problem
+  "Throws the API error for `problem`, a keyword of [[goal-reference-problem]], about `[entity-type id]` in `sources`."
+  [sources [entity-type id :as ref] problem]
+  (case problem
+    :malformed           (api/check-400 false (tru "A goal must reference an entity by its integer ID."))
+    (:missing :unreadable) (api/read-check (get-in sources [entity-type id]))
+    :model               (api/check-400 false (tru "A model can''t be a goal."))
+    :unqueryable-measure (api/check false
+                                    [403 (tru "You must have data permissions to use this measure as a goal.")])
+    :reads-parameters    (api/check-400
+                          false
+                          (tru "This question uses variables, directly or through a question it''s built on, so it can''t be a goal."))
+    (throw (ex-info "Unknown goal reference problem" {:ref ref :problem problem}))))
 
 (defn check-new-goal-references
   "Throws for the first new goal reference of `entries`, `[viz-settings previous-viz-settings]` pairs, that the current
@@ -1135,26 +1155,18 @@
   - a malformed id (400) or a missing entity (404);
   - an entity they can't read, or a Measure on a Table they can't query (403);
   - a model, or a card whose query reads parameters (400).
+  Then for the first of `touched-refs`, the `[type id column]` triples of every goal of the charts the save touches,
+  whose entity they can't read or query (403).
   Does nothing when no user is bound."
-  [entries]
-  ;; Public and embedded pages resolve goals as admin, so this is their only check. A missing entity is refused
-  ;; because a not-yet-issued id would point at whatever gets created next.
-  (when-let [refs (and api/*current-user-id* (not-empty (entries-goal-references entries)))]
-    (let [sources (goal-sources refs)]
-      (when-let [[[entity-type id :as ref] problem] (some (fn [ref]
-                                                            (when-let [problem (goal-reference-problem sources ref)]
-                                                              [ref problem]))
-                                                          refs)]
-        (case problem
-          :malformed           (api/check-400 false (tru "A goal must reference an entity by its integer ID."))
-          (:missing :unreadable) (api/read-check (get-in sources [entity-type id]))
-          :model               (api/check-400 false (tru "A model can''t be a goal."))
-          :unqueryable-measure (api/check false
-                                          [403 (tru "You must have data permissions to use this measure as a goal.")])
-          :reads-parameters    (api/check-400
-                                false
-                                (tru "This question uses variables, directly or through a question it''s built on, so it can''t be a goal."))
-          (throw (ex-info "Unknown goal reference problem" {:ref ref :problem problem})))))))
+  ([entries]
+   (check-new-goal-references entries nil))
+  ([entries touched-refs]
+   ;; Public and embedded pages resolve goals as admin, so this is their only check. A missing entity is refused
+   ;; because a not-yet-issued id would point at whatever gets created next.
+   (when-let [[sources goal-ref problem]
+              (and api/*current-user-id*
+                   (first-goal-reference-problem goal-reference-problem entries touched-refs))]
+     (throw-goal-reference-problem sources goal-ref problem))))
 
 (defn copied-goal-entries
   "The `[viz-settings previous-viz-settings]` entry of each of `pairs`, `[card copy-source]` pairs where `copy-source`
@@ -1175,63 +1187,47 @@
                [(:visualization_settings copy-source)])])
           pairs)))
 
-(defn check-shared-dashboard-goal-permissions!
-  "Placing `cards` on `dashboard` resolves their goals for anyone who opens it when the dashboard is publicly shared or
-  embedded, so the current user needs to be able to read what those goals reference."
-  [dashboard cards]
-  (when (shared-dashboard? dashboard)
-    (check-new-goal-references (mapv new-goal-entry cards))))
-
 (defn- dashcard-card-ids
-  "The card and series cards `dashcard` runs. Series are maps or bare ids, depending on the caller."
+  "The cards whose goals `dashcard` draws: its card, or, when it has none, its series cards, which are maps or bare ids,
+  depending on the caller."
   [dashcard]
-  (cons (:card_id dashcard) (map #(cond-> % (map? %) :id) (:series dashcard))))
+  (if-let [card-id (:card_id dashcard)]
+    [card-id]
+    (map #(cond-> % (map? %) :id) (:series dashcard))))
 
-(defn check-newly-exposed-dashcards-goal-permissions!
-  "[[check-shared-dashboard-goal-permissions!]] for the cards `new-dashcards` newly place on `dashboard`, as a card or
-  a series."
-  [dashboard existing-dashcards new-dashcards]
-  (when (shared-dashboard? dashboard)
-    ;; unlike timeline events, a visualizer dashcard's cards still resolve their own goals, so no dashcard is skipped
-    (when-let [new-card-ids (not-empty (newly-placed-card-ids (comp (mapcat dashcard-card-ids) (filter pos-int?))
-                                                              existing-dashcards
-                                                              new-dashcards))]
-      (check-shared-dashboard-goal-permissions! dashboard (queries.db/cards new-card-ids)))))
+(defn dashcards-goal-references
+  "The `[type id column]` of every goal, hidden ones included, of `dashcards`: the goals of their settings and of the
+  cards whose goals they draw, which it reads together."
+  [dashcards]
+  (let [card-ids (into [] (comp (mapcat dashcard-card-ids) (filter pos-int?) (distinct)) dashcards)
+        id->card (when (seq card-ids) (queries.db/cards-by-ids card-ids))]
+    (into #{}
+          (mapcat (fn [dashcard]
+                    (into (dynamic-goals/goal-references (:visualization_settings dashcard))
+                          (mapcat #(dynamic-goals/goal-references (:visualization_settings (get id->card %))))
+                          (dashcard-card-ids dashcard))))
+          dashcards)))
 
 (defn check-new-dashboard-questions-goal-permissions
-  "[[check-shared-dashboard-goal-permissions!]] for those of `rows`, Cards about to be created, that are dashboard
-  questions of a publicly shared or embedded Dashboard."
+  "[[check-new-goal-references]] for every goal of those of `rows`, Cards about to be created, that are dashboard
+  questions: a new dashcard shows them."
   [rows]
-  (when-let [rows (not-empty (filterv :dashboard_id rows))]
-    (let [dashboards (u/index-by :id (queries.db/dashboards (into #{} (map :dashboard_id) rows)))]
-      (check-new-goal-references
-       (into [] (keep (fn [row]
-                        (when (shared-dashboard? (get dashboards (:dashboard_id row)))
-                          (new-goal-entry row))))
-             rows)))))
-
-(defn- shared-dashboards-goals-readable?
-  "[[goal-references-readable?]] for the goals of the cards in `dashboard-cards`, `[dashboard cards]` pairs, that go
-  on a public or embedded Dashboard."
-  [dashboard-cards]
-  (goal-references-readable?
-   (into []
-         (comp (filter (comp shared-dashboard? first))
-               (mapcat second)
-               (map new-goal-entry))
-         dashboard-cards)))
+  (check-new-goal-references
+   []
+   (into #{} (comp (filter :dashboard_id) (mapcat (comp dynamic-goals/goal-references :visualization_settings))) rows)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *copy-source-card*
   "The Card a new Card is being copied from, if any, bound because the create check takes only the new Card, so that
-  the timelines the source already selects, and its goal references unless the copy goes into a public Document, need
-  no read access."
+  the timelines the source already selects, and its goal references unless the copy goes into a public Document or
+  changes which goals it draws ([[dynamic-goals/card-goal-view]]), need no read access."
   nil)
 
 (defmacro with-copy-source-card
   "Runs `body`, treating a Card created within it as a copy of `source-card`, so that an inherited timeline selection
-  or goal reference does not require read access, where `source-card` must be a Card the current user has already
-  passed a read check on and `body` should perform only the create permission check and the single copy insert."
+  or goal reference does not require read access, unless the copy changes which goals it draws
+  ([[dynamic-goals/card-goal-view]]). `source-card` must be a Card the current user has already passed a read check
+  on, and `body` should perform only the create permission check and the single copy insert."
   [source-card & body]
   `(binding [*copy-source-card* ~source-card] ~@body))
 
@@ -1239,7 +1235,7 @@
   "[[check-new-goal-references]] for the Cards about to be created in `pairs`, `[card copy-source]` pairs as
   [[can-create-all?]] takes them."
   [pairs]
-  (check-new-goal-references (copied-goal-entries pairs)))
+  (check-new-goal-references (copied-goal-entries pairs) (copied-touched-references pairs)))
 
 (defn check-new-card-goal-references
   "[[check-new-cards-goal-references]] for `card`, a Card about to be created, which copies the Card bound to
@@ -1247,17 +1243,51 @@
   [card]
   (check-new-cards-goal-references [[card *copy-source-card*]]))
 
+(defn card-changes
+  "The changes for [[update-cards!]] that the request `changes` make: the columns of `changes` that an update writes,
+  `:collection_id` and a few others even when nil and the rest only when not nil."
+  [changes]
+  (u/select-keys-when changes
+                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type}
+                      :non-nil #{:dataset_query :display :name :visualization_settings :archived
+                                 :enable_embedding :type :parameters :parameter_mappings :embedding_params
+                                 :result_metadata :verified-result-metadata?}))
+
+(defn- updated-card
+  "`card` as an update with the request `changes` writes it, through [[card-changes]]."
+  [card changes]
+  (merge card (card-changes changes)))
+
+(defn- updated-touched-references
+  "The `[type id column]` of every goal, hidden ones included, of each Card of `card-changes`, `[card changes]` pairs,
+  whose [[dynamic-goals/card-goal-view]] changes, and of the settings of each dashcard that has such a Card as its card
+  or as a series. Nil when no user is bound."
+  [card-changes]
+  (when api/*current-user-id*
+    (let [touched   (into []
+                          (keep (fn [[card changes]]
+                                  (let [after (updated-card card changes)]
+                                    (when (goal-view-changed? card after)
+                                      after))))
+                          card-changes)
+          ids       (into [] (comp (map :id) (distinct)) touched)
+          dashcards (when (seq ids) (queries.db/dashcards-showing-cards ids))]
+      (into #{}
+            (mapcat (comp dynamic-goals/goal-references :visualization_settings))
+            (concat touched dashcards)))))
+
 (defn- updated-goal-entries
   "The `[viz-settings previous-viz-settings]` entry of each of `card-changes`, `[card changes]` pairs."
   [card-changes]
   (mapv (fn [[card changes]]
-          [(:visualization_settings (merge card changes)) [(:visualization_settings card)]])
+          [(:visualization_settings (updated-card card changes)) [(:visualization_settings card)]])
         card-changes))
 
 (defn check-updated-goal-references
-  "[[check-new-goal-references]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add."
+  "[[check-new-goal-references]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add, and
+  for every goal of the charts they touch."
   [card-changes]
-  (check-new-goal-references (updated-goal-entries card-changes)))
+  (check-new-goal-references (updated-goal-entries card-changes) (updated-touched-references card-changes)))
 
 (defenterprise sandboxes-allow-card-update?
   "Whether sandboxing lets the current user apply `changes`, the guarded columns of a Card that really change, to
@@ -1364,13 +1394,14 @@
   [_model {collection-id :collection_id :as card}]
   (and (collection/can-write-collection-or-root? collection-id {:root-namespace nil})
        (timeline-selection-readable? card *copy-source-card*)
-       (goal-references-readable? (copied-goal-entries [[card *copy-source-card*]]))))
+       (let [pairs [[card *copy-source-card*]]]
+         (goal-references-readable? (copied-goal-entries pairs) (copied-touched-references pairs)))))
 
 (defn- dashboards-move-permitted?
   "Whether the current user may do what the changes of each of `card-changes`, `[card changes]` pairs, do to the
-  Dashboard of the Card: write the Dashboards it appears in, and read the timelines it shows and what its goals
-  reference on the Dashboard it moves into when that is shared, with the Dashboards each way, the timelines and the
-  goal entities read together."
+  Dashboard of the Card. They must write the Dashboards it appears in, and read what its goals reference when it
+  moves into a Dashboard. When that Dashboard is public or embedded, they must also read the timelines it shows
+  there. The Dashboards each way, the timelines and the goal entities are read together."
   [card-changes]
   (let [moving (filterv (fn [[card changes]]
                           (api/column-will-change? (:dashboard_id card) (get changes :dashboard_id ::api/not-provided)))
@@ -1380,15 +1411,19 @@
               targets       (u/index-by :id (queries.db/dashboards (into #{} (keep (comp :dashboard_id second)) moving)))]
           (and (every? mi/can-write? (t2/hydrate (vec (vals (u/index-by :id (mapcat :in_dashboards in-dashboards)))) :can_write))
                (let [dashboard-cards (mapv (fn [[card changes]]
-                                             [(get targets (:dashboard_id changes)) [(merge card changes)]])
+                                             [(get targets (:dashboard_id changes)) [(updated-card card changes)]])
                                            moving)]
                  (and (shared-dashboards-timelines-readable? dashboard-cards)
-                      (shared-dashboards-goals-readable? dashboard-cards))))))))
+                      ;; a move into a Dashboard that doesn't exist fails on the write
+                      (goal-references-readable?
+                       (into [] (comp (filter first) (mapcat second) (map new-goal-entry)) dashboard-cards)
+                       nil))))))))
 
 (defn- updated-goals-readable?
-  "[[goal-references-readable?]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add."
+  "[[goal-references-readable?]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add.
+  [[check-updated-goal-references]] checks the goals of the charts they touch."
   [card-changes]
-  (goal-references-readable? (updated-goal-entries card-changes)))
+  (goal-references-readable? (updated-goal-entries card-changes) nil))
 
 (defn- summary-owner-writable
   "A function from one of the cards of `card-changes`, `[card changes]` pairs, to whether the current user writes the
@@ -1670,7 +1705,9 @@
   ;; `:dataset_query` key entirely if it is empty, as it is in a lot of tests.
   (let [card (cond-> card
                (map? (:dataset_query card)) (update :dataset_query dissoc :lib/metadata))]
-    (next-method card json-generator)))
+    ;; The curated dimension list names columns that the reader of a Card may not see. The Metric API returns the
+    ;; dimensions of a metric, computed from this list and without the ones the current user may not see.
+    (next-method (dissoc card :curated_dimensions) json-generator)))
 
 ;; A data app's resource collection holds the saved questions and metric copies the app runs.
 (defmethod collection/allowed-namespaces :model/Card
@@ -2932,16 +2969,6 @@
   (place-updated-dashboard-questions! [[before updates]] delete-old-dashcards?)
   updates)
 
-(defn card-changes
-  "The changes for [[update-cards!]] that the request `changes` make: the columns of `changes` that an update writes,
-  `:collection_id` and a few others even when nil and the rest only when not nil."
-  [changes]
-  (u/select-keys-when changes
-                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type}
-                      :non-nil #{:dataset_query :display :name :visualization_settings :archived
-                                 :enable_embedding :type :parameters :parameter_mappings :embedding_params
-                                 :result_metadata :verified-result-metadata?}))
-
 (defn- revert-card!
   "Returns the Card `card-id` to the `snapshot` of a Card that a revision recorded, as an update."
   [card-id _user-id snapshot]
@@ -3001,8 +3028,8 @@
            :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
            :metabase_version :type :initially_published_at :archived_directly
            :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
-           :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings :metabot_conversation_id
-           :metabot_chart_id]
+           :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings :curated_dimensions
+           :metabot_conversation_id :metabot_chart_id]
    :skip  [:last_used_at :view_count :cache_invalidated_at]})
 
 (defmethod serialization/spec :model/Card [_]
@@ -3024,12 +3051,16 @@
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform
                          :result_metadata        queries.serialization/result-metadata-transform
+                         :curated_dimensions     queries.serialization/curated-dimensions-transform
+                         ;; an older export holds the dimension list of a metric in these two, and nothing is
+                         ;; exported for them
                          :dimensions             queries.serialization/dimensions-transform
                          :dimension_mappings     queries.serialization/dimension-mappings-transform}
    :defaults            {:archived          false
                          :archived_directly false
                          :enable_embedding  false}
    :storage-paths       queries.serialization/storage-paths
+   :before-load         queries.serialization/before-load
    :import-dependencies queries.serialization/import-dependencies
    :export-dependencies queries.serialization/export-dependencies
    :insert!             #(create-cards! % {:writer :import})
@@ -3047,8 +3078,8 @@
                    :database_id :table_id :query_type :source_card_id :archived :archived_directly
                    :dataset_query_metrics_v2_migration_backup]
    :schema        ::queries.schema/card.revision
-   :skip          [:cache_invalidated_at :collection_position :creator_id :dimension_mappings :dimensions
-                   :document_id :embedding_params :embedding_type :enable_embedding :entity_id
+   :skip          [:cache_invalidated_at :collection_position :creator_id :curated_dimensions :dimension_mappings
+                   :dimensions :document_id :embedding_params :embedding_type :enable_embedding :entity_id
                    :initially_published_at :last_used_at :legacy_query :made_public_by_id :metabase_version
                    :metabot_chart_id :metabot_conversation_id :public_uuid :public_uuid_prefix :view_count]
    :same?         {:card_schema     queries.revisions/always-same?
@@ -3060,8 +3091,9 @@
 
 (defmethod audit/spec :model/Card [_model]
   {:track          [:name :description :database_id :table_id :archived]
-   :track-redacted [:archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
-                    :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings :dimensions :display
+   :track-redacted [:archived_directly :cache_ttl :card_schema :collection_id :creator_id :curated_dimensions
+                    :dashboard_id :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings
+                    :dimensions :display
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
                     :parameter_mappings :parameters :public_uuid :public_uuid_prefix :query_type :result_metadata
@@ -3089,7 +3121,8 @@
    :dependencies queries.dependencies/dependencies
    :analysis     queries.dependencies/analysis
 
-   :dependency-columns       #{:type :dataset_query :dimension_mappings :parameters :visualization_settings}
+   :dependency-columns       #{:type :dataset_query :curated_dimensions :dimension_mappings :parameters
+                               :visualization_settings}
    ;; the dynamic goal sources are the only dependencies viz settings hold
    :dependency-column-values {:visualization_settings queries.dependencies/goal-dependencies}
    :analysis-columns         #{:type :dataset_query}
@@ -3114,13 +3147,13 @@
               :hydrate queries.collection-items/hydrate}})
 
 (defmethod recent-views/spec :model/Card [_model]
-  {"card"    {:load   queries.db/recent-view-cards
+  {"card"    {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-card
               :type   "question"}
-   "dataset" {:load   queries.db/recent-view-cards
+   "dataset" {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-model
               :type   "model"}
-   "metric"  {:load   queries.db/recent-view-cards
+   "metric"  {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-metric
               :type   "metric"}})
 

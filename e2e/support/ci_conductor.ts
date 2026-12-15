@@ -247,9 +247,11 @@ export function extractFailedTests(
     });
 
   if (tests.length === 0 && results?.error) {
+    const label = process.env.HOST_APP_LABEL?.trim();
     return [
       {
         name: spec?.name ?? "(spec failed to run)",
+        ...(label ? { path: label } : {}),
         file,
         attempts: [{ state: "failed" }],
         status: "failure",

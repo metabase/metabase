@@ -33,6 +33,12 @@
                                         (tru "The test''s parameter values do not fit the action:"))]
     (actions/query-with-parameter-values action values)))
 
+(defmethod data-testing.subject/check-database :action
+  [_subject-type db-id]
+  (refused-with-status-400 #(actions/check-actions-enabled {:database_id db-id})
+                           ::data-testing.errors/actions-disabled
+                           (tru "Actions cannot run on the action''s database:")))
+
 (mu/defmethod data-testing.subject/subject-plan :action :- ::data-testing.subject/subject-plan
   [_subject-type
    action                :- ::data-testing.subject/action
@@ -46,9 +52,7 @@
     ;; Compiling an impersonated user's query refuses any statement that is not a SELECT, so the user is refused before
     ;; the compile, with the refusal the user of every other test gets.
     (data-testing.subject/check-not-impersonated (:id database))
-    (refused-with-status-400 #(actions/check-actions-enabled action)
-                             ::data-testing.errors/actions-disabled
-                             (tru "Actions cannot run on the action''s database:"))
+    (data-testing.subject/check-database :action (:id database))
     (assoc (data-testing.subject/compile-query
             (filled-query action parameters)
             #(tru "The action''s query could not be compiled to SQL with the test''s parameter values: {0}"

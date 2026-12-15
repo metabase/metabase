@@ -2,11 +2,9 @@ import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
 import type {
-  Collection,
   CollectionItem,
   EnterpriseSettings,
-  GetLibraryCollectionResponse,
-  LibraryCollection,
+  GitSyncMode,
   RegularCollectionId,
   RemoteSyncType,
   TestRemoteSyncConnectionRequest,
@@ -15,18 +13,12 @@ import type {
 
 import type { SettingsFormValues } from "../../types";
 
-export function isLibraryCreated(
-  library: GetLibraryCollectionResponse | Collection | undefined,
-): library is LibraryCollection | Collection {
-  return library != null && "id" in library;
-}
-
 export function getConnectionRequest(
   values: SettingsFormValues,
 ): TestRemoteSyncConnectionRequest {
   return {
-    "remote-sync-url": values.url,
-    "remote-sync-token": values.token || undefined,
+    "git-sync-url": values.url,
+    "git-sync-token": values.token || undefined,
   };
 }
 
@@ -39,16 +31,17 @@ export function getInitialValues(
   collections: CollectionItem[],
 ): SettingsFormValues {
   return {
-    url: settings["remote-sync-url"] ?? "",
-    token: settings["remote-sync-token"] ?? "",
-    type: settings["remote-sync-enabled"]
-      ? (settings["remote-sync-type"] ?? "read-write")
-      : "read-write",
-    branch: settings["remote-sync-branch"] ?? "",
-    autoImport: settings["remote-sync-enabled"]
-      ? Boolean(settings["remote-sync-auto-import"])
+    url: settings["git-sync-url"] ?? "",
+    token: settings["git-sync-token"] ?? "",
+    type: getInitialType(settings),
+    branch: settings["git-sync-branch"] ?? "",
+    autoImport: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-auto-import"])
       : true,
-    protectMainBranch: Boolean(settings["remote-sync-branch-read-only"]),
+    protectMainBranch: Boolean(settings["git-sync-branch-read-only"]),
+    markOfficial: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-mark-official"])
+      : true,
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -56,6 +49,13 @@ export function getInitialValues(
       ]),
     ),
   };
+}
+
+function getInitialType(settings: EnterpriseSettings): RemoteSyncType {
+  return match(settings["git-sync-mode"])
+    .returnType<RemoteSyncType>()
+    .with("folder", () => "read-only")
+    .otherwise(() => settings["git-sync-type"] ?? "read-only");
 }
 
 export function canChangeSyncedCollections(
@@ -68,28 +68,35 @@ export function canChangeSyncedCollections(
 export function getSettingsRequest(
   values: SettingsFormValues,
   collections: CollectionItem[],
-  library: GetLibraryCollectionResponse | Collection | undefined,
+  mode: GitSyncMode,
 ): UpdateRemoteSyncSettingsRequest {
-  return {
-    ...getConnectionRequest(values),
-    "remote-sync-type": values.type,
-    "remote-sync-branch": values.branch || null,
-    "remote-sync-auto-import": values.autoImport,
-    "remote-sync-branch-read-only":
-      values.type === "read-write" && values.protectMainBranch,
-    collections: canChangeSyncedCollections(
-      values.type,
-      values.protectMainBranch,
-    )
-      ? getCollectionChanges(values, collections, library)
-      : null,
-  };
+  return match(mode)
+    .with("git", () => ({
+      ...getConnectionRequest(values),
+      "git-sync-type": values.type,
+      "git-sync-branch": values.branch || null,
+      "git-sync-auto-import": values.autoImport,
+      "git-sync-branch-read-only":
+        values.type === "read-write" && values.protectMainBranch,
+      "git-sync-mark-official": values.markOfficial,
+      collections: canChangeSyncedCollections(
+        values.type,
+        values.protectMainBranch,
+      )
+        ? getCollectionChanges(values, collections)
+        : null,
+    }))
+    .with("folder", () => ({
+      "git-sync-url": values.url,
+      "git-sync-auto-import": values.autoImport,
+      "git-sync-mark-official": values.markOfficial,
+    }))
+    .exhaustive();
 }
 
 function getCollectionChanges(
   values: SettingsFormValues,
   collections: CollectionItem[],
-  library: GetLibraryCollectionResponse | Collection | undefined,
 ): Record<RegularCollectionId, boolean> {
   const changes = collections
     .filter(
@@ -102,31 +109,43 @@ function getCollectionChanges(
       values.collectionIds[collection.id] ?? false,
     ]);
 
-  return Object.fromEntries([...changes, ...getLibraryChanges(library)]);
-}
-
-function getLibraryChanges(
-  library: GetLibraryCollectionResponse | Collection | undefined,
-): [RegularCollectionId, boolean][] {
-  const isUnsyncedLibrary =
-    isLibraryCreated(library) &&
-    typeof library.id === "number" &&
-    !library.is_remote_synced;
-
-  return isUnsyncedLibrary ? [[library.id, true]] : [];
+  return Object.fromEntries(changes);
 }
 
 export function getAdvancedDescription(
   values: SettingsFormValues,
   autoImportRate: number | null | undefined,
+  mode: GitSyncMode,
 ): string {
   const branch = values.branch.trim();
   return match({
+    mode,
     type: values.type,
     autoImport: values.autoImport,
     branch,
     autoImportRate,
   })
+    .with(
+      {
+        mode: "folder",
+        autoImport: true,
+        autoImportRate: P.number,
+      },
+      ({ autoImportRate }) =>
+        ngettext(
+          msgid`Checks the folder for changes every ${autoImportRate} minute.`,
+          `Checks the folder for changes every ${autoImportRate} minutes.`,
+          autoImportRate,
+        ),
+    )
+    .with(
+      { mode: "folder", autoImport: true },
+      () => t`Checks the folder for changes regularly.`,
+    )
+    .with(
+      { mode: "folder" },
+      () => t`Pulls changes from the folder when you pull them.`,
+    )
     .with(
       {
         type: "read-only",
