@@ -82,35 +82,50 @@
              :join [[(t2/table-name :model/Dashboard) :d] [:= :d.id :dc.dashboard_id]]
              :where (mi/non-internal-filter-clause :model/Dashboard :d)}))
 
+(defn- subscription-pulse-clause
+  "Where clause keeping the Pulses that are dashboard subscriptions not migrated to a dashboard notification: not
+  alerts, with a dashboard, and no NotificationDashboard with that `legacy_pulse_id`."
+  []
+  (let [pulse (t2/table-name :model/Pulse)]
+    [:and
+     [:= (u/qualified-key pulse :alert_condition) nil]
+     [:not= (u/qualified-key pulse :dashboard_id) nil]
+     [:not [:exists ^:allow-subquery {:select [1]
+                                      :from   [[(t2/table-name :model/NotificationDashboard) :nd]]
+                                      :where  [:= :nd.legacy_pulse_id (u/qualified-key pulse :id)]}]]]))
+
 (defn- pulse-frequencies-by-column*
   [model column left-join?]
   (t2/select [model [column :k] [[:count :*] :count]]
              (cond-> {:group-by [column]
-                      :where    [:= (u/qualified-key (t2/table-name :model/Pulse) :alert_condition) nil]}
+                      :where    (subscription-pulse-clause)}
                left-join? (assoc :left-join [(t2/table-name :model/Pulse) [:= (u/qualified-key (t2/table-name :model/Pulse) :id) :pulse_id]]))))
 
 (mu/defn pulse-channel-frequencies-by-column
-  "The distinct `column` values (as `:k`) and their `:count` among the PulseChannels of pulses that are not alerts."
+  "The distinct `column` values (as `:k`) and their `:count` among the PulseChannels of subscription pulses, see
+  [[subscription-pulse-clause]]."
   [column :- :keyword]
   (pulse-frequencies-by-column* :model/PulseChannel column true))
 
 (mu/defn pulse-frequencies-by-column
-  "The distinct `column` values (as `:k`) and their `:count` among the Pulses that are not alerts."
+  "The distinct `column` values (as `:k`) and their `:count` among the subscription pulses, see
+  [[subscription-pulse-clause]]."
   [column :- :keyword]
   (pulse-frequencies-by-column* :model/Pulse column false))
 
 (mu/defn pulse-card-frequencies-by-column
-  "The distinct `column` values (as `:k`) and their `:count` among the PulseCards of pulses that are not alerts."
+  "The distinct `column` values (as `:k`) and their `:count` among the PulseCards of subscription pulses, see
+  [[subscription-pulse-clause]]."
   [column :- :keyword]
   (pulse-frequencies-by-column* :model/PulseCard column true))
 
 (mu/defn pulse-count
-  "The number of Pulses that are not alerts."
+  "The number of subscription pulses, see [[subscription-pulse-clause]]."
   []
-  (t2/count :model/Pulse :alert_condition nil))
+  (t2/count :model/Pulse {:where (subscription-pulse-clause)}))
 
 (mu/defn pulse-xls-or-csv-card-count
-  "The `:count` of Pulses that are not alerts with at least one PulseCard with `:include_xls` or `:include_csv`."
+  "The `:count` of subscription pulses (see [[subscription-pulse-clause]]) with at least one PulseCard with `:include_xls` or `:include_csv`."
   []
   (t2/query-one {:select    [[[:distinct-count (u/qualified-key (t2/table-name :model/Pulse) :id)] :count]]
                  :from      [(t2/table-name :model/Pulse)]
@@ -119,7 +134,50 @@
                              [:or
                               [:= (u/qualified-key (t2/table-name :model/PulseCard) :include_csv) true]
                               [:= (u/qualified-key (t2/table-name :model/PulseCard) :include_xls) true]]
-                             [:= :alert_condition nil]]}))
+                             (subscription-pulse-clause)]}))
+
+(defn- dashboard-notifications-query
+  "The dashboard notifications (as `:n`), active or not, joined to their NotificationDashboard (as `:nd`), with
+  `where` added."
+  [& where]
+  {:from  [[(t2/table-name :model/Notification) :n]]
+   :join  [[(t2/table-name :model/NotificationDashboard) :nd] [:= :nd.id :n.payload_id]]
+   :where (into [:and [:= :n.payload_type "notification/dashboard"]] where)})
+
+(mu/defn dashboard-notification-count
+  "The number of dashboard notifications."
+  []
+  (:count (t2/query-one (assoc (dashboard-notifications-query) :select [[[:count :*] :count]]))))
+
+(mu/defn dashboard-notification-xls-or-csv-card-count
+  "The number of dashboard notifications with at least one NotificationDashboardCard with `:include_xls` or
+  `:include_csv`."
+  []
+  (:count (t2/query-one (-> (dashboard-notifications-query [:or [:= :ndc.include_csv true] [:= :ndc.include_xls true]])
+                            (assoc :select [[[:distinct-count :n.id] :count]])
+                            (update :join into [[(t2/table-name :model/NotificationDashboardCard) :ndc]
+                                                [:= :ndc.notification_dashboard_id :nd.id]])))))
+
+(mu/defn dashboard-notification-frequencies-by-column
+  "The distinct `column` values (as `:k`) and their `:count` among the dashboard notifications: a column of the
+  Notification (`:n.`), its NotificationDashboardCards (`:ndc.`), its NotificationHandlers (`:h.`), or the cron
+  schedule of its cron subscriptions (`:s.`), counted once per handler."
+  [column :- [:enum :n.creator_id :ndc.card_id :ndc.notification_dashboard_id :h.channel_type :s.cron_schedule]]
+  (t2/query (cond-> (assoc (dashboard-notifications-query)
+                           :select   [[column :k] [[:count :*] :count]]
+                           :group-by [column])
+              (#{:ndc.card_id :ndc.notification_dashboard_id} column)
+              (update :join into [[(t2/table-name :model/NotificationDashboardCard) :ndc]
+                                  [:= :ndc.notification_dashboard_id :nd.id]])
+
+              (#{:h.channel_type :s.cron_schedule} column)
+              (update :join into [[(t2/table-name :model/NotificationHandler) :h] [:= :h.notification_id :n.id]])
+
+              (= column :s.cron_schedule)
+              (update :join into [[(t2/table-name :model/NotificationSubscription) :s]
+                                  [:and
+                                   [:= :s.notification_id :n.id]
+                                   [:= :s.type "notification-subscription/cron"]]]))))
 
 (defn- active-card-alerts-query
   "The active card alert Notifications (as `:n`) joined to their NotificationCard (as `:nc`), with `where` added."
@@ -370,9 +428,14 @@
   (t2/exists? :model/ModerationReview))
 
 (mu/defn filtered-pulse-exists?
-  "Whether a Pulse with parameters exists."
+  "Whether a subscription pulse (see [[subscription-pulse-clause]]) with parameters exists."
   []
-  (t2/exists? :model/Pulse {:where [:not= :parameters "[]"]}))
+  (t2/exists? :model/Pulse {:where [:and [:not= :parameters "[]"] (subscription-pulse-clause)]}))
+
+(mu/defn filtered-dashboard-notification-exists?
+  "Whether a dashboard notification with parameters exists."
+  []
+  (t2/exists? :model/NotificationDashboard {:where [:not= :parameters "[]"]}))
 
 (mu/defn upload-table-exists?
   "Whether an uploaded Table exists."

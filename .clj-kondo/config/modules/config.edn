@@ -253,7 +253,10 @@
                     :model/ModerationReview
                     :model/Notification
                     :model/NotificationCard
+                    :model/NotificationDashboard
+                    :model/NotificationDashboardCard
                     :model/NotificationHandler
+                    :model/NotificationSubscription
                     :model/PermissionsGroup
                     :model/Pulse
                     :model/PulseCard
@@ -2117,7 +2120,12 @@
            util
            util.config
            visualization-settings}
-   :model-exports #{:model/Notification :model/NotificationCard :model/NotificationHandler}
+   :model-exports #{:model/Notification
+                    :model/NotificationCard
+                    :model/NotificationDashboard
+                    :model/NotificationDashboardCard
+                    :model/NotificationHandler
+                    :model/NotificationSubscription}
    :model-imports #{:model/Card
                     :model/Channel
                     :model/ChannelTemplate
