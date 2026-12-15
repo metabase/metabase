@@ -10,10 +10,11 @@ import { SearchResultsList } from "./SearchResults";
 import { SEARCH_TOOL_NAME } from "./constants";
 import {
   type ToolChainStep,
+  activeToolLabel,
+  doneToolLabel,
   renderTitle,
   searchResultCount,
   titledToolLabel,
-  toolStepLabel,
 } from "./utils";
 
 const toolLabelContent = (step: ToolChainStep, done: boolean) => {
@@ -35,7 +36,7 @@ const toolLabelContent = (step: ToolChainStep, done: boolean) => {
   if (specific) {
     return renderTitle(specific);
   }
-  return toolStepLabel(step, done);
+  return done ? doneToolLabel(step.name) : activeToolLabel(step.name);
 };
 
 const ToolStepLabel = ({
