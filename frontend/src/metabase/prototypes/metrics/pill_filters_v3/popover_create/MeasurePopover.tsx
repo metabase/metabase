@@ -119,7 +119,8 @@ export function MeasurePopover({
         </span>
       </Popover.Target>
       <Popover.Dropdown
-        p="sm"
+        className={ExplorerS.dropdown}
+        p="md"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
