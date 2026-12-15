@@ -47,12 +47,9 @@
   ([namespace-name]
    (loggers-under namespace-name (all-namespace-names)))
   ([namespace-name namespace-names]
-   (let [namespace-str (name namespace-name)
-         sub-namespace-prefix (str namespace-str ".")]
-     (into [] (comp (filter #(or (= % namespace-str)
-                                 (str/starts-with? % sub-namespace-prefix)))
-                    (map logger))
-           namespace-names))))
+   (into [] (comp (filter #(logger/ns-under? (name namespace-name) %))
+                  (map logger))
+         namespace-names)))
 
 (mr/def ::log-level
   (into [:enum {:decode/json keyword}] logger/levels))

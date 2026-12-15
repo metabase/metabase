@@ -69,10 +69,8 @@
   "A predicate that is true for an event of the namespace `ns-name` or of a namespace under it. It compares whole name
   parts, so `metabase.task` does not match `metabase.task-history`."
   [ns-name]
-  (let [child-prefix (str ns-name ".")]
-    (fn [{:keys [fqns]}]
-      (let [fqns (str fqns)]
-        (or (= fqns ns-name) (str/starts-with? fqns child-prefix))))))
+  (fn [{:keys [fqns]}]
+    (logger/ns-under? ns-name fqns)))
 
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives. A namespace with no name
@@ -178,8 +176,9 @@
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:level {:optional true}
-                    [:maybe [:enum {:description "Only events at this level or more severe."}
-                             "error" "warn" "info" "debug" "trace"]]]
+                    [:maybe (into [:enum {:description "Only events at this level or more severe."}]
+                                  (comp (remove #{:off :fatal}) (map name))
+                                  logger/levels)]]
                    [:minutes {:optional true}
                     [:maybe [:int {:min         1
                                    :max         1440
