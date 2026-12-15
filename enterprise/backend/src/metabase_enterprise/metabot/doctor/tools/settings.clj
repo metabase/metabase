@@ -5,16 +5,13 @@
   Each line gives the value in effect and where it comes from: an environment variable, a value saved in Metabase, the
   default, or other settings. When the value in effect is not the one that its source gives, the line says why.
   [[metabase-enterprise.metabot.doctor.tools.setting-disclosure]] decides which values show. For the other settings, a
-  line shows only whether the setting is set, so a weak model still sees a setting that an environment variable sets.
+  line shows only whether the setting is set.
 
-  With no argument the tool shows every setting, and each argument only narrows the result, so the model decides how
-  much it reads. The tool sets no limit of its own.
+  With no argument the tool shows every setting, and each argument only narrows the result. The tool sets no limit of
+  its own.
 
-  The tool also reads a value that it does not show, to tell whether the setting is set. It reads each value with
-  `read-setting`, which does not run the `:init` function of a setting. The getters of `instance-creation` and `gsheets` save a first value when there is none, and the
-  getter of `search-engine` can test whether the application database can hold pgvector, in a transaction that it rolls
-  back. Each page that an admin opens runs the same getters, so the tool changes nothing that a page does not. The match
-  runs on the setting definitions."
+  The tool also reads a value that it does not show, to tell whether the setting is set. To read a value, it runs the
+  getter of the setting, and a getter can save a value."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
@@ -98,6 +95,9 @@
   "The value of `setting` in effect, or `::unreadable` when its getter throws."
   [{setting-name :name}]
   (try
+    ;; `read-setting` does not run the `:init` function of the setting. The getters of `instance-creation` and `gsheets`
+    ;; save a first value when there is none. The getter of `search-engine` can test whether the application database
+    ;; can hold pgvector, in a transaction that it rolls back. A page that an admin opens runs the same getters.
     (setting/read-setting setting-name)
     (catch Throwable e
       (log/debugf e "The doctor could not read the setting %s" setting-name)
@@ -218,6 +218,8 @@
       (= :show kind)
       (str (if (nil? value) ": " (str " = " (value-text value) "; ")) (origin-text a-reading kind))
 
+      ;; The line says where a value that it does not show comes from, so a weak model still sees a setting that an
+      ;; environment variable sets.
       :else
       (str ": " (origin-text a-reading kind) "; "
            (case kind
