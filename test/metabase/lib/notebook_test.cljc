@@ -5,9 +5,8 @@
    [metabase.lib.notebook :as notebook]
    [metabase.lib.test-metadata :as meta]))
 
-;;; The fixtures are hand-written stages, not queries built with Lib, because Lib cannot build several of these
-;;; shapes (a summary inside a join source, an empty intervening stage), and the diagnostics read only which clause
-;;; keys each stage has. Agent queries reach `hidden-clauses` in the same unresolved shape.
+;;; Hand-built stages isolate the notebook rules for shapes such as inline join sources and empty stages.
+;;; The production notebook tool supplies a resolved query.
 
 (def ^:private table {:lib/type :mbql.stage/mbql, :source-table 1})
 (def ^:private summary (assoc table :aggregation [[:count {}]]))
@@ -45,14 +44,18 @@
 (deftest ^:parallel after-ungrouped-summary-test
   (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}
         empty-stage {:lib/type :mbql.stage/mbql}]
-    (testing "Empty intervening stages preserve the restriction and the input stage index"
-      (is (= [{:path [:stages 2 :filters], :reason :after-ungrouped-summary}]
-             (diagnostics summary empty-stage filtered))))
+    (testing "Consecutive empty stages preserve the restriction and the original stage index"
+      (let [subject (query summary empty-stage empty-stage filtered)]
+        (is (= [{:path [:stages 3 :filters], :reason :after-ungrouped-summary}]
+               (notebook/hidden-clauses subject)))
+        (is (= :after-ungrouped-summary (notebook/step-restriction subject -1 :filters)))))
     (testing "A breakout after an ungrouped summary is hidden"
       (is (= [{:path [:stages 1 :breakout], :reason :after-ungrouped-summary}]
              (diagnostics summary {:breakout [[:field {} "count"]]}))))
-    (testing "A nonempty intervening stage ends the restriction"
-      (is (empty? (diagnostics summary {:limit 2} filtered))))
+    (testing "A nearer nonempty stage ends the restriction even when an empty stage follows it"
+      (let [subject (query summary {:limit 2} empty-stage filtered)]
+        (is (= [] (notebook/hidden-clauses subject)))
+        (is (nil? (notebook/step-restriction subject -1 :filters)))))
     (testing "A grouped summary allows filtering in the next stage"
       (is (empty? (diagnostics (assoc summary :breakout breakout) filtered))))))
 
