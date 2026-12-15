@@ -6321,7 +6321,9 @@
           (is (= {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
                  (t2/select-one [:metabase_table :required_filter_field_id :required_filter_default
                                  :required_filter_set_at]
-                                :id table-id))))
+                                :id table-id)))
+          (testing "in the app DB, not only as read back"
+            (is (= 1 (t2/count :metabase_table :id table-id :required_filter_set_at nil)))))
         (t2/update! :metabase_table :id table-id {:required_filter_field_id created-at
                                                   :required_filter_default  main-value
                                                   :required_filter_set_at   [:now]})
@@ -6342,6 +6344,25 @@
             (is (=? {:required_filter_field_id shipped-at :required_filter_default wt-value
                      :required_filter_set_at some?}
                     (view-row worktree-id))))
+          (testing "an update of other columns leaves required_filter_set_at as it is"
+            (let [past (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0))]
+              (doseq [[table where changes] [[:metabase_table [:id table-id] {:description "changed"}]
+                                             [:metabase_table_user_settings
+                                              [:table_id table-id :worktree_id worktree-id]
+                                              {:caveats "changed"}]]]
+                (apply t2/update! table (conj where {:required_filter_set_at past}))
+                (let [set-at #(apply t2/select-one-fn :required_filter_set_at table where)
+                      before (set-at)]
+                  (apply t2/update! table (conj where changes))
+                  (is (some? before))
+                  (is (= before (set-at)))))))
+          (testing "a settings row that sets no required filter has a NULL required_filter_set_at"
+            (t2/insert! :metabase_table_user_settings {:table_id   table-id
+                                                       :caveats    "only caveats"
+                                                       :created_at [:now]
+                                                       :updated_at [:now]})
+            (is (= 1 (t2/count :metabase_table_user_settings :table_id table-id
+                               :worktree_id mdb/default-worktree-id :required_filter_set_at nil))))
           (testing "a worktree whose settings set no required filter Field reads the whole rule of the Table"
             (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
                         {:required_filter_field_id nil :required_filter_set_at nil})
