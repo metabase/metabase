@@ -3,8 +3,7 @@
   finished the cleanup schedules the job once, some minutes later, and the job then runs the cleanup in each remote
   sync worktree. The job runs nothing when the cleanup has finished, as far as the settings cache of its node shows:
   in a cluster, the start of a node during the run of another node can make the cleanup run a second time. Each run
-  that finishes leaves its report in [[metrics.settings/metric-dimension-list-cleanup-report]], in place of the one
-  before."
+  that finishes logs its report at INFO."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.simple :as simple]
@@ -44,21 +43,27 @@
           (rest reports)))
 
 (mu/defn- run-pending-cleanup! :- [:maybe ::dimension-list-cleanup/report]
-  "Unless this instance has finished the cleanup, run it in each remote sync worktree, then record its report and
-  that it finished. Returns the report, or nil when the cleanup had finished.
+  "Unless this instance has finished the cleanup, run it in each remote sync worktree, then record that it finished
+  and log its report: the counts, and then the kept lists, if any, in a message of their own. Returns the report, or
+  nil when the cleanup had finished.
 
-  When the cleanup throws in a worktree, neither is recorded, so the next start schedules the job again. What that
-  run wrote stays written, and the report of the run that finishes later counts only what that later run did."
+  When the cleanup throws in a worktree, the job records nothing and logs no report, so the next start schedules the
+  job again. What that run wrote stays written, and the report of the run that finishes later counts only what that
+  later run did."
   []
   (when-not (metrics.settings/metric-dimension-list-cleanup-finished)
     (log/info "Starting the cleanup of the metric dimension lists that nobody edited")
     (let [reports (atom [])]
       (task/run-in-each-worktree #(swap! reports conj (dimension-list-cleanup/clean-up!)))
       (let [report (combined-report @reports)]
-        (metrics.settings/metric-dimension-list-cleanup-report! (assoc report :finished-at (str (t/instant))))
         (metrics.settings/metric-dimension-list-cleanup-finished! true)
         (log/infof "Finished the cleanup of the metric dimension lists that nobody edited: %s"
                    (pr-str (dissoc report :kept-lists)))
+        ;; A run lists up to 1,000 kept lists for each worktree. They get a message of their own, so that the message
+        ;; with the counts stays short.
+        (when-let [kept-lists (not-empty (:kept-lists report))]
+          (log/infof "The cleanup of the metric dimension lists that nobody edited kept these lists: %s"
+                     (pr-str kept-lists)))
         report))))
 
 (task/defjob MetricDimensionListCleanup
