@@ -11,16 +11,13 @@ export type SdkActionId = number | SdkEntityId;
 export type SdkActionDefinition = {
   entityId: SdkEntityId;
   kind: "row/create" | "row/update" | "row/delete";
-};
-
-/**
- * How a data app built against an older SDK names an action: a definition
- * with the table the dev preview runs it on.
- *
- * @deprecated A data app passes a `defineAction` definition without `table`.
- */
-export type SdkTableActionDefinition = SdkActionDefinition & {
-  table: { id: number };
+  /**
+   * The table the dev preview of an app built against an older SDK runs the
+   * action on.
+   *
+   * @deprecated A data app passes a `defineAction` definition without `table`.
+   */
+  table?: { id: number };
 };
 
 /**
@@ -36,5 +33,4 @@ export type SdkLegacyActionDefinition = {
 export type SdkActionInput =
   | SdkActionId
   | SdkActionDefinition
-  | SdkTableActionDefinition
   | SdkLegacyActionDefinition;

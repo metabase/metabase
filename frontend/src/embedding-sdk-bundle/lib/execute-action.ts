@@ -9,7 +9,6 @@ import type {
   SdkActionId,
   SdkActionInput,
   SdkLegacyActionDefinition,
-  SdkTableActionDefinition,
 } from "embedding-sdk-bundle/types/action";
 import {
   executeAction as executeActionMutation,
@@ -58,12 +57,7 @@ const parseActionId = (
 
 const isActionDefinition = (
   input: SdkActionInput,
-): input is SdkActionDefinition | SdkTableActionDefinition =>
-  isObject(input) && "entityId" in input;
-
-const isTableActionDefinition = (
-  definition: SdkActionDefinition | SdkTableActionDefinition,
-): definition is SdkTableActionDefinition => "table" in definition;
+): input is SdkActionDefinition => isObject(input) && "entityId" in input;
 
 const isLegacyActionDefinition = (
   input: SdkActionInput,
@@ -80,17 +74,19 @@ function toRawActionId(input: SdkActionId): SdkActionId {
   return input;
 }
 
-async function resolveDevAction(
-  definition: SdkActionDefinition | SdkTableActionDefinition,
-): Promise<DevAction> {
-  return isTableActionDefinition(definition)
-    ? { kind: definition.kind, table_id: definition.table.id }
-    : fetchDevAction(definition.entityId);
+async function resolveDevAction({
+  entityId,
+  kind,
+  table,
+}: SdkActionDefinition): Promise<DevAction> {
+  return table === undefined
+    ? fetchDevAction(entityId)
+    : { kind, table_id: table.id };
 }
 
 async function executeDefinedAction(
   reduxStore: SdkStore,
-  definition: SdkActionDefinition | SdkTableActionDefinition,
+  definition: SdkActionDefinition,
   parameters: ActionParametersPayload,
 ): Promise<ExecuteActionResult> {
   if (isDataAppDev()) {
