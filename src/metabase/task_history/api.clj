@@ -187,7 +187,7 @@
     {:total  (task-history.db/task-run-count filters)
      :limit  limit
      :offset offset
-     :data   (-> runs task-history/with-entity-names hydrate-task-counts)}))
+     :data   (-> runs task-run/with-entity-names hydrate-task-counts)}))
 
 (api.macros/defendpoint :get "/runs/:id" :- ::TaskRunWithTasks
   "Get a single task run with all its child tasks."
@@ -196,7 +196,7 @@
   (let [run   (api/check-404 (task-history.db/task-run id))
         tasks (task-history.db/tasks-for-run id)]
     (-> [run]
-        task-history/with-entity-names
+        task-run/with-entity-names
         hydrate-task-counts
         first
         (assoc :tasks tasks))))
@@ -210,4 +210,4 @@
   (perms/check-has-application-permission :monitoring)
   (let [[start end] (timestamp-range (:started-at params))]
     (->> (task-history.db/distinct-run-entities (:run-type params) start end)
-         task-history/with-entity-names)))
+         task-run/with-entity-names)))
