@@ -254,6 +254,27 @@
     (is (re-find #"^- saml-identity-provider-certificate: [^;]+; `sign_in_status` reads its value"
                  (line out "saml-identity-provider-certificate")))))
 
+(deftest getter-value-test
+  (mt/with-temporary-setting-values [ldap-port 636
+                                     site-name "Acme"]
+    (let [read-setting (mt/original-fn #'setting/read-setting)]
+      (mt/with-dynamic-fn-redefs [setting/read-setting (fn [setting-name]
+                                                         (case setting-name
+                                                           :ldap-port {:password "hunter2"}
+                                                           :site-name (throw (ex-info "The getter failed" {}))
+                                                           (read-setting setting-name)))]
+        (testing "a setting of a plain type whose getter returns another type does not show the value"
+          (is (= (str "- ldap-port: saved in Metabase, but Metabase computes the value in effect from it and from "
+                      "other settings; its value is not shown")
+                 (plain-line :ldap-port))))
+        (testing "a setting whose getter throws says so"
+          (is (= "- site-name: saved in Metabase; Metabase could not read its value"
+                 (plain-line :site-name)))))))
+  (testing "a long value is cut to 300 characters"
+    (mt/with-temporary-setting-values [site-name (apply str (repeat 400 "a"))]
+      (is (= (str "- site-name = \"" (apply str (repeat 297 "a")) "...\"; saved in Metabase")
+             (plain-line :site-name))))))
+
 ;;; ------------------------------------------------------ Finding ------------------------------------------------------
 
 (deftest query-test
@@ -304,4 +325,18 @@
     (testing "a name that no setting has, with near names"
       (is (re-find #"- \"site-urll\": no setting has this name\. Near names: .*site-url" out)))
     (testing "a setting of each user"
-      (is (str/includes? out "- \"dismissed-browse-models-banner\": a setting of each user,")))))
+      (is (str/includes? out "- \"dismissed-browse-models-banner\": a setting of each user,"))))
+  (let [out (settings-out {:keys ["auto-cruft-columns" "security-center-disabled"]})]
+    (testing "a setting of each database"
+      (is (str/includes? out "- \"auto-cruft-columns\": a setting of each database, which this tool does not read")))
+    (testing "a setting that Metabase does not list"
+      (is (str/includes? out (str "- \"security-center-disabled\": a setting that Metabase does not list in its "
+                                  "settings, which this tool does not read")))))
+  (testing "a name with a leading `:` finds the setting"
+    (let [out (settings-out {:keys [":site-name"]})]
+      (is (line out "site-name"))
+      (is (not (str/includes? out "\":site-name\"")))))
+  (testing "a query that matches nothing says so"
+    (let [out (settings-out {:query "zzqx-no-such-word"})]
+      (is (str/starts-with? out "The settings of this instance that match \"zzqx-no-such-word\" (0)."))
+      (is (str/includes? out "\n- none. Call again with other words, or with fewer of them.")))))
