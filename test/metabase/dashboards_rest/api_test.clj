@@ -27,6 +27,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.chain-filter-test :as chain-filter-test]
    [metabase.parameters.dashboard :as parameters.dashboard]
@@ -4720,6 +4721,32 @@
        {:disable-links?            true
         :email-body-pattern        "href="
         :match-email-body-pattern? false}))))
+
+(deftest handle-broken-subscriptions-archives-pulse-and-notification-test
+  (with-broken-subscription-emails-sent-at-once
+    (testing "one PUT removing a filter archives a broken subscription and a broken dashboard notification, and emails for both"
+      (let [param {:id "_SOURCE_PARAM_ID_" :name "Source" :slug "source" :type :string/=}]
+        (mt/with-temp [:model/Dashboard {dash-id :id dashboard-name :name} {:name "Both Kinds" :parameters [param]}
+                       :model/Pulse     {pulse-id :id}                     {:dashboard_id dash-id
+                                                                            :creator_id   (mt/user->id :trashbird)
+                                                                            :parameters   [(assoc param :value ["Twitter"])]}]
+          (let [[{notification-id :id}] (models.notification/create-notifications!
+                                         [{:payload_type :notification/dashboard
+                                           :creator_id   (mt/user->id :trashbird)
+                                           :payload      {:dashboard_id                     dash-id
+                                                          :parameters                       [(assoc param :value ["Facebook"])]
+                                                          :dashboard_subscription_dashcards []}}])]
+            (try
+              (mt/with-fake-inbox
+                (mt/user-http-request :rasta :put 200 (str "dashboard/" dash-id) {:parameters []})
+                (let [title (format "Subscription to %s removed" dashboard-name)
+                      inbox (update-vals @mt/inbox (fn [messages] (filterv (comp #{title} :subject) messages)))]
+                  (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id)))
+                  (is (false? (t2/select-one-fn :active :model/Notification :id notification-id)))
+                  (is (= {"rasta@metabase.com" 2, "trashbird@metabase.com" 2}
+                         (update-vals (select-keys inbox ["rasta@metabase.com" "trashbird@metabase.com"]) count)))))
+              (finally
+                (models.notification/delete-notifications! [notification-id])))))))))
 
 (deftest update-response-leaves-out-archived-subscriptions-test
   (testing "a REST save that archives a subscription doesn't return what the archive reports"

@@ -6,6 +6,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.channel.email.messages :as messages]
    [metabase.models.interface :as mi]
+   [metabase.notification.dashboard :as notification.dashboard]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as pulse]
    [metabase.util.log :as log]
@@ -180,15 +181,8 @@
   [f]
   (future-call f))
 
-(defn handle-broken-subscriptions!
-  "Archive every subscription on `dashboard-id` whose parameters no longer exist on the dashboard, and email each
-  one's creator and the dashboard's creator.
-  Must run after the update: it compares the dashboard's current resolved params against each pulse's stored params.
-  Takes the dashboard's `:resolved-params` from before the update as `original-dashboard-params`.
-  Sends the emails on a background thread once the surrounding transaction commits, or at once outside a
-  transaction, so an update that rolls back sends none. A notification that fails is logged, not thrown, and the
-  others still go out.
-  Returns what [[archived-subscription]] describes for each archived subscription, in archive order."
+(defn- handle-broken-pulses!
+  "The pulse half of [[handle-broken-subscriptions!]]."
   [dashboard-id original-dashboard-params]
   ;; Realized here, so every query it runs is part of the update, not of the background send.
   (let [broken       (vec (broken-subscription-data dashboard-id original-dashboard-params))
@@ -215,3 +209,18 @@
                  (log/errorf e "Failed to notify the owners of broken subscription %d on dashboard %d"
                              pulse-id dashboard-id))))))))
     archived))
+
+(defn handle-broken-subscriptions!
+  "Archive every subscription and dashboard notification on `dashboard-id` whose parameters no longer exist on the dashboard, and email each
+  one's creator and the dashboard's creator.
+  Must run after the update: it compares the dashboard's current resolved params against each pulse's stored params.
+  Takes the dashboard's `:resolved-params` from before the update as `original-dashboard-params`.
+  Sends the emails on a background thread once the surrounding transaction commits, or at once outside a
+  transaction, so an update that rolls back sends none. A notification that fails is logged, not thrown, and the
+  others still go out.
+  Returns what [[archived-subscription]] describes for each archived subscription, in archive order, then the same for
+  each archived dashboard notification."
+  [dashboard-id original-dashboard-params]
+  (into (handle-broken-pulses! dashboard-id original-dashboard-params)
+        (notification.dashboard/handle-broken-dashboard-notifications!
+         dashboard-id original-dashboard-params send-in-background!)))
