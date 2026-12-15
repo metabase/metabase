@@ -708,6 +708,24 @@
                                   "")))]
       (pos? (ffirst rows)))))
 
+;; A transform whose target schema is missing gets it created first (metabase.transforms-base.util/create-target-schema!).
+;; Both methods have a default, and the default creates nothing, so without these the CTAS fails with "Schema with name
+;; ... does not exist". `schema` may be a compound `catalog.schema`, as everywhere else in this driver.
+
+(defmethod driver/schema-exists? :quack
+  [_driver db-id schema]
+  (let [details (database->details (driver-api/cached-database db-id))]
+    (pos? (ffirst (run-sql details
+                           (format "SELECT count(*) FROM duckdb_schemas() WHERE %s = '%s'"
+                                   (schema-sql "database_name")
+                                   (str/replace schema "'" "''")))))))
+
+(defmethod driver/create-schema-if-needed! :quack
+  [driver conn-spec schema]
+  (when-not (str/blank? schema)
+    (let [target (str/join "." (map #(sql.u/quote-name :quack :table %) (str/split schema #"\.")))]
+      (driver/execute-raw-queries! driver conn-spec [(str "CREATE SCHEMA IF NOT EXISTS " target)]))))
+
 (defmethod driver/create-table! :quack
   [driver database-id table-name column-definitions & {:keys [primary-key]}]
   (let [database (driver-api/cached-database database-id)

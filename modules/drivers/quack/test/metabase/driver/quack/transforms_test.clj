@@ -168,6 +168,42 @@
                                    ["DROP TABLE IF EXISTS tmp_replace_test"]))))
 
 ;;; ===========================================================================
+;;; The target schema of a transform
+;;; ===========================================================================
+
+(deftest create-schema-if-needed-sql-test
+  (let [created (fn [schema]
+                  (let [calls (atom [])]
+                    (record-client-calls! calls #(driver/create-schema-if-needed! :quack details schema))
+                    (mapv second @calls)))]
+    (testing "a plain schema, one in an attached catalog, and one with a quote in its name"
+      (is (= ["CREATE SCHEMA IF NOT EXISTS \"marts\""] (created "marts")))
+      (is (= ["CREATE SCHEMA IF NOT EXISTS \"pgsrc\".\"marts\""] (created "pgsrc.marts")))
+      (is (= ["CREATE SCHEMA IF NOT EXISTS \"a\"\"b\""] (created "a\"b"))))
+    (testing "no schema, no statement"
+      (is (= [] (created nil)))
+      (is (= [] (created ""))))))
+
+(deftest ^:live transform-into-a-missing-schema-test
+  (when (reachable?)
+    (let [schema "mb_test_missing_schema"
+          drop!  #(run-sql (format "DROP SCHEMA IF EXISTS %s CASCADE" schema))]
+      (mt/with-dynamic-fn-redefs [driver-api/cached-database (constantly fake-db)]
+        (try
+          (drop!)
+          (is (false? (driver/schema-exists? :quack 1 schema)))
+          (driver/create-schema-if-needed! :quack details schema)
+          (is (true? (driver/schema-exists? :quack 1 schema)))
+          (testing "creating it again changes nothing"
+            (driver/create-schema-if-needed! :quack details schema))
+          (testing "the transform's own statement writes into it"
+            (driver/execute-raw-queries! :quack details
+                                         [(driver/compile-transform :quack {:query        {:query "SELECT 1 AS v"}
+                                                                            :output-table (keyword schema "fact")})])
+            (is (= [[1]] (run-sql (format "SELECT v FROM %s.fact" schema)))))
+          (finally (drop!)))))))
+
+;;; ===========================================================================
 ;;; Transform tests: one held connection, always rolled back
 ;;; ===========================================================================
 
