@@ -39,12 +39,9 @@ import {
   DRAFT_MEASURE_ID,
   DRAFT_SEGMENT_ID,
   type InlineSegments,
-  useInlineMeasures,
 } from "./inlineCreate";
-import {
-  ColumnMeasureDraft,
-  PillRenameInput,
-} from "./popover_create/ColumnMeasurePill";
+import { useOpenEntity } from "./openEntity";
+import { ColumnMeasureDraft } from "./popover_create/ColumnMeasurePill";
 import { ExpressionPopover } from "./popover_create/ExpressionPopover";
 import { MeasureFormulaBar } from "./popover_create/MeasureFormulaBar";
 import {
@@ -170,6 +167,8 @@ export function DefinitionEditor({
 
   const isV5 = useIsV5();
   const isV7 = useIsV7() && inlineSegments != null;
+  const openEntityInPanel = useOpenEntity();
+  const openEntity = isV7 ? openEntityInPanel : null;
   const measureCreateStyle = useMeasureCreateStyle();
   const popoverStyle = popoverStyleOf(measureCreateStyle);
   /** Bar below: New measure is a formula, typed in a bar under this one. */
@@ -247,7 +246,6 @@ export function DefinitionEditor({
     setFormula(formula.filter((t) => t.key !== key));
   };
 
-  const inlineMeasures = useInlineMeasures();
   const columnMeasures = useColumnMeasures({
     onCreated: (key, measureId) =>
       setFormula(
@@ -594,8 +592,11 @@ export function DefinitionEditor({
     }
     // Bar below: a measure made from a column here switches its function.
     const fromColumn = columnMeasures.created[token.measureId];
-    // V7 and later: a measure (not a metric) is renamed from its pill.
-    const canRename = isV7 && token.measureId.startsWith("measure:");
+    // V7 and later: a measure or metric opens in the page's side panel.
+    const isMeasure = token.measureId.startsWith("measure:");
+    const canOpen =
+      openEntity != null &&
+      (isMeasure || token.measureId.startsWith("metric:"));
     return (
       <span
         className={cx(S.pill, {
@@ -633,19 +634,6 @@ export function DefinitionEditor({
               onCancel={(isEscape) => cancel(isEscape)}
             />
           </span>
-        ) : isEditing(token.key, "rename") && canRename ? (
-          <PillRenameInput
-            name={name}
-            onCommit={(next) => {
-              if (fromColumn) {
-                columnMeasures.rename(token.measureId, next);
-              } else {
-                inlineMeasures.rename(token.measureId, name, next);
-              }
-              finish();
-            }}
-            onCancel={() => finish()}
-          />
         ) : (
           <Menu position="bottom-start" offset={8}>
             <Menu.Target>
@@ -667,14 +655,6 @@ export function DefinitionEditor({
                   }
                 />
               )}
-              {canRename && (
-                <Menu.Item
-                  leftSection={<Icon name="pencil" />}
-                  onClick={() => setEditing({ key: token.key, part: "rename" })}
-                >
-                  Rename
-                </Menu.Item>
-              )}
               <Menu.Item
                 leftSection={<Icon name="filter" />}
                 onClick={() => startFilter(token.key)}
@@ -693,6 +673,17 @@ export function DefinitionEditor({
               >
                 Remove
               </Menu.Item>
+              {canOpen && (
+                <>
+                  <Menu.Divider mx="-sm" />
+                  <Menu.Item
+                    leftSection={<Icon name={isMeasure ? "ruler" : "metric"} />}
+                    onClick={() => openEntity(token.measureId)}
+                  >
+                    {isMeasure ? "Open measure" : "Open metric"}
+                  </Menu.Item>
+                </>
+              )}
             </Menu.Dropdown>
           </Menu>
         )}

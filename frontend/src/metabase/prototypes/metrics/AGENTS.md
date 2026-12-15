@@ -90,7 +90,8 @@ All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
 | What | Where |
 |---|---|
 | Editor, drafts, save/cancel, session stores (`DRAFTS`, `SEGMENT_CATALOG`, …) | `pill_filters_v3/MetricEditorPrototype.tsx` |
-| Bar layout, pill menus, filters, `useIsV7()` branch | `pill_filters_v3/DefinitionEditor.tsx`; V7+ measure pills have Rename (`useInlineMeasures().rename`, `PillRenameInput`) |
+| Bar layout, pill menus, filters, `useIsV7()` branch | `pill_filters_v3/DefinitionEditor.tsx`; V7+ pills end with Open measure / Open metric (`openEntity.ts`) |
+| Open measure / metric side panel (V7+): name, definition, open in new tab, close | `pill_filters_v3/EntitySidebar.tsx` (shell, `MeasureSidebar` on the real `MeasureEditor`), `MetricSidebar` in `MetricEditorPrototype.tsx` (`EmbeddedExplorer`; draft in `DRAFTS` only) |
 | Expression bar, suggestions, keyboard | `explorer_v3/TokenBar.tsx` |
 | Formula model, flattening to measures | `explorer_v3/formula.ts`, `explorer_v3/dimensions.ts` (`flattenDraft`) |
 | Segment filter picker (V5+: segments only) | `pill_filters_v3/AddFilterPopover.tsx` |

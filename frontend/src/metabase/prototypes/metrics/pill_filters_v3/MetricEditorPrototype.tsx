@@ -9,7 +9,11 @@ import {
   useState,
 } from "react";
 
-import { useListMeasuresQuery } from "metabase/api";
+import {
+  useGetCardQuery,
+  useListMeasuresQuery,
+  useUpdateCardMutation,
+} from "metabase/api";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
@@ -18,6 +22,7 @@ import {
   PaneHeaderInput,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
+import { useIsV7 } from "metabase/common/metrics/definition-prototype";
 import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
 import { DimensionPickerSidebar } from "metabase/metrics-viewer/components/DimensionPickerSidebar";
 import {
@@ -30,6 +35,7 @@ import {
   useMetricsViewerContext,
 } from "metabase/metrics-viewer/context";
 import { useViewerState } from "metabase/metrics-viewer/hooks";
+import { DetachedViewerContext } from "metabase/metrics-viewer/hooks/use-viewer-url";
 import PageS from "metabase/metrics-viewer/pages/MetricsViewerPage/MetricsViewerPage.module.css";
 import type {
   ExpressionSubToken,
@@ -130,10 +136,16 @@ import {
   type MatchState,
 } from "./ComponentDimensionsTab";
 import { DefinitionEditor } from "./DefinitionEditor";
+import {
+  EntitySidebar,
+  MeasureSidebar,
+  RevertChangesButton,
+} from "./EntitySidebar";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
+import { OpenEntityContext } from "./openEntity";
 
 const TABS = [
   "About",
@@ -460,6 +472,9 @@ function SegmentsEditorPrototype({
 
 const DRAFTS = new SessionStore<MetricDraft>();
 
+/** The Definition tab's chart card, and the side panel's metric. */
+const DEFINITION_CHART_HEIGHT = 680;
+
 /** Adds a segment, or replaces the one with its id, like after a rename. */
 const upsertSegment = (segments: Segment[], segment: Segment) =>
   segments.some(({ id }) => id === segment.id)
@@ -653,6 +668,8 @@ function MetricEditorPage({
 }) {
   const [localKey] = useState(newKey);
   const key = sessionKey ?? localKey;
+  const isV7 = useIsV7();
+  const [openedId, setOpenedId] = useState<string | null>(null);
   const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
   const [draft, setDraft] = useSessionState(DRAFTS, `${key}:draft`, initial);
   // Remounts the name field and the bar on Cancel, so they show `base` again.
@@ -743,7 +760,7 @@ function MetricEditorPage({
     />
   );
 
-  return (
+  const page = (
     <PageContainer {...(renderHeader ? {} : { pt: "md", h: "auto" })}>
       {renderHeader ? (
         renderHeader(actions, isNew ? nameInput : undefined)
@@ -827,7 +844,14 @@ function MetricEditorPage({
           align="flex-start"
           display={tab === "Definition" ? undefined : "none"}
         >
-          <Card withBorder shadow="none" p={0} h={680} flex={1} miw={0}>
+          <Card
+            withBorder
+            shadow="none"
+            p={0}
+            h={DEFINITION_CHART_HEIGHT}
+            flex={1}
+            miw={0}
+          >
             <EmbeddedExplorer
               key={revision}
               draft={draft}
@@ -865,6 +889,148 @@ function MetricEditorPage({
         />
       )}
     </PageContainer>
+  );
+
+  if (!isV7) {
+    return page;
+  }
+  const [openedType, openedRawId] = openedId?.split(":") ?? [];
+  return (
+    <OpenEntityContext.Provider value={setOpenedId}>
+      <Flex h="100%" w="100%" miw={0}>
+        <Box flex={1} miw={0} h="100%" style={{ overflow: "auto" }}>
+          {page}
+        </Box>
+        {openedType === "measure" && (
+          <MeasureSidebar
+            key={openedId}
+            measureId={Number(openedRawId)}
+            onClose={() => setOpenedId(null)}
+          />
+        )}
+        {openedType === "metric" && (
+          <MetricSidebar
+            key={openedId}
+            cardId={Number(openedRawId)}
+            segments={segments}
+            onCreateSegment={onCreateSegment}
+            onClose={() => setOpenedId(null)}
+          />
+        )}
+      </Flex>
+    </OpenEntityContext.Provider>
+  );
+}
+
+/** V7: a metric's Definition, as on its own page, in the side panel. */
+function MetricSidebar({
+  cardId,
+  segments,
+  onCreateSegment,
+  onClose,
+}: {
+  cardId: CardType["id"];
+  segments: Segment[];
+  onCreateSegment: (segment: Segment) => void;
+  onClose: () => void;
+}) {
+  const { data: card } = useGetCardQuery({ id: cardId });
+  const sources = useSourceItems();
+  if (!card || sources.isLoading) {
+    return (
+      <EntitySidebar
+        icon="metric"
+        name=""
+        href="#"
+        onRename={() => undefined}
+        onClose={onClose}
+      >
+        <Loader m="xl" />
+      </EntitySidebar>
+    );
+  }
+  return (
+    <MetricSidebarBody
+      card={card}
+      sources={sources}
+      segments={segments}
+      onCreateSegment={onCreateSegment}
+      onClose={onClose}
+    />
+  );
+}
+
+function MetricSidebarBody({
+  card,
+  sources,
+  segments,
+  onCreateSegment,
+  onClose,
+}: {
+  card: CardType;
+  sources: ReturnType<typeof useSourceItems>;
+  segments: Segment[];
+  onCreateSegment: (segment: Segment) => void;
+  onClose: () => void;
+}) {
+  const [updateCard] = useUpdateCardMutation();
+  const metricFilters = useMetricFilters(card);
+  const example = EXAMPLES.find(({ name }) => name === card.name);
+  const initial = example
+    ? toSegments(
+        exampleDraft(example, sources.idOf),
+        segments,
+        (id) => MEASURE_TABLES[sources.nameOf(id)],
+      )
+    : initialDraftFor(card, sources.measures, (name) =>
+        filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
+      );
+  const [draft, setDraft] = useSessionState(
+    DRAFTS,
+    `sidebar:${card.id}:draft`,
+    initial,
+  );
+  const filterProblem = findFilterProblem(
+    expandSegments(withoutDrafts(draft), segments),
+    sources.resolver,
+  );
+  // Remounts the bar on Revert, so it shows the initial draft again.
+  const [revision, setRevision] = useState(0);
+  const isDirty = signature(draft) !== signature(initial);
+  return (
+    <EntitySidebar
+      icon="metric"
+      name={card.name}
+      href={`/data-studio/library/metrics/${card.id}/query`}
+      onRename={(name) => updateCard({ id: card.id, name })}
+      onClose={onClose}
+    >
+      <DetachedViewerContext.Provider value>
+        <Box h={DEFINITION_CHART_HEIGHT}>
+          <EmbeddedExplorer
+            key={revision}
+            draft={draft}
+            items={sources.items}
+            nameOf={sources.nameOf}
+            resolver={sources.resolver}
+            filterProblem={filterProblem}
+            segments={segments}
+            onCreateSegment={onCreateSegment}
+            onChange={setDraft}
+          />
+        </Box>
+      </DetachedViewerContext.Provider>
+      {isDirty && (
+        <Box px="xxl" py="md">
+          <RevertChangesButton
+            onClick={() => {
+              setDraft(initial);
+              setRevision(revision + 1);
+            }}
+          />
+        </Box>
+      )}
+    </EntitySidebar>
   );
 }
 
