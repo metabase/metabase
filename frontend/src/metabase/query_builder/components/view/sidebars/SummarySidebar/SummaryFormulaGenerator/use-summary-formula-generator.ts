@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useLatest } from "react-use";
 import { t } from "ttag";
 
-import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import {
+  skipToken,
+  useGenerateCustomExpressionMutation,
+  useGetDatabaseQuery,
+} from "metabase/api";
 import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
-import { useGenerateCustomExpressionMutation } from "metabase/metabot/api";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";

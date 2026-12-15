@@ -15,7 +15,7 @@ import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
 import { useNotebookAiFormulaGenerator } from "./use-notebook-ai-formula-generator";
 
-const GENERATE_ROUTE = "path:/api/metabot/custom-expression/generate";
+const GENERATE_ROUTE = "path:/api/custom-expression/generate";
 
 const REQUEST: AiFormulaRequest = {
   mode: "expression",

@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
+import { useGenerateCustomExpressionMutation } from "metabase/api";
 import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
-import { useGenerateCustomExpressionMutation } from "metabase/metabot/api";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import type {
   AiFormulaGenerator,

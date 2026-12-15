@@ -127,7 +127,7 @@ function setup({
 
   async function getGenerateRequest(): Promise<GenerateCustomExpressionRequest> {
     const call = fetchMock.callHistory.lastCall(
-      "path:/api/metabot/custom-expression/generate",
+      "path:/api/custom-expression/generate",
     );
     return JSON.parse(String(await call?.request?.text()));
   }

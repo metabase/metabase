@@ -8,7 +8,6 @@
    [metabase-enterprise.metabot.usage :as ee.usage]
    [metabase.api.common :as api]
    [metabase.llm.test-util :as llm.tu]
-   [metabase.metabot.api.custom-expression :as custom-expression]
    [metabase.metabot.conversation-title :as conversation-title]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.openrouter :as openrouter]
@@ -287,12 +286,11 @@
           (mt/with-model-cleanup [:model/AiUsageLog :model/User]
             (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email)}])]
               (is (= {:expression "Average([Total])" :name "Average total"}
-                     (mt/with-current-user user-id
-                       (#'custom-expression/generate {:mode        "aggregation"
-                                                      :prompt      "average total"
-                                                      :columns     [{:name "[Total]" :type "number"}]
-                                                      :database_id (mt/id)}
-                                                     :internal))))
+                     (mt/user-http-request user-id :post 200 "custom-expression/generate"
+                                           {:mode        "aggregation"
+                                            :prompt      "average total"
+                                            :columns     [{:name "[Total]" :type "number"}]
+                                            :database_id (mt/id)})))
               (is (= ["custom_expression_generate"]
                      (t2/select-fn-vec :source :model/AiUsageLog :user_id user-id))))))))))
 

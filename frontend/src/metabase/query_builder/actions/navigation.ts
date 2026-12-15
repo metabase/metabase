@@ -1,7 +1,7 @@
 import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
 import _ from "underscore";
 
-import { metabotApi } from "metabase/metabot/api";
+import { customExpressionApi } from "metabase/api";
 import { createThunkAction } from "metabase/redux";
 import type { Dispatch, State } from "metabase/redux/store";
 import type { Action, Location } from "metabase/router";
@@ -176,6 +176,6 @@ export const locationChanged =
 
 const cancelSummaryFormulaRequests =
   () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
-    dispatch(metabotApi.util.getRunningMutationsThunk())
+    dispatch(customExpressionApi.util.getRunningMutationsThunk())
       .filter(({ arg }) => arg.endpointName === "generateCustomExpression")
       .forEach((request) => request.abort());
