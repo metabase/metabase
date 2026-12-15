@@ -13,11 +13,11 @@ import type { JsonQuery } from "metabase-types/api";
 
 type Subscription = { unsubscribe: () => void };
 
-const StatsScopeContext = createContext<(query: JsonQuery) => void>(() => {});
+const StatsContext = createContext<(query: JsonQuery) => void>(() => {});
 
-export const useRetainStats = () => useContext(StatsScopeContext);
+export const useRetainStats = () => useContext(StatsContext);
 
-export const StatsScope = ({ children }: PropsWithChildren) => {
+export const StatsContextProvider = ({ children }: PropsWithChildren) => {
   const dispatch = useDispatch();
   const subscriptionsRef = useRef<Subscription[]>([]);
 
@@ -35,5 +35,5 @@ export const StatsScope = ({ children }: PropsWithChildren) => {
     return () => subscriptions.forEach(({ unsubscribe }) => unsubscribe());
   }, []);
 
-  return <StatsScopeContext value={retainStats}>{children}</StatsScopeContext>;
+  return <StatsContext value={retainStats}>{children}</StatsContext>;
 };

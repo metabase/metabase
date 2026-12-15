@@ -6,7 +6,7 @@ import type { DatasetData } from "metabase-types/api";
 
 import { isSameQuery } from "../utils";
 
-import { useRetainStats } from "./StatsScope";
+import { useRetainStats } from "./StatsContext";
 
 export const STATS_TIMEOUT_MS = 2000;
 

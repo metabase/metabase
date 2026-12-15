@@ -96,7 +96,7 @@ type FilterPopoverProps<F> = {
 
 export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   const { editor, adapter, keyHandlerRef, onDismiss } = props;
-  const PopoverScope = adapter.PopoverScope ?? Fragment;
+  const PopoverContext = adapter.PopoverContext ?? Fragment;
   const view = getPopoverView(props);
   const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
   const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
@@ -147,7 +147,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
         />
       </Popover.Target>
       <Popover.Dropdown ref={setDropdown} p={0}>
-        <PopoverScope>
+        <PopoverContext>
           {match(view)
             .with({ type: "externalEditor" }, ({ content }) => content)
             .with({ type: "valuePicker" }, ({ content }) => (
@@ -169,7 +169,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
             )
             .with(null, () => null)
             .exhaustive()}
-        </PopoverScope>
+        </PopoverContext>
       </Popover.Dropdown>
     </Popover>
   );

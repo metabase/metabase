@@ -30,7 +30,7 @@ import {
 import { buildDateFilterClause, readDateParts } from "./dates";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-trees";
-import { StatsScope } from "./stats/StatsScope";
+import { StatsContextProvider } from "./stats/StatsContext";
 import { renderValuePicker } from "./value-pickers/value-pickers";
 
 const toFilter = (
@@ -200,7 +200,7 @@ export const createQueryAdapter = (
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
 ): FilterBarAdapter<Lib.FilterClause> => ({
-  PopoverScope: StatsScope,
+  PopoverContext: StatsContextProvider,
   tree: (treeIndex) => {
     const stageIndex = stageIndexes[treeIndex];
     return {

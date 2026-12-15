@@ -122,7 +122,7 @@ export type FilterBarTreeAdapter<F> = {
 export type FilterBarAdapter<F> = {
   tree: (index: number) => FilterBarTreeAdapter<F>;
   /** Wraps the content of the popover and lives as long as the popover is open */
-  PopoverScope?: ComponentType<PropsWithChildren>;
+  PopoverContext?: ComponentType<PropsWithChildren>;
 };
 
 export type FilterBarHandle<F> = {
