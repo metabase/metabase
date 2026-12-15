@@ -66,6 +66,25 @@
          (testing "it is the first account"
            (is (re-find #"\):\n- \"Zeta Kestrel\", kestrel@example.com " out))))))))
 
+(deftest user-status-more-accounts-test
+  (let [rows (for [i (range 11)]
+               {:first_name "Plover" :last_name (str "Number " i) :email (str "plover." i "@example.com")})]
+    (testing "with more than 10 matching accounts, it shows 10 and says that more match"
+      (do-with-temp-users
+       rows
+       (fn [_]
+         (let [out (user-status "plover")]
+           (is (str/includes? out "\"plover\" (10 shown):"))
+           (is (= 10 (count (re-seq #"(?m)^- \"Plover Number \d+\", " out))))
+           (is (str/includes? out "(More accounts match. Call again with a longer part of the name or the email address.)"))))))
+    (testing "with exactly 10 matching accounts, it shows all and says nothing more"
+      (do-with-temp-users
+       (take 10 rows)
+       (fn [_]
+         (let [out (user-status "plover")]
+           (is (str/includes? out "\"plover\" (10):"))
+           (is (not (str/includes? out "More accounts match")))))))))
+
 (deftest user-status-account-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Herons"}
                  :model/User {active-id :id} {:first_name "Heron" :last_name "Grey" :email "heron.grey@example.com"
@@ -113,6 +132,16 @@
         (is (not (str/includes? out "JBSWY3DPEHPK3PXP")))
         (is (not (str/includes? out "code-1")))))))
 
+(deftest user-status-two-factor-setup-not-finished-test
+  (testing "an authenticator app that the person added but did not confirm is a setup that is not finished"
+    (mt/with-temp [:model/User {user-id :id} {:first_name "Kite" :last_name "Black" :email "kite.black@example.com"}
+                   :model/AuthIdentity _ {:user_id     user-id
+                                          :provider    "totp"
+                                          :credentials {:secret "JBSWY3DPEHPK3PXQ" :recovery_codes ["code-2"]}}]
+      (let [out (user-status "kite.black@example.com")]
+        (is (str/includes? out "  - Two-factor authentication (authenticator app): setup started, not finished"))
+        (is (not (str/includes? out "JBSWY3DPEHPK3PXQ")))))))
+
 (deftest user-status-sso-account-test
   (testing "an account that SCIM manages, and an account that signs in only with its SSO method"
     (mt/with-premium-features #{:sso-jwt}
@@ -129,6 +158,28 @@
               (is (str/includes? jwt "  - Made or managed by: JWT SSO"))
               (is (re-find #"Sign-in methods: JWT \(added [^,]+, last used \S+\)" jwt))
               (is (str/includes? jwt "  - Signs in only with SSO: a password reset email")))))))))
+
+(deftest user-status-not-sso-only-test
+  (mt/with-premium-features #{:sso-jwt}
+    (mt/with-temp [:model/User {used-id :id} {:first_name "Tern" :last_name "Password"
+                                              :email      "tern.password@example.com" :sso_source :jwt}
+                   :model/AuthIdentity _ {:user_id      used-id
+                                          :provider     "password"
+                                          :credentials  {:password_hash "hash" :password_salt "salt"}
+                                          :last_used_at (t/instant)}
+                   :model/User _ {:first_name "Tern" :last_name "Jwt" :email "tern.jwt@example.com" :sso_source :jwt}]
+      (testing "while its SSO method is on"
+        (mt/with-temporary-setting-values [jwt-enabled true]
+          (let [out (user-status "tern")]
+            (testing "an account that never used a password signs in only with SSO"
+              (is (str/includes? (account-block out "tern.jwt@example.com") "  - Signs in only with SSO: ")))
+            (testing "an account that used a password does not sign in only with SSO"
+              (is (not (str/includes? (account-block out "tern.password@example.com") "Signs in only with SSO")))))))
+      (testing "while its SSO method is off, no account signs in only with SSO"
+        (mt/with-temporary-setting-values [jwt-enabled false]
+          (let [out (user-status "tern")]
+            (is (str/includes? (account-block out "tern.jwt@example.com") "  - Made or managed by: JWT SSO"))
+            (is (not (str/includes? out "Signs in only with SSO")))))))))
 
 (deftest user-status-scim-on-test
   (mt/with-premium-features #{:scim :sso-jwt}
