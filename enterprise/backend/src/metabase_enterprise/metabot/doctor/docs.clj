@@ -110,13 +110,6 @@
   (boolean (re-matches #"> .* only available on Pro and Enterprise plans( \(only on self-hosted plans\))?\.\s*"
                        line)))
 
-(defn- split-frontmatter
-  "`[frontmatter body]` of a page. The frontmatter is nil when the page has none."
-  [text]
-  (if-let [[_ frontmatter body] (re-matches #"(?s)\A---\n(.*?)\n---\n?(.*)\z" text)]
-    [frontmatter body]
-    [nil text]))
-
 (defn- included-markdown
   "The Markdown that an `include_file` tag with `attributes` adds to the page at `path`: the included file, or only
   its part between the `snippet` markers when the tag names a snippet. Nil when the tag does not include a Markdown
@@ -125,7 +118,7 @@
   (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
     (let [dir          (second (re-find #"^(.*/)" path))
           snippet-name (second (re-find #"snippet=\"([^\"]+)\"" attributes))
-          text         (some-> (get files (str dir included)) split-frontmatter second)]
+          text         (some-> (get files (str dir included)) yaml/split-frontmatter second)]
       (if (and text snippet-name)
         (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet-name) ">\\] -->\n?"
                                           "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet-name) ">\\] -->"))
@@ -346,7 +339,7 @@
   - `:freqs`: the counts of its tokens.
   - `:title-tokens`, `:path-tokens` and `:heading-tokens`: the token sets that [[section-score]] reads."
   [files path text]
-  (let [[frontmatter body] (split-frontmatter text)
+  (let [[frontmatter body] (yaml/split-frontmatter text)
         lines (str/split-lines (root-links path (compact-table-rows (render-liquid files path body))))
         heads (headings lines)
         h1    (m/find-first #(= 1 (:level %)) heads)
