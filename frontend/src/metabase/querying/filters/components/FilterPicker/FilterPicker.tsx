@@ -15,6 +15,7 @@ import {
   ExpressionWidgetHeader,
 } from "../../../components/expressions";
 import { prefetchExpressionWidget } from "../../../components/expressions/ExpressionWidget";
+import { isCustomExpressionFilter } from "../../utils/custom-filter";
 
 import {
   FilterColumnPicker,
@@ -194,9 +195,5 @@ function isExpressionEditorInitiallyOpen(
   stageIndex: number,
   filter?: Lib.FilterClause,
 ) {
-  return (
-    filter != null &&
-    !Lib.isStandardFilter(query, stageIndex, filter) &&
-    !Lib.isSegmentFilter(query, stageIndex, filter)
-  );
+  return filter != null && isCustomExpressionFilter(query, stageIndex, filter);
 }

@@ -4,7 +4,7 @@ import { formatIdentifier } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import type { GenerateCustomExpressionReference } from "metabase-types/api";
 
-import type { AiFormulaRequest } from "../../AiFormulaGeneratorProvider";
+import type { AiFormulaRequest } from "../AiFormulaGeneratorProvider";
 
 const MAX_PROMPT_LENGTH = 500;
 const MAX_SOURCE_LENGTH = 2000;
