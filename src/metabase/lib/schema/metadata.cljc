@@ -1075,7 +1075,11 @@
    [:data-layer              {:optional true} [:maybe [:or :keyword :string]]]
    [:owner-email             {:optional true} [:maybe :string]]
    [:owner-user-id           {:optional true} [:maybe ::lib.schema.id/user]]
-   [:transform-target        {:optional true} [:maybe :boolean]]])
+   [:transform-target        {:optional true} [:maybe :boolean]]
+   [:required-filter-field-id {:optional true} [:maybe ::lib.schema.id/field]]
+   [:required-filter-default  {:optional true} [:maybe :map]]
+   [:required-filter-set-at   {:optional true} [:maybe [:or :string #?(:clj (lib.schema.common/instance-of-class java.time.temporal.Temporal))]]]
+   [:default-segment-id       {:optional true} [:maybe ::lib.schema.id/segment]]])
 
 (mr/def ::database
   "Malli schema for the DatabaseMetadata as returned by `GET /api/database/:id/metadata` -- what should be available to

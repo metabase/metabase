@@ -134,3 +134,35 @@
                2 {:schema "PUBLIC"}}
               (update-vals parsed-fragment deref)))
       (is (not (contains? @(get parsed-fragment 1) :schema-name))))))
+
+(deftest ^:parallel table-required-filter-and-default-segment-test
+  (let [metadata #js {:databases #js {"1" #js {:id 1 :engine "h2" :name "test-db"}}
+                      :tables    #js {"10" #js {:id                       10
+                                                :db_id                    1
+                                                :name                     "WITH_RULE"
+                                                :required_filter_field_id 100
+                                                :required_filter_default  #js {:type "relative-date" :value -30 :unit "day"}
+                                                :required_filter_set_at   "2026-12-15T00:00:00Z"
+                                                :default_segment_id       200}
+                                      "11" #js {:id                       11
+                                                :db_id                    1
+                                                :name                     "WITHOUT_RULE"
+                                                :required_filter_field_id nil
+                                                :required_filter_default  nil
+                                                :required_filter_set_at   nil
+                                                :default_segment_id       nil}}}
+        mp       (lib.js.metadata/metadata-provider 1 metadata)]
+    (testing "a Table with a rule returns its required filter and default segment"
+      (is (=? {:required-filter-field-id 100
+               :required-filter-default  {:type "relative-date" :value -30 :unit "day"}
+               :required-filter-set-at   "2026-12-15T00:00:00Z"
+               :default-segment-id       200}
+              (lib.metadata/table mp 10))))
+    (testing "a Table with no rule returns the keys as nil"
+      (is (= {:required-filter-field-id nil
+              :required-filter-default  nil
+              :required-filter-set-at   nil
+              :default-segment-id       nil}
+             (select-keys (lib.metadata/table mp 11)
+                          [:required-filter-field-id :required-filter-default
+                           :required-filter-set-at :default-segment-id]))))))

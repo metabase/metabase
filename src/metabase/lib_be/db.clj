@@ -137,6 +137,16 @@
    #(t2/select :metadata/table (h2x/assert-map-or-nil! (metadata-where :metadata/table database-id %)))
    metadata-spec metadata-spec-list-keys))
 
+(mu/defn default-segment-ids-by-table-id :- [:map-of ::lib.schema.id/table ::lib.schema.id/segment]
+  "A map of Table ID to the ID of the default Segment in its user settings, for the Tables among `table-ids` that have
+  one."
+  [table-ids :- [:set ::lib.schema.id/table]]
+  (app-db/select-batched-map #(t2/select-fn->fn :table_id :default_segment_id
+                                                [:model/TableUserSettings :table_id :default_segment_id]
+                                                :table_id [:in %]
+                                                :default_segment_id [:not= nil])
+                             table-ids))
+
 (mu/defn columns
   "The `:metadata/column` rows for `database-id` picked out by `metadata-spec`."
   [database-id   :- ::lib.schema.id/database

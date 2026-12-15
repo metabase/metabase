@@ -223,7 +223,8 @@
                                          #_resolved-query clojure.lang.IPersistentMap]
   [query-type model parsed-args honeysql]
   (merge (next-method query-type model parsed-args honeysql)
-         {:select [:id :db_id :name :display_name :schema :active :data_layer :database_require_filter]
+         {:select [:id :db_id :name :display_name :schema :active :data_layer :database_require_filter
+                   :required_filter_field_id :required_filter_default :required_filter_set_at]
           :from   [(t2/table-name :model/Table)]}))
 
 (t2/define-after-select :metadata/table
@@ -553,13 +554,20 @@
                     {})))
   (lib-be.db/database database-id))
 
+(defn- with-default-segment-ids
+  "`tables` with the `:default-segment-id` each one has in its user settings, nil for one that has none."
+  [tables]
+  (let [segment-ids (when (seq tables)
+                      (lib-be.db/default-segment-ids-by-table-id (into #{} (map :id) tables)))]
+    (perf/mapv #(assoc % :default-segment-id (get segment-ids (:id %))) tables)))
+
 (mu/defn- metadatas
   [database-id                                  :- ::lib.schema.id/database
    {metadata-type :lib/type, :as metadata-spec} :- ::lib.metadata.protocols/metadata-spec]
   (lib.util/recover
    (fn []
      (case metadata-type
-       :metadata/table                (lib-be.db/tables database-id metadata-spec)
+       :metadata/table                (with-default-segment-ids (lib-be.db/tables database-id metadata-spec))
        :metadata/column               (lib-be.db/columns database-id metadata-spec)
        :metadata/card                 (lib-be.db/cards database-id metadata-spec)
        :metadata/metric               (lib-be.db/metrics database-id metadata-spec)

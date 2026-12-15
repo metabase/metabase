@@ -1462,6 +1462,7 @@
                     :model/PersistedInfo
                     :model/Segment
                     :model/Table
+                    :model/TableUserSettings
                     :model/Transform}}
 
   lib.legacy-mbql
