@@ -2,9 +2,9 @@
   "The doctor tool that reads the recent logs of this Metabase node: `read_logs`. It reads the in-memory log buffer of
   [[metabase.logger.core]], filters it here on the server, and returns at most [[max-entries]] events.
 
-  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. The buffer cuts
-  long messages, long lines and long stack traces. A log message can hold data of the instance, for example a table
-  name, a query, a setting value or a driver error. A driver error can quote a password.
+  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
+  hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
+  quote a password.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -26,18 +26,19 @@
   50)
 
 (def ^:private max-output-chars
-  "How many characters of events `read_logs` returns at most. It always returns the newest match, cut to this length."
+  "How many characters of events `read_logs` returns at most."
   30000)
 
 (defn- log-level-presets
   "The display names of the presets of the Log levels page, in the locale of the user, as `GET /api/logger/presets`
-  gives them. They use the same msgids, so they get the same translations. A test checks that they match."
+  gives them."
   []
+  ;; the same msgids as `metabase.logger.rest.api/presets`, so the same translations; a test checks that they match
   [(tru "Sync issue troubleshooting") (tru "Linked filters troubleshooting") (tru "Serialization troubleshooting")])
 
+;; a test checks that this path matches the route `monitorLogLevels` of `metabase/urls/monitor.ts`
 (def ^:private log-levels-path
-  "The path of the Log levels page, which `metabase/urls/monitor.ts` names `monitorLogLevels`. A test checks that
-  they match."
+  "The path of the Log levels page."
   "/monitor/logs/levels")
 
 (defn- min-level-pred
@@ -165,20 +166,24 @@
   (declaration [_]
     {:name        "read_logs"
      :description (str "Read the recent logs of this Metabase node from its in-memory buffer. It returns the newest "
-                       "events that match all filters, oldest first: at most " max-entries " events and at most "
-                       max-output-chars " characters. Each event starts with a line that has its timestamp, level, "
-                       "logger and message. The other lines of the event have an indent: the rest of the message, and "
-                       "the stack trace of its exception with each 'Caused by:' line. The buffer cuts long messages, "
-                       "long lines and long stack traces, and marks each cut with '...'. The output says which node, "
-                       "which time range and which levels the buffer covers. Call it with filters, for example level "
-                       "'error' and the last 30 minutes, and again after the admin reproduces the problem.")
+                       "events that match all filters, oldest first: at most " max-entries " events and about "
+                       max-output-chars " characters of events. Each event starts with a line that has its "
+                       "timestamp, level, logger and message. The other lines of the event have an indent: the rest "
+                       "of the message, and the stack trace of its exception: the outer exception, its innermost "
+                       "cause and the causes nearest to it, each with its 'Caused by:' line. The buffer cuts long "
+                       "messages, long lines and long stack traces, and marks each cut with '...'. The output says "
+                       "which node, which time range and which levels the buffer covers. Call it with filters, for "
+                       "example level 'error' and the last 30 minutes, and again after the admin reproduces the "
+                       "problem.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:level {:optional true}
                     [:maybe [:enum {:description "Only events at this level or more severe."}
                              "error" "warn" "info" "debug" "trace"]]]
                    [:minutes {:optional true}
-                    [:maybe [:int {:min 1, :max 1440, :description "Only events of the last this many minutes."}]]]
+                    [:maybe [:int {:min         1
+                                   :max         1440
+                                   :description "Only events of the last N minutes, for example 30."}]]]
                    [:namespace {:optional true}
                     [:maybe [:string {:description (str "Only events of this namespace and of the namespaces "
                                                         "under it, for example 'metabase.sync'. It compares whole "
