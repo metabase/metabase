@@ -290,6 +290,8 @@
             (throw (ex-info (str "Potentially dangerous keys in " where) {:status-code 400, :disallowed-key match})))]
     (when-let [match (some->> (:additional-options details) (disallowed-connection-parameter driver))]
       (refuse! "additional options" match))
+    (when-let [match (some->> (:jdbc-flags details) (disallowed-connection-parameter driver))]
+      (refuse! "JDBC flags" match))
     (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
       (refuse! "connection details" match)))
   (validate-url-building-details! driver details))
