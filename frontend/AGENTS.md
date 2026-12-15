@@ -63,6 +63,7 @@ add that basename; nothing else does. A root-relative URL anywhere else leaves t
 
 - Wrap root-relative URLs in raw `<a href>` or Mantine `Anchor href`, `window.open`, `window.location.href =`
   and `fetch` with `getSubpathSafeUrl` from `metabase/urls`.
+- Pass a URL that a person wrote, such as a markdown link, through `getUrlUnderBasename` instead.
 - Build an absolute link, such as a copied link, with `getWithSiteUrl`, or as
   `` `${window.location.origin}${getSubpathSafeUrl(path)}` ``. Never use `window.location.origin + path`.
 - `window.location.pathname` and `getRouterLocation().pathname` include the basename; `useLocation()`,

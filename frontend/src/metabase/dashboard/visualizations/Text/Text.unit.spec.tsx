@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
+import { setupBasename } from "__support__/basename";
 import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { buildTextTagTarget } from "metabase-lib/v1/parameters/utils/targets";
@@ -145,6 +146,43 @@ describe("Text", () => {
       // The unsafe data URI is stripped, so the image has no source. React 19
       // drops an empty `src` attribute rather than rendering `src=""`.
       expect(img).not.toHaveAttribute("src");
+    });
+
+    it("should keep root-relative urls when there is no basename", () => {
+      setup({
+        settings: getSettingsWithText(
+          "[Link](/dashboard/1) ![image](/app/img.png)",
+        ),
+      });
+
+      expect(screen.getByText("Link")).toHaveAttribute("href", "/dashboard/1");
+      expect(screen.getByRole("img")).toHaveAttribute("src", "/app/img.png");
+    });
+
+    describe("under a basename", () => {
+      setupBasename("/metabase");
+
+      it.each([
+        { url: "/dashboard/1", expected: "/metabase/dashboard/1" },
+        { url: "/metabase/dashboard/1", expected: "/metabase/dashboard/1" },
+        { url: "https://example.com/a", expected: "https://example.com/a" },
+      ])(
+        "should resolve the link and image url $url to $expected",
+        ({ url, expected }) => {
+          setup({
+            settings: getSettingsWithText(`[Link](${url}) ![image](${url})`),
+          });
+
+          expect(screen.getByText("Link")).toHaveAttribute("href", expected);
+          expect(screen.getByRole("img")).toHaveAttribute("src", expected);
+        },
+      );
+
+      it("should not open a root-relative link in a new tab", () => {
+        setup({ settings: getSettingsWithText("[Link](/dashboard/1)") });
+
+        expect(screen.getByText("Link")).not.toHaveAttribute("target");
+      });
     });
   });
 

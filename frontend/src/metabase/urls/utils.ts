@@ -41,6 +41,25 @@ export function getSubpathSafeUrl(url: string) {
 }
 
 /**
+ * Puts the basename in front of a root-relative `url` (`/x`, not `//x`) that is not already under the basename's
+ * path. For links people write, as in markdown: any other URL is returned unchanged.
+ */
+export function getUrlUnderBasename(url: string) {
+  const basename = getBasename();
+  if (!basename || !/^\/(?!\/)/.test(url)) {
+    return url;
+  }
+  // the basename is an absolute URL in the embedding SDK
+  const origin = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i.exec(basename)?.[0] ?? "";
+  const path = basename.slice(origin.length);
+  const isUnderPath =
+    url.startsWith(path) &&
+    (url.length === path.length || "/?#".includes(url[path.length]));
+
+  return isUnderPath ? `${origin}${url}` : `${basename}${url}`;
+}
+
+/**
  * Metabase can be deployed on a subpath!
  * If you're opening internal links in a new tab, make sure you're using subpath-safe URLs.
  * @see {@link getSubpathSafeUrl}

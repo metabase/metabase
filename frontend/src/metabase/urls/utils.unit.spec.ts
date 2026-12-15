@@ -3,6 +3,7 @@ import { setBasename } from "metabase/utils/basename";
 
 import {
   getSubpathSafeUrl,
+  getUrlUnderBasename,
   openInNewTab,
   parseBooleanParam,
   parseEnumParam,
@@ -53,6 +54,86 @@ describe("utils", () => {
       },
     );
   });
+});
+
+describe("getUrlUnderBasename", () => {
+  const ABSOLUTE = "https://mb.example.com";
+
+  describe.each([
+    { basename: "", origin: "", prefix: "" },
+    { basename: "/metabase", origin: "", prefix: "/metabase" },
+    {
+      basename: `${ABSOLUTE}/metabase`,
+      origin: ABSOLUTE,
+      prefix: `${ABSOLUTE}/metabase`,
+    },
+  ])("with basename '$basename'", ({ basename, origin, prefix }) => {
+    setupBasename(basename);
+
+    it.each(["/dashboard/1", "/metabasefoo/x", "/Metabase/x", "/"])(
+      "should put the basename in front of %s",
+      (url) => {
+        expect(getUrlUnderBasename(url)).toBe(`${prefix}${url}`);
+      },
+    );
+
+    it.each([
+      "/metabase/dashboard/1",
+      "/metabase",
+      "/metabase?x=1",
+      "/metabase#a",
+    ])("should add only the basename's origin to %s", (url) => {
+      expect(getUrlUnderBasename(url)).toBe(basename ? `${origin}${url}` : url);
+    });
+
+    it.each([
+      "//evil.com/a",
+      "dashboard/1",
+      "https://other.com/a",
+      "mailto:a@b.c",
+      "#a",
+    ])("should return %s unchanged", (url) => {
+      expect(getUrlUnderBasename(url)).toBe(url);
+    });
+  });
+
+  it.each([
+    {
+      basename: "/metabase",
+      url: "/dashboard/1",
+      expected: "/metabase/dashboard/1",
+    },
+    {
+      basename: "/metabase",
+      url: "/metabase/dashboard/1",
+      expected: "/metabase/dashboard/1",
+    },
+    {
+      basename: `${ABSOLUTE}/metabase`,
+      url: "/dashboard/1",
+      expected: "https://mb.example.com/metabase/dashboard/1",
+    },
+    {
+      basename: `${ABSOLUTE}/metabase`,
+      url: "/metabase/dashboard/1",
+      expected: "https://mb.example.com/metabase/dashboard/1",
+    },
+    {
+      basename: ABSOLUTE,
+      url: "/dashboard/1",
+      expected: "https://mb.example.com/dashboard/1",
+    },
+  ])(
+    "should resolve $url to $expected under $basename",
+    ({ basename, url, expected }) => {
+      setBasename(basename);
+      try {
+        expect(getUrlUnderBasename(url)).toBe(expected);
+      } finally {
+        setBasename("");
+      }
+    },
+  );
 });
 
 describe("parseStringParam", () => {

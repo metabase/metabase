@@ -3,6 +3,7 @@ import type {
   AnchorHTMLAttributes,
   CSSProperties,
   ComponentPropsWithRef,
+  ImgHTMLAttributes,
   JSX,
   TableHTMLAttributes,
 } from "react";
@@ -16,14 +17,31 @@ import remarkGfm from "remark-gfm";
 
 import type { ColorName } from "metabase/ui/colors/types";
 import { color } from "metabase/ui/utils/colors";
+import { getUrlUnderBasename } from "metabase/urls";
 import { DATA_IMAGE_URI_PATTERN } from "metabase/viz-core";
 
 import S from "./Markdown.module.css";
 
 const REMARK_PLUGINS = [remarkGfm];
 
-const MarkdownLink = (props: AnchorHTMLAttributes<HTMLAnchorElement>) => (
-  <a {...props} target="_blank" rel="noopener noreferrer" />
+const MarkdownLink = ({
+  href,
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement>) => (
+  <a
+    {...props}
+    href={href && getUrlUnderBasename(href)}
+    target="_blank"
+    rel="noopener noreferrer"
+  />
+);
+
+const MarkdownImage = ({
+  node,
+  src,
+  ...props
+}: ImgHTMLAttributes<HTMLImageElement> & ExtraProps) => (
+  <img {...props} src={src && getUrlUnderBasename(src)} />
 );
 
 const MarkdownTable = ({
@@ -88,6 +106,7 @@ export const Markdown = ({
   const customizedComponents = useMemo(
     () => ({
       a: MarkdownLink,
+      img: MarkdownImage,
       table: MarkdownTable,
       ...(disallowHeading && HEADINGS_AS_PARAGRAPHS),
       ...components,
