@@ -1,11 +1,11 @@
 import type { Editor, Range } from "@tiptap/core";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { Transaction } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
-import type { FilterColumn, FilterOperator } from "../../types";
+import type { FilterColumn, FilterOperator, FilterParts } from "../../types";
 import { getContext } from "../context";
-import { getTreeIndexAt, insertAtTree, placePill } from "../document";
+import { getTreeIndexAt, insertPill, placePill } from "../document";
 import { getEditedPill, getPillToken, pillContent } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
 
@@ -29,30 +29,23 @@ import type {
   ExternalEditorRequest,
 } from "./types";
 
+const toPillToken = <F>(editor: Editor, filter: F, targetTree: number) => {
+  const treeAdapter = getContext<F>(editor).getAdapter().tree(targetTree);
+  return pillToken(filter, treeAdapter.toPill(filter));
+};
+
 export const commitFilter = <F>(
   editor: Editor,
   range: Range,
   filter: F,
   targetTree: number,
-) => {
-  const adapter = getContext<F>(editor).getAdapter();
-  const token = pillToken(filter, adapter.tree(targetTree).toPill(filter));
-  placePill(editor, range, token, targetTree);
-};
+) =>
+  placePill(editor, range, toPillToken(editor, filter, targetTree), targetTree);
 
-/**
- * Puts the draft's pill in place of the draft, when the draft is a complete and
- * valid filter. Returns the position after the pill, or null otherwise.
- */
-const insertDraftPill = <F>(
-  editor: Editor,
-  transaction: Transaction,
-  draft: DraftPos,
-) => {
-  const parts = getCompleteParts(readDraft(draft));
-  if (!parts) {
-    return null;
-  }
+type CompleteParts = FilterParts & { targetTree: number };
+
+/** The filter of a complete draft, or null when its values aren't valid */
+const getDraftFilter = <F>(editor: Editor, parts: CompleteParts) => {
   const { column, targetTree, operator, values } = parts;
   const hasValues = match(operator.valueKind)
     .with("none", () => true)
@@ -62,26 +55,17 @@ const insertDraftPill = <F>(
     )
     .otherwise(() => values.length > 0);
   const treeAdapter = getContext<F>(editor).getAdapter().tree(targetTree);
-  const filter = hasValues
-    ? treeAdapter.toFilter({ column, operator, values })
-    : null;
-  if (!filter) {
-    return null;
-  }
-  const token = pillToken(filter, treeAdapter.toPill(filter));
-  const node = transaction.doc.type.schema.nodeFromJSON(pillContent(token));
-  const pos = insertAtTree(transaction, getDraftRange(draft), node, targetTree);
-  return pos + node.nodeSize;
+  return hasValues ? treeAdapter.toFilter({ column, operator, values }) : null;
 };
 
 export const commitDraft = (editor: Editor, draft: DraftPos) => {
-  if (!getCompleteParts(readDraft(draft))) {
+  const parts = getCompleteParts(readDraft(draft));
+  if (!parts) {
     return false;
   }
-  const { tr } = editor.state;
-  const end = insertDraftPill(editor, tr, draft);
-  if (end !== null) {
-    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end)));
+  const filter = getDraftFilter(editor, parts);
+  if (filter) {
+    commitFilter(editor, getDraftRange(draft), filter, parts.targetTree);
   }
   return true;
 };
@@ -99,12 +83,14 @@ export const exitDraft = (
   draft: DraftPos,
   mode: ExitDraftMode,
 ) => {
-  const isCommitted =
-    mode === "commit" && insertDraftPill(editor, transaction, draft) !== null;
-  if (isCommitted) {
+  const range = getDraftRange(draft);
+  const parts = mode === "commit" ? getCompleteParts(readDraft(draft)) : null;
+  const filter = parts ? getDraftFilter(editor, parts) : null;
+  if (parts && filter) {
+    const token = toPillToken(editor, filter, parts.targetTree);
+    insertPill(transaction, range, token, parts.targetTree);
     return transaction;
   }
-  const range = getDraftRange(draft);
   const editedPill = getEditedPill(draft.node);
   if (!editedPill || isEmptyDraft(draft.node)) {
     return transaction.delete(range.from, range.to);
@@ -116,7 +102,6 @@ export const exitDraft = (
   );
 };
 
-/** Exits the draft at the caret, as `exitDraft` does */
 export const exitDraftAtCaret = (editor: Editor, mode: ExitDraftMode) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (draft) {
