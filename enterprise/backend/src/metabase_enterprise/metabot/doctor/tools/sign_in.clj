@@ -155,10 +155,10 @@
 
 (defn- account-lines
   "The lines of one account. `groups` maps the id of each group to its name. `tenant` is the `:name` and `:is_active`
-  of the tenant of a tenant account."
+  of the tenant of a tenant account. `reset-required?` is whether an admin forced a password reset."
   [{:keys [id common_name email is_active is_superuser date_joined last_login deactivated_at sso_source tenant_id]
     :as user}
-   group-ids groups identities tenant]
+   group-ids groups identities tenant reset-required?]
   (concat
    [(str "- " (doctor.common/quoted-name common_name) ", " email " (user id " id ")")
     (str "  - Active: " (if is_active
@@ -186,7 +186,7 @@
    (when (sso-only? user identities)
      [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
            "reset link")])
-   (when (auth-identity/password-reset-required? id)
+   (when reset-required?
      [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set a "
            "new one from a reset link")])
    [(two-factor-line identities)]))
@@ -201,13 +201,15 @@
         groups        (group-names (mapcat val group-ids))
         identities    (group-by :user_id (auth-identity/auth-identity-times-of-users user-ids))
         tenants       (tenants/tenants-by-ids (into #{} (keep :tenant_id) users))
+        reset-ids     (auth-identity/user-ids-with-password-reset-required user-ids)
         texts         (str/join " or " (map doctor.common/quoted-name (search-texts query)))]
     (str/join
      "\n"
      (concat
       [(str "Accounts whose email or name contains " texts " (" (count users) (when more? " shown") "):")]
       (if (seq users)
-        (mapcat #(account-lines % (get group-ids (:id %)) groups (get identities (:id %)) (get tenants (:tenant_id %)))
+        (mapcat #(account-lines % (get group-ids (:id %)) groups (get identities (:id %)) (get tenants (:tenant_id %))
+                                (contains? reset-ids (:id %)))
                 users)
         [(str "- none. Call again with a part of the name or of the email address, to find an account under another "
               "or a mistyped address.")])
