@@ -66,6 +66,14 @@ import {
   filterLabels,
   useMetricFilters,
 } from "../definition_variants/metricFilters";
+import { toMappingDimensions } from "../dimension_side_by_side/apiDimensions";
+import {
+  type NewMetricMapping,
+  type TermSource,
+  mappingProblem,
+  remapDimensions,
+  termsOfFormula,
+} from "../dimension_side_by_side/data";
 import {
   MetricsList,
   useMetrics,
@@ -132,6 +140,12 @@ import {
 import { DefinitionEditor } from "./DefinitionEditor";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
+import {
+  NewMetricActions,
+  NewMetricDimensions,
+  type NewMetricStep,
+  NewMetricStepper,
+} from "./NewMetricSteps";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
 
@@ -268,9 +282,22 @@ function useSourceItems() {
     };
   }, [items, measures, metrics, idOf]);
 
+  /** The measure's real dimensions; a one-table metric's are its table's. */
+  const dimensionsOf = (id: string) => {
+    const [type, rawId] = id.split(":");
+    const metric = metrics.find((card) => String(card.id) === rawId);
+    const measure = measures.find((candidate) =>
+      type === "measure"
+        ? String(candidate.id) === rawId
+        : metric != null && candidate.table_id === metric.table_id,
+    );
+    return toMappingDimensions(measure?.dimensions);
+  };
+
   return {
     metrics,
     measures,
+    dimensionsOf,
     items,
     nameOf,
     resolver,
@@ -468,6 +495,7 @@ const upsertSegment = (segments: Segment[], segment: Segment) =>
 const MATCH_STATES = new SessionStore<MatchState>();
 const REVISIONS = new SessionStore<number>();
 const NAME_TOUCHED = new SessionStore<boolean>();
+const NEW_METRIC_MAPPINGS = new SessionStore<NewMetricMapping | undefined>();
 const SEGMENT_CATALOG = new SessionStore<Segment[]>();
 
 /**
@@ -551,18 +579,21 @@ export function FiltersInPillDefinition({
 /**
  * The New metric page as V4: this prototype's Definition editor under the
  * app's header, with the editable name, Cancel and Save. Starts blank or from
- * an example. Nothing is saved to the backend.
+ * an example. Nothing is saved to the backend. In V7, mapping the dimensions
+ * is a second step, before Save.
  */
 export function FiltersInPillNewMetric({
   exampleId,
   sessionKey,
+  hasDimensionsStep,
   onCancel,
   renderHeader,
 }: {
   exampleId?: string;
   sessionKey: string;
+  hasDimensionsStep: boolean;
   onCancel: () => void;
-  renderHeader: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+  renderHeader: RenderEditorHeader;
 }) {
   const sources = useSourceItems();
   const [segments, setSegments] = useSessionState(
@@ -607,14 +638,22 @@ export function FiltersInPillNewMetric({
         setSegments(upsertSegment(segments, segment))
       }
       sessionKey={sessionKey}
+      dimensionsOf={hasDimensionsStep ? sources.dimensionsOf : undefined}
       fixedTab="Definition"
       renderHeader={renderHeader}
     />
   );
 }
 
+/** Given the header's buttons and, for a new metric, its name field. */
+type RenderEditorHeader = (
+  actions: ReactNode,
+  nameInput?: ReactNode,
+) => ReactNode;
+
 function MetricEditorPage({
   sessionKey,
+  dimensionsOf,
   fixedTab,
   renderHeader,
   sidebar,
@@ -633,10 +672,12 @@ function MetricEditorPage({
 }: {
   /** Keeps the edits for the session; without it they live as long as the page. */
   sessionKey?: string;
+  /** Given for a new metric whose dimensions are mapped in a second step, before Save. */
+  dimensionsOf?: TermSource["dimensionsOf"];
   /** The one tab shown, when the app's own tabs switch between them. */
   fixedTab?: string;
-  /** Replaces the prototype's own header, given the Save and Cancel buttons and, for a new metric, the name field. */
-  renderHeader?: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+  /** Replaces the prototype's own header. */
+  renderHeader?: RenderEditorHeader;
   sidebar?: ReactNode;
   dimensionsOnly: boolean;
   segments: Segment[];
@@ -660,6 +701,13 @@ function MetricEditorPage({
   const [selectedTab, setTab] = useState(
     dimensionsOnly ? "Dimensions" : "Definition",
   );
+  const [step, setStep] = useState<NewMetricStep>("Definition");
+  const [mapping, setMapping] = useSessionState(
+    NEW_METRIC_MAPPINGS,
+    key,
+    undefined,
+  );
+  const isMappingStep = dimensionsOf != null && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
     MATCH_STATES,
@@ -721,7 +769,36 @@ function MetricEditorPage({
     onSave(draft);
   };
 
-  const actions = (
+  const handleChangeStep = (nextStep: NewMetricStep) => {
+    if (dimensionsOf && nextStep === "Dimensions" && step !== nextStep) {
+      const terms = termsOfFormula(withoutDrafts(draft), {
+        nameOf,
+        dimensionsOf,
+        inner: resolver.inner,
+      });
+      setMapping(remapDimensions(mapping, terms));
+    }
+    setStep(nextStep);
+  };
+
+  const savingProblem =
+    isMappingStep && mapping ? mappingProblem(mapping) : undefined;
+  const actions = dimensionsOf ? (
+    <Group gap="xxl" wrap="nowrap" flex="none">
+      <NewMetricStepper
+        step={step}
+        canOpenDimensions={problem == null}
+        onChange={handleChangeStep}
+      />
+      <NewMetricActions
+        step={step}
+        problem={problem ?? savingProblem}
+        onCancel={handleCancel}
+        onChangeStep={handleChangeStep}
+        onSave={handleSave}
+      />
+    </Group>
+  ) : (
     <PaneHeaderActions
       isDirty={isDirty}
       isValid={problem == null}
@@ -821,11 +898,14 @@ function MetricEditorPage({
         isRealTab(tab) &&
         !isNew && <MetricTabContent tab={tab} cardId={cardId} />
       )}
+      {isMappingStep && mapping && (
+        <NewMetricDimensions mapping={mapping} onChange={setMapping} />
+      )}
       {(fixedTab == null || fixedTab === "Definition") && (
         <Flex
           gap="lg"
           align="flex-start"
-          display={tab === "Definition" ? undefined : "none"}
+          display={tab === "Definition" && !isMappingStep ? undefined : "none"}
         >
           <Card withBorder shadow="none" p={0} h={680} flex={1} miw={0}>
             <EmbeddedExplorer

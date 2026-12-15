@@ -74,7 +74,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | `/data-studio/library/metrics/:id/query` (Definition) | `EE/pages/DataStudioMetricQueryPage` | `current`: the real `MetricQueryPage`. Otherwise `EE/components/PrototypeMetricDefinition`: `FiltersInPillDefinition` (V4–V7) or `ExtendedMappingDefinition` (Columns stitching) |
 | `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
 | `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
-| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts |
+| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. V7 (`hasDimensionsStep`) has two steps: Definition, then Dimensions |
 | `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 editor, V5SideBySide and the tree in `ReadOnlyContext` |
 | Library page | `EE/../pages/LibraryPage/SeedPrototypeMetrics.tsx` | Seeds a Library, the example measures and one metric card per example on a fresh instance |
 | `/prototypes/…` (canvas) | `P/index.ts` | Older standalone iterations (`explorer`, `explorer_v2`, `investigation`, …). V5+ is only in Data Studio |
@@ -98,6 +98,7 @@ All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
 | New measure / New segment typed in the bar (V7) | `pill_filters_v3/V7Drafts.tsx` (`DraftMeasure`, `DraftSegment`), `pill_filters_v3/inlineCreate.ts` |
 | New measure in a popover (Popover steps) | `pill_filters_v3/popover_create/`: `MeasurePopover.tsx` (shared shell), one body per style, `measureDefinition.ts` |
 | New measure in a bar below (Bar below) | `pill_filters_v3/popover_create/`: `MeasureFormulaBar.tsx`, `columnMeasures.ts` (column options, dedupe), `useColumnMeasures.ts` (save, switch, rename), `ColumnMeasurePill.tsx`; `useInlineMeasures().createFromClause` |
+| New metric's steps (V7): stepper, Next / Back / Save, mapping step | `pill_filters_v3/NewMetricSteps.tsx`; state in `MetricEditorPage` |
 | Column stats in V7 drafts (histogram, value counts) | `pill_filters_v3/stats/` |
 | Starting from the metric's own query | `definition_variants/metricFilters.ts` |
 | Missing example measures | `explorer_v3/MissingMeasures.tsx` |
@@ -112,6 +113,9 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 
 - V5+ (the default): `P/dimension_side_by_side/V5SideBySide.tsx`, examples in
   `P/dimension_side_by_side/data.ts` (`V5_SIDE_BY_SIDE_EXAMPLES`). Matching: `autoMatches`, `namesakesOf`.
+- New metric's second step (V7) is the same component with `mapping` passed in, on the formula's real
+  terms and the API's dimensions (`apiDimensions.ts`, without PKs and FKs): `termsOfFormula`, `remapDimensions` (after the formula changes) and `mappingProblem` (blocks
+  Save) in `data.ts`.
 - Variants picked only on this tab: `V3SideBySide`, `V4SideBySide`, `V4AlienSpaceship` in the same folder.
 - Router between them: `EE/components/SideBySideDimensions`.
 
@@ -127,19 +131,20 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 | Measure and metric lists (`useListMeasuresQuery`) | Measure → table map, columns, segment catalog (`catalog.ts`) |
 | Chart: the real Metrics Viewer with real queries | Metric drafts and created segments: `SessionStore`, lost on reload; Save never calls the backend |
 | New measure, both the modal and the V7 inline draft (`useCreateMeasureMutation`) | AI: keyword matching after `FAKE_AI_DELAY_MS` |
+| New metric's second step (V7): each measure's `dimensions` from the API | What the author maps there: `SessionStore`, like the drafts |
 | V7 column stats: queries through `/api/dataset` (`stats/api.ts`) | Dimensions tab: scripted examples, local state |
 | `MissingMeasures` and Library seeding create real measures and cards | Metric tree: mock numbers, fake query timers |
 
 ## Gotchas
 
-- The Dimensions tab ignores the Definition draft. "This metric" on the Dimensions tab picks a scripted
+- A saved metric's Dimensions tab ignores the Definition draft (New metric's second step doesn't). "This metric" on the Dimensions tab picks a scripted
   example, so a real metric shows other terms and columns. That is expected, not a bug.
 - `useIsV7()` alone isn't enough in `DefinitionEditor.tsx`: V7 behaviour also needs `inlineSegments`
   passed in. Popover steps and Bar below also need a create style other than `inline`.
 - Bar below finds an existing measure for a column by its table (`MEASURE_TABLES`) and its
   `definition_description` ("Sum of Total"), so a renamed copy is still caught. Only measures made in
   this editor mount get the function menu on their pill.
-- A measure's table comes from `MEASURE_TABLES` by measure name, because the list endpoint doesn't
-  return it. Measures created in the prototype are added to that map in memory, so only until the next
+- In the expression bar, a measure's table comes from `MEASURE_TABLES` by measure name, though the list
+  endpoint returns `table_id` and `dimensions`. Measures created in the prototype are added to that map in memory, so only until the next
   reload. A measure created elsewhere (the real UI, the `mb` CLI) is listed under "Measures" in the
   suggestions and has no table, so no columns or segments, until its name is added to `catalog.ts`.

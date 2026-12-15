@@ -62,6 +62,7 @@ export function DataStudioNewMetricPage() {
                   key={`${variant}:${exampleId ?? ""}`}
                   exampleId={exampleId}
                   sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
+                  hasDimensionsStep={variant === "v7"}
                   onCancel={() => navigate(-1)}
                   renderHeader={(actions, nameInput) => (
                     <PaneHeader

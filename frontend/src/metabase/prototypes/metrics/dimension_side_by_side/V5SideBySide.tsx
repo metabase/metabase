@@ -36,6 +36,7 @@ import {
   type SideBySideExample,
   type Term,
   autoMatches,
+  isEmptyDimension as isEmpty,
   isUnmatchable,
   namesakesOf,
 } from "./data";
@@ -56,18 +57,27 @@ const DIMENSION_ROW = "3.25rem";
 const MAX_TOP_SHARE = 2 / 3;
 const NAME_PLACEHOLDER = "Name this dimension";
 
-const isEmpty = (dimension: MetricDimension) =>
-  Object.keys(dimension.members).length === 0;
-
 /**
  * Components side by side, the metric's dimensions as rows across them: one
  * row per dimension, a cell per component. Below, each component's columns
  * not in the metric: click one, then its match in another component.
  */
-export function V5SideBySide({ example }: { example: SideBySideExample }) {
+export function V5SideBySide({
+  example,
+  mapping,
+}: {
+  example: Pick<SideBySideExample, "terms">;
+  /** A new metric's dimensions, kept by its page, which also guards Save. */
+  mapping?: {
+    dimensions: MetricDimension[];
+    onChange: (dimensions: MetricDimension[]) => void;
+  };
+}) {
   const terms = example.terms;
   const isReadOnly = useIsReadOnly();
-  const [allDimensions, setDimensions] = useState(() => autoMatches(terms));
+  const [ownDimensions, setOwnDimensions] = useState(() => autoMatches(terms));
+  const allDimensions = mapping?.dimensions ?? ownDimensions;
+  const setDimensions = mapping?.onChange ?? setOwnDimensions;
   // A non-admin sees the metric's dimensions only, without the empty rows.
   const dimensions = isReadOnly
     ? allDimensions.filter((dimension) => !isEmpty(dimension))
@@ -91,7 +101,7 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
         terms.some(({ id }) => dimension.members[id] == null)),
   );
   const leaveModal = useConfirmRouteLeaveModal({
-    isEnabled: isV6 && !isReadOnly && hasInvalidRows,
+    isEnabled: isV6 && !isReadOnly && !mapping && hasInvalidRows,
   });
   const showNewRow = dragging != null && !hasEmptyRow;
   const taken = new Set(
@@ -275,12 +285,16 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
       dimension={dimension}
       terms={terms}
       taken={taken}
+      mustBeFullyMapped={mapping != null}
       isEditing={editingId === dimension.id}
       onEdit={() => setEditingId(dimension.id)}
       onRename={(name) => {
         setEditingId(null);
         if (name.trim() || isEmpty(dimension)) {
-          replace(dimension.id, { name: name.trim() });
+          replace(dimension.id, {
+            name: name.trim(),
+            auto: dimension.auto && name.trim() === dimension.name,
+          });
         }
       }}
       onRemove={() =>
@@ -350,7 +364,7 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
         </Box>
       </Box>
 
-      <Box ref={bodyRef} className={S.body} data-split={isSplit}>
+      <Box ref={bodyRef} className={S.body} data-split={isSplit && showBottom}>
         <Box className={S.top}>
           <Box ref={topContentRef} className={S.row}>
             <Box className={`${S.grid} ${S.left}`} style={rowsStyle}>
@@ -486,6 +500,7 @@ function DimensionRow({
   dimension,
   terms,
   taken,
+  mustBeFullyMapped,
   isEditing,
   onEdit,
   onRename,
@@ -518,6 +533,7 @@ function DimensionRow({
   dimension: MetricDimension;
   terms: Term[];
   taken: Set<string>;
+  mustBeFullyMapped: boolean;
   isEditing: boolean;
   onEdit: () => void;
   onRename: (name: string) => void;
@@ -525,6 +541,7 @@ function DimensionRow({
   onPick: (termId: string, member: Dimension | null) => void;
 }) {
   const missing = terms.filter(({ id }) => dimension.members[id] == null);
+  const missingNames = missing.map(({ name }) => name).join(", ");
   const isReadOnly = useIsReadOnly();
 
   if (part === "name" && isReadOnly) {
@@ -629,7 +646,11 @@ function DimensionRow({
         )}
         {missing.length > 0 && !isEmpty(dimension) && (
           <Tooltip
-            label={`Not in ${missing.map(({ name }) => name).join(", ")}, so it only filters the terms that have it`}
+            label={
+              mustBeFullyMapped
+                ? `Not mapped in ${missingNames}. Map it there, or remove the dimension.`
+                : `Not in ${missingNames}, so it only filters the terms that have it`
+            }
             multiline
             maw={260}
           >

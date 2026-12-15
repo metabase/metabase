@@ -1,0 +1,147 @@
+import { Fragment } from "react";
+
+import {
+  Button,
+  Center,
+  Divider,
+  Group,
+  Icon,
+  Paper,
+  Text,
+  Tooltip,
+  UnstyledButton,
+} from "metabase/ui";
+
+import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
+import type { NewMetricMapping } from "../dimension_side_by_side/data";
+
+export const NEW_METRIC_STEPS = ["Definition", "Dimensions"] as const;
+
+export type NewMetricStep = (typeof NEW_METRIC_STEPS)[number];
+
+/** Where the author is in making a metric: its formula, then its dimensions. */
+export function NewMetricStepper({
+  step,
+  canOpenDimensions,
+  onChange,
+}: {
+  step: NewMetricStep;
+  canOpenDimensions: boolean;
+  onChange: (step: NewMetricStep) => void;
+}) {
+  const activeIndex = NEW_METRIC_STEPS.indexOf(step);
+  return (
+    <Group gap="sm" wrap="nowrap">
+      {NEW_METRIC_STEPS.map((label, index) => {
+        const isActive = index === activeIndex;
+        const isDone = index < activeIndex;
+        const isReached = isActive || isDone;
+        const isDisabled = label === "Dimensions" && !canOpenDimensions;
+        return (
+          <Fragment key={label}>
+            {index > 0 && <Divider w="xl" />}
+            <UnstyledButton
+              aria-current={isActive ? "step" : undefined}
+              disabled={isDisabled}
+              style={{ cursor: isDisabled ? "default" : undefined }}
+              onClick={() => onChange(label)}
+            >
+              <Group gap="sm" wrap="nowrap">
+                <Center
+                  w="1.5rem"
+                  h="1.5rem"
+                  bdrs="xl"
+                  bg={isReached ? "core-brand" : "background_page-tertiary"}
+                  c={isReached ? "text-primary-inverse" : "text-secondary"}
+                >
+                  {isDone ? (
+                    <Icon name="check" size={12} />
+                  ) : (
+                    <Text size="sm" fw="bold" c="inherit">
+                      {index + 1}
+                    </Text>
+                  )}
+                </Center>
+                <Text
+                  fw={isActive ? "bold" : undefined}
+                  c={isActive ? "text-primary" : "text-secondary"}
+                >
+                  {label}
+                </Text>
+              </Group>
+            </UnstyledButton>
+          </Fragment>
+        );
+      })}
+    </Group>
+  );
+}
+
+/** The same on both steps, so the stepper next to the buttons stays put. */
+const BUTTON_WIDTH = "4.5rem";
+
+/** Cancel and Next on the first step, Back and Save on the second. */
+export function NewMetricActions({
+  step,
+  problem,
+  onCancel,
+  onChangeStep,
+  onSave,
+}: {
+  step: NewMetricStep;
+  /** Why the author can't go on from this step. */
+  problem: string | undefined;
+  onCancel: () => void;
+  onChangeStep: (step: NewMetricStep) => void;
+  onSave: () => void;
+}) {
+  const isDefinition = step === "Definition";
+  return (
+    <Group wrap="nowrap">
+      <Button
+        miw={BUTTON_WIDTH}
+        onClick={isDefinition ? onCancel : () => onChangeStep("Definition")}
+      >
+        {isDefinition ? "Cancel" : "Back"}
+      </Button>
+      <Tooltip label={problem} disabled={problem === undefined}>
+        <Button
+          variant="filled"
+          miw={BUTTON_WIDTH}
+          disabled={problem !== undefined}
+          onClick={isDefinition ? () => onChangeStep("Dimensions") : onSave}
+        >
+          {isDefinition ? "Next" : "Save"}
+        </Button>
+      </Tooltip>
+    </Group>
+  );
+}
+
+/** The Dimensions tab's mapping, for the terms of the new metric's formula. */
+export function NewMetricDimensions({
+  mapping,
+  onChange,
+}: {
+  mapping: NewMetricMapping;
+  onChange: (mapping: NewMetricMapping) => void;
+}) {
+  return (
+    <Paper
+      withBorder
+      shadow="none"
+      flex={1}
+      mih={0}
+      display="flex"
+      style={{ overflow: "hidden" }}
+    >
+      <V5SideBySide
+        example={mapping}
+        mapping={{
+          dimensions: mapping.dimensions,
+          onChange: (dimensions) => onChange({ ...mapping, dimensions }),
+        }}
+      />
+    </Paper>
+  );
+}

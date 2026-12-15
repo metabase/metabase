@@ -1,5 +1,6 @@
 import type { Kind } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
+import type { MetricDraft } from "../explorer_v3/formula";
 import { dimensionsOf } from "../extended_mapping/catalog";
 import type { Component } from "../extended_mapping/matching";
 
@@ -289,6 +290,21 @@ const sameColumn = (a: Dimension, b: Dimension) => {
   );
 };
 
+/** Each table's own date of the same name, like two Created Ats: the time axis. */
+const isSameOwnDate = (a: Dimension, b: Dimension) =>
+  a.kind === "date" &&
+  columnOf(a)?.via === undefined &&
+  columnOf(b)?.via === undefined &&
+  sameColumn(a, b);
+
+const isSameField = (a: Dimension, b: Dimension) =>
+  a.kind === b.kind &&
+  columnOf(a) !== undefined &&
+  columnOf(a)?.field === columnOf(b)?.field;
+
+/** Strongest first, so a column isn't spent on a weaker match. */
+const MATCHERS = [isSameOwnDate, isSameField, sameColumn];
+
 /** Tier 1: a column every component has, under the same name. Matched for the author. */
 export function autoMatches(
   terms: Term[],
@@ -298,34 +314,37 @@ export function autoMatches(
   if (!first) {
     return [];
   }
-  return first.dimensions.flatMap((dimension): MetricDimension[] => {
-    if (taken.has(dimension.id)) {
-      return [];
-    }
-    const partners = others.map((other) =>
-      other.dimensions.find(
-        (candidate) =>
-          !taken.has(candidate.id) && sameColumn(dimension, candidate),
-      ),
-    );
-    if (partners.some((partner) => partner == null)) {
-      return [];
-    }
-    return [
-      {
+  const used = new Set(taken);
+  const matches = new Map<string, MetricDimension>();
+  MATCHERS.forEach((isMatch) =>
+    first.dimensions.forEach((dimension) => {
+      if (used.has(dimension.id)) {
+        return;
+      }
+      const partners = others.flatMap(
+        (other) =>
+          other.dimensions.find(
+            (candidate) =>
+              !used.has(candidate.id) && isMatch(dimension, candidate),
+          ) ?? [],
+      );
+      if (partners.length < others.length) {
+        return;
+      }
+      const columns = [dimension, ...partners];
+      columns.forEach(({ id }) => used.add(id));
+      matches.set(dimension.id, {
         id: `auto:${dimension.id}`,
         name: columnOf(dimension)?.column ?? dimension.label,
         kind: dimension.kind,
         auto: true,
         members: Object.fromEntries(
-          terms.map((term, index) => [
-            term.id,
-            index === 0 ? dimension.id : (partners[index - 1]?.id ?? ""),
-          ]),
+          terms.map((term, index) => [term.id, columns[index].id]),
         ),
-      },
-    ];
-  });
+      });
+    }),
+  );
+  return first.dimensions.flatMap(({ id }) => matches.get(id) ?? []);
 }
 
 /** Columns of other components with the same name and type, not matched yet. */
@@ -358,3 +377,206 @@ export const isUnmatchable = (
       other.id !== term.id &&
       other.dimensions.some(({ kind }) => kind === dimension.kind),
   );
+
+/** What the mapping needs to know about the measures and metrics in a formula. */
+export type TermSource = {
+  nameOf: (id: string) => string;
+  /** A measure's or a one-table metric's dimensions. */
+  dimensionsOf: (id: string) => Dimension[];
+  /** The definition of a metric that is itself math over other terms. */
+  inner: (id: string) => MetricDraft | null;
+};
+
+/** The dimensions a metric over several terms has: the ones its terms share. */
+const sharedDimensions = (terms: Term[]): Dimension[] =>
+  withUniqueNames(autoMatches(terms), terms).map(
+    ({ id, name, kind, members }) => {
+      const fields = new Set(
+        terms.flatMap((term) =>
+          term.dimensions
+            .filter((dimension) => dimension.id === members[term.id])
+            .map((dimension) => columnOf(dimension)?.field),
+        ),
+      );
+      const [field] = fields;
+      return {
+        id,
+        label: name,
+        kind,
+        tier: "field",
+        columns: [
+          {
+            label: name,
+            table: "",
+            column: name,
+            kind,
+            field: fields.size === 1 && field ? field : id,
+          },
+        ],
+      };
+    },
+  );
+
+/**
+ * A formula's measures and metrics as terms to map, each once. Ids are per
+ * term: two measures of one table have the same columns, and each is mapped
+ * separately.
+ */
+export function termsOfFormula(
+  { formula }: MetricDraft,
+  source: TermSource,
+): Term[] {
+  const ids = new Set(
+    formula.flatMap((token) => (token.kind === "term" ? token.measureId : [])),
+  );
+  return [...ids].map((termId) => {
+    const inner = source.inner(termId);
+    const isMetric = inner != null || termId.startsWith("metric:");
+    const dimensions = inner
+      ? sharedDimensions(termsOfFormula(inner, source))
+      : source.dimensionsOf(termId);
+    return term(
+      termId,
+      source.nameOf(termId),
+      // Only the older variants show the side of the division.
+      "top",
+      dimensions.map((dimension) => ({
+        ...dimension,
+        id: `${termId}/${dimension.id}`,
+        // A metric offers its own dimensions, not the columns behind them.
+        columns: isMetric
+          ? dimension.columns.map((column) => ({
+              ...column,
+              via: undefined,
+              column: dimension.label,
+            }))
+          : dimension.columns,
+      })),
+      isMetric ? "metric" : "measure",
+    );
+  });
+}
+
+/** A new metric's dimensions, with the terms they were mapped for. */
+export type NewMetricMapping = {
+  terms: Term[];
+  dimensions: MetricDimension[];
+};
+
+export const isEmptyDimension = ({ members }: MetricDimension) =>
+  Object.keys(members).length === 0;
+
+const isFullyMapped = (dimension: MetricDimension, terms: Term[]) =>
+  terms.every(({ id }) => dimension.members[id] != null);
+
+/** Why the metric can't be saved yet; rows with no columns are ignored. */
+export function mappingProblem({
+  terms,
+  dimensions,
+}: NewMetricMapping): string | undefined {
+  const rows = dimensions.filter((dimension) => !isEmptyDimension(dimension));
+  if (rows.some((dimension) => !isFullyMapped(dimension, terms))) {
+    return "Map every dimension in all terms, or remove it";
+  }
+  return rows.some(({ name }) => name.trim() === "")
+    ? "Name every dimension"
+    : undefined;
+}
+
+/** Automatic names used twice say which foreign key they're from: "User Created At". */
+function withUniqueNames(
+  dimensions: MetricDimension[],
+  terms: Term[],
+): MetricDimension[] {
+  const [first] = terms;
+  return dimensions.map((dimension) => {
+    const isRepeated = dimensions.some(
+      ({ id, name }) => id !== dimension.id && name === dimension.name,
+    );
+    const source = first?.dimensions.find(
+      ({ id }) => id === dimension.members[first.id],
+    );
+    const column = source && columnOf(source);
+    return dimension.auto && isRepeated && column?.via
+      ? { ...dimension, name: `${column.via} ${column.column}` }
+      : dimension;
+  });
+}
+
+const columnIdsOf = (dimensions: MetricDimension[]) =>
+  new Set(dimensions.flatMap(({ members }) => Object.values(members)));
+
+/**
+ * The mapping after the formula changed. Automatic matches are made again for
+ * the new terms, without the ones the author removed. The author's own stay:
+ * they lose the removed terms' columns, and an added term joins with the same
+ * column, or is left for the author to map.
+ */
+export function remapDimensions(
+  previous: NewMetricMapping | undefined,
+  terms: Term[],
+): NewMetricMapping {
+  if (!previous) {
+    return { terms, dimensions: withUniqueNames(autoMatches(terms), terms) };
+  }
+  const previousColumns = columnIdsOf(previous.dimensions);
+  const removedColumns = new Set(
+    [...columnIdsOf(autoMatches(previous.terms))].filter(
+      (id) => !previousColumns.has(id),
+    ),
+  );
+
+  const used = columnIdsOf(previous.dimensions.filter(({ auto }) => !auto));
+  const authored = previous.dimensions
+    .filter(({ auto }) => !auto)
+    .flatMap((dimension): MetricDimension[] => {
+      if (isEmptyDimension(dimension)) {
+        return [dimension];
+      }
+      const columns = previous.terms.flatMap((term) =>
+        term.dimensions.filter(({ id }) => id === dimension.members[term.id]),
+      );
+      const findColumn = (term: Term) => {
+        const isKnownTerm = previous.terms.some(({ id }) => id === term.id);
+        if (isKnownTerm) {
+          return dimension.members[term.id];
+        }
+        const candidates = term.dimensions.filter(({ id }) => !used.has(id));
+        return MATCHERS.flatMap((isMatch) =>
+          candidates.filter((candidate) =>
+            columns.some((column) => isMatch(column, candidate)),
+          ),
+        )[0]?.id;
+      };
+      const members = Object.fromEntries(
+        terms.flatMap((term) => {
+          const id = findColumn(term);
+          return id ? [[term.id, id]] : [];
+        }),
+      );
+      Object.values(members).forEach((id) => used.add(id));
+      const remapped = { ...dimension, members };
+      return isEmptyDimension(remapped) ? [] : [remapped];
+    });
+
+  const matched = autoMatches(terms, used).filter(
+    (match) =>
+      !Object.values(match.members).some((id) => removedColumns.has(id)) &&
+      !authored.some(({ id }) => id === match.id),
+  );
+
+  // The author's order holds for the dimensions that were there before.
+  const positionOf = ({ id, members }: MetricDimension) => {
+    const columnIds = Object.values(members);
+    const index = previous.dimensions.findIndex(
+      (other) =>
+        other.id === id ||
+        Object.values(other.members).some((other) => columnIds.includes(other)),
+    );
+    return index < 0 ? previous.dimensions.length : index;
+  };
+  const dimensions = [...authored, ...matched].toSorted(
+    (a, b) => positionOf(a) - positionOf(b),
+  );
+  return { terms, dimensions: withUniqueNames(dimensions, terms) };
+}
