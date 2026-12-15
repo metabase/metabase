@@ -84,6 +84,41 @@
                             :dashboard-subscription-archived? true}
                            (describe-objects)))))))))))))
 
+(deftest delete-subscriptions-dashboard-notifications-test
+  (testing "DELETE /api/ee/audit-app/user/:id/subscriptions on dashboard notifications (GDGT-3651)"
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (notification.tu/with-dashboard-notification
+          [created {:notification {:creator_id user-id}
+                    :handlers     [{:channel_type :channel/email
+                                    :recipients   [{:type :notification-recipient/user :user_id user-id}]}]}]
+          (notification.tu/with-dashboard-notification
+            [subscribed {:notification {:creator_id (mt/user->id :crowberto)}
+                         :handlers     [{:channel_type :channel/email
+                                         :recipients   [{:type :notification-recipient/user :user_id user-id}
+                                                        {:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}]
+            (letfn [(active? [notification]
+                      (t2/select-one-fn :active :model/Notification :id (:id notification)))
+                    (recipient-count []
+                      (t2/count :model/NotificationRecipient :user_id user-id))]
+              (testing "Sanity check: both notifications are active and the User is a recipient of both"
+                (is (true? (active? created)))
+                (is (true? (active? subscribed)))
+                (is (= 2 (recipient-count))))
+              (is (nil? (mt/user-http-request :crowberto :delete 204
+                                              (format "ee/audit-app/user/%d/subscriptions" user-id))))
+              (testing "the User's recipient rows are gone"
+                (is (= 0 (recipient-count))))
+              (testing "the notification the User created is deactivated"
+                (is (false? (active? created))))
+              (testing "the notification the User only received stays active, with its other recipient"
+                (is (true? (active? subscribed)))
+                (is (= #{(mt/user->id :rasta)}
+                       (t2/select-fn-set :user_id :model/NotificationRecipient
+                                         :type :notification-recipient/user
+                                         :notification_handler_id [:in (t2/select-pks-vec :model/NotificationHandler
+                                                                                          :notification_id (:id subscribed))])))))))))))
+
 (deftest get-audit-info-test
   (testing "GET /api/ee/audit-app/user/audit-info"
     (mt/with-premium-features #{:audit-app}
