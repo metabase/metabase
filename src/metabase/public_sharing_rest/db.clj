@@ -18,7 +18,7 @@
   (when-not (or (nil? card-id) (pos-int? card-id))
     (throw (ex-info "card-id must be a positive integer" {:card-id card-id})))
   (t2/select-one [:model/Card :id :dataset_query :description :display :name :parameters :visualization_settings
-                  :type :entity_id :result_metadata]
+                  :type :entity_id]
                  {:where [:and
                           [:= :id card-id]
                           [:= :archived false]

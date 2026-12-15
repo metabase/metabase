@@ -3,6 +3,8 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.revisions.init]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.spec :as revisions.spec]
@@ -199,7 +201,8 @@
 (deftest revert-to-revision-holding-card-schema-test
   (testing "a revision recorded while Cards had `card_schema` holds it, and still reads and reverts"
     (mt/with-temp [:model/Card {card-id :id} {:name          "Test Card"
-                                              :dataset_query (mt/mbql-query venues)
+                                              :dataset_query (let [mp (mt/metadata-provider)]
+                                                               (lib/query mp (lib.metadata/table mp (mt/id :venues))))
                                               :display       :table}]
       (let [old-snapshot (assoc (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
                                 :card_schema 22)

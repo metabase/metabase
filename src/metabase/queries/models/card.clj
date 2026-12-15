@@ -574,17 +574,20 @@
                                                   (lib/query (:dataset_query card))
                                                   lib/suggested-name))))
 
-(defn- normalized-select?
-  "Whether `card` is a Card row SELECTed with its `:id` and its `:dataset_query` or `:result_metadata`: the rows that
-  a read normalizes.
-
-  A projection naming neither, such as `[:id :name]` or a `COUNT(*)` over `report_card` that runs through this same
-  after-select hook, is left as it is. A Card *revision* is a Card-shaped map without an `:id` that goes through this
-  after-select too, and its own spec normalizes it."
-  [card]
+(mu/defn- normalized-select? :- :boolean
+  "Whether the after-select normalizes `card`: true iff `card` has an `:id` and a `:dataset_query` or
+  `:result_metadata`. A narrower projection, such as `[:id :name]` or a `COUNT(*)` over `report_card`, and a Card
+  revision snapshot, which has no `:id`, are not normalized."
+  [card :- :map]
   (boolean (and (:id card)
                 (or (contains? card :dataset_query)
                     (contains? card :result_metadata)))))
+
+;; The schemas make a read in dev or in a test throw on a stored row that the Card schema rejects.
+(mu/defn- normalize-card :- ::queries.schema/card
+  "`card`, a Card row for which [[normalized-select?]] is true, normalized."
+  [card :- ::queries.schema/card]
+  (lib/normalize ::queries.schema/card card))
 
 (defn- changing-values
   "The entries of `update`, an `:id` and columns, that change `card`, with the values the Card stores them as, a
@@ -640,15 +643,15 @@
 (t2/define-after-select :model/Card
   [card]
   (-> card
-      ;; Columns kept only for a downgrade to the previous major release, which renames them back: what
-      ;; `dimensions`, `dimension_mappings` and `card_schema` held before `curated_dimensions` (see
-      ;; [[metabase.app-db.custom-migrations.curated-dimensions]]).
+      ;; Columns kept only for a downgrade to the previous major release, which renames them back. They hold what
+      ;; `dimensions`, `dimension_mappings` and `card_schema` held at the upgrade, and their defaults on a Card
+      ;; created since.
       (dissoc :dataset_query_metrics_v2_migration_backup
               :dimensions_for_downgrade :dimension_mappings_for_downgrade :card_schema_for_downgrade)
       (m/assoc-some :source_card_id (-> card :dataset_query source-card-id))
       public-sharing/remove-public-uuid-if-public-sharing-is-disabled
       add-query-description-to-metric-card
-      (cond->> (normalized-select? card) (lib/normalize ::queries.schema/card))
+      (cond-> (normalized-select? card) normalize-card)
       monitor-blank-dataset-query))
 
 (defn timeline-events-supported-display?
@@ -2888,8 +2891,9 @@
                          :result_metadata        queries.serialization/result-metadata-transform
                          :curated_dimensions     queries.serialization/curated-dimensions-transform
                          ;; An older export holds the dimension list of a metric under `dimensions` and
-                         ;; `dimension_mappings`. These import it for `before-load` to convert, keyed by the renamed
-                         ;; columns, which nothing exports or writes.
+                         ;; `dimension_mappings`. These import it under the renamed columns, for
+                         ;; [[queries.serialization/before-load]] to convert and remove: nothing exports or writes
+                         ;; those columns.
                          :dimensions_for_downgrade         queries.serialization/dimensions-transform
                          :dimension_mappings_for_downgrade queries.serialization/dimension-mappings-transform}
    :defaults            {:archived          false

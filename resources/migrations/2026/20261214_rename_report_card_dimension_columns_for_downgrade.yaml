@@ -9,8 +9,10 @@
 ## card_schema_for_downgrade is 24 rather than 20: the previous release reads a Card below 24 as one created before v64
 ## and gives a Metric with no stored list every column reachable through a foreign key.
 ##
-## MySQL and MariaDB rename with CHANGE and the whole column definition, since renameColumn there drops the column's
-## NOT NULL, its default and its comment.
+## The changesets rename with SQL rather than Liquibase's renameColumn. On MySQL and MariaDB, renameColumn writes a
+## CHANGE statement that redefines the column from its columnDataType and remarks alone, so it would drop the NOT NULL
+## and the default of card_schema unless columnDataType restated them. RENAME COLUMN keeps the whole column definition
+## on every supported app DB.
 
 databaseChangeLog:
   - changeSet:
@@ -19,24 +21,10 @@ databaseChangeLog:
       comment: Rename report_card.dimensions to dimensions_for_downgrade
       changes:
         - sql:
-            dbms: postgresql,h2
-            sql: >-
-              ALTER TABLE report_card RENAME COLUMN dimensions TO dimensions_for_downgrade
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE report_card CHANGE dimensions dimensions_for_downgrade LONGTEXT NULL
-              COMMENT 'JSON array of persisted dimension definitions (id, display-name, types)'
+            sql: ALTER TABLE report_card RENAME COLUMN dimensions TO dimensions_for_downgrade
       rollback:
         - sql:
-            dbms: postgresql,h2
-            sql: >-
-              ALTER TABLE report_card RENAME COLUMN dimensions_for_downgrade TO dimensions
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE report_card CHANGE dimensions_for_downgrade dimensions LONGTEXT NULL
-              COMMENT 'JSON array of persisted dimension definitions (id, display-name, types)'
+            sql: ALTER TABLE report_card RENAME COLUMN dimensions_for_downgrade TO dimensions
 
   - changeSet:
       id: cp45wr
@@ -44,24 +32,10 @@ databaseChangeLog:
       comment: Rename report_card.dimension_mappings to dimension_mappings_for_downgrade
       changes:
         - sql:
-            dbms: postgresql,h2
-            sql: >-
-              ALTER TABLE report_card RENAME COLUMN dimension_mappings TO dimension_mappings_for_downgrade
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE report_card CHANGE dimension_mappings dimension_mappings_for_downgrade LONGTEXT NULL
-              COMMENT 'JSON array of dimension-to-field mappings (dimension-id, target, table-id)'
+            sql: ALTER TABLE report_card RENAME COLUMN dimension_mappings TO dimension_mappings_for_downgrade
       rollback:
         - sql:
-            dbms: postgresql,h2
-            sql: >-
-              ALTER TABLE report_card RENAME COLUMN dimension_mappings_for_downgrade TO dimension_mappings
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE report_card CHANGE dimension_mappings_for_downgrade dimension_mappings LONGTEXT NULL
-              COMMENT 'JSON array of dimension-to-field mappings (dimension-id, target, table-id)'
+            sql: ALTER TABLE report_card RENAME COLUMN dimension_mappings_for_downgrade TO dimension_mappings
 
   - changeSet:
       id: ss3p8j
@@ -69,24 +43,10 @@ databaseChangeLog:
       comment: Rename report_card.card_schema to card_schema_for_downgrade
       changes:
         - sql:
-            dbms: postgresql,h2
-            sql: >-
-              ALTER TABLE report_card RENAME COLUMN card_schema TO card_schema_for_downgrade
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE report_card CHANGE card_schema card_schema_for_downgrade INT NOT NULL DEFAULT 20
-              COMMENT 'Arbitrary revision number for how we store queries in report_card'
+            sql: ALTER TABLE report_card RENAME COLUMN card_schema TO card_schema_for_downgrade
       rollback:
         - sql:
-            dbms: postgresql,h2
-            sql: >-
-              ALTER TABLE report_card RENAME COLUMN card_schema_for_downgrade TO card_schema
-        - sql:
-            dbms: mysql,mariadb
-            sql: >-
-              ALTER TABLE report_card CHANGE card_schema_for_downgrade card_schema INT NOT NULL DEFAULT 20
-              COMMENT 'Arbitrary revision number for how we store queries in report_card'
+            sql: ALTER TABLE report_card RENAME COLUMN card_schema_for_downgrade TO card_schema
 
   - changeSet:
       id: rq7d2k

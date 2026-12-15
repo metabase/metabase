@@ -72,7 +72,7 @@
     [:persisted/state       {:optional true} [:maybe :string]]
     [:persisted/table_name  {:optional true} [:maybe :string]]
     [:dashboardcard_id      {:optional true} [:maybe ::lib.schema.id/dashcard]]
-    ;; the dimension list of a metric, as `metabase.metrics.core/with-dimensions` computes it
+    ;; the dimension list of a metric, as [[metabase.metrics.core/with-dimensions]] computes it
     [:dimensions            {:optional true} [:maybe [:sequential ::card.dimension]]]
     [:dimension_mappings    {:optional true} [:maybe [:sequential ::card.dimension-mapping]]]
     [:collection            {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
@@ -174,8 +174,8 @@
   ::parameters.schema/parameter-mapping)
 
 (mr/def ::card.dimension
-  "One entry of the `:dimensions` of a metric Card: its dimension list as a reader gets it, or as an export made before
-  `:curated_dimensions` holds it."
+  "One entry of the `:dimensions` of a metric Card. That key holds the dimension list computed for a reader of the
+  metric, or the list in an export made before `:curated_dimensions` existed."
   ::lib-metric.schema/dimension)
 
 (mr/def ::card.dimension-mapping
@@ -434,9 +434,6 @@
                           :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
                           :result_metadata :database_id :collection_id :creator_id :dataset_query
                           :curated_dimensions :parameter_mappings :visualization_settings :parameters :dashboard_id
-                          :made_public_by_id :document_id]]
+                          :made_public_by_id :document_id :dimensions :dimension_mappings]]
     [:map {:closed true}
-     [:serdes/meta        {:optional true} ::models.schema/external-meta]
-     ;; the dimension list of a metric in an export made before `:curated_dimensions`
-     [:dimensions         {:optional true} [:maybe [:sequential ::card.dimension]]]
-     [:dimension_mappings {:optional true} [:maybe [:sequential ::card.dimension-mapping]]]]]])
+     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])

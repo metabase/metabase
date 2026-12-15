@@ -27685,6 +27685,26 @@
                     "type" : "null"
                   } ]
                 },
+                "dimension_mappings" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension-mapping"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "dimensions" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
                 "display" : {
                   "anyOf" : [ {
                     "anyOf" : [ {
@@ -29298,6 +29318,26 @@
                 "description" : {
                   "anyOf" : [ {
                     "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "dimension_mappings" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension-mapping"
+                    },
+                    "type" : "array"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "dimensions" : {
+                  "anyOf" : [ {
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.dimension"
+                    },
+                    "type" : "array"
                   }, {
                     "type" : "null"
                   } ]
@@ -31206,6 +31246,14 @@
       "metabase.queries.schema..card.dataset-query" : {
         "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-empty-query",
         "description" : "The `:dataset_query` column of a Card, decoded."
+      },
+      "metabase.queries.schema..card.dimension" : {
+        "$ref" : "#/components/schemas/metabase.lib-metric.schema.dimension",
+        "description" : "One entry of the `:dimensions` of a metric Card. That key holds the dimension list computed for a reader of the\n  metric, or the list in an export made before `:curated_dimensions` existed."
+      },
+      "metabase.queries.schema..card.dimension-mapping" : {
+        "$ref" : "#/components/schemas/metabase.lib-metric.schema.dimension-mapping",
+        "description" : "One entry of the `:dimension_mappings` of a metric Card, the other half of its `:dimensions`."
       },
       "metabase.queries.schema..card.parameter" : {
         "$ref" : "#/components/schemas/metabase.parameters.schema.parameter",

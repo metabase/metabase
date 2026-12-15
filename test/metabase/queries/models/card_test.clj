@@ -2238,15 +2238,8 @@
                                                  :database_id   (mt/id)
                                                  :table_id      (mt/id :venues)
                                                  :dataset_query (metrics.tu/count-metric-query :venues)}]
-      ;; A metric from before v64: schema 23, no stored dimensions, and a `:result_metadata` still carrying one of
-      ;; the abandoned `:ident`s, which the upgrade to 22 stripped before Cards had no upgrades. Written raw because
-      ;; before-insert normalizes the card.
+      ;; A metric from before v64: schema 23 and no stored dimensions.
       (metrics.tu/make-old-metric! old-metric)
-      (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:result_metadata (json/encode [{:name      "count"
-                                                              :ident     "abandoned-ident"
-                                                              :base_type "type/Integer"}])}
-                     :where  [:= :id old-metric]})
       ;; Count the computations rather than throw from them: a reader that catches exceptions would hide a throw.
       (let [computations (atom 0)]
         (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
@@ -2256,13 +2249,65 @@
               (is (nil? (:dimensions card)))
               (is (nil? (:dimension_mappings card)))))
           (is (zero? @computations)))
-        (let [card (t2/select-one :model/Card :id old-metric)]
-          (testing "the abandoned :ident does not reach a reader: normalizing the result metadata drops it"
-            (is (every? #(not (contains? % :ident)) (:result_metadata card))))
-          (testing ":dataset_query is still normalized to current MBQL"
-            (is (=? {:lib/type :mbql/query} (:dataset_query card))))))
+        (testing ":dataset_query is still normalized to current MBQL"
+          (is (=? {:lib/type :mbql/query} (:dataset_query (t2/select-one :model/Card :id old-metric))))))
       (testing "the card_schema kept for a downgrade is untouched by any of this"
         (is (= 23 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id old-metric)))))))
+
+(deftest select-drops-stored-idents-test
+  (testing "a read drops the abandoned `:ident` and `:model/inner_ident` that a stored result metadata column still
+            holds, which the removed `card_schema` upgrade to 22 used to strip, and keeps the column"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      ;; Written by table name, as a row that an earlier release stored.
+      (t2/query-one {:update (t2/table-name :model/Card)
+                     :set    {:result_metadata (json/encode [{:name              "count"
+                                                              :ident             "abandoned-ident"
+                                                              :model/inner_ident "abandoned-inner-ident"
+                                                              :base_type         "type/Integer"}])}
+                     :where  [:= :id card-id]})
+      (doseq [[read-description columns] {"every column"                         []
+                                          "`:id` and `:result_metadata`"         [:id :result_metadata]
+                                          "`:result_metadata` without the `:id`" [:result_metadata]}]
+        (testing (str "a read of " read-description)
+          (is (=? [{:name              "count"
+                    :ident             (symbol "nil #_\"key is not present.\"")
+                    :model/inner_ident (symbol "nil #_\"key is not present.\"")}]
+                  (:result_metadata (t2/select-one (into [:model/Card] columns) :id card-id)))))))))
+
+(deftest select-drops-stored-idents-from-lib-shaped-columns-test
+  (testing "a read drops `:ident` and `:model/inner_ident` from a stored Lib-shaped (`:lib/type`) result metadata
+            column too, and keeps the column"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (t2/query-one {:update (t2/table-name :model/Card)
+                     :set    {:result_metadata (json/encode [{:lib/type          "metadata/column"
+                                                              :name              "count"
+                                                              :display-name      "count"
+                                                              :base-type         "type/Integer"
+                                                              :lib/source        "source/native"
+                                                              :ident             "abandoned-ident"
+                                                              :model/inner_ident "abandoned-inner-ident"}])}
+                     :where  [:= :id card-id]})
+      (doseq [[read-description columns] {"every column"                         []
+                                          "`:id` and `:result_metadata`"         [:id :result_metadata]
+                                          "`:result_metadata` without the `:id`" [:result_metadata]}]
+        (testing (str "a read of " read-description)
+          (is (=? [{:lib/type          :metadata/column
+                    :name              "count"
+                    :ident             (symbol "nil #_\"key is not present.\"")
+                    :model/inner_ident (symbol "nil #_\"key is not present.\"")}]
+                  (:result_metadata (t2/select-one (into [:model/Card] columns) :id card-id)))))))))
+
+(deftest select-of-invalid-stored-card-throws-in-dev-test
+  (testing "in dev and tests, a read of a stored Card that the Card schema rejects throws"
+    (mt/with-temp [:model/Card {valid-id :id} {}
+                   :model/Card {invalid-id :id} {}]
+      (t2/query-one {:update (t2/table-name :model/Card) :set {:type "bogus-type"} :where [:= :id invalid-id]})
+      (testing "a valid Card reads"
+        (is (=? {:id valid-id :type :question}
+                (t2/select-one :model/Card :id valid-id))))
+      (testing "a Card with an unknown `type`"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"(?s)Invalid (input|output).*bogus-type"
+                              (t2/select-one :model/Card :id invalid-id)))))))
 
 ;;; ------------------------------------------- Rules every writer holds --------------------------------------------
 

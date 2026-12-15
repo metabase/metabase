@@ -5,7 +5,7 @@
   The test app DB has run every changeset, so the columns that the migration reads carry the names a later changeset
   gave them (`dimensions_for_downgrade` and the like). These tests store lists there and read them back under the
   names the migration knows. The runs of the migration over the app DB are tested in
-  [[metabase.app-db.schema-migrations-test]], where the columns still have those names."
+  [[metabase.app-db.schema-migrations-test]], where the columns still have their old names."
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
@@ -48,7 +48,8 @@
   "The `report_card` row with `card-id` as the migration reads it, the renamed columns under their old names."
   [card-id]
   (t2/query-one {:select [:id :type [:card_schema_for_downgrade :card_schema] :source_card_id :dataset_query
-                          [:dimensions_for_downgrade :dimensions] [:dimension_mappings_for_downgrade :dimension_mappings]
+                          [:dimensions_for_downgrade :dimensions]
+                          [:dimension_mappings_for_downgrade :dimension_mappings]
                           :curated_dimensions]
                  :from   [(t2/table-name :model/Card)]
                  :where  [:= :id card-id]}))
@@ -374,7 +375,7 @@
                                                  {:type          :model
                                                   :dataset_query (let [mp (metadata-provider)]
                                                                    (with-linked-category
-                                                                    (lib/query mp (table mp :orders))))})]
+                                                                     (lib/query mp (table mp :orders))))})]
         (let [mp   (metadata-provider)
               base (count-query mp (table mp :reviews))
               join (join-on-product-id mp base (lib.metadata/card mp model-id) "Model")]

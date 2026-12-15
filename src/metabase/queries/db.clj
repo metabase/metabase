@@ -692,7 +692,6 @@
                      [nil :location]
                      :dataset_query
                      :type
-                     :entity_id
                      :last_used_at
                      [^:allow-subquery
                       {:select   [:status]

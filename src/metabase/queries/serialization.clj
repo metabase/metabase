@@ -163,9 +163,8 @@
   (serialization/import-in-bulk store xs opts metrics/walk-import-dimensions))
 
 (def dimensions-transform
-  "The transform of the `dimensions` of Cards: the dimension list of a metric in an export made before
-  `curated_dimensions`, which [[before-load]] converts. Nothing is exported for it. It is keyed by the renamed column
-  `dimensions_for_downgrade`, which nothing writes."
+  "The transform of the `dimensions` of Cards in an export made before `curated_dimensions` existed. That key holds a
+  metric's dimension list, which [[before-load]] converts to `curated_dimensions`. Nothing is exported for it."
   {:as     :dimensions
    :import import-dimensions})
 
@@ -176,8 +175,7 @@
 
 (def dimension-mappings-transform
   "The transform of the `dimension_mappings` of Cards, the other half of the dimension list that
-  [[dimensions-transform]] imports. Nothing is exported for it. It is keyed by the renamed column
-  `dimension_mappings_for_downgrade`, which nothing writes."
+  [[dimensions-transform]] imports. Nothing is exported for it."
   {:as     :dimension_mappings
    :import import-dimension-mappings})
 
@@ -293,10 +291,10 @@
 
 (mu/defn before-load :- [:sequential ::load-item]
   "The load `items` of Cards (see [[metabase.serialization.core/before-load]]) with the dimension list of each metric
-  as curated dimensions. An export made before `curated_dimensions` holds the list in `dimensions` and
-  `dimension_mappings`, which [[dimensions-transform]] and [[dimension-mappings-transform]] import under the renamed
-  columns, and which is converted here to a curated list with the same dimensions, in the same order and with the
-  same ids. An item that holds a curated list keeps it. The renamed columns are never written."
+  as curated dimensions. An item from an export made before `curated_dimensions` holds its list under
+  `:dimensions_for_downgrade` and `:dimension_mappings_for_downgrade`. That list becomes a curated list with the same
+  dimensions, in the same order and with the same ids, and the two keys are removed from every item, so that an import
+  never writes those columns. An item that holds a curated list keeps it."
   [items :- [:sequential ::load-item]]
   ;; An item's own curated list wins, so its list in the earlier format is not converted.
   (let [converted (metrics/stored-lists->curated-dimensions

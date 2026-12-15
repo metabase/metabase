@@ -6272,10 +6272,11 @@
 
 (defn- insert-w29onf-fixture!
   "Insert, by table name, what the tests of w29onf convert: a Database with ORDERS and PEOPLE and a foreign key from
-  ORDERS to PEOPLE. Returns the list they store in the old columns, `:dimensions` and `:mappings`, the `:created-at`
-  Field id, and `:insert-metric!`, which inserts a Metric on ORDERS at a `card_schema` that stores `dimensions` and
-  `mappings` (the fixture's list unless given) and the other columns of `more`. The JSON that the migration reads is
-  written by hand: the app DB of a migration test has no tables of the test data, so Lib cannot build the query."
+  ORDERS to PEOPLE. Returns a map: `:dimensions` and `:mappings`, the fixture's dimension list as the old columns hold
+  it; `:created-at`, a Field id; and `:insert-metric!`, a function of `card-schema` and an optional map `more` that
+  inserts a Metric on ORDERS with that `card_schema`, the fixture's list, and the columns of `more`, which win. The
+  JSON that the migration reads is written by hand: the app DB of a migration test has no tables of the test data, so
+  Lib cannot build the query."
   []
   (let [user-id       (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                            :last_name   "User"
