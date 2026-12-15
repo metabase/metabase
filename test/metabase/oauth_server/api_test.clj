@@ -2771,17 +2771,6 @@
                                     :state         "test-state"}
                              resource (assoc :resource resource))))))
 
-(defn- insert-token!
-  "Insert a `model` (`:model/OAuthAccessToken` or `:model/OAuthRefreshToken`) row for `user` on `client-id` holding
-  `scopes`, live for an hour unless `overrides` say otherwise."
-  [model user client-id scopes & {:as overrides}]
-  (t2/insert! model (merge {:token     (str (random-uuid))
-                            :user_id   (mt/user->id user)
-                            :client_id client-id
-                            :scope     (vec scopes)
-                            :expiry    (u/wallclock-ms-in (* 60 60 1000))}
-                           overrides)))
-
 (defn- checkbox-states
   "`scope` -> `[checked? disabled?]` for each scope checkbox on the consent page in `response`."
   [response]
@@ -2802,8 +2791,9 @@
         (let [redirect            "https://example.com/callback"
               held                (conj v2-baseline-scope-set "agent:content:write")
               {:keys [client_id]} (register-app-client! "Step-up Client" redirect)]
-          (insert-token! :model/OAuthAccessToken :crowberto client_id held)
-          (insert-token! :model/OAuthRefreshToken :crowberto client_id held :expiry nil)
+          (oauth-server.tu/insert-token! :model/OAuthAccessToken (mt/user->id :crowberto) client_id
+                                         {:scope (vec held), :expiry (u/wallclock-ms-in (* 60 60 1000))})
+          (oauth-server.tu/insert-token! :model/OAuthRefreshToken (mt/user->id :crowberto) client_id {:scope (vec held)})
           (is (= (merge baseline-locked
                         {"agent:content:write"  [true false]
                          "agent:sql:run"        [true false]
@@ -3321,9 +3311,8 @@
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [client        (register-app-client! "Copilot Studio" "https://example.com/callback")
-              refresh-token (str (random-uuid))
-              _             (insert-token! :model/OAuthRefreshToken :crowberto (:client_id client) v2-scope-set
-                                           :token (oidc-util/hash-token refresh-token))
+              refresh-token (:token (oauth-server.tu/insert-token! :model/OAuthRefreshToken (mt/user->id :crowberto)
+                                                                   (:client_id client) {:scope (vec v2-scope-set)}))
               refreshed     (refresh-with-scope! client {:refresh_token refresh-token} all-v2-scopes)]
           (is (=? {:resource [(mcp-resource-uri)]} refreshed))
           (is (= v2-scope-set (token-scope-set refreshed) (access-token-scopes refreshed)))
@@ -3341,10 +3330,8 @@
   "Insert a refresh token for `client` holding `scopes`, with `overrides` such as `:resource`.
   Returns a token response naming it."
   [client scopes & {:as overrides}]
-  (let [refresh-token (str (random-uuid))]
-    (insert-token! :model/OAuthRefreshToken :crowberto (:client_id client) scopes
-                   (assoc overrides :token (oidc-util/hash-token refresh-token)))
-    {:refresh_token refresh-token}))
+  {:refresh_token (:token (oauth-server.tu/insert-token! :model/OAuthRefreshToken (mt/user->id :crowberto)
+                                                         (:client_id client) (assoc overrides :scope (vec scopes))))})
 
 (defn- refresh-json!
   "Refresh as `client` with the JSON `body`, which can carry an empty `resource` that a form cannot.

@@ -265,3 +265,11 @@
   (testing "nil without a header, empty without entries"
     (is (nil? (req.util/cookie-header-entries {:headers {}})))
     (is (= [] (req.util/cookie-header-entries {:headers {"cookie" " ; "}})))))
+
+(deftest ^:parallel login-session?-test
+  (let [request {:metabase/authed-session-key-hash "hash", :metabase-user-id 1, :metabase-session-type :normal}]
+    (is (true? (req.util/login-session? request)))
+    (testing "a full-app embedding session is not a login session"
+      (is (false? (req.util/login-session? (assoc request :metabase-session-type :full-app-embed)))))
+    (testing "nor is an API key or a bearer token, which leave no session key hash"
+      (is (false? (req.util/login-session? (dissoc request :metabase/authed-session-key-hash)))))))

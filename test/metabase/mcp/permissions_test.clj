@@ -162,7 +162,7 @@
                (get-in (registry/call-tool v2.tu/all-scopes nil "refresh_ui_credential" {}) [:error :code])))))))
 
 (deftest ^:parallel resources-read-is-refused-when-mcp-is-disabled-test
-  (let [read-fields #(#'v2.api/handle-resources-read 1 {:uri v2.resources/fields-catalog-uri} nil v2.tu/all-scopes)]
+  (let [read-fields #(#'v2.api/handle-resources-read 1 {:uri v2.resources/fields-catalog-uri} nil v2.tu/all-scopes {})]
     (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy (constantly no-access-policy)]
       (testing "a session opened before an admin turned MCP off reads nothing"
         (mt/with-current-user (mt/user->id :rasta)

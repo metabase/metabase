@@ -890,78 +890,81 @@
          (is (not-any? #(str/includes? (pr-str %) credential) @recorded)))))))
 
 (deftest refresh-ui-credential-is-redacted-from-traces-test
-  (testing "GHY-4157: the credential rides tool-result `_meta`, and `call-tool` records the whole result into
-            the eval trace. Recording it verbatim parks a live 5-minute authenticator in trace files and the
-            superuser-readable ai-tracing API. v1 strips the same channel before tracing
-            (`mcp.resources/redact-ui-credential`); the transport's HTML scrub does not reach tool results."
-    (let [recorded (atom [])]
-      (mt/with-dynamic-fn-redefs [ait/record! (fn [m] (swap! recorded conj m))]
-        (let [{:keys [result]}
-              (mt/with-current-user (mt/user->id :crowberto)
-                (registry/call-tool #{"agent:query:run"}
-                                    (mcp.session/create! (mt/user->id :crowberto) nil)
-                                    "refresh_ui_credential"
-                                    {}
-                                    {:supports-mcp-ui? true}))]
-          (testing "the caller still gets the credential"
-            (is (some? (get-in result [:_meta :com.metabase/mcp-apps :credential]))))
-          (testing "but the trace does not"
-            (let [traced (keep :ai/tool-output @recorded)]
-              (is (seq traced) "the tool output must actually be recorded, or this proves nothing")
-              (is (not-any? #(get-in % [:_meta :com.metabase/mcp-apps]) traced)))))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4157: the credential rides tool-result `_meta`, and `call-tool` records the whole result into
+              the eval trace. Recording it verbatim parks a live 5-minute authenticator in trace files and the
+              superuser-readable ai-tracing API. v1 strips the same channel before tracing
+              (`mcp.resources/redact-ui-credential`); the transport's HTML scrub does not reach tool results."
+      (let [recorded (atom [])]
+        (mt/with-dynamic-fn-redefs [ait/record! (fn [m] (swap! recorded conj m))]
+          (let [{:keys [result]}
+                (mt/with-current-user (mt/user->id :crowberto)
+                  (registry/call-tool #{"agent:query:run"}
+                                      (mcp.session/create! (mt/user->id :crowberto) nil)
+                                      "refresh_ui_credential"
+                                      {}
+                                      {:supports-mcp-ui? true
+                                       :request-context  {:oauth-access-token-id token-id}}))]
+            (testing "the caller still gets the credential"
+              (is (some? (get-in result [:_meta :com.metabase/mcp-apps :credential]))))
+            (testing "but the trace does not"
+              (let [traced (keep :ai/tool-output @recorded)]
+                (is (seq traced) "the tool output must actually be recorded, or this proves nothing")
+                (is (not-any? #(get-in % [:_meta :com.metabase/mcp-apps]) traced))))))))))
 
 (deftest ui-credential-is-not-a-general-session-test
-  (testing "GHY-4400: the UI credential used to be stamped `::scope/unrestricted`, and then `::scope/mcp-ui`
-            over a route allowlist that included `/api/user/current` — an inventory of what the embedded app
-            happened to call rather than a decision about what the credential should reach. That made
-            `refresh_ui_credential` a scope-escalation primitive: a token granted only `agent:query:run` is
-            refused the profile, but the credential minted from it was served it.
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4400: the UI credential used to be stamped `::scope/unrestricted`, and then `::scope/mcp-ui`
+              over a route allowlist that included `/api/user/current` — an inventory of what the embedded app
+              happened to call rather than a decision about what the credential should reach. That made
+              `refresh_ui_credential` a scope-escalation primitive: a token granted only `agent:query:run` is
+              refused the profile, but the credential minted from it was served it.
 
-            The credential now authenticates a purpose-built surface only. It still carries `::scope/mcp-ui`,
-            which satisfies no endpoint's declared scope, and `:token-scopes-checked` is set only where the
-            credential's signed scope claim covers the route — so anything off the surface, or on it without
-            the scope, fails closed instead of arriving as the user."
-    (mcp.ui-resource/with-fallback-template
-      (v2.tu/do-with-bearer-token!
-       v2.tu/all-scopes
-       (fn [auth]
-         (let [session-id (initialize-ui-client! auth)
-               credential (-> (mcp-request auth
-                                           (jsonrpc-request "tools/call"
-                                                            {:name "refresh_ui_credential" :arguments {}})
-                                           {"mcp-session-id" session-id})
-                              (get-in [:body :result :_meta :com.metabase/mcp-apps :credential]))
-               headers    {"x-metabase-mcp-ui-auth" credential}]
-           (is (some? credential) "the tool must hand back a credential, or this proves nothing")
-           (testing "the profile the escalation exposed is no longer reachable"
-             (is (= 401 (:status (client/client-full-response :get 401 "user/current"
-                                                              {:request-options {:headers headers}})))))
-           (testing "a route off the surface is refused, as before"
-             (is (= 401 (:status (client/client-full-response :get 401 "collection"
-                                                              {:request-options {:headers headers}})))))
-           (testing "and the iframe still boots, on the endpoint built for it"
-             (is (= 200 (:status (client/client-full-response
-                                  :get 200 "embed-mcp/bootstrap"
-                                  {:request-options {:headers (assoc headers "mcp-session-id" session-id)}})))))
-           (testing "the request it authenticates is stamped `::scope/mcp-ui`, never unrestricted"
-             (let [info (#'mw.session/current-user-info-for-mcp-ui-credential
-                         (:mcp-ui-credentials mcp.http-handler/options)
-                         {:request-method :get
-                          :uri            "/api/embed-mcp/bootstrap"
-                          :headers        {"x-metabase-mcp-ui-auth" credential}})]
-               (is (= #{:metabase.api.macros.scope/mcp-ui} (:token-scopes info))
-                   "a credential must not carry the unrestricted sentinel")
-               (is (true? (:token-scopes-checked info))
-                   "the stamp must be non-nil AND checked, or `ensure-scopes-checked` refuses the iframe")))
-           (testing "a route the credential's scope claim does not cover is authenticated but not scope-checked"
-             (is (false? (:token-scopes-checked
-                          (#'mw.session/current-user-info-for-mcp-ui-credential
+              The credential now authenticates a purpose-built surface only. It still carries `::scope/mcp-ui`,
+              which satisfies no endpoint's declared scope, and `:token-scopes-checked` is set only where the
+              credential's signed scope claim covers the route — so anything off the surface, or on it without
+              the scope, fails closed instead of arriving as the user."
+      (mcp.ui-resource/with-fallback-template
+        (v2.tu/do-with-bearer-token!
+         v2.tu/all-scopes
+         (fn [auth]
+           (let [session-id (initialize-ui-client! auth)
+                 credential (-> (mcp-request auth
+                                             (jsonrpc-request "tools/call"
+                                                              {:name "refresh_ui_credential" :arguments {}})
+                                             {"mcp-session-id" session-id})
+                                (get-in [:body :result :_meta :com.metabase/mcp-apps :credential]))
+                 headers    {"x-metabase-mcp-ui-auth" credential}]
+             (is (some? credential) "the tool must hand back a credential, or this proves nothing")
+             (testing "the profile the escalation exposed is no longer reachable"
+               (is (= 401 (:status (client/client-full-response :get 401 "user/current"
+                                                                {:request-options {:headers headers}})))))
+             (testing "a route off the surface is refused, as before"
+               (is (= 401 (:status (client/client-full-response :get 401 "collection"
+                                                                {:request-options {:headers headers}})))))
+             (testing "and the iframe still boots, on the endpoint built for it"
+               (is (= 200 (:status (client/client-full-response
+                                    :get 200 "embed-mcp/bootstrap"
+                                    {:request-options {:headers (assoc headers "mcp-session-id" session-id)}})))))
+             (testing "the request it authenticates is stamped `::scope/mcp-ui`, never unrestricted"
+               (let [info (#'mw.session/current-user-info-for-mcp-ui-credential
                            (:mcp-ui-credentials mcp.http-handler/options)
-                           {:request-method :post
-                            :uri            "/api/dataset"
-                            :headers        {"x-metabase-mcp-ui-auth"
-                                             (mcp.session/issue-ui-credential
-                                              session-id (mt/user->id :crowberto) #{"agent:content:read"})}})))))))))))
+                           {:request-method :get
+                            :uri            "/api/embed-mcp/bootstrap"
+                            :headers        {"x-metabase-mcp-ui-auth" credential}})]
+                 (is (= #{:metabase.api.macros.scope/mcp-ui} (:token-scopes info))
+                     "a credential must not carry the unrestricted sentinel")
+                 (is (true? (:token-scopes-checked info))
+                     "the stamp must be non-nil AND checked, or `ensure-scopes-checked` refuses the iframe")))
+             (testing "a route the credential's scope claim does not cover is authenticated but not scope-checked"
+               (is (false? (:token-scopes-checked
+                            (#'mw.session/current-user-info-for-mcp-ui-credential
+                             (:mcp-ui-credentials mcp.http-handler/options)
+                             {:request-method :post
+                              :uri            "/api/dataset"
+                              :headers        {"x-metabase-mcp-ui-auth"
+                                               (mcp.session/issue-ui-credential
+                                                session-id (mt/user->id :crowberto) token-id #{"agent:content:read"})}}))))))))))))
 
 (deftest unauthenticated-discovery-test
   (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
@@ -1760,32 +1763,33 @@
               (is (string? (get-in response [:body :result :_meta :com.metabase/mcp-apps :credential])))))))))))
 
 (deftest ui-credential-honors-only-mcp-scopes-test
-  (testing "GHY-4942: the iframe credential reaches only what the MCP scopes it carries allow"
-    (let [native-query {:database (mt/id) :type "native" :native {:query "SELECT 1"}}
-          mbql-query   {:database (mt/id) :type "query" :query {:source-table (mt/id :venues) :limit 1}}
-          post         (fn [status credential query]
-                         (client/client-full-response
-                          :post status "dataset"
-                          {:request-options {:headers {"x-metabase-mcp-ui-auth" credential}}}
-                          query))]
-      (testing "GHY-4969: an mb:full token cannot open a session, so it cannot mint a credential"
-        (v2.tu/do-with-bearer-token!
-         #{"mb:full"}
-         (fn [headers]
-           (let [response (client/client-full-response :post 401 endpoint
-                                                       {:request-options {:headers headers}}
-                                                       (jsonrpc-request "initialize" mcp-app-ui-capabilities))]
-             (is (nil? (get-in response [:headers "Mcp-Session-Id"])))))))
-      (testing "agent:sql:execute is not an MCP scope, so it does not stand in for agent:sql:run"
-        (v2.tu/do-with-bearer-token!
-         v2.tu/all-scopes
-         (fn [auth]
-           (let [[session-id] (initialize! auth)
-                 credential   (mcp.session/issue-ui-credential session-id (mt/user->id :crowberto)
-                                                               #{"agent:query:run" "agent:sql:execute"})]
-             (is (re-find #"agent:sql:run" (str (:body (post 403 credential native-query)))))
-             (testing "while the agent:query:run it carries still runs MBQL"
-               (is (= 202 (:status (post 202 credential mbql-query))))))))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4942: the iframe credential reaches only what the MCP scopes it carries allow"
+      (let [native-query {:database (mt/id) :type "native" :native {:query "SELECT 1"}}
+            mbql-query   {:database (mt/id) :type "query" :query {:source-table (mt/id :venues) :limit 1}}
+            post         (fn [status credential query]
+                           (client/client-full-response
+                            :post status "dataset"
+                            {:request-options {:headers {"x-metabase-mcp-ui-auth" credential}}}
+                            query))]
+        (testing "GHY-4969: an mb:full token cannot open a session, so it cannot mint a credential"
+          (v2.tu/do-with-bearer-token!
+           #{"mb:full"}
+           (fn [headers]
+             (let [response (client/client-full-response :post 401 endpoint
+                                                         {:request-options {:headers headers}}
+                                                         (jsonrpc-request "initialize" mcp-app-ui-capabilities))]
+               (is (nil? (get-in response [:headers "Mcp-Session-Id"])))))))
+        (testing "agent:sql:execute is not an MCP scope, so it does not stand in for agent:sql:run"
+          (v2.tu/do-with-bearer-token!
+           v2.tu/all-scopes
+           (fn [auth]
+             (let [[session-id] (initialize! auth)
+                   credential   (mcp.session/issue-ui-credential session-id (mt/user->id :crowberto) token-id
+                                                                 #{"agent:query:run" "agent:sql:execute"})]
+               (is (re-find #"agent:sql:run" (str (:body (post 403 credential native-query)))))
+               (testing "while the agent:query:run it carries still runs MBQL"
+                 (is (= 202 (:status (post 202 credential mbql-query)))))))))))))
 
 (def ^:private scope-failure-paragraph
   (str "An auth error (\"re-authorization\", \"expired token\", \"insufficient scope\", \"Unauthorized\", \"tool "

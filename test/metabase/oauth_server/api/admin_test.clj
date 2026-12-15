@@ -64,6 +64,17 @@
           (is (= (:client_id client) (:client_id row)))
           (is (= (:id client) (:oauth_client_id row))))))))
 
+(deftest authorizations-show-client-names-as-users-see-them-test
+  (testing "A client's name is shown without invisible characters, and a blank one as none"
+    (mt/with-temp [:model/OAuthClient      overridden (merge (client-defaults) {:client_name "Notes \u202E ppA"})
+                   :model/OAuthClient      blank      (merge (client-defaults) {:client_name "   "})
+                   :model/OAuthClientEvent _          (event-defaults (:id overridden) "registered")
+                   :model/OAuthClientEvent _          (event-defaults (:id blank) "registered")]
+      (is (= ["Notes  ppA" nil]
+             (for [client [overridden blank]]
+               (-> (mt/user-http-request :crowberto :get 200 "oauth/authorizations" :client-id (:client_id client))
+                   :data first :client_name)))))))
+
 (deftest authorizations-decision-events-have-user-test
   (testing "Decision events expose the deciding user; registration events have no user"
     (mt/with-temp [:model/OAuthClient client (client-defaults)

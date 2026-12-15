@@ -203,7 +203,7 @@
   (let [user-id    (mt/user->id :crowberto)
         session-id (mcp.session/create! user-id nil)
         scopes     #{metabot.scope/agent-content-read metabot.scope/agent-query-run}
-        credential (mcp.session/issue-ui-credential session-id user-id scopes)]
+        credential (mcp.session/issue-ui-credential session-id user-id 1 scopes)]
     (testing "a fresh credential resolves to its user and MCP session"
       (is (=? {:uid user-id :sid session-id}
               (mcp.session/resolve-ui-credential credential))))
@@ -212,7 +212,7 @@
     (testing "expired credentials are rejected"
       (with-redefs [mcp.session/ui-credential-lifetime-seconds -1]
         (is (nil? (mcp.session/resolve-ui-credential
-                   (mcp.session/issue-ui-credential session-id user-id scopes))))))))
+                   (mcp.session/issue-ui-credential session-id user-id 1 scopes))))))))
 
 (deftest ui-credential-carries-minting-session-scopes-test
   (testing "GHY-4318: the credential authenticates as `::scope/mcp-ui`, which satisfies no endpoint's declared scope,
@@ -221,14 +221,14 @@
           session-id (mcp.session/create! user-id nil)
           scopes-of  (fn [token-scopes]
                        (:token-scopes (mcp.session/resolve-ui-credential
-                                       (mcp.session/issue-ui-credential session-id user-id token-scopes))))]
+                                       (mcp.session/issue-ui-credential session-id user-id 1 token-scopes))))]
       (testing "named scopes round-trip"
         (is (= #{metabot.scope/agent-content-read metabot.scope/agent-query-run}
                (scopes-of #{metabot.scope/agent-content-read metabot.scope/agent-query-run}))))
       (testing "GHY-4942: a session that holds no MCP scope cannot mint a credential at all"
         (doseq [token-scopes [nil #{} #{::scope/unrestricted} #{"*"} #{"agent:sql:execute"}]]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"cannot mint an MCP UI credential"
-                                (mcp.session/issue-ui-credential session-id user-id token-scopes))
+                                (mcp.session/issue-ui-credential session-id user-id 1 token-scopes))
               (pr-str token-scopes))))
       (testing "GHY-4942: an mb:full session mints from its MCP scopes, and the credential drops the sentinel"
         (is (= #{metabot.scope/agent-query-run}
