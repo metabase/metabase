@@ -1,7 +1,5 @@
 import { type Editor, Extension } from "@tiptap/core";
 
-import { checkNotNull } from "metabase/utils/types";
-
 import type { EditorContext } from "../context";
 
 const NAME = "filterBarEditorContext";
@@ -24,4 +22,4 @@ export const createEditorContext = <F>(context: EditorContext<F>) =>
 /** Returns the EditorContext associated with `editor` */
 export const getContext = <F = unknown>(editor: Editor): EditorContext<F> =>
   // editor storage is necessarily non-generic, hence cast is needed
-  checkNotNull(editor.storage[NAME].context) as EditorContext<F>;
+  editor.storage[NAME].context as EditorContext<F>;
