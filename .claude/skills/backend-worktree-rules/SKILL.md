@@ -144,9 +144,11 @@ describing the warehouse.
   top-level Field of a target takes the matched copy Field's warehouse columns, analysis and `active`. Copy rows are
   not rows of their own there. A worktree with no row in `remote_sync_worktree` reads no Table and no Field.
 - `:model/Table` and `:model/Field` leave the link columns out of the rows they read, and the change log, SerDes and the
-  audit log skip them; `metabase-enterprise.workspaces.db` reads and writes them on the tables, without the model hooks,
-  in `mdb/with-all-worktrees-scope`, which filters no row: it reads the rows of targets and of the copies of any
-  worktree together. The link writes only the copy's rows, in its transaction, for the Fields that the two Tables have
+  audit log skip them. `metabase-enterprise.workspaces.db` reads them on the tables, and the write functions of the two
+  models write them (`table/set-copy-links!`, `table/clear-copy-links!`, `field/set-copy-links!`,
+  `field/clear-copy-links-of-tables!`), both without the model hooks and in `mdb/with-all-worktrees-scope`, which
+  filters no row: the rows of targets and of the copies of any worktree are read and written together. The link writes
+  only the copy's rows, in its transaction, for the Fields that the two Tables have
   then: each top-level Field of the copy names the top-level Field of the target that sync matches to it by name
   (`sync/match-fields`: the exact name, then the lower-cased name, the active Field before a retired one), or none. One
   `UPDATE` with `CASE` per partition writes each table. The link marks the copy's Table active. The delete or repointing
