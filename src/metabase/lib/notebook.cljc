@@ -36,9 +36,11 @@
   The editor separately checks database features and whether the query has data.
   Negative stage numbers count from the end, and an out-of-range stage number throws.
 
-  - `:later-stage-fields` hides the Data step and its column selection after the first stage.
-  - `:after-ungrouped-summary` hides filters and summaries when the previous nonempty stage is an ungrouped summary.
-  - `:ungrouped-summary` hides sorting and limits on an ungrouped summary."
+  - `:later-stage-fields` hides `:data` and `:fields` after the first stage.
+  - `:after-ungrouped-summary` hides `:filters`, `:aggregation`, and `:breakout` after an ungrouped summary.
+  - `:ungrouped-summary` hides `:order-by` and `:limit` on an ungrouped summary.
+
+  The previous nonempty stage determines `:after-ungrouped-summary`. Other clause keywords return nil."
   [{:keys [stages] :as query} :- ::query
    stage-number               :- :int
    clause                     :- :keyword]
