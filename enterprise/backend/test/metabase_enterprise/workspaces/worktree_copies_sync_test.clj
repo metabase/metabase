@@ -7,6 +7,7 @@
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.conversion :as qc]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
+   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -49,11 +50,6 @@
    "CREATE SCHEMA \"mb__isolation_ws\""
    "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, TOTAL INT, EXTRA INT)"])
 
-(defn- in-worktree [worktree-id thunk]
-  (mt/with-current-user (mt/user->id :crowberto)
-    (mdb/with-worktree-scope worktree-id
-      (thunk))))
-
 (defn- order-columns
   "The active columns of ORDERS of `database` as this thread reads them, or nil when it lists no ORDERS."
   [database]
@@ -80,8 +76,8 @@
                                                             :status           :provisioned}]
          (try
            (sync/sync-database! (:id database))
-           (in-worktree wt #(do (copy.tu/remap! database "ORDERS")
-                                (copy.tu/sync-copy! database "ORDERS")))
+           (ws.tu/in-worktree wt #(do (copy.tu/remap! database "ORDERS")
+                                      (copy.tu/sync-copy! database "ORDERS")))
            (f database wt plain)
            (finally
              (sql-jdbc.conn/invalidate-worktree-pools! wt))))))))
@@ -90,11 +86,11 @@
   (do-with-worktree-copy!
    []
    (fn [database wt _plain]
-     (is (= #{"ID" "TOTAL" "EXTRA"} (in-worktree wt #(order-columns database))))
+     (is (= #{"ID" "TOTAL" "EXTRA"} (ws.tu/in-worktree wt #(order-columns database))))
      (copy.tu/exec! (:details database) "ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN ADDED INT")
      (run-job! (:id database))
      (testing "the worktree reads the new column of its copy"
-       (is (= #{"ID" "TOTAL" "EXTRA" "ADDED"} (in-worktree wt #(order-columns database)))))
+       (is (= #{"ID" "TOTAL" "EXTRA" "ADDED"} (ws.tu/in-worktree wt #(order-columns database)))))
      (testing "the default worktree reads the warehouse table, as before"
        (is (= #{"ID" "TOTAL"} (order-columns database)))))))
 
@@ -105,13 +101,13 @@
      (copy.tu/exec! (:details database) "DROP TABLE \"mb__isolation_ws\".PUBLIC__ORDERS")
      (run-job! (:id database))
      (testing "the worktree no longer lists the table whose copy is gone"
-       (is (nil? (in-worktree wt #(order-columns database)))))
+       (is (nil? (ws.tu/in-worktree wt #(order-columns database)))))
      (testing "the default worktree still lists it"
        (is (= #{"ID" "TOTAL"} (order-columns database))))
      (testing "a copy that a later change makes again is listed again"
        (copy.tu/exec! (:details database) "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, AGAIN INT)")
        (run-job! (:id database))
-       (is (= #{"ID" "AGAIN"} (in-worktree wt #(order-columns database))))))))
+       (is (= #{"ID" "AGAIN"} (ws.tu/in-worktree wt #(order-columns database))))))))
 
 (deftest a-table-that-no-transform-made-is-not-shown-test
   (do-with-worktree-copy!
@@ -129,15 +125,15 @@
    ["ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN SEG VARCHAR(10)"
     "INSERT INTO \"mb__isolation_ws\".PUBLIC__ORDERS (ID, TOTAL, EXTRA, SEG) VALUES (1, 1, 1, 'first')"]
    (fn [database wt _plain]
-     (let [seg-id (in-worktree wt #(t2/select-one-pk :model/Field
-                                                     :table_id (t2/select-one-pk :model/Table
-                                                                                 :db_id (:id database) :name "ORDERS")
-                                                     :name "SEG"))]
-       (is (= ["first"] (in-worktree wt #(copy.tu/list-values! seg-id))))
+     (let [seg-id (ws.tu/in-worktree wt #(t2/select-one-pk :model/Field
+                                                           :table_id (t2/select-one-pk :model/Table
+                                                                                       :db_id (:id database) :name "ORDERS")
+                                                           :name "SEG"))]
+       (is (= ["first"] (ws.tu/in-worktree wt #(copy.tu/list-values! seg-id))))
        (copy.tu/exec! (:details database) "UPDATE \"mb__isolation_ws\".PUBLIC__ORDERS SET SEG = 'second'")
        (run-job! (:id database))
        (testing "the worktree lists the values that its copy has now"
-         (is (= ["second"] (in-worktree wt #(copy.tu/list-values! seg-id)))))))))
+         (is (= ["second"] (ws.tu/in-worktree wt #(copy.tu/list-values! seg-id)))))))))
 
 (defn- warehouse-calls!
   "Call `thunk`, and return the number of connections it opened to a warehouse and of connection tests it made."
@@ -205,7 +201,7 @@
            (fn []
              (testing "the Database route, in a side worktree with a workspace, describes the worktree's copies"
                (is (= {:status "ok"} (post! wt (format "database/%d/sync_schema" (:id database)))))
-               (is (= #{"ID" "TOTAL" "EXTRA" "ADDED"} (in-worktree wt #(order-columns database))))
+               (is (= #{"ID" "TOTAL" "EXTRA" "ADDED"} (ws.tu/in-worktree wt #(order-columns database))))
                (testing "and runs no main sync"
                  (is (= 0 @main-syncs))
                  (is (= #{"ID" "TOTAL"} (order-columns database)))))
@@ -220,5 +216,34 @@
                         "ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN BY_TABLE INT")
          (let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")]
            (with-synchronous-quick-tasks! #(post! wt (format "table/%d/sync_schema" table-id)))
-           (is (= #{"ID" "TOTAL" "EXTRA" "ADDED" "BY_TABLE"} (in-worktree wt #(order-columns database))))
+           (is (= #{"ID" "TOTAL" "EXTRA" "ADDED" "BY_TABLE"} (ws.tu/in-worktree wt #(order-columns database))))
            (is (= #{"ID" "TOTAL"} (order-columns database)))))))))
+
+(deftest the-manual-sync-routes-describe-the-copies-of-the-default-worktree-of-a-workspace-instance-test
+  (testing "on a workspace instance, the routes in the default worktree sync the warehouse and then describe the
+            worktree's copies, as the job does"
+    (copy.tu/do-with-warehouse!
+     warehouse
+     (fn [database]
+       (sync/sync-database! (:id database))
+       (t2/update! :model/Database :id (:id database) {:settings {:database-workspace-schema "mb__isolation_ws"}})
+       (ws.tu/with-workspace-mode
+         (ws.tu/in-worktree mdb/default-worktree-id #(do (copy.tu/remap! database "ORDERS")
+                                                         (copy.tu/sync-copy! database "ORDERS")))
+         (testing "premise: the default worktree reads its copy"
+           (is (= #{"ID" "TOTAL" "EXTRA"} (order-columns database))))
+         (copy.tu/exec! (:details database)
+                        "ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN ADDED INT"
+                        "ALTER TABLE PUBLIC.ORDERS ADD COLUMN MAIN_ONLY INT")
+         (with-synchronous-quick-tasks!
+           #(mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" (:id database))))
+         (testing "the Database route describes the copy"
+           (is (= #{"ID" "TOTAL" "EXTRA" "ADDED"} (order-columns database))))
+         (testing "and syncs the warehouse"
+           (is (= #{"ID" "TOTAL" "MAIN_ONLY"} (mdb/with-stored-rows-scope (order-columns database)))))
+         (copy.tu/exec! (:details database) "ALTER TABLE \"mb__isolation_ws\".PUBLIC__ORDERS ADD COLUMN BY_TABLE INT")
+         (let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "ORDERS")]
+           (with-synchronous-quick-tasks!
+             #(mt/user-http-request :crowberto :post 200 (format "table/%d/sync_schema" table-id))))
+         (testing "the Table route describes the copy of that table"
+           (is (= #{"ID" "TOTAL" "EXTRA" "ADDED" "BY_TABLE"} (order-columns database)))))))))

@@ -271,12 +271,12 @@
                (mt/with-temp [:model/RemoteSyncWorktree {wt :id} {:branch (mt/random-name)}]
                  (try
                    (let [xf        (ws.tu/in-worktree wt #(t2/insert-returning-pk! :model/Transform
-                                                                             (transform-row db-id home-schema orders)))
+                                                                                   (transform-row db-id home-schema orders)))
                          orders-id (t2/select-one-pk :model/Table :db_id db-id :name orders)
                          _         (hand-workspace! wt db-id)
                          _         (is (= :succeeded (ws.tu/in-worktree wt #(run-transform! xf))))
                          place     (ws.tu/in-worktree wt #(ws.transform-hooks/workspace-transform-target
-                                                     db-id {:type :table :schema home-schema :name orders}))
+                                                           db-id {:type :table :schema home-schema :name orders}))
                          quoted    (fn [table-name]
                                      (apply sql.u/quote-name driver/*driver* :table
                                             (remove nil? [(:db place) (:schema place) table-name])))

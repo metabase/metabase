@@ -20,6 +20,7 @@
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schedules :as sync.schedules]
    [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.task.sync-database :as task.sync-database]
    [metabase.sync.task.sync-databases-trigger :as sync-databases-trigger]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing]
@@ -29,8 +30,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.core :as warehouses]
-   [metabase.warehouses.models.database :as database]
-   [metabase.workspaces.core :as workspaces])
+   [metabase.warehouses.models.database :as database])
   (:import
    (org.quartz
     JobDetail)))
@@ -104,15 +104,6 @@
               analyze-results (assoc :analyze-results analyze-results)
               refingerprint-results (assoc :refingerprint-results refingerprint-results))))))))
 
-(defn- sync-worktree-copies!
-  "Describe the copies of tables that the worktree of this thread has in its workspace for the Database with
-  `database-id`, when it has a workspace for it. Without one, one read of the app DB at most, and no warehouse
-  statement."
-  [database-id]
-  (when (workspaces/worktree-workspace? database-id)
-    (log/infof "Starting the sync of the copies of worktree %d for Database %d." (mdb/worktree-id) database-id)
-    (workspaces/sync-worktree-copies! database-id nil)))
-
 (defn- sync-and-analyze-database!
   "The sync and analyze database job in the worktree of this thread, as a function that can be used in a test: in the
   default worktree, the sync of the warehouse and then that of its copies; in another worktree, the sync of its
@@ -133,14 +124,14 @@
                            :job-context (pr-str job-context)}))))
 
       (mdb/non-default-worktree?)
-      (sync-worktree-copies! database-id)
+      (task.sync-database/sync-worktree-copies! database-id nil)
 
       (sync.db/database-stub? database-id)
       (log/warnf "Skipping scheduled sync for Database %d: it is a stub." database-id)
 
       :else
       (u/prog1 (sync-and-analyze-database*! database-id)
-        (sync-worktree-copies! database-id)))))
+        (task.sync-database/sync-worktree-copies! database-id nil)))))
 
 (task/defjob SyncAndAnalyzeDatabase
   "Sync and analyze the database, in each worktree"

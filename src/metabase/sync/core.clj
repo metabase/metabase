@@ -194,15 +194,23 @@
   [database-id :- ::lib.schema.id/database
    table       :- [:maybe [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]]
   (if (and (mdb/non-default-worktree?) (workspaces/worktree-workspace? database-id))
-    (let [worktree-id (mdb/worktree-id)
-          target      (some-> table (select-keys [:schema :name]))]
+    (let [worktree-id (mdb/worktree-id)]
       (quick-task/submit-task! #(mdb/with-worktree-scope worktree-id
-                                  (workspaces/sync-worktree-copies! database-id target)))
+                                  (workspaces/sync-worktree-copies! database-id table)))
       true)
     false))
 
+(mu/defn sync-worktree-copies! :- :nil
+  "Describe the copies of tables that the worktree of this thread has in its workspace for the Database with
+  `database-id`, when it has a workspace for it, as the Database's sync job does: every copy, or with `table`, a map
+  with the `:schema` and `:name` of a table, only the copy of that table."
+  [database-id :- ::lib.schema.id/database
+   table       :- [:maybe [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]]
+  (task.sync-database/sync-worktree-copies! database-id table))
+
 (mu/defn schedule-database-sync!
-  "Request a sync and analysis of the Database with `database-id`."
+  "Request a sync and analysis of the Database with `database-id`, and then the description of the copies that the
+  default worktree has of its tables ([[sync-worktree-copies!]])."
   [database-id :- ::lib.schema.id/database]
   (with-sync-rows
     (task.sync-database/schedule-database-sync! database-id)))
