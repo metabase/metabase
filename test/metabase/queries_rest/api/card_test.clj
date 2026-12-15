@@ -1386,10 +1386,10 @@
                                                :type        :model})]
             (is (= ["ID" "NAME"] (map norm (:result_metadata updated))))))))))
 
-(deftest ^:parallel updating-card-updates-metadata-4
+(deftest updating-card-updates-metadata-4
   (let [query (updating-card-updates-metadata-query)]
     (testing "You can update just the metadata"
-      (t2/with-transaction [_conn nil {:rollback-only true}]
+      (mt/with-model-cleanup [:model/Card]
         (let [card (mt/user-http-request :crowberto :post 200 "card"
                                          (card-with-name-and-query "card-name"
                                                                    query))]
