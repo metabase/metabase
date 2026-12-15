@@ -12,6 +12,7 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
+   [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
@@ -33,6 +34,10 @@
   SearchableModel]
  [search.debug
   diagnose]
+ [search.instrumentation
+  with-operation
+  with-permit-attempt
+  with-stage]
  [search.engine
   model-set]
  [search.impl
@@ -160,9 +165,7 @@
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
 
-(defn init-index!
-  "Ensure there is an index ready to be populated."
-  [& {:as opts}]
+(defn- init-index-logic! [opts]
   (search.engine/log-resolution!)
   (when-let [engines (seq (search.engine/active-engines))]
     (log/info "Initializing search indexes")
@@ -211,18 +214,28 @@
             (analytics/inc! :metabase-search/index-error)
             (throw e)))))))
 
+(defn init-index!
+  "Ensure there is an index ready to be populated.
+  Works in the default remote sync worktree, whichever one the caller works in."
+  [& {:as opts}]
+  ;; the indexes hold only the rows of the default worktree
+  (mdb/with-default-worktree-scope
+    (init-index-logic! opts)))
+
 (defn reindex!
   "Rebuild the search index.
   By default, stages a new index and activates it once populated.
   The active index keeps receiving updates meanwhile.
   With `:in-place? true`, empties and repopulates the active index instead.
   Runs asynchronously and returns a future.
-  Runs synchronously and returns a delivered promise when `:async?` is false or
-  [[search.ingestion/*force-sync*]] is true."
+  Runs synchronously and returns a delivered promise if `:async?` is false or [[search.ingestion/*force-sync*]] is true.
+  Works in the default remote sync worktree, whichever one the caller works in."
   [& {:keys [async?] :or {async? true} :as opts}]
   (let [f (fn []
             (try
-              (reindex-logic! opts)
+              ;; the indexes hold only the rows of the default worktree
+              (mdb/with-default-worktree-scope
+                (reindex-logic! opts))
               (catch Exception e
                 (log/errorf "Reindex failed: %s" (ex-message e))
                 (analytics/inc! :metabase-search/index-error)

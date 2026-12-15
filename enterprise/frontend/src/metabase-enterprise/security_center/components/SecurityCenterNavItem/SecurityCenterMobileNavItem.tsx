@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { AdminNavLink } from "metabase/nav/components/AdminNavbar/AdminNavLink";
+import { AdminNavLink } from "metabase/nav/components/AdminNavLink";
 import { Flex } from "metabase/ui";
 import * as Urls from "metabase/urls";
 

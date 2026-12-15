@@ -4,10 +4,12 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -68,6 +70,56 @@
       (is (false? (remote-sync/synced-changes? :model/Card card {:name "Card"})))
       (is (false? (remote-sync/synced-changes? :model/Card card {:view_count 10}))))))
 
+(deftest create-synced-collection-test
+  (let [create! (fn [user status body]
+                  (mt/user-http-request user :post status "collection" (merge {:name "Official"} body)))]
+    (mt/with-model-cleanup [:model/Collection]
+      (mt/with-premium-features #{:remote-sync}
+        (remote-sync.tu/with-remote-sync [url :read-write]
+          (testing "an admin creates a synced collection in the root"
+            (let [{:keys [id]} (create! :crowberto 200 {:is_remote_synced true})]
+              (is (=? {:is_remote_synced true :location "/"}
+                      (t2/select-one :model/Collection :id id)))))
+          (testing "a collection that doesn't ask to be synced is not"
+            (let [{:keys [id]} (create! :crowberto 200 {})]
+              (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id id)))))
+          (testing "anyone who can write the parent repeats the default value, and null is stored as the default"
+            (doseq [user  [:crowberto :rasta]
+                    value [false nil]]
+              (let [{:keys [id]} (create! user 200 {:is_remote_synced value})]
+                (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id id))))))
+          (testing "a synced collection can't be in a collection that isn't synced"
+            (mt/with-temp [:model/Collection unsynced {:name "Unsynced" :location "/"}]
+              (is (=? {:errors {:location string?}}
+                      (create! :crowberto 400 {:is_remote_synced true :parent_id (:id unsynced)})))))
+          (testing "only an admin sets whether a collection is synced"
+            (create! :rasta 200 {})
+            (create! :rasta 403 {:is_remote_synced true})))
+        (testing "no synced collection is created on a read-only instance"
+          (remote-sync.tu/with-remote-sync [url :read-only]
+            (create! :crowberto 200 {})
+            (create! :crowberto 403 {:is_remote_synced true})))))))
+
+(deftest update-synced-flag-test
+  (mt/with-temp [:model/Collection collection {:name "Unsynced" :is_remote_synced false :location "/"}]
+    (let [can-update? #(mi/can-update? (t2/hydrate collection :can_write) {:is_remote_synced %})]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (testing "only an admin changes whether a collection is synced"
+          (mt/with-test-user :crowberto
+            (is (true? (can-update? true))))
+          (mt/with-non-admin-groups-no-root-collection-perms
+            (mt/with-temp [:model/PermissionsGroup           group {}
+                           :model/PermissionsGroupMembership _     {:user_id (mt/user->id :rasta) :group_id (:id group)}]
+              (perms/grant-collection-readwrite-permissions! group collection)
+              (mt/with-test-user :rasta
+                (is (false? (can-update? true)))
+                (testing "but anyone who can write it repeats the stored value"
+                  (is (true? (can-update? false)))))))))
+      (testing "no collection becomes synced on a read-only instance"
+        (remote-sync.tu/with-remote-sync [url :read-only]
+          (mt/with-test-user :crowberto
+            (is (false? (can-update? true)))))))))
+
 (deftest transform-tag-create-test
   (testing "transform tags can't be created on read-only instance"
     (remote-sync.tu/with-remote-sync [url :read-only]
@@ -97,6 +149,49 @@
       (testing "unsynced content can be changed"
         (mt/user-http-request :crowberto :put 200 (str "card/" (:id other)) {:name "Renamed"})
         (is (= "Renamed" (t2/select-one-fn :name :model/Card :id (:id other))))))))
+
+(deftest always-synced-namespace-root-test
+  (mt/with-model-cleanup [:model/Collection]
+    (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
+                                             (when % [:namespace %])))
+          create-folder  #(mt/user-http-request :crowberto :post %1 "collection"
+                                                (cond-> {:name "New folder"} %2 (assoc :namespace %2)))]
+      (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
+        (testing (str "the root of the " collection-namespace " namespace")
+          (testing "is read-only where synced content is read-only"
+            (remote-sync.tu/with-remote-sync [url :read-only]
+              (is (false? (root-can-write collection-namespace)))
+              (create-folder 403 collection-namespace)))
+          (testing "is writable where synced content can be changed"
+            (remote-sync.tu/with-remote-sync [url :read-write]
+              (is (true? (root-can-write collection-namespace)))
+              (create-folder 200 collection-namespace)))))
+      (testing "the root of the default namespace stays writable where synced content is read-only"
+        (remote-sync.tu/with-remote-sync [url :read-only]
+          (is (true? (root-can-write nil)))
+          (create-folder 200 nil))))))
+
+(deftest content-writable-collection-ids-always-synced-namespace-root-test
+  (mt/with-test-user :crowberto
+    (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
+                                             (when % [:namespace %])))
+          root-writable? #(contains? (collection/content-writable-collection-ids
+                                      [nil] {:root-namespace (some-> % keyword)})
+                                     nil)]
+      (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
+        (testing (str "the root of the " collection-namespace " namespace")
+          (testing "is not among the content-writable ids where synced content is read-only, as its can_write says"
+            (remote-sync.tu/with-remote-sync [url :read-only]
+              (is (false? (root-can-write collection-namespace)))
+              (is (false? (root-writable? collection-namespace)))))
+          (testing "is among them where synced content can be changed"
+            (remote-sync.tu/with-remote-sync [url :read-write]
+              (is (true? (root-can-write collection-namespace)))
+              (is (true? (root-writable? collection-namespace)))))))
+      (testing "the root of the default namespace stays among them where synced content is read-only"
+        (remote-sync.tu/with-remote-sync [url :read-only]
+          (is (true? (root-can-write nil)))
+          (is (true? (root-writable? nil))))))))
 
 (deftest library-api-test
   (collections.tu/with-library-synced

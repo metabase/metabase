@@ -232,7 +232,7 @@
         (execute-ddl! [(format "DROP TABLE %s.%s" s t)
                        (format "DROP SCHEMA %s" s)])))))
 
-(deftest test-database-connection-test
+(deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
     (testing "can-test-database-connection works properly"
       ;; for whatever reason, :let-user-control-scheduling is the only "always available" option that goes into details
@@ -285,7 +285,7 @@
   (doto (File/createTempFile prefix ".jks")
     .deleteOnExit))
 
-(deftest ssl-store-properties-test
+(deftest ^:parallel ssl-store-properties-test
   (testing "SSL keystore and truststore properties are added as URL parameters"
     (let [keystore   (create-dummy-keystore "keystore")
           truststore (create-dummy-keystore "truststore")
@@ -313,11 +313,11 @@
           (.delete truststore)
           (.delete keystore))))))
 
-(deftest bytes-to-varbinary-test
+(deftest ^:parallel bytes-to-varbinary-test
   (is (= ["FROM_BASE64(?)" "YSBzdHJpbmc="]
          (sql/format (sql.qp/->honeysql :presto-jdbc (.getBytes "a string"))))))
 
-(deftest column->field-test
+(deftest ^:parallel column->field-test
   (testing "no field comment with blank column"
     (is (= {:name "foo"
             :database-type "integer"
@@ -399,3 +399,27 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel stage-ctes-presto-version-test
+  (testing "Stage CTEs only on Presto 0.272 and later: before 0.272 a `?` in a `WITH` binds in the wrong order (QUE-1294)"
+    (doseq [[version expected] [["0.295"       true]
+                                ["0.272"       true]
+                                ["0.272-edge4" true]
+                                ["1.0"         true]
+                                ["0.271"       false]
+                                ["0.215"       false]
+                                ["unknown"     false]]]
+      (testing (pr-str version)
+        ;; The JDBC driver records `[0 0]` as the semantic version, whatever the server version is.
+        (is (= expected
+               (driver/database-supports? :presto-jdbc :stage-ctes
+                                          {:dbms-version {:flavor           "Presto"
+                                                          :version          version
+                                                          :semantic-version [0 0]}})))))
+    (testing "No recorded version"
+      (is (false? (driver/database-supports? :presto-jdbc :stage-ctes {:dbms-version nil})))
+      (is (false? (driver/database-supports? :presto-jdbc :stage-ctes nil))))
+    (testing "The test database still uses stage CTEs"
+      (mt/test-driver :presto-jdbc
+        (is (true? (driver/database-supports? :presto-jdbc :stage-ctes
+                                              (lib.metadata/database (mt/metadata-provider)))))))))

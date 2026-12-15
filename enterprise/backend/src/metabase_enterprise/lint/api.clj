@@ -53,7 +53,7 @@
 (mr/def ::result
   "One error or warning; `entity_id` keys into `entities`."
   [:map {:closed true}
-   [:ruleId    ::rule-id]
+   [:rule_id   ::rule-id]
    [:entity_id :string]
    [:message   :string]
    [:detail    [:maybe :string]]
@@ -124,7 +124,7 @@
 (mu/defn- result :- ::result
   [entity :- ::deps.findings/failed-entity
    error  :- ::deps.findings/error]
-  {:ruleId    (:type error)
+  {:rule_id   (:type error)
    :entity_id (:entity_id entity)
    :message   (message error)
    :detail    (:detail error)
@@ -132,7 +132,7 @@
 
 (mu/defn- untested-result :- ::result
   [{:keys [kind], entity-id :entity_id} :- ::data-testing/untested-subject]
-  {:ruleId    :no-tests
+  {:rule_id   :no-tests
    :entity_id entity-id
    :message   (str "The " kind " has no tests")
    :detail    nil
@@ -152,14 +152,14 @@
   (let [results  (into (vec (for [entity failed, error (:errors entity)] (result entity error)))
                        (map untested-result)
                        untested)
-        counts   (frequencies (map #(get-in rules [(:ruleId %) :severity]) results))
+        counts   (frequencies (map #(get-in rules [(:rule_id %) :severity]) results))
         entities (into {} (map entity-entry) (concat failed untested))]
     {:status   (if (:error counts) :failed :passed)
      :summary  {:errors   (:error counts 0)
                 :warnings (:warning counts 0)
                 :entities (count entities)}
      :entities entities
-     :rules    (select-keys rules (map :ruleId results))
+     :rules    (select-keys rules (map :rule_id results))
      :results  results}))
 
 (api.macros/defendpoint :post "/" :- ::report
