@@ -110,7 +110,8 @@ export function validateQuestionDefinition(input: QuestionDefinitionInput) {
     input,
     QUESTION_DEFINITION_KEYS,
     "Query definitions",
-    "Pass clauses as the dynamic query.",
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- names the SDK hooks, not the product
+    "Pass filters, aggregations, breakouts, orderBys and limit as the second argument of `useMetabaseQuery` or `useMetabaseQueryObject`.",
   );
 }
 

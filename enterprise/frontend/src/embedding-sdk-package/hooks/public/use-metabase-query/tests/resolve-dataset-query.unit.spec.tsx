@@ -1172,7 +1172,7 @@ describe("resolveDatasetQuery in a data app", () => {
       await expect(
         resolveDatasetQueryInBundle(createMockStore())(filteredDefinition),
       ).rejects.toThrow(
-        "Query definitions only support entityId, columns, enabled, but received filters. Pass clauses as the dynamic query.",
+        "Query definitions only support entityId, columns, enabled, but received filters. Pass filters, aggregations, breakouts, orderBys and limit as the second argument of `useMetabaseQuery` or `useMetabaseQueryObject`.",
       );
     });
   });
