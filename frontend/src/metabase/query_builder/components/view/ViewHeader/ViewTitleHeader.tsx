@@ -117,12 +117,12 @@ export function ViewTitleHeader({
   style,
 }: ViewTitleHeaderProps): React.JSX.Element {
   const isFormulaBarOpen = useIsFormulaBarOpen();
-  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
   const [
     areFiltersExpanded,
     { turnOn: expandFilters, turnOff: collapseFilters },
-  ] = useToggle(!isFilterBarEnabled && !question?.isSaved());
+  ] = useToggle(!question?.isSaved());
 
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
   const previousQuestion = usePrevious(question);
 
   const query = question.query();
