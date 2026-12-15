@@ -491,19 +491,13 @@
                                                     tool-name)
                                  :data         {:tool-name tool-name :scope scope}})))
 
-(defn- validated-args
-  "Return the coerced arguments or throw a validation error.
-  When supplied, `on-coerced` receives the arguments before validation, including those that fail it."
-  ([declaration arguments]
-   (validated-args declaration arguments identity))
-  ([{:keys [args]} arguments on-coerced]
-   (let [coerced (->> arguments
-                      (remove-null-fields args)
-                      (coerce-stringified-scalars args))]
-     (on-coerced coerced)
-     (when-let [message (invalid-arguments-message args coerced)]
-       (throw (validation-ex :invalid-arguments message)))
-     coerced)))
+(defn- check-args
+  "Return the coerced arguments and any validation error."
+  [{:keys [args]} arguments]
+  (let [coerced (->> arguments
+                     (remove-null-fields args)
+                     (coerce-stringified-scalars args))]
+    {:arguments coerced, :error (invalid-arguments-message args coerced)}))
 
 (defn- call-tool
   "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx` and one metadata provider cache for the
@@ -577,9 +571,12 @@
     (try
       (let [{:keys [declaration tool]} (or (get entries tool-name)
                                            (throw (unknown-tool-ex tool-name entries)))
-            checked                     (validated-args declaration args #(vreset! retry-args %))]
+            {:keys [arguments error]}   (check-args declaration args)]
+        (vreset! retry-args arguments)
+        (when error
+          (throw (validation-ex :invalid-arguments error)))
         (check-scope! declaration (:user-scope ctx))
-        (-> (call-tool tool checked ctx)
+        (-> (call-tool tool arguments ctx)
             (->> (checked-result tool-name))
             rendered-output))
       (catch Throwable e

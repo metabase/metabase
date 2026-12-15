@@ -513,11 +513,6 @@
                args)
     args))
 
-(defn- tool-call-arguments [arguments]
-  (if (unparsed-arguments arguments)
-    arguments
-    (perf/keywordize-keys (or (coerce-stringified-json arguments) {}))))
-
 (defn error-chunk
   "The AI SDK `:error` chunk for `error-text`, with the provider's `error` object when it sent one.
 
@@ -1166,37 +1161,41 @@
                              (= (:type chunk) :tool-output-available) (assoc ::duration-ms duration-ms)
                              (and trace-id
                                   (= (:type chunk) :tool-output-available)) (assoc ::trace-id trace-id))))
-              outcome  (let [{:keys [arguments]} (into {} (aisdk-xf) chunks)
-                             raw                 (::raw-arguments arguments)]
+              outcome  (let [{input :arguments} (into {} (aisdk-xf) chunks)
+                             raw                (::raw-arguments input)
+                             unparsed           (unparsed-arguments-outcome input)
+                             arguments          (if unparsed
+                                                  input
+                                                  (perf/keywordize-keys (or (coerce-stringified-json input) {})))]
                          ;; Valid JSON can set `::raw-arguments` too, to a value that isn't a string.
                          (when (string? raw)
                            (log/warn "Failed to parse tool arguments as JSON"
                                      {:tool-name    safe-name
                                       :tool-call-id tool-call-id
                                       :raw-len      (count raw)}))
-                         (if-not tool
+                         (cond
+                           (not tool)
                            (do (log/debugf "Tool call %s: unknown tool" tool-call-id)
                                (with-meta (tools.runtime/unknown-tool-outcome tool-name (keys tools))
-                                          {::tools.runtime/retry-args (tool-call-arguments arguments)}))
-                           ;; Checked before coercion: `coerce-stringified-json` would decode a
-                           ;; double-encoded `{::non-object-arguments "{…}"}` into an object and
-                           ;; garble the message.
-                           (or
-                            (unparsed-arguments-outcome arguments)
-                            (let [arguments (tool-call-arguments arguments)]
-                              (log/debug "Executing tool" {:tool-name safe-name})
-                              (when (ait/capture-active?)
-                                (ait/record! {:ai/tool-args arguments}))
-                              (try
-                                (binding [tools.shared/*tool-call-id* tool-call-id]
-                                  ((:fn tool) arguments))
-                                (catch Throwable e
-                                  ;; `invoke` does not throw. If something gets past it, pairing the
-                                  ;; call with a result still matters more than the diagnosis, so
-                                  ;; log it and report it the way `invoke` reports a failure.
-                                  (log/error e "Tool invocation escaped the runtime"
-                                             {:tool-name safe-name})
-                                  (tools.runtime/render (tools.error/classify e) (keys tools))))))))
+                                          {::tools.runtime/retry-args arguments}))
+
+                           unparsed unparsed
+
+                           :else
+                           (do
+                             (log/debug "Executing tool" {:tool-name safe-name})
+                             (when (ait/capture-active?)
+                               (ait/record! {:ai/tool-args arguments}))
+                             (try
+                               (binding [tools.shared/*tool-call-id* tool-call-id]
+                                 ((:fn tool) arguments))
+                               (catch Throwable e
+                                 ;; `invoke` does not throw. If something gets past it, pairing the
+                                 ;; call with a result still matters more than the diagnosis, so
+                                 ;; log it and report it the way `invoke` reports a failure.
+                                 (log/error e "Tool invocation escaped the runtime"
+                                            {:tool-name safe-name})
+                                 (tools.runtime/render (tools.error/classify e) (keys tools)))))))
               results  (collect-tool-result tool-call-id tool-name outcome)]
           (when (ait/capture-active?)
             (ait/record! {:ai/tool-output results}))

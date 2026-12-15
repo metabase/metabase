@@ -541,17 +541,6 @@
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
 
-(deftest repeated-failure-in-chat-test
-  (mt/as-admin
-    (let [responses (mapv (fn [n]
-                            [{:type      :tool-input
-                              :id        (str "t" n)
-                              :function  "load_skill"
-                              :arguments {:ids ["missing"]}}])
-                          (range 4))]
-      (is (=? {:llm-calls 3, :finish-reason :terminal-error}
-              (turn-outcome (run-turn! :internal "Find a table" responses)))))))
-
 (deftest repeated-failures-with-coerced-arguments-test
   (mt/as-admin
     (doseq [[tool args alternate]
@@ -561,7 +550,8 @@
              ["write_dashboard"
               {:ops [{"op" "add_text", "id" -1}]}
               {:ops [{"op" "add_text", "id" -1, "markdown" nil}]}]
-             ;; An unknown tool has no schema, but the model can still double-encode JSON.
+             ;; The model can double-encode JSON for both known and unknown tools.
+             ["load_skill"  {:ids ["missing"]} {:ids "[\"missing\"]"}]
              ["unavailable" {:ids ["missing"]} {:ids "[\"missing\"]"}]]]
       (testing tool
         (let [inputs    [args alternate args]
@@ -577,31 +567,25 @@
 
 (deftest repeated-skill-failure-test
   (mt/as-admin
-    (let [response (fn [n ids]
+    (let [response (fn [n id]
                      [(merge {:type :tool-input, :id (str "t" n)}
-                             (if ids
-                               {:function "load_skill", :arguments {:ids ids}}
+                             (if id
+                               {:function "load_skill", :arguments {:ids [id]}}
                                {:function "ask_for_sql_clarification", :arguments {:question "Which table?"}}))])
           run      (fn [ids]
                      (run-turn! :sql "Write a query" (mapv response (range) ids)
                                 :context {:capabilities    ["permission:write_sql_queries"]
                                           :user_is_viewing sql-editor-viewing}))]
       (testing "three rejected loads end the turn without another model call (BOT-3019)"
-        (let [turn (run (repeat 4 ["create-sql-query"]))]
+        (let [turn (run (repeat 4 "create-sql-query"))]
           (is (=? {:llm-calls 3, :finish-reason :terminal-error, :text #"(?s).*same step failed repeatedly.*"}
                   (turn-outcome turn)))
           (is (= 3 (count (filter #(and (= :tool-output (:type %))
                                         (str/includes? (get-in % [:result :output]) "already in the system prompt"))
                                   (:parts turn)))))))
-      (testing "an array and the same array encoded as a string reach the tool as identical arguments"
-        (let [ids  ["create-sql-query"]
-              turn (run [ids "[\"create-sql-query\"]" ids])]
-          (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
-          (is (= [ids "[\"create-sql-query\"]" ids]
-                 (keep #(get-in % [:arguments :ids]) (:parts turn))))))
       (testing "changing arguments resets the count and the model can recover"
         (is (=? {:llm-calls 5, :finish-reason :terminal-tool}
-                (turn-outcome (run [["missing"] ["missing"] ["read-resource"] ["read-resource"] nil]))))))))
+                (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
 
 (defn- failed-call [id tool]
   [{:type      :tool-input

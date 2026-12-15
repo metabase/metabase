@@ -19,17 +19,11 @@
   "The failure repeats at most this many characters of the requested ID, which the model supplies."
   100)
 
-(defn- loadable-skill-ids
-  "The IDs of the skills the current request may load, sorted."
-  []
-  (->> (skills/all-skills)
-       (filter skills/skill-loadable?)
-       (map (comp name :id))
-       sort
-       vec))
-
 (defn- availability-text []
-  (let [loadable (loadable-skill-ids)]
+  (let [loadable (->> (skills/all-skills)
+                      (filter skills/skill-loadable?)
+                      (map (comp name :id))
+                      sort)]
     (if (seq loadable)
       (str "Skill IDs you can load: " (str/join ", " loadable) ".")
       "No skills can be loaded here.")))
