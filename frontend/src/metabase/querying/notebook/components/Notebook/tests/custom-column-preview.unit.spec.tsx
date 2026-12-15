@@ -301,7 +301,7 @@ function getPreviewBodyRows() {
 }
 
 describe("Notebook > custom column preview", () => {
-  it("should preview a Run with the primary key, the inputs and the calculated columns, and show the first 10 rows", async () => {
+  it("should preview a Run with the primary key, the inputs and the calculated columns, and show 10 of the candidate rows", async () => {
     const candidateRows = Array.from({ length: 25 }, (_, index) => [
       index + 1,
       index,
@@ -652,6 +652,40 @@ function getRefreshButton() {
     { name: "Refresh" },
   );
 }
+
+describe("Notebook > custom column preview > sample", () => {
+  it("should show the same rows in the same order when the same result loads again", async () => {
+    setup({
+      query: createOrdersQuery(),
+      getDataset: () =>
+        createDataset(
+          ORDERS_PREVIEW_COLUMNS,
+          Array.from({ length: 40 }, (_, index) => [
+            index + 1,
+            index,
+            index % 4,
+            (index % 3) * 2,
+          ]),
+        ),
+    });
+    const previewButton = within(
+      screen.getByTestId("step-expression-0-0"),
+    ).getByTestId("step-preview-button");
+
+    await userEvent.click(previewButton);
+    await screen.findByTestId("custom-column-preview-table");
+    const firstIds = getShownIds();
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByLabelText("close icon"),
+    );
+    await userEvent.click(previewButton);
+    await waitFor(() => expect(getPreviewQueries()).toHaveLength(2));
+    await screen.findByTestId("custom-column-preview-table");
+
+    expect(firstIds).toHaveLength(10);
+    expect(getShownIds()).toEqual(firstIds);
+  });
+});
 
 describe("Notebook > custom column preview > refresh", () => {
   it("should dim the rows when the draft changes, and run the draft on Refresh", async () => {
