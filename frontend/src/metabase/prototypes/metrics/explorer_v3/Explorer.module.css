@@ -585,7 +585,14 @@
   padding-top: var(--mantine-spacing-xs);
 }
 
-/* A non-admin's definition: the pills as they are, nothing to click. */
+/* A non-admin's definition: the bar and its pills as they are, nothing to click.
+   The gaps stand in for the editable bar's click targets between tokens. */
+.readOnly {
+  column-gap: var(--token-gap);
+  padding-inline: calc(0.75rem + var(--token-gap));
+  cursor: default;
+}
+
 .readOnly .pill,
 .readOnly .pill:hover {
   padding-right: 0.25rem;
