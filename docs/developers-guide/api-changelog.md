@@ -127,6 +127,17 @@ summary: Breaking changes to the Metabase API, listed by release.
   reads a column that the test's inputs do not declare. Each such test adds a result with the rule `test-refusal`,
   whose severity is `error`, so a report that passed before can now have `status` `failed`.
 
+## Metabase 0.66.2
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
+
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
@@ -173,15 +184,6 @@ summary: Breaking changes to the Metabase API, listed by release.
   the `official-collection/library` weight of the `official-collection` ranker, in place of `official-collection/official`
   and never with it. `PUT /api/search/weights` returns `400 Bad Request` for `library`, and a stored `library` override
   no longer applies.
-
-- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
-  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
-
-- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
-  non-admins. See the 0.67.0 entry.
-
-- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
-  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
@@ -418,7 +420,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   from the corresponding successful unsubscribe response. Send that token within five minutes. The email
   link's `hash` can still be used to unsubscribe.
 
-## Metabase 0.65.10
+## Metabase 0.65.11
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
   access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
@@ -435,7 +437,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   `409 Conflict` instead of `403 Forbidden`. The message, "A table with that name already exists.", is unchanged.
   `403` remains the answer when the user lacks permission.
 
-## Metabase 0.64.12
+## Metabase 0.64.13
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
   access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
@@ -540,7 +542,7 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/slack/bug-report`: `diagnosticInfo.reporter` is now a boolean and bug reporting must be enabled. See the
   0.64.0 entry.
 
-## Metabase 0.58.46
+## Metabase 0.58.47
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
   access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry,
