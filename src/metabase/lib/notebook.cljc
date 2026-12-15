@@ -31,6 +31,14 @@
   (some (fn [stage] (when (seq (lib.stage.util/stage-clause-keys stage)) stage))
         (rseq (subvec (vec stages) 0 index))))
 
+(def ^:private summary-following-clauses #{:aggregation :breakout :filters})
+
+(defn- clause-restriction [index stage previous-stage clause]
+  (cond
+    (#{:data :fields} clause)          (when (pos? index) :later-stage-fields)
+    (summary-following-clauses clause) (when (ungrouped-summary? previous-stage) :after-ungrouped-summary)
+    (#{:order-by :limit} clause)       (when (ungrouped-summary? stage) :ungrouped-summary)))
+
 (mu/defn step-restriction :- [:maybe ::step-restriction]
   "Return the reason this rule hides the step for `clause`, or nil if the rule permits it.
   The editor separately checks database features and whether the query has data.
@@ -44,13 +52,10 @@
   [{:keys [stages] :as query} :- ::query
    stage-number               :- :int
    clause                     :- :keyword]
-  (let [index (lib.util/canonical-stage-index query stage-number)]
-    (case clause
-      (:data :fields)                   (when (pos? index) :later-stage-fields)
-      (:aggregation :breakout :filters) (when (ungrouped-summary? (previous-stage-with-clauses stages index))
-                                          :after-ungrouped-summary)
-      (:order-by :limit)                (when (ungrouped-summary? (nth stages index)) :ungrouped-summary)
-      nil)))
+  (let [index          (lib.util/canonical-stage-index query stage-number)
+        previous-stage (when (summary-following-clauses clause)
+                         (previous-stage-with-clauses stages index))]
+    (clause-restriction index (nth stages index) previous-stage clause)))
 
 (defn- join-source-issues [stage path]
   ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
@@ -93,15 +98,21 @@
   Each diagnostic has a `:path` into the supplied query and a `:reason` keyword identifying the restriction.
   A `:rewrite` of `:remove-clause` means the clause can be removed without changing the result.
   The diagnostics cover inline join sources and stop at references to saved questions."
-  [{:keys [stages] :as query} :- ::query]
-  (into []
-        (mapcat (fn [[i stage]]
-                  (let [path [:stages i]]
-                    (concat
-                     (for [clause (sort (lib.stage.util/stage-clause-keys stage))
-                           :let [reason (step-restriction query i clause)]
-                           :when reason]
-                       (cond-> {:path (conj path clause), :reason reason}
-                         (redundant-clause? stage clause reason) (assoc :rewrite :remove-clause)))
-                     (join-source-issues stage path)))))
-        (map-indexed vector stages)))
+  [{:keys [stages]} :- ::query]
+  (loop [index          0
+         remaining      (seq stages)
+         previous-stage nil
+         diagnostics    []]
+    (if-let [[stage & more] remaining]
+      (let [clauses       (sort (lib.stage.util/stage-clause-keys stage))
+            path          [:stages index]
+            hidden        (for [clause clauses
+                                :let [reason (clause-restriction index stage previous-stage clause)]
+                                :when reason]
+                            (cond-> {:path (conj path clause), :reason reason}
+                              (redundant-clause? stage clause reason) (assoc :rewrite :remove-clause)))]
+        (recur (inc index)
+               more
+               (if (seq clauses) stage previous-stage)
+               (into diagnostics (concat hidden (join-source-issues stage path)))))
+      diagnostics)))
