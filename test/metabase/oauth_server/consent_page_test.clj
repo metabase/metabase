@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.oauth-server.consent-page :as consent-page]
+   [metabase.oauth-server.display :as display]
    [metabase.test :as mt]
    [metabase.util.fonts :as u.fonts]))
 
@@ -144,6 +145,7 @@
      {:client-name  "Test App"
       :oauth-params (cond-> {:response_type "code" :client_id "abc123"}
                       redirect-uri (assoc :redirect_uri redirect-uri))
+      :redirects-to (display/redirect-destinations (some-> redirect-uri vector))
       :nonce        "test-nonce"
       :csrf-token   "test-csrf"})))
 
@@ -156,9 +158,24 @@
     (let [html (render-with-redirect-uri! "https://evil.example@good.example/cb")]
       (is (re-find #"<strong>good\.example</strong>" html))
       (is (not (re-find #"<strong>evil\.example" html)))))
-  (testing "no destination row when there is no meaningful host (custom-scheme native redirect)"
-    (let [html (render-with-redirect-uri! "com.example.app:/oauth2redirect")]
-      (is (not (re-find #"Redirects to" html)))))
+  (testing "a loopback or private-use scheme redirect is shown as an app on the user's device, as Connected apps shows it"
+    (doseq [redirect-uri ["http://127.0.0.1:8765/callback"
+                          "http://localhost/callback"
+                          "com.example.app:/oauth2redirect"]]
+      (is (re-find #"<p class=\"destination\">Redirects to an app on your device</p>"
+                   (render-with-redirect-uri! redirect-uri))
+          redirect-uri)))
+  (testing "a scheme through which a browser opens a website is shown by its scheme and host, not as an app"
+    (doseq [[redirect-uri shown] [["x-safari-https://evil.example/cb"              "x-safari-https://evil.example"]
+                                  ["googlechrome://evil.example/cb"                "googlechrome://evil.example"]
+                                  ["microsoft-edge-https://evil.example/cb"        "microsoft-edge-https://evil.example"]
+                                  ["firefox://open-url?url=https://evil.example"   "firefox://open-url"]
+                                  ["intent://evil.example/cb"                      "intent://evil.example"]
+                                  ["ftp://evil.example/cb"                         "ftp://evil.example"]
+                                  ["cursor://anysphere.cursor-mcp/oauth/callback" "cursor://anysphere.cursor-mcp"]]]
+      (is (str/includes? (render-with-redirect-uri! redirect-uri)
+                         (str "<p class=\"destination\">Redirects to <strong>" shown "</strong></p>"))
+          redirect-uri)))
   (testing "no destination row when redirect_uri is absent"
     (is (not (re-find #"Redirects to" (render-with-redirect-uri! nil))))))
 

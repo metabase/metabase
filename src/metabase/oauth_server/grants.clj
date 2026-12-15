@@ -110,4 +110,4 @@
   (t2/with-transaction [_conn]
     (when (oauth-server.db/grant-revoked? user-id client-id)
       (revoke-tokens! user-id client-id))
-    (client-event/record-decision! user-id client-id true)))
+    (client-event/record-approval! user-id client-id)))

@@ -45,12 +45,18 @@
   [client-id :- :string]
   (record-event! nil client-id "registered"))
 
-(mu/defn record-decision!
-  "Record an `approved` or `denied` event for `client-id` (the OAuth UUID), made by `user-id`."
-  [user-id   :- [:maybe ::lib.schema.id/user]
-   client-id :- :string
-   approved? :- :boolean]
-  (record-event! user-id client-id (if approved? "approved" "denied")))
+(mu/defn record-approval!
+  "Record an `approved` event for `client-id` (the OAuth UUID), approved by `user-id`. It records only the event: an
+  approval goes through [[metabase.oauth-server.grants/approve-grant!]]."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (record-event! user-id client-id "approved"))
+
+(mu/defn record-denial!
+  "Record a `denied` event for `client-id` (the OAuth UUID), denied by `user-id`."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (record-event! user-id client-id "denied"))
 
 (mu/defn record-grant-revocation!
   "Record a `revoked` event for `client-id` (the OAuth UUID), revoked by `user-id`."
