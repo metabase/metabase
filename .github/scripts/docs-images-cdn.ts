@@ -29,6 +29,7 @@ export function rewriteMarkdown(
   text: string,
   mdRepoPath: string,
   urlByRepoPath: Map<string, string>,
+  sizeByUrl: Map<string, ReturnType<typeof imageSize>>,
 ) {
   const resolve = (dest: string) => {
     const [, file, suffix] = dest.match(/^([^#?]*)(.*)$/)!;
@@ -78,12 +79,12 @@ export function rewriteMarkdown(
   const targetByUrl = new Map(
     [...urlByRepoPath].map(([target, url]) => [url, target]),
   );
-  const themed = String.raw`(https://cdn\.metabase\.com/[^\s"'()?#]+)[^\s"')]*#gh-(?:dark|light)-mode-only`;
-  for (const form of [
-    String.raw`(?<!\[)!\[(?:[^[\]]|\[[^\]]*\])*\]\(`,
-    String.raw`^ {0,3}\[[^\]]+\]:[ \t]*`,
-    String.raw`<img\s[^>]*?\bsrc\s*=\s*["']`,
-  ]) {
+  const cdnUrl = String.raw`(https://cdn\.metabase\.com/[^\s"'()?#]+)`;
+  const themed = String.raw`${cdnUrl}[^\s"')]*#gh-(?:dark|light)-mode-only`;
+  const inline = String.raw`!\[(?:[^[\]]|\[[^\]]*\])*\]\(`;
+  const definition = String.raw`^ {0,3}\[[^\]]+\]:[ \t]*`;
+  const html = String.raw`<img\s[^>]*?\bsrc\s*=\s*["']`;
+  for (const form of [String.raw`(?<!\[)${inline}`, definition, html]) {
     for (const [, url] of wrapped.matchAll(new RegExp(form + themed, "gim"))) {
       const target = targetByUrl.get(url);
       if (target) {
@@ -91,8 +92,26 @@ export function rewriteMarkdown(
       }
     }
   }
+  const sized = wrapped.replace(
+    new RegExp(
+      String.raw`(${inline}|${definition}|${html})${cdnUrl}(\?[^\s"')#]*)?`,
+      "gim",
+    ),
+    (match, before: string, url: string, query: string = "") => {
+      const size = sizeByUrl.get(url);
+      if (!size) {
+        return match;
+      }
+      const kept = query
+        .slice(1)
+        .split("&")
+        .filter((p) => !/^([wh]=|$)/.test(p));
+      const params = [...kept, `w=${size.width}`, `h=${size.height}`];
+      return `${before}${url}?${params.join("&")}`;
+    },
+  );
   return {
-    text: wrapped.replace(/\0(\d+)\0/g, (_, i) => code[Number(i)]),
+    text: sized.replace(/\0(\d+)\0/g, (_, i) => code[Number(i)]),
     used,
     missed,
   };
@@ -178,6 +197,12 @@ function main() {
   const urlByRepoPath = new Map(
     candidates.map((f) => [f, `https://cdn.metabase.com/${keyByFile.get(f)}`]),
   );
+  const sizeByUrl = new Map(
+    candidates.map((f) => [
+      urlByRepoPath.get(f)!,
+      imageSize(bytesByFile.get(f)!),
+    ]),
+  );
   const rewrites = new Map<string, string>();
   const used = new Set<string>();
   const missed: [string, string][] = [];
@@ -187,7 +212,7 @@ function main() {
   // The repo's GitHub front page shows a docs screenshot.
   for (const md of [...pages, "README.md"]) {
     const before = readFileSync(md, "utf8");
-    const after = rewriteMarkdown(before, md, urlByRepoPath);
+    const after = rewriteMarkdown(before, md, urlByRepoPath, sizeByUrl);
     after.used.forEach((f) => used.add(f));
     after.missed.forEach((f) => missed.push([md, f]));
     if (after.text !== before) {
