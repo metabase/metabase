@@ -24,6 +24,7 @@
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [trs]]
@@ -37,6 +38,7 @@
     PreparedStatement
     ResultSet
     ResultSetMetaData
+    SQLException
     Types)
    (java.time
     LocalDateTime
@@ -651,16 +653,22 @@
                        (comp (map :schema) (remove excluded-schemas))))
 
 (defn- have-select-privilege?
-  "Checks whether the connected user has permission to select from the given `table-name`, in the given `schema`.
-  Adapted from the legacy Presto driver implementation."
-  [driver conn schema table-name]
-  (try
-    (let [sql (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
-      ;; if the query completes without throwing an Exception, we can SELECT from this table
-      (jdbc/reducible-query {:connection conn} sql)
-      true)
-    (catch Throwable _
-      false)))
+  "Whether to keep `table-name` in `schema`. Drops it only when Presto says the table can't be read."
+  [driver ^Connection conn schema table-name]
+  (let [[sql] (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
+    (try
+      (with-open [stmt (sql-jdbc.execute/statement driver conn)]
+        (u.connection/set-query-timeout! stmt sql-jdbc.describe-database/*select-probe-query-timeout-seconds*)
+        (with-open [rs (.executeQuery stmt sql)]
+          (.next rs)))
+      true
+      (catch Exception e
+        ;; SYNTAX_ERROR (also a view whose source table was dropped) or PERMISSION_DENIED.
+        (if (contains? #{1 4} (when (instance? SQLException e) (.getErrorCode ^SQLException e)))
+          (do (log/infof "Leaving out %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))
+              false)
+          (do (log/warnf "Keeping %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))
+              true))))))
 
 (defmethod driver/describe-database* :presto-jdbc
   [driver database]
