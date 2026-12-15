@@ -1,8 +1,5 @@
-## A Table's required filter, a field that every new query on the Table filters, with an optional default value, and
-## its default segment, which new questions on the Table start with. metabase_table holds the required filter, and
-## metabase_table_user_settings records what a user set. The default segment is held only in
-## metabase_table_user_settings, since metabase_table, which is not scoped to a remote sync worktree, holds no foreign
-## key to synced content. v_worktree_table reads the required filter from the settings of each worktree.
+## A Table's required filter and default segment. The default segment is held only in metabase_table_user_settings:
+## metabase_table is not scoped to a remote sync worktree, so it holds no foreign key to synced content.
 
 databaseChangeLog:
   - changeSet:
@@ -42,7 +39,7 @@ databaseChangeLog:
               - column:
                   name: required_filter_set_at
                   type: ${timestamp_type}
-                  remarks: When the required filter Field was last set or changed, or NULL when the Table has none
+                  remarks: When the required filter Field was last set or changed, or NULL if it never was
 
   - changeSet:
       id: q3kw3e
