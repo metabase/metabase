@@ -6,7 +6,7 @@
   selects the pages ([[excluded-prefixes]], [[snippet-path?]]). When Metabase runs from source, the doctor reads the
   repo's `docs/` folder.
 
-  The search ranks sections, not whole pages: each `##` and `###` heading starts a section. A hit names its section as
+  The search ranks sections, not whole pages: each heading of level 2 to 6 starts a section. A hit names its section as
   `path#anchor`, so the model can read that section directly. The index is built once, on first use, and stays in
   memory."
   (:require
@@ -23,6 +23,8 @@
    [metabase.util.yaml :as yaml])
   (:import
    (java.io IOException)
+   (java.net URLDecoder)
+   (java.nio.charset StandardCharsets)
    (java.nio.file FileVisitOption Files Path)
    (java.util.regex Pattern)))
 
@@ -156,14 +158,17 @@
 
 (defn- root-links
   "`text` of the page at `path` with each relative link to a Markdown file, inline (`[Name](../x.md#a)`) or as a
-  reference (`[label]: ../x.md`), as the path from the docs root, so that `read_doc` accepts the links of the text
-  that it returns."
+  reference (`[label]: ../x.md`), as the path from the docs root, and each link to a section of the same page
+  (`[Name](#a)`) as `path#a`, so that `read_doc` accepts the links of the text that it returns."
   [path text]
-  (str/replace text #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.md)(?=[#)\s]|$)"
-               (fn [[match prefix link]]
-                 (if-let [resolved (resolve-link path link)]
-                   (str prefix resolved)
-                   match))))
+  (-> text
+      (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.md)(?=[#)\s]|$)"
+                   (fn [[match prefix link]]
+                     (if-let [resolved (resolve-link path link)]
+                       (str prefix resolved)
+                       match)))
+      (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)#"
+                   (fn [[_ prefix]] (str prefix path "#")))))
 
 (defn- frontmatter-title
   "The `title` of the frontmatter of the page at `path`, or nil. Frontmatter that is not valid YAML gives nil and a
@@ -176,8 +181,8 @@
       nil)))
 
 (def ^:private heading-re
-  "A Markdown heading of level 1 to 3, with an optional explicit anchor (`## Name {#anchor}`)."
-  #"^(#{1,3})\s+(.+?)\s*(?:\{#([^}]+)\})?\s*#*\s*$")
+  "A Markdown heading of level 1 to 6, with an optional explicit anchor (`## Name {#anchor}`)."
+  #"^(#{1,6})\s+(.+?)\s*(?:\{#([^}]+)\})?\s*#*\s*$")
 
 (defn- heading-text
   "The text of a heading without Markdown links, code marks and emphasis marks: `[Name](url)`, `[Name][label]` and
@@ -192,17 +197,17 @@
       str/trim))
 
 (defn- auto-anchor
-  "The anchor that the docs site (github-slugger) gives the text of a heading: lower case, only letters, digits,
-  spaces, `_` and `-`, and spaces as `-`."
+  "The anchor that the docs site (github-slugger) gives the text of a heading: lower case, only letters (also letters
+  that are not ASCII, such as `ã`), digits, spaces, `_` and `-`, and spaces as `-`."
   [text]
   (-> (u/lower-case-en text)
-      (str/replace #"[^a-z0-9 _-]" "")
+      (str/replace #"[^\p{L}\p{M}\p{N}\p{Pc} -]" "")
       (str/replace " " "-")))
 
 (defn- headings
   "The headings of `lines` outside code blocks, in order, each as `{:line index, :level n, :heading text, :anchor a}`.
-  The level-1 heading has no anchor. A repeated anchor gets `-1`, `-2` and so on, as on the docs site, where the
-  level-1 heading has an id too: after `# Setup`, a `## Setup` gets `setup-1`."
+  A repeated anchor gets `-1`, `-2` and so on, as on the docs site, where the level-1 heading has an id too: after
+  `# Setup`, a `## Setup` gets `setup-1`."
   [lines]
   (loop [[line & more] lines, index 0, in-code? false, seen {}, acc []]
     (if (nil? line)
@@ -214,7 +219,7 @@
                 text   (heading-text heading)
                 base   (or explicit (auto-anchor text))
                 n      (get seen base 0)
-                anchor (when (< 1 level) (if (zero? n) base (str base "-" n)))]
+                anchor (if (zero? n) base (str base "-" n))]
             (recur more (inc index) in-code? (assoc seen base (inc n))
                    (conj acc {:line index, :level level, :heading text, :anchor anchor})))
           (recur more (inc index) (if fence? (not in-code?) in-code?) seen acc))))))
@@ -281,7 +286,7 @@
 
 (defn- page-sections
   "The sections of a page with `lines`, `heads` from [[headings]] and `page-keys`, a map of the keys that each section
-  of the page shares. The first section is the text before the first `##` or `###` heading, with no anchor."
+  of the page shares. The first section is the text before the first heading of level 2 or more, with no anchor."
   [lines heads page-keys]
   (let [starts (vec (cons {:line 0, :level 1} (filter #(< 1 (:level %)) heads)))
         ends   (concat (map :line (rest starts)) [(count lines)])]
@@ -297,8 +302,20 @@
                    :heading-tokens (set (tokens heading))))
           (range) starts ends)))
 
+(defn- reference-definitions
+  "`{label [index line]}` for each reference definition of `lines`, such as `[sync]: databases/sync.md`. The label is
+  in lower case, because a reference matches its definition without regard to case."
+  [lines]
+  (into {}
+        (keep-indexed (fn [index line]
+                        (when-let [[_ label] (re-find #"^\[([^\]\n]+)\]:[ \t]*\S" line)]
+                          [(u/lower-case-en label) [index line]])))
+        lines))
+
 (defn- parse-page
-  "The page at `path` as `{:title :lines :sections}`. `files` are all the doc files, for the `include_file` tags.
+  "The page at `path` as `{:title :lines :refs :h1-anchor :sections}`. `files` are all the doc files, for the
+  `include_file` tags. `:refs` holds the reference definitions of the page ([[reference-definitions]]), and
+  `:h1-anchor` the anchor of its level-1 heading, which names the top of the page.
 
   Each section has these keys:
   - `:path`, `:title`, `:heading` and `:anchor`.
@@ -315,20 +332,36 @@
         title (or (frontmatter-title path frontmatter)
                   (some #(when (= 1 (:level %)) (:heading %)) heads)
                   path)]
-    {:title    title
-     :lines    lines
-     :sections (page-sections lines heads {:path         path
-                                           :title        title
-                                           :title-tokens (set (tokens title))
-                                           :path-tokens  (set (tokens path))})}))
+    {:title     title
+     :lines     lines
+     :refs      (reference-definitions lines)
+     :h1-anchor (some #(when (= 1 (:level %)) (:anchor %)) heads)
+     :sections  (page-sections lines heads {:path         path
+                                            :title        title
+                                            :title-tokens (set (tokens title))
+                                            :path-tokens  (set (tokens path))})}))
+
+(defn- sdk-type-page
+  "`[page-path title]` for the snippet of an SDK type: the docs site has a page `embedding/sdk/api/X.html` (TypeDoc
+  HTML) for the snippet `embedding/sdk/api/snippets/X.md`, and the snippets of the SDK link to it as
+  `embedding/sdk/api/X.md`. Nil for another path."
+  [path]
+  (when-let [[_ type-name] (re-matches #"embedding/sdk/api/snippets/([^/]+)\.md" path)]
+    [(str "embedding/sdk/api/" type-name ".md") type-name]))
 
 (defn- index-pages
   "The index of the pages in `files`, a map of `{relative-path text}`: `{path page}`, with each page from
-  [[parse-page]]. The snippets are not pages."
+  [[parse-page]]. The snippets are not pages, except the snippet of an SDK type ([[sdk-type-page]]), which `read_doc`
+  reads by its page path. Such a page has `:link-only? true`: the search skips it, because the pages that include it
+  hold its text."
   [files]
   (into {} (for [[path text] files
-                 :when (not (snippet-path? path))]
-             [path (parse-page files path text)])))
+                 :let  [[type-path type-name] (sdk-type-page path)]
+                 :when (or type-path (not (snippet-path? path)))]
+             (if type-path
+               [type-path (assoc (parse-page files type-path (str "---\ntitle: " type-name "\n---\n" text))
+                                 :link-only? true)]
+               [path (parse-page files path text)]))))
 
 (defn- load-index []
   (let [index (index-pages (read-files))]
@@ -415,6 +448,7 @@
         pages (docs-index)]
     (when (seq terms)
       (->> (vals pages)
+           (remove :link-only?)
            (mapcat :sections)
            (keep #(some->> (section-score % terms) (assoc % :score)))
            (sort-by (juxt (comp - :score) :path :start))
@@ -429,13 +463,24 @@
 
 ;;; ------------------------------------------------ Read ------------------------------------------------
 
+(defn- decode-anchor
+  "`anchor` with its percent-encoded characters decoded, as in a copied URL: `s%C3%A3o` gives `são`. `anchor` as it is
+  when it is not valid percent-encoding."
+  [anchor]
+  (try
+    (URLDecoder/decode (str/replace anchor "+" "%2B") StandardCharsets/UTF_8)
+    (catch IllegalArgumentException _
+      anchor)))
+
 (defn- normalize-path
   "`[path anchor]` of a page reference such as `docs/questions/start.md#filters`, `/questions/start.html`,
   `questions/start`, a docs site path such as `/docs/latest/questions/start.html`, or a metabase.com docs URL of any
-  version, also with a query string such as `?utm_source=product`. The anchor is nil when there is none."
+  version, also with a query string such as `?utm_source=product`. The anchor is nil when there is none. The path is
+  nil for a reference with only an anchor, such as `#filters`, because it does not name its page."
   [reference]
   ;; Each step removes one optional part, so a reference with any mix of the parts gives the same path.
   (let [[path anchor] (str/split (str/trim (str reference)) #"#" 2)
+        anchor        (some-> anchor not-empty decode-anchor)
         path          (-> path
                           (str/replace #"\?.*\z" "")
                           (str/replace #"^https?://" "")
@@ -445,24 +490,49 @@
                           (str/replace #"^(latest|v\d+\.\d+)(/|\z)" "")
                           (str/replace #"\.html$" ".md"))]
     [(cond
-       (or (str/blank? path) (str/ends-with? path "/")) (str path "README.md")
-       (str/ends-with? path ".md")                       path
-       :else                                             (str path ".md"))
-     (not-empty anchor)]))
+       (and (str/blank? path) anchor (str/starts-with? (str/trim (str reference)) "#")) nil
+       (or (str/blank? path) (str/ends-with? path "/"))                                (str path "README.md")
+       (str/ends-with? path ".md")                                                     path
+       :else                                                                           (str path ".md"))
+     anchor]))
+
+(defn- used-definitions
+  "The lines of the definitions of `refs` ([[reference-definitions]]) that `text` uses, in the order of their first
+  use, without the definitions of the lines from `start` to `end`, which `text` holds."
+  [refs text start end]
+  (->> (re-seq #"\]\[([^\]\n]+)\]|\[([^\]\n]+)\](?:\[\])?(?![(\[:])" text)
+       (keep (fn [[_ full-label label]]
+               (get refs (u/lower-case-en (or full-label label)))))
+       distinct
+       (remove (fn [[index]] (<= start index (dec end))))
+       (map second)))
 
 (defn- section-text
   "The text of `section` with its subsections. The plans blockquotes of the sections that hold it come first, because a
   plan requirement at the top of a page applies to each of its sections. The text before the first heading holds each
-  section."
-  [{:keys [lines sections]} {:keys [start outer-end]}]
-  (let [plans (for [holder sections
-                    :when  (< (:start holder) start (:outer-end holder))
-                    line   (subvec lines (:start holder) (:end holder))
-                    :when  (plans-line? line)]
-                (str/trimr line))]
+  section. The definitions of the reference links that the section uses come last, also when they are at the end of
+  the page."
+  [{:keys [lines refs sections]} {:keys [start outer-end]}]
+  (let [plans       (for [holder sections
+                          :when  (< (:start holder) start (:outer-end holder))
+                          line   (subvec lines (:start holder) (:end holder))
+                          :when  (plans-line? line)]
+                      (str/trimr line))
+        body        (subvec lines start outer-end)
+        definitions (used-definitions refs (str/join "\n" body) start outer-end)]
     (str/join "\n" (concat plans
                            (when (seq plans) [""])
-                           (subvec lines start outer-end)))))
+                           body
+                           (when (seq definitions) [""])
+                           definitions))))
+
+(defn- html-anchor-section
+  "The section with an anchor whose own lines hold the HTML anchor `<a id=\"anchor\">`, as the rows of the SDK props
+  tables have, or nil."
+  [{:keys [lines sections]} anchor]
+  (let [anchor-re (re-pattern (str "<a\\s+(?:id|name)=\"" (Pattern/quote anchor) "\""))]
+    (when-let [index (first (keep-indexed (fn [i line] (when (re-find anchor-re line) i)) lines))]
+      (some #(when (and (:anchor %) (<= (:start %) index) (< index (:end %))) %) sections))))
 
 (mr/def ::doc
   [:map {:closed true}
@@ -474,21 +544,26 @@
    [:sections [:sequential [:tuple :string :string]]]])
 
 (mu/defn read-doc :- [:maybe ::doc]
-  "A page, or one of its sections when `reference` has an anchor (`path#anchor`). The text of a section starts with
-  the plans blockquotes of the sections that hold it ([[section-text]]). `:sections` lists the `[anchor heading]` of
-  each section of the page that has an anchor, so not the text before the first heading. `:text` is nil when the page
-  has no section with that anchor. `:url` holds the anchor only when the page has that section. Returns nil when
+  "A page, or one of its sections when `reference` has an anchor (`path#anchor`). An SDK type such as
+  `embedding/sdk/api/MetabaseQuestion.md` is a page too ([[index-pages]]). The anchor of the level-1 heading gives the
+  whole page, and an HTML anchor (`<a id=\"x\">`) gives the section that holds it ([[html-anchor-section]]). The text
+  of a section starts with the plans blockquotes of the sections that hold it ([[section-text]]). `:sections` lists
+  the `[anchor heading]` of each section of the page that has an anchor, so not the text before the first heading.
+  `:text` is nil when the page has no such anchor. `:url` holds the anchor only when the page has it. Returns nil when
   there is no such page."
   [reference :- :string]
   (let [[path anchor] (normalize-path reference)]
-    (when-let [{:keys [title lines sections] :as page} (get (docs-index) path)]
-      (let [section (when anchor (some #(when (= anchor (:anchor %)) %) sections))]
+    (when-let [{:keys [title lines sections h1-anchor] :as page} (some->> path (get (docs-index)))]
+      (let [section (when anchor
+                      (or (some #(when (= anchor (:anchor %)) %) sections)
+                          (html-anchor-section page anchor)))
+            whole?  (or (nil? anchor) (= anchor h1-anchor))]
         {:path     path
          :title    title
          :anchor   anchor
-         :url      (doc-url path (when section anchor))
+         :url      (doc-url path (when (or section whole?) anchor))
          :text     (cond
                      section (section-text page section)
-                     anchor  nil
-                     :else   (str/join "\n" lines))
+                     whole?  (str/join "\n" lines)
+                     :else   nil)
          :sections (u/keepv #(when (:anchor %) [(:anchor %) (:heading %)]) sections)}))))
