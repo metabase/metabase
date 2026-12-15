@@ -140,6 +140,8 @@
              (notebook/remove-redundant-clauses (query table {:aggregation [[:count {}]], :fields [[:field {} 2]]})))))
     (testing "Clauses that change the result stay"
       (doseq [q [(query (merge stage sorted {:limit 1, :breakout breakout}))
+                 ;; The joined column would bring in an implicit join, which can repeat the counted rows.
+                 (query (assoc stage :order-by [[:asc {} [:max {} [:field {:source-field 3} 4]]]]))
                  (query table {:fields [[:field {} 2]]})
                  (query (assoc table :joins [{:strategy :inner-join, :stages [(assoc summary :limit 1)]}]))]]
         (is (= q (notebook/remove-redundant-clauses q)))))))
