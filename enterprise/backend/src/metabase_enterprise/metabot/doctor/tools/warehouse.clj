@@ -212,41 +212,78 @@
   [task-details]
   (str (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message")))
 
+(defn- log-level-counts
+  "How many log lines at each level the task history row with `logs` has: the lines that it keeps, and the older lines
+  that its truncation entry counts. The truncation entry is not a log line itself."
+  [logs]
+  (reduce (fn [counts {:keys [level trunc]}]
+            (if trunc
+              (merge-with + counts (update-keys (:levels trunc) keyword))
+              (update counts (keyword level) (fnil inc 0))))
+          {}
+          logs))
+
+(defn- log-count-text
+  "The counts of the ERROR and WARN log lines of `level-counts`, as text, or nil when it has none."
+  [level-counts]
+  (let [errors   (+ (:fatal level-counts 0) (:error level-counts 0))
+        warnings (:warn level-counts 0)]
+    (when (pos? (+ errors warnings))
+      (str/join ", " (cond-> []
+                       (pos? errors)   (conj (str errors " ERROR"))
+                       (pos? warnings) (conj (str warnings " WARN")))))))
+
 (defn- task-line
-  "One task history row as text: the task, its status, its start and end, and the error of a failed row."
-  [{:keys [task status started_at ended_at task_details]}]
+  "One task history row as text: the task, its status, its start and end, its id and the counts of its ERROR and WARN
+  log lines from `level-counts`, and the error of a failed row."
+  [{:keys [id task status started_at ended_at task_details]} level-counts]
   (str "- " task ": " (name status)
        ", started " (doctor.common/format-time started_at)
        ", ended " (doctor.common/format-time ended_at)
+       ", task " id
+       (when-let [counts (log-count-text level-counts)]
+         (str ", log lines: " counts))
        (when (= :failed status)
          (str ": " (doctor.common/error-text (task-error task_details))))))
 
-(defn- task-lines [title rows]
-  (cons title (or (seq (map task-line rows)) ["- none"])))
+(defn- task-lines
+  "`title`, then one line for each of `rows`, with the log level counts of each row from `counts-by-id`."
+  [title rows counts-by-id]
+  (cons title (or (seq (map #(task-line % (counts-by-id (:id %))) rows)) ["- none"])))
 
 (defn- database-status
   "The non-secret connection details, the sync state and the newest task history of `db`, as text for the model."
   [{:keys [id engine initial_sync_status is_sample] :as db}]
-  (str/join
-   "\n"
-   (concat
-    [(str "Database: " (doctor.common/label db) (when is_sample ", the Sample Database"))
-     (str "Engine: " (name engine))
-     "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
-    (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
-    ;; With a connection string, the MongoDB driver does not use the certificates of the form.
-    (if (:use-conn-uri (:details db))
-      (connection-string-lines db)
-      (certificate-lines db))
-    [(str "Initial sync: " (or initial_sync_status "unknown"))]
-    (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
-                (task-history/database-task-histories id sync-operation-tasks recent-task-count))
-    (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
-                     "newest first (up to " failed-task-count " of each task):")
-                (task-history/database-failed-task-histories id failed-task-count (failed-since)))
-    (auto-sync-lines)
-    ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
-     "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
+  (let [recent       (task-history/database-task-histories id sync-operation-tasks recent-task-count)
+        failed       (task-history/database-failed-task-histories id failed-task-count (failed-since))
+        counts-by-id (update-vals (task-history/task-history-logs (distinct (map :id (concat recent failed))))
+                                  log-level-counts)]
+    (str/join
+     "\n"
+     (concat
+      [(str "Database: " (doctor.common/label db) (when is_sample ", the Sample Database"))
+       (str "Engine: " (name engine))
+       "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
+      (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
+      ;; With a connection string, the MongoDB driver does not use the certificates of the form.
+      (if (:use-conn-uri (:details db))
+        (connection-string-lines db)
+        (certificate-lines db))
+      [(str "Initial sync: " (or initial_sync_status "unknown"))]
+      (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count
+                       "):")
+                  recent
+                  counts-by-id)
+      (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
+                       "newest first (up to " failed-task-count " of each task):")
+                  failed
+                  counts-by-id)
+      (auto-sync-lines)
+      ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
+       (str "A task keeps the log lines that it logged while it ran, and a sync operation also keeps those of its "
+            "steps. So the ERROR and WARN lines of a `sync` row that says success show a step that failed for one "
+            "table or field. To read them, call read_task_logs with the task id.")
+       "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."]))))
 
 (defrecord DatabaseStatusTool []
   tools/Tool

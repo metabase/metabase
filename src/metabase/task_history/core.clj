@@ -13,9 +13,12 @@
 (p/import-vars
  [metabase.task-history.db
   database-failed-task-histories
-  database-task-histories]
+  database-task-histories
+  task-history-logs
+  task-history-with-logs]
  [metabase.task-history.models.task-history
   matching-rows
+  max-captured-log-lines
   sync-summaries-for-databases
   unique-tasks
   with-task-history]

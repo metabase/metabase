@@ -9,9 +9,11 @@
    [metabase.logger.core :as logger]
    [metabase.logger.rest.api :as logger.rest.api]
    [metabase.metabot.tools.core :as tools.core]
+   [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
    [metabase.util.i18n :as i18n]
-   [metabase.util.log :as log])
+   [metabase.util.log :as log]
+   [toucan2.core :as t2])
   (:import
    (org.apache.logging.log4j Level)
    (org.apache.logging.log4j.core.config LoggerConfig)))
@@ -224,3 +226,63 @@
       (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker, :database_id 12345} nil))]
         (is (str/includes? out "1 event matches."))
         (is (str/includes? out "[db-id=\"12345\" db-name=\"Toucans\""))))))
+
+;;; ------------------------------------------------ read_task_logs -------------------------------------------------
+
+(defn- run-task-logs
+  "The output of `read_task_logs` with `args` for a superuser."
+  [args]
+  (mt/with-current-user (mt/user->id :crowberto)
+    (:output (tools.core/handle doctor.logs/read-task-logs-tool args nil))))
+
+(deftest read-task-logs-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs"}}]
+    (mt/with-model-cleanup [:model/TaskHistory]
+      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+        (task-history/with-task-history {:task "sync" :db_id db-id}
+          (log/info "starting the sync")
+          (task-history/with-task-history {:task "sync-fields" :db_id db-id}
+            (log/warn (ex-info "outer error" {} (Exception. "the root cause")) "Error syncing Fields for orders"))))
+      (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")
+            out     (run-task-logs {:task_id sync-id})]
+        (testing "the header names the task, its database, its status and the node"
+          (is (str/includes? out (str "Task " sync-id ": sync of database " db-id ", success, started ")))
+          (is (str/includes? out (str "(process " config/local-process-uuid ")"))))
+        (testing "a sync operation keeps the lines of its steps, with the stack trace and the root cause"
+          (is (re-find #"(?m)^\S+Z WARN metabase-enterprise\.metabot\.doctor\.tools\.logs-test: Error syncing Fields for orders$"
+                       out))
+          (is (re-find #"(?m)^  Caused by: java\.lang\.Exception: the root cause$" out)))
+        (testing "the default level is warn, so an INFO line is not shown"
+          (is (str/includes? out "Filter: level WARN and above"))
+          (is (not (str/includes? out "starting the sync"))))
+        (testing "with level info, the INFO line shows too"
+          (is (str/includes? (run-task-logs {:task_id sync-id :level "info"}) "starting the sync")))))))
+
+(deftest read-task-logs-truncated-test
+  (mt/with-temp [:model/TaskHistory {id :id} {:task   "send-pulse"
+                                              :db_id  nil
+                                              :status :success
+                                              :logs   [{:level     :info
+                                                        :timestamp "2026-01-01T00:00:03Z"
+                                                        :fqns      "metabase.task-history"
+                                                        :msg       "[truncated] 3 messages"
+                                                        :trunc     {:levels          {:warn 2 :info 1}
+                                                                    :start-timestamp "2026-01-01T00:00:00Z"
+                                                                    :last-timestamp  "2026-01-01T00:00:02Z"}}
+                                                       {:level     :error
+                                                        :timestamp "2026-01-01T00:00:04Z"
+                                                        :fqns      "metabase.pulse"
+                                                        :msg       "could not send"}]}]
+    (let [out (run-task-logs {:task_id id})]
+      (testing "a task with no database"
+        (is (str/includes? out (str "Task " id ": send-pulse, success"))))
+      (testing "it tells how many older lines the row does not keep, at each level"
+        (is (str/includes? out "3 older log lines of this task are not kept (2 WARN, 1 INFO).")))
+      (testing "the truncation entry is not a log line"
+        (is (str/includes? out "1 event matches."))
+        (is (re-find #"(?m)^2026-01-01T00:00:04Z ERROR metabase\.pulse: could not send$" out))))))
+
+(deftest read-task-logs-missing-task-test
+  (is (= (str "There is no task " Integer/MAX_VALUE ". Call database_status for the task ids of the tasks of a "
+              "database.")
+         (run-task-logs {:task_id Integer/MAX_VALUE}))))
