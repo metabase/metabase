@@ -62,7 +62,7 @@ export type FormulaDraftEditorProps = {
   availableMetrics?: Lib.MetricMetadata[];
   database: Database | undefined;
   reportTimezone?: string;
-  initialFunctionName?: Lib.DefinedClauseName;
+  initialExpressionClause?: Lib.DefinedClauseName;
   askAi?: { generation: AskAiGeneration; isNewClause: boolean };
   expressionListContainer?: HTMLElement | null;
   onCancel: () => void;
@@ -78,7 +78,7 @@ export function FormulaDraftEditor({
   availableMetrics,
   database,
   reportTimezone,
-  initialFunctionName,
+  initialExpressionClause,
   askAi,
   expressionListContainer = null,
   onCancel,
@@ -88,9 +88,7 @@ export function FormulaDraftEditor({
   const expressionList = useExpressionList(editorRef);
   const hasExpressionList =
     expressionListContainer !== null && database !== undefined;
-  const insertInitialClause = useInitialClause({
-    initialExpressionClause: initialFunctionName,
-  });
+  const insertInitialClause = useInitialClause({ initialExpressionClause });
 
   const rowRef = useRef<HTMLDivElement>(null);
 

@@ -89,8 +89,8 @@ export function CustomAggregationEditor({
       expressionMode="aggregation"
       expressionIndex={expressionIndex}
       clause={editedAggregation}
-      initialFunctionName={
-        target.type === "new" ? target.initialFunctionName : undefined
+      initialExpressionClause={
+        target.type === "new" ? target.initialExpressionClause : undefined
       }
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}

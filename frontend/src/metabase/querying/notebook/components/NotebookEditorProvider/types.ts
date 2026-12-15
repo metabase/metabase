@@ -3,7 +3,7 @@ import type * as Lib from "metabase-lib";
 import type { NotebookStep } from "../../types";
 
 export type NotebookEditorTarget =
-  | { type: "new"; initialFunctionName?: Lib.DefinedClauseName }
+  | { type: "new"; initialExpressionClause?: Lib.DefinedClauseName }
   | { type: "edit"; clause: Lib.Expressionable };
 
 export type NotebookEditor = {

@@ -24,7 +24,6 @@ import { getEditedColor } from "./edited-color";
 
 type InlineClauseItemProps = {
   index?: number;
-  // a rename ends when another clause takes this position
   clause?: Lib.Clause;
   color: ColorName;
   name: string;

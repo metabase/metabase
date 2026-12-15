@@ -153,6 +153,6 @@ function isSameEditor(
     return Lib.isSameClause(editor.target.clause, target.clause);
   }
   const isFunctionPick =
-    target.type === "new" && target.initialFunctionName !== undefined;
+    target.type === "new" && target.initialExpressionClause !== undefined;
   return !isFunctionPick && editor.target.type === target.type;
 }

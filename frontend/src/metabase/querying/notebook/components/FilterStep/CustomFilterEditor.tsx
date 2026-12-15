@@ -59,8 +59,8 @@ export function CustomFilterEditor({
       stageIndex={stageIndex}
       expressionMode="filter"
       clause={editedFilter}
-      initialFunctionName={
-        target.type === "new" ? target.initialFunctionName : undefined
+      initialExpressionClause={
+        target.type === "new" ? target.initialExpressionClause : undefined
       }
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}

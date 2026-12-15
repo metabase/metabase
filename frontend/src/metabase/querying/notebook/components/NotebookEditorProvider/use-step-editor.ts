@@ -62,8 +62,8 @@ export function useStepEditor(
     isEdited,
     openClause: (clause: Lib.Expressionable) =>
       openEditor(stepId, { type: "edit", clause }),
-    openDraft: (initialFunctionName?: Lib.DefinedClauseName) =>
-      openEditor(stepId, { type: "new", initialFunctionName }),
+    openDraft: (initialExpressionClause?: Lib.DefinedClauseName) =>
+      openEditor(stepId, { type: "new", initialExpressionClause }),
     closeDraft: () => runAfterDiscard(closeEditor),
     removeClause,
     startRename,
