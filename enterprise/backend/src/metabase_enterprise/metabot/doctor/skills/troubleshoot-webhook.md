@@ -35,7 +35,8 @@ It is turned off or deleted
 
 The webhook channel is inactive or gone
 - An error that says that the channel no longer exists or is inactive. `notification_channels` shows whether the channel is active.
-- An inactive webhook was deleted in Admin > Settings > Webhooks, which no longer lists it, so it cannot be turned back on. The admin adds the webhook again, and sets each alert that sent to it to send to the new one.
+- An inactive webhook was deleted in Admin > Settings > Webhooks, which no longer lists it, so it cannot be turned back on. The delete removed it from each alert and subscription, turned off each alert and archived each subscription that it left with nothing to send to, and emailed nobody. `alerts_and_subscriptions` shows such an alert turned off, with no channels. Nothing in the task history shows it, because the alert no longer runs.
+- The admin adds the webhook again, and sets each alert and subscription that sent to the old one to send to the new one.
 
 Trap: Metabase calls the webhook from the Metabase server, not from the admin's computer. A call that works from their laptop does not prove that Metabase can reach the receiver.
 
