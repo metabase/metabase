@@ -590,9 +590,9 @@
         action))))
 
 (mu/defn adhoc-actions :- [:sequential ::actions.schema/action.create]
-  "The ad-hoc `actions`, built without saving them: an implicit one with its parameters derived from its Table, and a
-  query one writing to the database of its query. Each has the `:collection_id` and `:model_id` its checks read, nil when
-  not given."
+  "The `actions`, built without saving them: an implicit one with its parameters derived from its Table, and a query one
+  writing to the database of its query. Each has the `:collection_id` and `:model_id` its checks read, nil when not
+  given."
   [actions :- [:sequential ::actions.schema/action.adhoc]]
   (mapv (partial t2/instance :model/Action)
         (enrich-actions-with-implicit-params

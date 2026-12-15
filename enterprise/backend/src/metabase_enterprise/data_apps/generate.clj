@@ -2,6 +2,7 @@
   "The TypeScript files of a data app, generated from the questions and implicit actions of its YAML files."
   (:require
    [clojure.string :as str]
+   [flatland.ordered.map :as ordered-map]
    [metabase.actions.core :as actions]
    [metabase.lib-be.core :as lib-be]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -29,30 +30,28 @@
   "The `jsType` of the parameters of an implicit action, by their type."
   {:number "number", :date "Date", :boolean "boolean", :text "string"})
 
-(defn- entry
-  "The line of a TypeScript object literal that maps `k` to `properties`, a sequence of `[key value]`."
-  [k properties]
-  (format "    %s: { %s }," (json/encode k) (str/join ", " (for [[p v] properties] (str p ": " (json/encode v))))))
-
-(defn- definition
-  "The export named `export-name` of the `properties`, a sequence of `[key value]`, and of the `entries` under
-  `entries-key`, passed to `define`."
-  [define export-name properties entries-key entries]
-  (str/join "\n" (concat [(format "export const %s = %s({" export-name define)]
-                         (for [[p v] properties] (format "  %s: %s," p (json/encode v)))
-                         [(format "  %s: {" entries-key)]
-                         entries
-                         ["  },"
-                          "});"
-                          ""])))
+(defn- literal
+  "`value` as TypeScript, a map as an object literal with its keyword keys bare and its string keys quoted. A map that
+  holds another map takes one line per entry, indented under `indent`; any other map takes one line."
+  [indent value]
+  (if-not (map? value)
+    (json/encode value)
+    (let [entries (for [[k v] value]
+                    (str (if (keyword? k) (name k) (json/encode k)) ": " (literal (str indent "  ") v)))]
+      (cond
+        (empty? value)           "{}"
+        (some map? (vals value)) (str "{\n" (str/join (for [entry entries] (str indent "  " entry ",\n"))) indent "}")
+        :else                    (str "{ " (str/join ", " entries) " }")))))
 
 (defn- file
-  "The generated file at `path` that imports `define` and has the `definitions`."
+  "The generated file at `path` with an export for each of `definitions`, pairs of an export name and the map that
+  `define` takes."
   [path define definitions]
   {:path     path
    :contents (str "// Generated from the app's YAML files. Do not edit: change those and generate this file again.\n"
-                  (format "import { %s } from \"@metabase/embedding-sdk-react/data-app\";\n\n" define)
-                  (str/join "\n" definitions))})
+                  "import { " define " } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                  (str/join (for [[export-name definition] definitions]
+                              (str "\nexport const " export-name " = " define "(" (literal "" definition) ");\n"))))})
 
 (defn queries
   "The `metabase.queries.ts` file with a `defineQuery` export for each of `questions`, with the columns its query
@@ -61,14 +60,15 @@
   (lib-be/with-metadata-provider-cache
     (file "src/metabase.queries.ts"
           "defineQuery"
-          (mapv (fn [{export-name :name, :keys [entity_id query]}]
-                  (definition "defineQuery" export-name [["entityId" entity_id]] "columns"
-                    (for [column (qp.preprocess/query->expected-cols query)]
-                      (entry (:name column) [["type" "column"]
-                                             ["name" (:name column)]
-                                             ["displayName" (:display_name column)]
-                                             ["jsType" (column-js-type column)]]))))
-                questions))))
+          (for [{export-name :name, :keys [entity_id query]} questions]
+            [export-name
+             {:entityId entity_id
+              :columns  (into (ordered-map/ordered-map)
+                              (for [{column-name :name, :as column} (qp.preprocess/query->expected-cols query)]
+                                [column-name {:type        "column"
+                                              :name        column-name
+                                              :displayName (:display_name column)
+                                              :jsType      (column-js-type column)}]))}]))))
 
 (defn actions
   "The `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with its parameters. An
@@ -79,19 +79,20 @@
     (actions/check-implicit-actions-table-pk adhoc)
     (file "src/metabase.actions.ts"
           "defineAction"
-          (mapv (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters]}]
-                  (when (empty? parameters)
-                    (throw (ex-info (tru (str "The action {0} has no parameters: its table has no column it can write, or "
-                                              "two columns whose names differ only in case or punctuation.")
-                                         export-name)
-                                    {:status-code 400})))
-                  (definition "defineAction" export-name
-                    [["entityId" entity_id] ["kind" (u/qualified-name kind)]]
-                    "parameters"
-                    (for [{:keys [id required], param-type :type, :as parameter} parameters]
-                      (entry id [["jsType" (parameter-js-types param-type "unknown")]
-                                 ["required" (if (= :row/update kind)
-                                               (actions/row-key-parameter? parameter)
-                                               (boolean required))]]))))
-                implicit-actions
-                (actions/adhoc-actions adhoc)))))
+          (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters]}]
+                 (when (empty? parameters)
+                   (throw (ex-info (tru (str "The action {0} has no parameters: its table has no column it can write, or "
+                                             "two columns whose names differ only in case or punctuation.")
+                                        export-name)
+                                   {:status-code 400})))
+                 [export-name
+                  {:entityId   entity_id
+                   :kind       (u/qualified-name kind)
+                   :parameters (into (ordered-map/ordered-map)
+                                     (for [{:keys [id required], param-type :type, :as parameter} parameters]
+                                       [id {:jsType   (parameter-js-types param-type "unknown")
+                                            :required (if (= :row/update kind)
+                                                        (actions/row-key-parameter? parameter)
+                                                        (boolean required))}]))}])
+               implicit-actions
+               (actions/adhoc-actions adhoc)))))
