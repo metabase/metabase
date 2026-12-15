@@ -1,7 +1,6 @@
 (ns metabase.search.schema
   "Malli schemas for the search module."
   (:require
-   [malli.util :as mut]
    [metabase.models.schema :as models.schema]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))

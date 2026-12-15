@@ -1,7 +1,6 @@
 (ns metabase.explorations.schema
   "Malli schemas for the explorations module."
   (:require
-   [malli.util :as mut]
    [metabase.interestingness.chart.types :as chart.types]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]

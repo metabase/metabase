@@ -1,7 +1,6 @@
 (ns metabase.pulse.schema
   "Malli schemas for the pulse module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.parameters.schema :as parameters.schema]

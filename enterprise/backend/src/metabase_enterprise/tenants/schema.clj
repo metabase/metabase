@@ -2,7 +2,6 @@
   "Malli schemas for the tenants module."
   (:require
    [clojure.string :as str]
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.models.schema :as models.schema]

@@ -4,7 +4,6 @@
   These are the shape contracts pinned at the `metabase.usage-metadata.core` boundary and
   enforced inside `metabase.usage-metadata.insights` producers."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.util.malli.registry :as mr]

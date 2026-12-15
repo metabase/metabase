@@ -1,6 +1,5 @@
 (ns metabase.queries.schema
   (:require
-   [malli.util :as mut]
    [metabase.content-verification.schema]
    [metabase.documents.schema :as documents.schema]
    [metabase.lib-be.schema :as lib-be.schema]

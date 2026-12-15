@@ -1,6 +1,5 @@
 (ns metabase-enterprise.sandbox.schema
   (:require
-   [malli.util :as mut]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]

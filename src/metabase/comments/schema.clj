@@ -1,7 +1,6 @@
 (ns metabase.comments.schema
   "Malli schemas for the comments module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.literal :as lib.schema.literal]

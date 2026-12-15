@@ -1,7 +1,6 @@
 (ns metabase.model-persistence.schema
   "Malli schemas for the model-persistence module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.schema :as models.schema]

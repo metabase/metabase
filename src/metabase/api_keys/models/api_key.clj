@@ -3,7 +3,6 @@
   various Toucan CRUD methods for `:model/ApiKey`... see below."
   (:require
    [java-time.api :as t]
-   [malli.core :as mc]
    [malli.error :as me]
    [malli.util :as mut]
    [metabase.api-keys.audit :as api-keys.audit]

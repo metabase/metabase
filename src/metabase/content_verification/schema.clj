@@ -1,7 +1,6 @@
 (ns metabase.content-verification.schema
   "Malli schemas for the content-verification module."
   (:require
-   [malli.util :as mut]
    [metabase.models.schema :as models.schema]
    [metabase.users.schema]
    [metabase.util.malli.registry :as mr]
