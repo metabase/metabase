@@ -819,12 +819,16 @@
     (update-vals published #(if % (get by-id %) @root))))
 
 (mu/defn default-segment-ids-by-table-id :- [:map-of ::lib.schema.id/table ::lib.schema.id/segment]
-  "A map of Table ID to the ID of its default Segment, for the Tables among `table-ids` that have one."
+  "A map of Table ID to the ID of its default Segment, for the Tables among `table-ids` that have one. An archived
+  default Segment is left out, as in the Segments of a Table."
   [table-ids :- [:set ::lib.schema.id/table]]
   (app-db/select-batched-map #(t2/select-fn->fn :table_id :default_segment_id
                                                 [:model/TableUserSettings :table_id :default_segment_id]
                                                 :table_id [:in %]
-                                                :default_segment_id [:not= nil])
+                                                :default_segment_id [:in ^:allow-subquery
+                                                                     {:select [:id]
+                                                                      :from   [(t2/table-name :model/Segment)]
+                                                                      :where  [:= :archived false]}])
                              table-ids))
 
 (mu/defn table-ids-requiring-filters-on-fields :- [:maybe [:set ::lib.schema.id/table]]

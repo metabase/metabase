@@ -289,7 +289,7 @@
 
   - the required field is a Field of the Table, active, and neither sensitive nor retired
   - a default value has a required field, and that field has a date or time effective type
-  - the default segment is a Segment of the Table"
+  - the default segment is a Segment of the Table, and not archived"
   [{table-id :id :as table} body]
   (when (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
     (let [field-id (get body :required_filter_field_id (:required_filter_field_id table))
@@ -314,8 +314,11 @@
         (api/check-400 (isa? (:effective_type field) :type/Temporal)
                        (tru "A relative date default needs a required filter field of a date or time type.")))))
   (when-let [segment-id (:default_segment_id body)]
-    (api/check-400 (= table-id (:table_id (warehouse-schema-rest.db/segment segment-id)))
-                   (tru "The default segment must be a segment of this table."))))
+    (let [segment (warehouse-schema-rest.db/segment segment-id)]
+      (api/check-400 (= table-id (:table_id segment))
+                     (tru "The default segment must be a segment of this table."))
+      (api/check-400 (not (:archived segment))
+                     (tru "The default segment must not be archived.")))))
 
 (defn- update-tables!
   [ids {:keys [collection_id data_layer] :as body}]
