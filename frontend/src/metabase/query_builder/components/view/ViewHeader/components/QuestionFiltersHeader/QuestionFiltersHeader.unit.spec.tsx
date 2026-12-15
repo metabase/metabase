@@ -5,6 +5,7 @@ import { createMockMetadata } from "__support__/metadata";
 import {
   setupDatabaseEndpoints,
   setupFieldValuesEndpoint,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
@@ -39,6 +40,7 @@ function setup({
   const onChange = jest.fn();
 
   setupDatabaseEndpoints(createSampleDatabase());
+  setupUserMetabotPermissionsEndpoint();
 
   if (fieldValues) {
     setupFieldValuesEndpoint(fieldValues);

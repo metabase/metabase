@@ -4,6 +4,7 @@ import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
+import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
@@ -56,6 +57,12 @@ export function FormulaDraftPopover({
     onApply: handleApply,
     onClose,
   });
+  const aiGeneration = useAiFormulaGeneration({
+    query,
+    stageIndex,
+    expressionMode,
+    availableColumns,
+  });
   const hasUnappliedText = draft.isDirty && draft.source.trim() !== "";
   const { showModal, openModal, closeModal } = useCloseModal({
     allowPopoverExit: !hasUnappliedText,
@@ -71,6 +78,7 @@ export function FormulaDraftPopover({
         expressionMode={expressionMode}
         availableColumns={availableColumns}
         database={database}
+        askAi={{ generation: aiGeneration, isNewClause: false }}
         variant="popover"
         onCancel={onCancel}
         onUnhandledEscape={hasUnappliedText ? openModal : undefined}
