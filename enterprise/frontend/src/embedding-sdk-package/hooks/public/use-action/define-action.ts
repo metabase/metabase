@@ -1,9 +1,10 @@
 import type { ActionDefinition, DefinedAction } from "./types";
 
 /**
- * Defines a data app action: an implicit action of `kind` on a table from the
- * app's schema, which the dev preview runs without saving it. A production
- * build runs the action `entityId` names.
+ * Defines a data app action: the implicit action of `kind` that `entityId`
+ * names, with its `parameters`. The dev preview runs the action from its YAML
+ * file in the app's repository, without saving it, and a production build
+ * runs the one the instance has.
  */
 export function defineAction<const TDefinition extends ActionDefinition>(
   definition: TDefinition,

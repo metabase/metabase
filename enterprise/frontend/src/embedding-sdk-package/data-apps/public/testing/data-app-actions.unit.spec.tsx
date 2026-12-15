@@ -20,33 +20,13 @@ type SetupOpts = {
   dataAppActions?: MetabaseTestOptions["dataAppActions"];
 };
 
-const ORDERS_TABLE = {
-  type: "table",
-  id: 1,
-  fields: {
-    id: {
-      type: "column",
-      fieldId: 100,
-      tableId: 1,
-      name: "ID",
-      slug: "id",
-      jsType: "number",
-    },
-    status: {
-      type: "column",
-      fieldId: 101,
-      tableId: 1,
-      name: "STATUS",
-      slug: "status",
-      jsType: "string",
-    },
-  },
-} as const;
-
 const REFUND_ORDER = defineAction({
   entityId: "refundOrderEntity",
   kind: "row/update",
-  table: ORDERS_TABLE,
+  parameters: {
+    id: { jsType: "number", required: true },
+    status: { jsType: "string", required: false },
+  },
 });
 
 function RefundButton({ parameters }: RefundButtonProps) {
@@ -121,17 +101,17 @@ describe("mockDataAppAction", () => {
     expect(refund.calls()).toHaveLength(0);
   });
 
-  it("rejects parameters that are not columns of action table", async () => {
+  it("rejects parameters that action does not have", async () => {
     const refund = mockDataAppAction(REFUND_ORDER, { "rows-updated": 1 });
 
     await setup({
-      // @ts-expect-error `note` is not a column of the table
+      // @ts-expect-error `note` is not a parameter of the action
       parameters: { id: 7, note: "Damaged" },
       dataAppActions: [refund],
     });
 
     expect(
-      await screen.findByText(/"note" is not a column of the action's table/),
+      await screen.findByText(/"note" is not a parameter of the action/),
     ).toBeInTheDocument();
     expect(refund.calls()).toHaveLength(0);
   });

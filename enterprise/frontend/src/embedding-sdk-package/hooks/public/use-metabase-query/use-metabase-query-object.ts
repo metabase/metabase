@@ -5,6 +5,10 @@ import { useDataAppDevLog } from "embedding-sdk-package/data-apps/private/hooks/
 import { useLazySelector } from "embedding-sdk-package/hooks/private/use-lazy-selector";
 import { useMetabaseProviderPropsStore } from "embedding-sdk-package/lib/provider-props-store";
 import { useSdkLoadingState } from "embedding-sdk-shared/hooks/use-sdk-loading-state";
+import type {
+  DynamicQueryInput,
+  QueryInput,
+} from "embedding-sdk-shared/lib/create-metabase-query/input-guards";
 import type { MetabaseQueryObject } from "metabase/embedding-sdk/types/question";
 
 import {
@@ -13,9 +17,6 @@ import {
 } from "./bundle";
 import { stableStringifyQuery } from "./stable-query-key";
 import type {
-  DefinedQuery,
-  MetabaseDynamicQuery,
-  MetabaseQueryOptions,
   UseMetabaseQueryObject,
   UseMetabaseQueryObjectResult,
 } from "./types";
@@ -28,8 +29,8 @@ type QueryObjectState = {
 };
 
 function useMetabaseQueryObjectImpl(
-  query: MetabaseQueryOptions<undefined> & DefinedQuery,
-  dynamicQuery?: MetabaseDynamicQuery,
+  query: QueryInput,
+  dynamicQuery?: DynamicQueryInput,
 ): UseMetabaseQueryObjectResult {
   const { loadingState } = useSdkLoadingState();
 

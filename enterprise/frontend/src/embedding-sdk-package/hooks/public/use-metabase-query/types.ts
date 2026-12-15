@@ -12,14 +12,10 @@ import type {
 import type { TemporalUnit } from "metabase-types/api";
 
 import type {
-  FieldSchema,
-  InferSchema,
-  MetricSchema,
   QueryData,
   SchemaColumn,
   SchemaJavaScriptType,
   SchemaValue,
-  TableSchema,
 } from "../data-schema";
 
 type Values<T> = T[keyof T];
@@ -29,109 +25,28 @@ type UnionToIntersection<TUnion> = (
   ? TIntersection
   : never;
 
-type FieldValues<TEntity> = TEntity extends {
-  fields?: infer TFields;
-}
-  ? Values<NonNullable<TFields>>
-  : never;
-
-type FieldNames<TEntity> =
-  FieldValues<TEntity> extends { name: infer TName } ? TName : string;
-
-type SegmentIds<TEntity> = TEntity extends { segments?: infer TSegments }
-  ? Values<NonNullable<TSegments>> extends { id: infer TId }
-    ? TId
-    : never
-  : never;
-
-type MeasureIds<TEntity> = TEntity extends { measures?: infer TMeasures }
-  ? Values<NonNullable<TMeasures>> extends { id: infer TId }
-    ? TId
-    : never
-  : never;
-
-type SourceQuerySpec<TTable> = {
-  type: "table";
-  id: TTable extends { id: infer TId extends number } ? TId : number;
-};
-
-type TableId<TTable> = TTable extends { id: infer TId extends number }
-  ? TId
-  : number;
-
-export type SegmentReference<TTable = unknown> = {
-  type: "segment";
-  id: [SegmentIds<TTable>] extends [never] ? number : SegmentIds<TTable>;
-  tableId?: TableId<TTable>;
-};
-
-export type MeasureReference<TTable = unknown> = {
-  type: "measure";
-  id: [MeasureIds<TTable>] extends [never] ? number : MeasureIds<TTable>;
-  tableId?: TableId<TTable>;
-  columns?: readonly SchemaColumn[];
-};
-
 /**
- * Metrics with table source emits `sourceTableId`. Its `mappedTableIds` can include
- * joined tables exposed by generated dimensions, so once `sourceTableId` matches the
- * source table, `mappedTableIds` must stay wider than the source table id.
+ * A column a data app query returns, as `defineQuery` declares it.
  *
- * The second branch is a fallback for Metric metadata without `sourceTableId`.
- * In that shape, `mappedTableIds` is the only available compile-time proof,
- * so each mapped id must match the query source table.
+ * @category useMetabaseQuery
  */
-export type MetricReference<TTable = unknown> = Omit<
-  MetricSchema,
-  "mappedTableIds" | "sourceCardId" | "sourceTableId"
-> & {
-  type: "metric";
-
-  // Metrics based on saved questions are not yet supported
-  // TODO(EMB-2045): add support for saved questions as metric sources
-  sourceCardId?: never;
-} & (
-    | {
-        sourceTableId: TableId<TTable>;
-        mappedTableIds?: readonly number[];
-      }
-    | {
-        sourceTableId?: TableId<TTable>;
-        mappedTableIds: readonly TableId<TTable>[];
-      }
-  );
+export type MetabaseQueryColumn = {
+  type: "column";
+  name: string;
+  displayName?: string;
+  jsType?: SchemaJavaScriptType;
+};
 
 /**
- * A dimension on the query's own source table — what `filter`, `breakout`, and
- * `orderBy` take. A table query builds one from a field id and table id.
- * `FieldReference` is deliberately not the type to reach for: it also admits
- * FK-joined dimensions, which a local source table can't accept.
+ * What `defineQuery` wraps: the question `entityId` names, and the columns it
+ * returns by name.
+ *
+ * @category useMetabaseQuery
  */
-export type MetabaseLocalFieldReference<TTable = unknown> = Omit<
-  FieldSchema,
-  "sourceFieldId" | "tableId"
-> & {
-  type: "column";
-  name: [FieldNames<TTable>] extends [never] ? string : FieldNames<TTable>;
-  tableId: TableId<TTable>;
-
-  // Fields with `sourceFieldId` are FK-joined dimensions; keep them out of the
-  // "local source table" branch so table ownership checks stay strict.
-  sourceFieldId?: never;
+export type MetabaseQueryDefinition = {
+  entityId: string;
+  columns: Record<string, MetabaseQueryColumn>;
 };
-
-type JoinedFieldReference = Omit<FieldSchema, "sourceFieldId" | "tableId"> & {
-  type: "column";
-  sourceFieldId: number;
-
-  // Joined fields are scoped through the source FK field, not by declaring
-  // themselves as fields on the query's source table.
-  tableId?: never;
-};
-
-export type FieldReference<TTable = unknown> =
-  | MetabaseLocalFieldReference<TTable>
-  | JoinedFieldReference;
 
 // `name` names the result column, which is how a later stage refers to it. A
 // query with two aggregations of the same kind needs it to tell them apart.
@@ -239,6 +154,17 @@ type FirstSchemaColumn<TAggregation> = TAggregation extends {
   ? TColumn
   : SchemaColumn;
 
+/**
+ * A Measure or Metric of an app built against an older SDK, whose queries
+ * `aggregations.measure` and `aggregations.metric` still serve.
+ */
+export type SavedAggregation<
+  TType extends "measure" | "metric" = "measure" | "metric",
+> = {
+  type: TType;
+  columns?: readonly SchemaColumn[];
+};
+
 export type NamedSavedAggregation<
   TAggregation = unknown,
   TName extends string = string,
@@ -249,12 +175,6 @@ export type NamedSavedAggregation<
     Omit<FirstSchemaColumn<TAggregation>, "name"> & { name: TName },
   ];
 };
-
-type AnyAggregation<TTable = unknown> =
-  | AggregationForDimension<FieldReference<TTable>>
-  | MeasureReference<TTable>
-  | MetricReference<TTable>
-  | NamedSavedAggregation<MeasureReference<TTable> | MetricReference<TTable>>;
 
 type AggregationDimensionWithJavaScriptType<
   TDimension,
@@ -407,10 +327,6 @@ type BreakoutForDimension<TDimension> =
   | BreakoutObjectForDimension<TDimension>
   | NamedBreakout<TDimension | BreakoutObjectForDimension<TDimension>>;
 
-export type MetabaseBreakout<TTable = unknown> = BreakoutForDimension<
-  FieldReference<TTable>
->;
-
 export type MetabaseOrderByDirection = "asc" | "desc";
 
 type OrderByObjectForDimension<TDimension> =
@@ -422,10 +338,6 @@ type OrderByForDimension<TDimension> =
   | (TDimension & { direction?: MetabaseOrderByDirection })
   | OrderByObjectForDimension<TDimension>
   | AggregationResultOrderBy;
-
-export type MetabaseOrderBy<TTable = unknown> = OrderByForDimension<
-  FieldReference<TTable>
->;
 
 type AggregationResultOrderBy = {
   type: "column";
@@ -457,13 +369,9 @@ export type BinningOptions =
   | NumBinsBinningOptions
   | BinWidthBinningOptions;
 
-/**
- * The clauses one query stage accepts. A table stage scopes them to its fields,
- * Segments, Measures, and Metrics; a question stage scopes them to the
- * question's result columns.
- */
-type StageClauses<TDimension, TAggregation, TFilter> = {
-  filters?: readonly (TFilter | FilterForDimension<TDimension>)[];
+/** The clauses of a stage over the columns `TDimension` that the query returns. */
+type StageClauses<TDimension, TAggregation> = {
+  filters?: readonly FilterForDimension<TDimension>[];
   orderBys?: readonly OrderByForDimension<TDimension>[];
   limit?: number;
   enabled?: boolean;
@@ -478,31 +386,13 @@ type StageClauses<TDimension, TAggregation, TFilter> = {
     }
 );
 
-type TableQueryBase<TTable> = {
-  source: TTable extends TableSchema ? SourceQuerySpec<TTable> : TableSchema;
-  fields?: readonly FieldReference<TTable>[];
-  /**
-   * The entity ID of this query's question in the app's collection. A
-   * production build runs that question, which holds the query's clauses; the
-   * dev preview runs the table query itself.
-   */
-  entityId?: string;
-} & StageClauses<
-  FieldReference<TTable>,
-  AnyAggregation<TTable>,
-  SegmentReference<TTable>
->;
-
-export type RequireAggregationsForBreakouts<TQuery> = TQuery extends {
+type RequireAggregationsForBreakouts<TQuery> = TQuery extends {
   breakouts: readonly [unknown, ...unknown[]];
 }
   ? TQuery extends { aggregations: readonly [unknown, ...unknown[]] }
     ? unknown
     : { aggregations: readonly [unknown, ...unknown[]] }
   : unknown;
-
-type TableQuery<TTable, TQuery = unknown> = TableQueryBase<TTable> &
-  RequireAggregationsForBreakouts<TQuery>;
 
 type AggregationClauseDimension<TAggregation> = TAggregation extends {
   args: readonly [infer TDimension, ...unknown[]];
@@ -551,17 +441,16 @@ type AggregatesResultColumns<TQuery> = TQuery extends {
   ? true
   : false;
 
-type OrderByWithName<TOrderBy, TNames> = TOrderBy extends
-  | { tableId: unknown }
-  | { sourceFieldId: unknown }
-  ? TOrderBy
-  : TOrderBy extends { type: "column"; name: infer TName }
-    ? [TName] extends [TNames]
-      ? TOrderBy
-      : { orderByColumnNames: `${TNames & string}` }
-    : TOrderBy;
+type OrderByWithName<TOrderBy, TNames> = TOrderBy extends {
+  type: "column";
+  name: infer TName;
+}
+  ? [TName] extends [TNames]
+    ? TOrderBy
+    : { orderByColumnNames: `${TNames & string}` }
+  : TOrderBy;
 
-/** Narrows the name-only order-bys of `TQuery` to `TNames`. */
+/** Narrows the order-bys of `TQuery` to `TNames`. */
 type RequireOrderByNames<TQuery, TNames> = [TNames] extends [never]
   ? unknown
   : TQuery extends { orderBys: infer TOrderBys extends readonly unknown[] }
@@ -575,49 +464,17 @@ type RequireOrderByNames<TQuery, TNames> = [TNames] extends [never]
       }
     : unknown;
 
-/** Requires a grouped stage's name-only order-bys to name one of its breakout or aggregation columns. */
-export type RequireGroupedOrderByNames<TQuery> =
+/** Requires a grouped stage's order-bys to name one of its breakout or aggregation columns. */
+type RequireGroupedOrderByNames<TQuery> =
   AggregatesResultColumns<TQuery> extends true
     ? RequireOrderByNames<TQuery, QueryGroupedColumnNames<TQuery>>
     : unknown;
 
-/** Requires a dynamic stage's name-only order-bys to name its own grouped columns, or else the static query's result columns. */
-type RequireDynamicOrderByNames<TEntity, TQuery, TDynamic> =
+/** Requires a dynamic stage's order-bys to name its own grouped columns, or else the query's columns. */
+type RequireDynamicOrderByNames<TQuery, TDynamic> =
   AggregatesResultColumns<TDynamic> extends true
     ? RequireGroupedOrderByNames<TDynamic>
-    : RequireOrderByNames<
-        TDynamic,
-        ColumnName<QueryResultColumns<TEntity, TQuery>>
-      >;
-
-/**
- * The saved question a data app built against an older SDK runs, by its
- * entity ID.
- *
- * @deprecated A data app defines a query on a table of its schema, with `entityId`.
- */
-export type LegacyQuestionSource = { type: "card"; entityId: string };
-
-/**
- * A query of a data app built against an older SDK, which runs the saved
- * question its `source` names.
- *
- * @deprecated A data app defines a query on a table of its schema, with `entityId`.
- */
-type LegacyQuestionQuery = {
-  source: LegacyQuestionSource;
-  enabled?: boolean;
-  fields?: never;
-  filters?: never;
-  aggregations?: never;
-  breakouts?: never;
-  orderBys?: never;
-  limit?: never;
-};
-
-export type MetabaseQueryOptions<TEntity = unknown, _TSchema = unknown> =
-  | TableQuery<TEntity>
-  | LegacyQuestionQuery;
+    : RequireOrderByNames<TDynamic, ColumnName<DefinitionColumns<TQuery>>>;
 
 type EmptyRow = Record<never, never>;
 
@@ -633,10 +490,6 @@ type RowsFromColumns<TColumn> = [TColumn] extends [never]
 
 type TupleElement<TValue> = TValue extends readonly unknown[]
   ? TValue[number]
-  : never;
-
-type QueryFieldColumns<TQuery> = TQuery extends { fields?: infer TFields }
-  ? TupleElement<NonNullable<TFields>>
   : never;
 
 type BreakoutColumn<TBreakout> =
@@ -656,64 +509,28 @@ type QueryAggregationColumns<TQuery> = TQuery extends {
   ? AggregationResultColumn<TupleElement<NonNullable<TAggregations>>>
   : never;
 
-/**
- * Whether the query replaces its source's columns with its own. Grouped and
- * field-selected queries return only what they ask for, so the source's default
- * columns must drop out of the result row.
- */
-type ReshapesResultColumns<TQuery> = TQuery extends { fields: unknown }
+/** Whether the dynamic clauses group the query, so that the result has only their columns. */
+type ReshapesResultColumns<TDynamic> = TDynamic extends {
+  aggregations: unknown;
+}
   ? true
-  : TQuery extends { aggregations: unknown }
+  : TDynamic extends { breakouts: unknown }
     ? true
-    : TQuery extends { breakouts: unknown }
-      ? true
-      : false;
+    : false;
 
-type DefaultTableColumns<TEntity, TQuery> =
-  ReshapesResultColumns<TQuery> extends true
-    ? never
-    : TEntity extends { fields?: infer TFields }
-      ? Values<NonNullable<TFields>>
-      : never;
-
-type DefaultSourceRow<TEntity, TQuery> =
-  ReshapesResultColumns<TQuery> extends true
-    ? EmptyRow
-    : InferSchema<TEntity, EmptyRow>;
-
-type InferQuerySchema<TEntity, TQuery> = DefaultSourceRow<TEntity, TQuery> &
-  RowsFromColumns<
-    | DefaultTableColumns<TEntity, TQuery>
-    | QueryFieldColumns<TQuery>
-    | QueryBreakoutColumns<TQuery>
-    | QueryAggregationColumns<TQuery>
-  >;
-
-type DefaultQuestionColumns<TEntity, TQuery> =
-  ReshapesResultColumns<TQuery> extends true
-    ? never
-    : TEntity extends { columns?: infer TColumns }
-      ? TupleElement<NonNullable<TColumns>>
-      : never;
-
-type QueryResultColumns<TEntity, TQuery> =
-  | DefaultTableColumns<TEntity, TQuery>
-  | DefaultQuestionColumns<TEntity, TQuery>
-  | QueryFieldColumns<TQuery>
-  | QueryBreakoutColumns<TQuery>
-  | QueryAggregationColumns<TQuery>;
+type DefinitionColumns<TQuery> = TQuery extends { columns: infer TColumns }
+  ? Values<TColumns>
+  : never;
 
 /**
- * A column the static query returns — what the dynamic clauses take. Apps
- * without a generated schema name a result column by hand.
+ * A column the query returns, which is what the dynamic clauses take: the
+ * column itself, as in `query.columns.TOTAL`, or a reference to it by name.
  */
-export type MetabaseDynamicColumn<TEntity = unknown, TQuery = unknown> = [
-  QueryResultColumns<TEntity, TQuery>,
+export type MetabaseDynamicColumn<TQuery = unknown> = [
+  DefinitionColumns<TQuery>,
 ] extends [never]
-  ? SchemaColumn & { type: "column" }
-  :
-      | QueryResultColumns<TEntity, TQuery>
-      | ColumnNameReference<QueryResultColumns<TEntity, TQuery>>;
+  ? MetabaseQueryColumn
+  : DefinitionColumns<TQuery> | ColumnNameReference<DefinitionColumns<TQuery>>;
 
 /** A result column referenced by its name alone, typed by the column's `jsType`. */
 type ColumnNameReference<TColumn> = TColumn extends SchemaColumn
@@ -742,52 +559,31 @@ type DynamicBreakoutColumns<TColumns, TDynamic> = TDynamic extends {
   : never;
 
 /**
- * Clauses layered on top of a static query — the part a UI changes at runtime.
- * They run as their own stage, so they see the static query's result columns and
- * behave the same whether it runs from its table or from its published card.
+ * Clauses layered on top of a query, which are the part a UI changes at
+ * runtime. They run as their own stage, on the columns the query returns.
  */
-export type MetabaseDynamicQuery<
-  TEntity = unknown,
-  TQuery = unknown,
-> = StageClauses<
-  MetabaseDynamicColumn<TEntity, TQuery>,
-  AggregationForDimension<MetabaseDynamicColumn<TEntity, TQuery>>,
-  never
+export type MetabaseDynamicQuery<TQuery = unknown> = StageClauses<
+  MetabaseDynamicColumn<TQuery>,
+  AggregationForDimension<MetabaseDynamicColumn<TQuery>>
 >;
 
-type InferQueryEntity<TQuery> = TQuery extends { source: infer TTable }
-  ? TTable
-  : undefined;
-
-type QueryEntity<TEntity, TQuery> = [TEntity] extends [undefined]
-  ? InferQueryEntity<TQuery>
-  : TEntity;
-
-type InferResultSchema<TEntity, TQuery, TDynamic> =
+type InferResultSchema<TQuery, TDynamic> =
   ReshapesResultColumns<TDynamic> extends true
     ? RowsFromColumns<
-        | DynamicBreakoutColumns<QueryResultColumns<TEntity, TQuery>, TDynamic>
+        | DynamicBreakoutColumns<DefinitionColumns<TQuery>, TDynamic>
         | QueryAggregationColumns<TDynamic>
       >
-    : InferQuerySchema<TEntity, TQuery>;
+    : RowsFromColumns<DefinitionColumns<TQuery>>;
 
-export type UseMetabaseQueryResult<
-  TEntity = unknown,
-  TQuery = unknown,
-  TDynamic = undefined,
-> = {
-  data: QueryData<InferResultSchema<TEntity, TQuery, TDynamic>> | null;
+export type UseMetabaseQueryResult<TQuery = unknown, TDynamic = undefined> = {
+  data: QueryData<InferResultSchema<TQuery, TDynamic>> | null;
   isLoading: boolean;
   error: unknown;
   refetch: () => Promise<void>;
 };
 
 export type MetabaseQueryRow<TQuery, TDynamic = undefined> = NonNullable<
-  UseMetabaseQueryResult<
-    QueryEntity<undefined, TQuery>,
-    TQuery,
-    TDynamic
-  >["data"]
+  UseMetabaseQueryResult<TQuery, TDynamic>["data"]
 >["rows"][number];
 
 /**
@@ -800,48 +596,26 @@ export declare class DefinedQuery {
   private readonly definedWithDefineQuery: true;
 }
 
-export type DynamicQueryArgument<TEntity, TQuery, TDynamic> = TDynamic &
-  (TDynamic extends MetabaseDynamicQuery<QueryEntity<TEntity, TQuery>, TQuery>
+export type DynamicQueryArgument<TQuery, TDynamic> = TDynamic &
+  (TDynamic extends MetabaseDynamicQuery<TQuery>
     ? RequireAggregationsForBreakouts<TDynamic> &
-        RequireDynamicOrderByNames<
-          QueryEntity<TEntity, TQuery>,
-          TQuery,
-          TDynamic
-        >
-    : MetabaseDynamicQuery<QueryEntity<TEntity, TQuery>, TQuery>);
+        RequireDynamicOrderByNames<TQuery, TDynamic>
+    : MetabaseDynamicQuery<TQuery>);
 
 export type UseMetabaseQuery = <
-  TEntity extends TableSchema | undefined = undefined,
-  TSchema = unknown,
-  const TQuery = MetabaseQueryOptions<TEntity, TSchema> & DefinedQuery,
+  const TQuery extends MetabaseQueryDefinition & DefinedQuery,
   const TDynamic = undefined,
 >(
-  query: TQuery &
-    DefinedQuery &
-    (TQuery extends MetabaseQueryOptions<TEntity, TSchema>
-      ? TQuery extends { source: unknown }
-        ? RequireAggregationsForBreakouts<TQuery> &
-            RequireGroupedOrderByNames<TQuery>
-        : unknown
-      : MetabaseQueryOptions<TEntity, TSchema>),
-  dynamicQuery?: DynamicQueryArgument<TEntity, TQuery, TDynamic>,
-) => UseMetabaseQueryResult<QueryEntity<TEntity, TQuery>, TQuery, TDynamic>;
+  query: TQuery,
+  dynamicQuery?: DynamicQueryArgument<TQuery, TDynamic>,
+) => UseMetabaseQueryResult<TQuery, TDynamic>;
 
 export type UseMetabaseQueryObject = <
-  TEntity extends TableSchema | undefined = undefined,
-  TSchema = unknown,
-  const TQuery = MetabaseQueryOptions<TEntity, TSchema> & DefinedQuery,
+  const TQuery extends MetabaseQueryDefinition & DefinedQuery,
   const TDynamic = undefined,
 >(
-  query: TQuery &
-    DefinedQuery &
-    (TQuery extends MetabaseQueryOptions<TEntity, TSchema>
-      ? TQuery extends { source: unknown }
-        ? RequireAggregationsForBreakouts<TQuery> &
-            RequireGroupedOrderByNames<TQuery>
-        : unknown
-      : MetabaseQueryOptions<TEntity, TSchema>),
-  dynamicQuery?: DynamicQueryArgument<TEntity, TQuery, TDynamic>,
+  query: TQuery,
+  dynamicQuery?: DynamicQueryArgument<TQuery, TDynamic>,
 ) => UseMetabaseQueryObjectResult;
 
 export type UseMetabaseQueryObjectResult = {

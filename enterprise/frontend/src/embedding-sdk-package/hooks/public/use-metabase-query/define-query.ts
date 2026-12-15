@@ -1,29 +1,12 @@
-import type { TableSchema } from "../data-schema";
-
-import type {
-  DefinedQuery,
-  MetabaseQueryOptions,
-  RequireAggregationsForBreakouts,
-  RequireGroupedOrderByNames,
-} from "./types";
+import type { DefinedQuery, MetabaseQueryDefinition } from "./types";
 
 /**
- * Defines a data app query: a question over a table of the app's schema, which
- * the dev preview runs from its definition. A production build runs the
- * question its `entityId` names.
+ * Defines a data app query: the question `entityId` names, with the `columns`
+ * it returns. The dev preview runs the question from its YAML file in the
+ * app's repository, and a production build runs the one the instance has.
  */
-export function defineQuery<
-  TEntity extends TableSchema | undefined = undefined,
-  TSchema = unknown,
-  const TQuery = MetabaseQueryOptions<TEntity, TSchema>,
->(
-  query: TQuery &
-    (TQuery extends MetabaseQueryOptions<TEntity, TSchema>
-      ? TQuery extends { source: unknown }
-        ? RequireAggregationsForBreakouts<TQuery> &
-            RequireGroupedOrderByNames<TQuery>
-        : unknown
-      : MetabaseQueryOptions<TEntity, TSchema>),
+export function defineQuery<const TQuery extends MetabaseQueryDefinition>(
+  query: TQuery,
 ): TQuery & DefinedQuery {
   // `DefinedQuery` has no runtime member, so the object is returned as is; the
   // cast only adds the mark that the query hooks require.

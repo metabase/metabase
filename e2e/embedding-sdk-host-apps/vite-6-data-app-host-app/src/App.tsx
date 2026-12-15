@@ -1,5 +1,6 @@
 import { StaticQuestion } from "@metabase/embedding-sdk-react";
 import {
+  type MetabaseQueryDefinition,
   defineQuery,
   exportToPdf,
   useMetabaseQueryObject,
@@ -8,9 +9,14 @@ import { useEffect, useRef, useState } from "react";
 
 const ORDERS_TABLE_ID = 5;
 
-const OrdersQuery = defineQuery({
-  source: { type: "table", id: ORDERS_TABLE_ID },
-});
+const OrdersQuery = defineQuery(
+  // This app has no repository to hold a question, so it passes the table
+  // query of an app compiled against an older package, which the types no
+  // longer admit and the runtime still runs.
+  {
+    source: { type: "table", id: ORDERS_TABLE_ID },
+  } as unknown as MetabaseQueryDefinition,
+);
 
 const ALLOWED_URL = "https://allowed.data-app.test/ping";
 const BLOCKED_URL = "https://blocked.data-app.test/ping";

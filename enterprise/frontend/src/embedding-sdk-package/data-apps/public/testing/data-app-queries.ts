@@ -3,7 +3,7 @@ import _ from "underscore";
 import type { RowValue } from "embedding-sdk-package/hooks/public/data-schema";
 import type {
   DynamicQueryArgument,
-  MetabaseQueryOptions,
+  MetabaseQueryDefinition,
   MetabaseQueryRow,
 } from "embedding-sdk-package/hooks/public/use-metabase-query/types";
 import {
@@ -65,20 +65,20 @@ function createQueryMock<TDynamic>(
   };
 }
 
-export function mockDataAppQuery<TQuery extends MetabaseQueryOptions>(
+export function mockDataAppQuery<TQuery extends MetabaseQueryDefinition>(
   query: TQuery,
   rows: readonly Partial<MetabaseQueryRow<TQuery>>[],
 ): DataAppQueryMock<undefined>;
 export function mockDataAppQuery<
-  TQuery extends MetabaseQueryOptions,
+  TQuery extends MetabaseQueryDefinition,
   const TDynamic = undefined,
 >(
   query: TQuery,
-  dynamicQuery: DynamicQueryArgument<undefined, TQuery, TDynamic> | undefined,
+  dynamicQuery: DynamicQueryArgument<TQuery, TDynamic> | undefined,
   rows: readonly Partial<MetabaseQueryRow<TQuery, TDynamic>>[],
 ): DataAppQueryMock<TDynamic>;
 export function mockDataAppQuery(
-  query: MetabaseQueryOptions,
+  query: MetabaseQueryDefinition,
   ...args:
     | [readonly MockRow[]]
     | [DynamicQueryInput | undefined, readonly MockRow[]]
@@ -92,20 +92,20 @@ export function mockDataAppQuery(
   }));
 }
 
-export function mockDataAppQueryError<TQuery extends MetabaseQueryOptions>(
+export function mockDataAppQueryError<TQuery extends MetabaseQueryDefinition>(
   query: TQuery,
   error?: DataAppMockError,
 ): DataAppQueryMock<undefined>;
 export function mockDataAppQueryError<
-  TQuery extends MetabaseQueryOptions,
+  TQuery extends MetabaseQueryDefinition,
   const TDynamic = undefined,
 >(
   query: TQuery,
-  dynamicQuery: DynamicQueryArgument<undefined, TQuery, TDynamic> | undefined,
+  dynamicQuery: DynamicQueryArgument<TQuery, TDynamic> | undefined,
   error: DataAppMockError,
 ): DataAppQueryMock<TDynamic>;
 export function mockDataAppQueryError(
-  query: MetabaseQueryOptions,
+  query: MetabaseQueryDefinition,
   ...args:
     | [DataAppMockError?]
     | [DynamicQueryInput | undefined, DataAppMockError]

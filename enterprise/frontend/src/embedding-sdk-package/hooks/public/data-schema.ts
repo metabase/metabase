@@ -2,26 +2,20 @@ import type { QueryQuestionResult } from "embedding-sdk-bundle/lib/query-questio
 import type {
   FieldSchema,
   MeasureSchema,
-  MetricSchema,
   QuestionSchema,
   SchemaColumn,
   SchemaJavaScriptType,
   SegmentSchema,
-  TableFieldSchema,
-  TableSchema,
 } from "embedding-sdk-shared/lib/create-metabase-query/schema";
 import type { DatasetColumn, RowValues } from "metabase-types/api";
 
 export type {
   FieldSchema,
   MeasureSchema,
-  MetricSchema,
   QuestionSchema,
   SchemaColumn,
   SchemaJavaScriptType,
   SegmentSchema,
-  TableFieldSchema,
-  TableSchema,
 };
 
 /**
@@ -60,12 +54,6 @@ export type QueryData<TRow> = {
   rows: TRow[];
   rawRows: RowValues[];
 };
-
-export type InferSchema<TSchema, TFallback> = TSchema extends {
-  columns: readonly SchemaColumn[];
-}
-  ? SchemaRow<TSchema>
-  : TFallback;
 
 export function getSchemaId<TEntity extends { id: unknown }>(
   entity: TEntity | TEntity["id"] | null,

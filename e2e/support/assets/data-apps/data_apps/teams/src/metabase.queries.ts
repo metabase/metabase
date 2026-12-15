@@ -1,12 +1,20 @@
-import { defineQuery, orderBy } from "@metabase/embedding-sdk-react/data-app";
-
-import { schema } from "./metabase.schema";
-
-const teams = schema.tables.scoreboardActions;
+// Generated from the app's YAML files. Do not edit: change those and generate this file again.
+import { defineQuery } from "@metabase/embedding-sdk-react/data-app";
 
 export const teamList = defineQuery({
   entityId: "teamsAppTeamList00001",
-  source: teams,
-  fields: [teams.fields.teamName, teams.fields.score],
-  orderBys: [orderBy(teams.fields.teamName, "asc")],
+  columns: {
+    team_name: {
+      type: "column",
+      name: "team_name",
+      displayName: "Team Name",
+      jsType: "string",
+    },
+    score: {
+      type: "column",
+      name: "score",
+      displayName: "Score",
+      jsType: "number",
+    },
+  },
 });

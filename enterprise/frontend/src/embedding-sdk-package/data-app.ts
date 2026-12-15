@@ -58,13 +58,10 @@ export {
 } from "./hooks/public/use-metabase-query";
 export type {
   DefinedQuery,
-  LegacyQuestionSource,
-  MetabaseLocalFieldReference,
-  MetabaseBreakout,
   MetabaseDynamicColumn,
   MetabaseDynamicQuery,
-  MetabaseOrderBy,
-  MetabaseQueryOptions,
+  MetabaseQueryColumn,
+  MetabaseQueryDefinition,
   MetabaseQueryObject,
   MetabaseOrderByDirection,
   UseMetabaseQueryObjectResult,
@@ -74,6 +71,7 @@ export type {
 export type {
   ActionDefinition,
   ActionKindFromDefinition,
+  ActionParameterDefinition,
   ActionParametersFromDefinition,
   DefinedAction,
   ImplicitActionDefinition,

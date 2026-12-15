@@ -21,14 +21,17 @@ import type { DatasetQuery } from "metabase-types/api";
 import { filter, useMetabaseQuery, useMetabaseQueryObject } from "..";
 import { defineQuery } from "../define-query";
 
-import { TEST_SCHEMA } from "./fixtures";
+const ORDERS_COLUMNS = {
+  STATUS: { type: "column", name: "STATUS", jsType: "string" },
+  AMOUNT: { type: "column", name: "AMOUNT", jsType: "number" },
+} as const;
 
 beforeEach(resetTestState);
 
 describe("useMetabaseQueryObject", () => {
   const query = defineQuery({
-    source: TEST_SCHEMA.tables.orders,
-    limit: 10,
+    entityId: PUBLISHED_QUESTION_ENTITY_ID,
+    columns: ORDERS_COLUMNS,
   });
 
   it("returns a loading state until async query creation resolves", async () => {
@@ -128,13 +131,13 @@ describe("useMetabaseQueryObject", () => {
     const secondDeferred = createDeferred<DatasetQuery>();
 
     const firstQuery = defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      limit: 10,
+      entityId: "firstQuestionEntity00",
+      columns: ORDERS_COLUMNS,
     });
 
     const secondQuery = defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      limit: 20,
+      entityId: "secondQuestionEntity0",
+      columns: ORDERS_COLUMNS,
     });
 
     const secondDatasetQuery = createMockDatasetQuery([
@@ -277,7 +280,10 @@ describe("useMetabaseQuery", () => {
       stubSdkBundle({ resolveDatasetQuery, queryDataset: jest.fn() });
       mockPropsStore(createMockStore(), { name: "app", isDev });
 
-      const query = defineQuery({ source: TEST_SCHEMA.tables.orders });
+      const query = defineQuery({
+        entityId: PUBLISHED_QUESTION_ENTITY_ID,
+        columns: ORDERS_COLUMNS,
+      });
       const { result } = renderHook(() => useMetabaseQuery(query));
 
       await waitFor(() => expect(result.current.error).toBe(error));
@@ -287,13 +293,13 @@ describe("useMetabaseQuery", () => {
 
   it("ignores a stale response after the query changes", async () => {
     const firstQuery = defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      limit: 10,
+      entityId: "firstQuestionEntity00",
+      columns: ORDERS_COLUMNS,
     });
 
     const secondQuery = defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      limit: 20,
+      entityId: "secondQuestionEntity0",
+      columns: ORDERS_COLUMNS,
     });
 
     const firstDatasetQuery = createMockDatasetQuery([
@@ -398,8 +404,8 @@ describe("useMetabaseQuery", () => {
     renderHook(() =>
       useMetabaseQuery(
         defineQuery({
-          source: TEST_SCHEMA.tables.orders,
-          limit: 10,
+          entityId: PUBLISHED_QUESTION_ENTITY_ID,
+          columns: ORDERS_COLUMNS,
         }),
       ),
     );
@@ -417,7 +423,10 @@ describe("useMetabaseQuery", () => {
 });
 
 describe("dynamic query clauses", () => {
-  const staticQuery = defineQuery({ source: TEST_SCHEMA.tables.orders });
+  const staticQuery = defineQuery({
+    entityId: PUBLISHED_QUESTION_ENTITY_ID,
+    columns: ORDERS_COLUMNS,
+  });
 
   it("re-resolves when only the dynamic part changes", async () => {
     const resolveQuery = jest.fn(() => Promise.resolve(TEST_DATASET_QUERY));
@@ -473,11 +482,10 @@ describe("dynamic query clauses", () => {
     const { rerender } = renderHook(() =>
       useMetabaseQuery(
         defineQuery({
-          source: { type: "card", entityId: PUBLISHED_QUESTION_ENTITY_ID },
+          entityId: PUBLISHED_QUESTION_ENTITY_ID,
+          columns: ORDERS_COLUMNS,
         }),
-        {
-          filters: [filter(TEST_SCHEMA.tables.orders.fields.status, "=", "x")],
-        },
+        { filters: [filter(ORDERS_COLUMNS.STATUS, "=", "x")] },
       ),
     );
 

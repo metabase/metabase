@@ -11,12 +11,7 @@
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 
-import type {
-  RowValue,
-  SchemaJavaScriptType,
-  TableFieldSchema,
-  TableSchema,
-} from "../data-schema";
+import type { RowValue, SchemaJavaScriptType } from "../data-schema";
 
 /**
  * Flat public kind union. Maps onto the backend's namespaced `row/*`
@@ -138,20 +133,31 @@ export type ActionResultForKind<TKind extends ActionKind | undefined> =
 export type ImplicitActionKind = "row/create" | "row/update" | "row/delete";
 
 /**
- * A data app action that writes a row of a table from the app's schema: the
- * dev preview runs it without saving it, and a production build runs the
- * action `entityId` names.
+ * A parameter of a data app action: the type of its value, and whether
+ * `execute` needs it.
+ *
+ * @category useAction
+ */
+export type ActionParameterDefinition = {
+  jsType?: SchemaJavaScriptType;
+  required?: boolean;
+};
+
+/**
+ * A data app action that writes a row of a table: the dev preview runs it
+ * from its YAML file in the app's repository, without saving it, and a
+ * production build runs the action `entityId` names.
  *
  * @category useAction
  */
 export type ImplicitActionDefinition = {
   entityId: string;
   kind: ImplicitActionKind;
-  table: TableSchema;
+  parameters: Record<string, ActionParameterDefinition>;
 };
 
 /**
- * What `defineAction` wraps. Its table's fields drive
+ * What `defineAction` wraps. Its `parameters` drive
  * `ActionParametersFromDefinition`, and its `kind` drives
  * `ActionKindFromDefinition`.
  *
@@ -160,7 +166,7 @@ export type ImplicitActionDefinition = {
 export type ActionDefinition = ImplicitActionDefinition;
 
 /** TS value type for a single action parameter, derived from its `jsType`. */
-type ActionParamValue<TParam extends { jsType?: SchemaJavaScriptType }> =
+type ActionParamValue<TParam extends ActionParameterDefinition> =
   TParam["jsType"] extends "string"
     ? string | null
     : TParam["jsType"] extends "number"
@@ -171,35 +177,37 @@ type ActionParamValue<TParam extends { jsType?: SchemaJavaScriptType }> =
           ? string | Date | null
           : RowValue | null;
 
+type RequiredParameterNames<TParameters> = {
+  [TName in keyof TParameters]: TParameters[TName] extends { required: true }
+    ? TName
+    : never;
+}[keyof TParameters];
+
 /**
- * An implicit action's parameters: its table's columns, by their `slug`, each
- * typed by its `jsType` and optional, since the database decides what a row
- * needs.
+ * The parameters of an action definition, which type the hook's `execute`:
+ * each typed by its `jsType`, and optional unless it is `required`. Falls back
+ * to `Record<string, unknown>` if `TDefinition` is not a definition (e.g. a
+ * bare numeric id).
  *
  * @category useAction
  * @notExported ActionParamValue
  */
-export type TableActionParameters<TTable> = TTable extends {
-  fields: infer TFields extends Record<string, TableFieldSchema>;
+export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
+  parameters: infer TParameters extends Record<
+    string,
+    ActionParameterDefinition
+  >;
 }
   ? {
-      [TKey in keyof TFields as TFields[TKey]["slug"]]?: ActionParamValue<
-        TFields[TKey]
+      [TName in RequiredParameterNames<TParameters>]: ActionParamValue<
+        TParameters[TName]
       >;
+    } & {
+      [TName in Exclude<
+        keyof TParameters,
+        RequiredParameterNames<TParameters>
+      >]?: ActionParamValue<TParameters[TName]>;
     }
-  : Record<string, unknown>;
-
-/**
- * The parameters of an action definition, which type the hook's `execute`.
- * Falls back to `Record<string, unknown>` if `TDefinition` is not a
- * definition (e.g. a bare numeric id).
- *
- * @category useAction
- */
-export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
-  table: infer TTable;
-}
-  ? TableActionParameters<TTable>
   : Record<string, unknown>;
 
 /**

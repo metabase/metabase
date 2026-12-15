@@ -23,43 +23,23 @@ type SetupOpts = {
   dataAppQueries?: MetabaseTestOptions["dataAppQueries"];
 };
 
-const ORDERS_TABLE = {
-  type: "table",
-  id: 1,
-  fields: {
-    id: {
-      type: "column",
-      fieldId: 100,
-      tableId: 1,
-      name: "id",
-      slug: "id",
-      displayName: "ID",
-      jsType: "number",
-    },
+const ORDERS_QUERY = defineQuery({
+  entityId: "ordersListEntity",
+  columns: {
+    id: { type: "column", name: "id", displayName: "ID", jsType: "number" },
     status: {
       type: "column",
-      fieldId: 101,
-      tableId: 1,
       name: "status",
-      slug: "status",
       displayName: "Status",
       jsType: "string",
     },
     total: {
       type: "column",
-      fieldId: 102,
-      tableId: 1,
       name: "total",
-      slug: "total",
       displayName: "Total",
       jsType: "number",
     },
   },
-} as const;
-
-const ORDERS_QUERY = defineQuery({
-  entityId: "ordersListEntity",
-  source: ORDERS_TABLE,
 });
 
 const REFUNDED_ORDERS = {

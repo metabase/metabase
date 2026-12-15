@@ -16,14 +16,11 @@ export { useMetabaseQuery } from "./use-metabase-query";
 export { useMetabaseQueryObject } from "./use-metabase-query-object";
 export type {
   DefinedQuery,
-  LegacyQuestionSource,
-  MetabaseLocalFieldReference,
-  MetabaseBreakout,
   MetabaseDynamicColumn,
   MetabaseDynamicQuery,
-  MetabaseOrderBy,
-  MetabaseQueryOptions,
   MetabaseOrderByDirection,
+  MetabaseQueryColumn,
+  MetabaseQueryDefinition,
   MetabaseQueryRow,
   UseMetabaseQueryResult,
 } from "./types";

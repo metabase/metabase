@@ -4,6 +4,7 @@ export type {
   ActionKind,
   ActionDefinition,
   ActionKindFromDefinition,
+  ActionParameterDefinition,
   ActionParametersFromDefinition,
   ActionResultForCreate,
   ActionResultForDelete,
@@ -14,6 +15,5 @@ export type {
   DefinedAction,
   ImplicitActionDefinition,
   ImplicitActionKind,
-  TableActionParameters,
   UseActionResult,
 } from "./types";

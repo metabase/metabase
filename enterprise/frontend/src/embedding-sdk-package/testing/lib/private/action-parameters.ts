@@ -1,18 +1,17 @@
+import _ from "underscore";
+
 import type { ExecuteActionParams } from "embedding-sdk-bundle/lib/execute-action";
 import type {
   ActionDefinition,
+  ActionParameterDefinition,
   ActionParametersFromDefinition,
 } from "embedding-sdk-package/hooks/public/use-action/types";
-import type {
-  SchemaJavaScriptType,
-  TableFieldSchema,
-} from "embedding-sdk-shared/lib/create-metabase-query/schema";
 
 export type ActionParameters = NonNullable<ExecuteActionParams["parameters"]>;
 
 function isValueOfType(
   value: unknown,
-  jsType: SchemaJavaScriptType | undefined,
+  jsType: ActionParameterDefinition["jsType"],
 ): boolean {
   if (jsType === undefined || jsType === "unknown") {
     return true;
@@ -29,31 +28,30 @@ export function getActionParametersError(
   action: ActionDefinition,
   parameters: ActionParameters,
 ): string | null {
-  const fieldsBySlug = new Map<string, TableFieldSchema>(
-    Object.values(action.table.fields ?? {}).map((field) => [
-      field.slug,
-      field,
-    ]),
+  const unknownName = Object.keys(parameters).find(
+    (name) => !_.has(action.parameters, name),
   );
 
-  const unknownSlug = Object.keys(parameters).find(
-    (slug) => !fieldsBySlug.has(slug),
-  );
-
-  if (unknownSlug !== undefined) {
-    return `"${unknownSlug}" is not a column of the action's table`;
+  if (unknownName !== undefined) {
+    return `"${unknownName}" is not a parameter of the action`;
   }
 
-  const mistypedField = [...fieldsBySlug.values()].find((field) => {
-    const value = parameters[field.slug];
-    const isEmptyValue = value === undefined || value === null;
+  const mistyped = Object.entries(action.parameters).find(
+    ([name, { jsType }]) => {
+      const value = parameters[name];
+      const isEmptyValue = value === undefined || value === null;
 
-    return !isEmptyValue && !isValueOfType(value, field.jsType);
-  });
+      return !isEmptyValue && !isValueOfType(value, jsType);
+    },
+  );
 
-  return mistypedField
-    ? `"${mistypedField.slug}" must be a ${mistypedField.jsType} value`
-    : null;
+  if (!mistyped) {
+    return null;
+  }
+
+  const [name, { jsType }] = mistyped;
+
+  return `"${name}" must be a ${jsType} value`;
 }
 
 export function isActionParameters<TAction extends ActionDefinition>(

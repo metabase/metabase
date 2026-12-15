@@ -3,7 +3,7 @@ import {
   getAggregationResultColumnJavaScriptType,
 } from "embedding-sdk-shared/lib/create-metabase-query/result-columns";
 
-import type { SchemaColumn, SchemaJavaScriptType } from "../data-schema";
+import type { SchemaJavaScriptType } from "../data-schema";
 
 import type {
   AggregationColumn,
@@ -16,6 +16,7 @@ import type {
   NumericAggregationDimension,
   OrderableAggregationDimension,
   PercentileAggregationSchema,
+  SavedAggregation,
 } from "./types";
 
 type AggregationOptions<TName extends string> = {
@@ -197,11 +198,6 @@ function fieldAggregation(
     ],
   };
 }
-
-type SavedAggregation<TType extends "measure" | "metric"> = {
-  type: TType;
-  columns?: readonly SchemaColumn[];
-};
 
 function namedSavedAggregation<TType extends "measure" | "metric">(
   aggregation: SavedAggregation<TType>,

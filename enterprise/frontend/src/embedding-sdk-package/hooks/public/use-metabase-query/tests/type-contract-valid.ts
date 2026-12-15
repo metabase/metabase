@@ -7,84 +7,60 @@ import {
   count,
   filter,
   orderBy,
-  sum,
   useMetabaseQuery,
   useMetabaseQueryObject,
 } from "..";
 import { defineAction, defineQuery } from "../../../../data-app";
-import type { RowValue } from "../../data-schema";
 import { useAction, useDataAppAction } from "../../use-action";
 
-import { TEST_SCHEMA } from "./fixtures";
-
-type OrdersTable = (typeof TEST_SCHEMA)["tables"]["orders"];
-
-const revenueQuery = defineQuery({
-  source: TEST_SCHEMA.tables.orders,
-  limit: 10,
-});
-
-const _queryLimit: 10 = revenueQuery.limit;
-
-const ordersQuestionQuery = defineQuery({
-  source: {
-    type: "card",
-    entityId: "ordersQuestionEntity1",
-    columns: TEST_SCHEMA.questions.ordersQuestion.columns,
+const ordersQuery = defineQuery({
+  entityId: "ordersQuestionEntity1",
+  columns: {
+    ID: { type: "column", name: "ID", displayName: "ID", jsType: "number" },
+    STATUS: {
+      type: "column",
+      name: "STATUS",
+      displayName: "Status",
+      jsType: "string",
+    },
+    AMOUNT: {
+      type: "column",
+      name: "AMOUNT",
+      displayName: "Amount",
+      jsType: "number",
+    },
+    CREATED_AT: {
+      type: "column",
+      name: "CREATED_AT",
+      displayName: "Created At",
+      jsType: "Date",
+    },
   },
 });
 
-const _questionEntityId: "ordersQuestionEntity1" =
-  ordersQuestionQuery.source.entityId;
+const _queryEntityId: "ordersQuestionEntity1" = ordersQuery.entityId;
+const _queryColumnName: "STATUS" = ordersQuery.columns.STATUS.name;
 
 const CreateOrder = defineAction({
   entityId: "createOrderEntity",
   kind: "row/create",
-  table: TEST_SCHEMA.tables.orders,
+  parameters: {
+    status: { jsType: "string", required: true },
+    amount: { jsType: "number", required: false },
+    note: { jsType: "unknown", required: false },
+  },
 });
 
 const _actionEntityId: "createOrderEntity" = CreateOrder.entityId;
 
-const REVIEWS_TABLE = {
-  type: "table",
-  id: 3,
-  fields: {
-    reviewId: {
-      type: "column",
-      fieldId: 300,
-      tableId: 3,
-      name: "Review ID",
-      slug: "review_id",
-      jsType: "number",
-    },
-  },
-} as const;
-
-const CreateReview = defineAction({
-  entityId: "createReviewEntity",
-  kind: "row/create",
-  table: REVIEWS_TABLE,
-});
-
 const UpdateOrder = defineAction({
   entityId: "updateOrderEntity",
   kind: "row/update",
-  table: TEST_SCHEMA.tables.orders,
+  parameters: {
+    id: { jsType: "number", required: true },
+    status: { jsType: "string", required: false },
+  },
 });
-
-function CardQueryFixtures() {
-  const { data } = useMetabaseQuery(ordersQuestionQuery);
-  const _status: string | null | undefined = data?.rows[0]?.STATUS;
-  const _amount: number | null | undefined = data?.rows[0]?.AMOUNT;
-
-  const grouped = useMetabaseQuery(ordersQuestionQuery, {
-    aggregations: [count()],
-    breakouts: [{ type: "column", name: "STATUS" }],
-  });
-  const _groupedStatus: string | null | undefined =
-    grouped.data?.rows[0]?.STATUS;
-  const _groupedCount: number | null | undefined = grouped.data?.rows[0]?.count;
-}
 
 // --------
 // Compile-time contracts that must pass type-checking.
@@ -110,89 +86,12 @@ const _validHookResultCard = {
   query: hookResult.query,
 } satisfies MetabaseCard;
 
-const groupedOrders = TEST_SCHEMA.tables.orders;
-const groupedCreatedMonth = breakout(groupedOrders.fields.createdAt, {
-  unit: "month",
-  name: "created_month",
-});
-const groupedTotal = aggregations.sum(groupedOrders.fields.amount, {
-  name: "total",
-});
-const groupedQuery = {
-  source: groupedOrders,
-  aggregations: [
-    count(),
-    groupedTotal,
-    aggregations.max(groupedOrders.fields.amount),
-  ],
-  breakouts: [groupedCreatedMonth, groupedOrders.fields.status],
-} as const;
-
-defineQuery({
-  ...groupedQuery,
-  orderBys: [
-    orderBy(groupedCreatedMonth, "desc"),
-    orderBy(groupedTotal, "desc"),
-    orderBy(count()),
-    orderBy(groupedOrders.fields.status),
-    { type: "column", name: "created_month" },
-    { type: "column", name: "STATUS" },
-    { type: "column", name: "total" },
-    { type: "column", name: "count" },
-    { type: "column", name: "max" },
-  ],
-});
-
-defineQuery({
-  source: groupedOrders,
-  aggregations: [aggregations.distinct(groupedOrders.fields.status)],
-  orderBys: [{ type: "column", name: "count" }],
-});
-
-defineQuery({
-  source: groupedOrders,
-  aggregations: [
-    { type: "operator", operator: "sum", args: [groupedOrders.fields.amount] },
-    {
-      type: "operator",
-      operator: "avg",
-      args: [groupedOrders.fields.amount],
-      name: "average",
-    },
-  ],
-  orderBys: [
-    { type: "column", name: "sum" },
-    { type: "column", name: "average" },
-  ],
-});
-
-defineQuery({
-  source: groupedOrders,
-  aggregations: [
-    groupedOrders.measures.revenue,
-    aggregations.measure(groupedOrders.measures.revenue, { name: "revenue" }),
-  ],
-  orderBys: [
-    { type: "column", name: "count" },
-    { type: "column", name: "revenue" },
-  ],
-});
-
-const plainOrdersQuery = defineQuery({ source: groupedOrders });
-const pickedOrdersQuery = defineQuery({
-  source: groupedOrders,
-  fields: [groupedOrders.fields.id, groupedOrders.fields.createdAt],
-});
-const aggregatedOrdersQuery = defineQuery({
-  source: groupedOrders,
-  aggregations: [count(), groupedTotal],
-});
-
 function ValidTypeFixtures() {
   // A definition types `execute` and `result` on its own, no generics written.
   const createOrder = useDataAppAction(CreateOrder);
 
   void createOrder.execute({ status: "shipped" });
+  void createOrder.execute({ status: "shipped", amount: 10, note: "Gift" });
 
   const createdRow = createOrder.result?.["created-row"];
 
@@ -202,14 +101,11 @@ function ValidTypeFixtures() {
 
   void updateOrder.execute({ id: 1 });
 
-  // A parameter is keyed by its column's slug, not its name.
-  void useDataAppAction(CreateReview).execute({ review_id: 1 });
-
   // The SDK hook takes a plain definition object, and a `defineAction` export too.
   const sdkCreateOrder = useAction({
     entityId: "createOrderEntity",
     kind: "row/create",
-    table: TEST_SCHEMA.tables.orders,
+    parameters: { status: { jsType: "string", required: true } },
   });
 
   void sdkCreateOrder.execute({ status: "shipped" });
@@ -224,168 +120,30 @@ function ValidTypeFixtures() {
 
   void rawAction.execute({ status: "shipped" });
 
-  const selectedFieldsResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      fields: [TEST_SCHEMA.tables.orders.fields.id],
-    }),
-  );
+  // A definition's columns type the rows of its question.
+  const { data } = useMetabaseQuery(ordersQuery);
+  const id: number | null | undefined = data?.rows[0]?.ID;
+  const status: string | null | undefined = data?.rows[0]?.STATUS;
+  const createdAt: string | Date | null | undefined = data?.rows[0]?.CREATED_AT;
 
-  const selectedFieldValue: number | null | undefined =
-    selectedFieldsResult.data?.rows[0]?.ID;
+  void [id, status, createdAt];
 
-  void selectedFieldValue;
-
-  const selectedFieldsQuery = defineQuery({
-    source: TEST_SCHEMA.tables.orders,
-    fields: [
-      TEST_SCHEMA.tables.orders.fields.id,
-      TEST_SCHEMA.tables.orders.fields.status,
+  // Filtering alone leaves the question's rows in place.
+  const filteredResult = useMetabaseQuery(ordersQuery, {
+    filters: [
+      filter(ordersQuery.columns.STATUS, "=", "paid"),
+      filter({ type: "column", name: "STATUS" }, "contains", "p"),
+      filter({ type: "column", name: "AMOUNT" }, ">", 1),
+      filter({ type: "column", name: "CREATED_AT" }, "time-interval", [
+        -24,
+        "month",
+      ]),
     ],
-  });
-
-  const selectedFieldsQueryResult = useMetabaseQuery(selectedFieldsQuery);
-
-  const selectedQueryFieldValue: string | null | undefined =
-    selectedFieldsQueryResult.data?.rows[0]?.STATUS;
-
-  void selectedQueryFieldValue;
-
-  const scalarAggregationResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [sum(TEST_SCHEMA.tables.orders.fields.amount)],
-    }),
-  );
-
-  const scalarAggregationValue: RowValue | undefined =
-    scalarAggregationResult.data?.rows[0]?.sum;
-
-  void scalarAggregationValue;
-
-  const latestOrderResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [
-        aggregations.max(TEST_SCHEMA.tables.orders.fields.createdAt),
-      ],
-    }),
-  );
-
-  const latestOrderCreatedAt: string | null | undefined =
-    latestOrderResult.data?.rows[0]?.max;
-
-  void latestOrderCreatedAt;
-
-  const namedAggregationResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [
-        count({ name: "orders" }),
-        sum(TEST_SCHEMA.tables.orders.fields.amount, { name: "total amount" }),
-      ],
-    }),
-  );
-
-  const namedCountValue: number | null | undefined =
-    namedAggregationResult.data?.rows[0]?.orders;
-  const namedSumValue: RowValue | undefined =
-    namedAggregationResult.data?.rows[0]?.["total amount"];
-
-  void namedCountValue;
-  void namedSumValue;
-
-  const namedMeasureResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [
-        aggregations.measure(TEST_SCHEMA.tables.orders.measures.revenue, {
-          name: "revenue",
-        }),
-        count(),
-      ],
-    }),
-  );
-
-  const namedMeasureValue: number | null | undefined =
-    namedMeasureResult.data?.rows[0]?.revenue;
-
-  void namedMeasureValue;
-
-  const createdMonth = breakout(TEST_SCHEMA.tables.orders.fields.createdAt, {
-    unit: "month",
-    name: "created_month",
-  });
-
-  const namedBreakoutResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [count()],
-      breakouts: [createdMonth],
-      orderBys: [orderBy(createdMonth, "desc")],
-    }),
-    { orderBys: [orderBy(createdMonth, "asc")] },
-  );
-
-  const namedBreakoutValue: string | Date | null | undefined =
-    namedBreakoutResult.data?.rows[0]?.created_month;
-
-  void namedBreakoutValue;
-
-  const groupedMetricResult = useMetabaseQuery(
-    defineQuery<OrdersTable>({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [TEST_SCHEMA.metrics.revenue],
-      breakouts: [
-        breakout(TEST_SCHEMA.metrics.revenue.dimensions.orders.createdAt, {
-          unit: "month",
-        }),
-      ],
-    }),
-  );
-
-  const groupedMetricBreakoutValue: string | Date | null | undefined =
-    groupedMetricResult.data?.rows[0]?.CREATED_AT;
-
-  void groupedMetricBreakoutValue;
-
-  const sortKey: "amount" | "createdAt" = "createdAt";
-
-  type OrdersField =
-    (typeof TEST_SCHEMA.tables.orders.fields)[keyof typeof TEST_SCHEMA.tables.orders.fields];
-
-  const sortFields = {
-    amount: TEST_SCHEMA.tables.orders.fields.amount,
-    createdAt: TEST_SCHEMA.tables.orders.fields.createdAt,
-  } satisfies Record<string, OrdersField>;
-
-  useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      orderBys: [orderBy(sortFields[sortKey], "desc")],
-    }),
-  );
-
-  // A table query with dynamic clauses layered on top.
-  const staticQuery = defineQuery({
-    source: TEST_SCHEMA.tables.orders,
-  });
-
-  const dynamicResult = useMetabaseQuery(staticQuery, {
-    filters: [filter(TEST_SCHEMA.tables.orders.fields.status, "=", "paid")],
-    aggregations: [count()],
-    breakouts: [TEST_SCHEMA.tables.orders.fields.status],
-  });
-
-  // Grouping in the dynamic stage re-keys the result rows.
-  const dynamicCount: number | null | undefined =
-    dynamicResult.data?.rows[0]?.count;
-
-  void dynamicCount;
-
-  // Filtering alone leaves the static query's rows in place.
-  const filteredResult = useMetabaseQuery(staticQuery, {
-    filters: [filter(TEST_SCHEMA.tables.orders.fields.status, "=", "paid")],
+    orderBys: [
+      orderBy(ordersQuery.columns.CREATED_AT, "desc"),
+      { type: "column", name: "AMOUNT", direction: "asc" },
+    ],
+    limit: 10,
   });
 
   const filteredStatus: string | null | undefined =
@@ -393,90 +151,57 @@ function ValidTypeFixtures() {
 
   void filteredStatus;
 
-  useMetabaseQueryObject(staticQuery, { limit: 10 });
+  useMetabaseQueryObject(ordersQuery, { limit: 10 });
 
-  const groupedStaticQuery = defineQuery(groupedQuery);
-
-  useMetabaseQuery(groupedStaticQuery, {
-    orderBys: [
-      orderBy(groupedCreatedMonth, "asc"),
-      { type: "column", name: "total" },
-    ],
-  });
-
-  useMetabaseQuery(groupedStaticQuery, {
+  // Grouping in the dynamic stage re-keys the result rows.
+  const groupedResult = useMetabaseQuery(ordersQuery, {
     aggregations: [count()],
-    breakouts: [{ ...groupedOrders.fields.status }],
+    breakouts: [{ type: "column", name: "STATUS" }],
     orderBys: [{ type: "column", name: "count" }],
   });
 
-  useMetabaseQuery(plainOrdersQuery, {
-    filters: [filter({ type: "column", name: "STATUS" }, "contains", "p")],
+  const groupedStatus: string | null | undefined =
+    groupedResult.data?.rows[0]?.STATUS;
+  const groupedCount: number | null | undefined =
+    groupedResult.data?.rows[0]?.count;
+
+  void [groupedStatus, groupedCount];
+
+  const createdMonth = breakout(ordersQuery.columns.CREATED_AT, {
+    unit: "month",
+    name: "created_month",
   });
+  const total = aggregations.sum(ordersQuery.columns.AMOUNT, { name: "total" });
 
-  useMetabaseQueryObject(groupedStaticQuery, {
-    filters: [filter({ type: "column", name: "created_month" }, "not-null")],
-    orderBys: [{ type: "column", name: "total", direction: "desc" }],
-  });
-
-  useMetabaseQuery(pickedOrdersQuery, {
-    filters: [
-      filter({ type: "column", name: "CREATED_AT" }, "time-interval", [
-        -24,
-        "month",
-      ]),
-    ],
-  });
-
-  useMetabaseQuery(aggregatedOrdersQuery, {
-    filters: [filter({ type: "column", name: "total" }, ">", 1)],
-  });
-
-  useMetabaseQuery(groupedStaticQuery, {
-    filters: [
-      filter({ type: "column", name: "created_month" }, "not-null"),
-      filter({ type: "column", name: "STATUS" }, "=", "paid"),
-    ],
-  });
-
-  const regroupedPlainResult = useMetabaseQuery(plainOrdersQuery, {
-    aggregations: [count()],
-    breakouts: [{ type: "column", name: "STATUS" }],
-  });
-
-  const regroupedStatus: string | null | undefined =
-    regroupedPlainResult.data?.rows[0]?.STATUS;
-  const regroupedCount: number | null | undefined =
-    regroupedPlainResult.data?.rows[0]?.count;
-
-  void [regroupedStatus, regroupedCount];
-
-  const regroupedResult = useMetabaseQuery(groupedStaticQuery, {
+  const regroupedResult = useMetabaseQuery(ordersQuery, {
     aggregations: [
-      aggregations.sum({ type: "column", name: "total" }),
-      aggregations.max({ type: "column", name: "total" }),
+      total,
+      aggregations.max({ type: "column", name: "AMOUNT" }),
       aggregations.distinct(
         { type: "column", name: "STATUS" },
         { name: "statuses" },
       ),
     ],
     breakouts: [
-      { type: "column", name: "created_month" },
+      createdMonth,
       breakout(
-        { type: "column", name: "created_month" },
+        { type: "column", name: "CREATED_AT" },
         { unit: "year", name: "created_year" },
       ),
     ],
+    orderBys: [orderBy(createdMonth, "desc"), orderBy(total, "desc")],
   });
 
   const regroupedMonth: string | Date | null | undefined =
     regroupedResult.data?.rows[0]?.created_month;
   const regroupedYear: string | Date | null | undefined =
     regroupedResult.data?.rows[0]?.created_year;
-  const regroupedSum: number | null | undefined =
-    regroupedResult.data?.rows[0]?.sum;
+  const regroupedTotal: number | null | undefined =
+    regroupedResult.data?.rows[0]?.total;
+  const regroupedMax: number | null | undefined =
+    regroupedResult.data?.rows[0]?.max;
 
-  void [regroupedMonth, regroupedYear, regroupedSum];
+  void [regroupedMonth, regroupedYear, regroupedTotal, regroupedMax];
 
   return null;
 }
@@ -484,15 +209,7 @@ function ValidTypeFixtures() {
 void ValidTypeFixtures;
 
 for (const numBins of [10, 50, 100] as const) {
-  const binnedAmount = breakout(TEST_SCHEMA.tables.orders.fields.amount, {
+  breakout(ordersQuery.columns.AMOUNT, {
     binning: { strategy: "num-bins", numBins },
   });
-
-  defineQuery({
-    source: TEST_SCHEMA.tables.orders,
-    aggregations: [count()],
-    breakouts: [binnedAmount],
-    orderBys: [orderBy(binnedAmount, "asc")],
-  });
 }
-void CardQueryFixtures;
