@@ -90,6 +90,12 @@
                          "No skill with ID \"nope-2\" can be loaded here.")
             :error  {:class :recoverable :code ::tools.core/all-items-failed}}
            (load-skills [:read-resource] ["nope-1" "nope-2"]))))
+  (testing "inlined skills cannot push the list of available skills past the failure text limit"
+    (let [ids    (concat (repeat 40 "read-resource") ["missing"])
+          result (load-skills [] ids :inlined [:read-resource])]
+      (is (= ::tools.core/all-items-failed (get-in result [:error :code])))
+      (is (str/includes? (:output result) "already in the system prompt"))
+      (is (= 1 (count (re-seq #"No skills can be loaded here" (:output result)))))))
   (testing "a call whose failures run past the failure text limit is cut short, and still lists the skills"
     (let [ids                    (for [i (range 40)] (str i (apply str (repeat 200 "x"))))
           {:keys [output error]} (load-skills [:read-resource] ids)]

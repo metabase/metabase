@@ -33,6 +33,11 @@
   [id]
   (str "No skill with ID " (pr-str (llm-shape/truncate id max-echoed-id-chars)) " can be loaded here."))
 
+(defn- availability-text [loadable]
+  (if (seq loadable)
+    (str "Skill IDs you can load: " (str/join ", " loadable) ".")
+    "No skills can be loaded here."))
+
 (tools/defrecoverable unknown-skill!
   "No skill has the requested ID, or the current request may not load it."
   {:payload [:map {:closed true}
@@ -40,10 +45,7 @@
              [:loadable [:sequential :string]]]}
   [{:keys [id loadable]}]
   ;; A missing skill and a hidden one get the same sentence, so the reply reveals nothing about hidden skills
-  {:message  (str (not-loadable-text id) " "
-                  (if (seq loadable)
-                    (str "Skill IDs you can load: " (str/join ", " loadable) ".")
-                    "No skills can be loaded here."))
+  {:message  (str (not-loadable-text id) " " (availability-text loadable))
    :recovery []})
 
 (tools/defrecoverable already-inlined!
@@ -93,14 +95,16 @@
     (mapv (fn [id] {:id id}) ids))
 
   (compose [_ entries _ctx]
-    ;; List the loadable IDs only once, even when a batch also requests inlined skills.
-    (let [unknown?      #(= ::unknown-skill (get-in % [:error :code]))
-          first-unknown (u/index-of unknown? entries)]
-      {:output (str/join "\n\n" (map-indexed (fn [i {:keys [output error] :as entry}]
-                                               (if (and (unknown? entry) (not= i first-unknown))
-                                                 (not-loadable-text (get-in error [:data :id]))
-                                                 output))
-                                             entries))})))
+    ;; Attach the list to the first failure so it survives truncation even if inlined skills come first.
+    (let [loadable (some #(get-in % [:error :data :loadable]) entries)
+          outputs  (mapv (fn [{:keys [output error]}]
+                           (if (= ::unknown-skill (:code error))
+                             (not-loadable-text (get-in error [:data :id]))
+                             output))
+                         entries)]
+      {:output (str/join "\n\n"
+                         (cond-> outputs
+                           loadable (update (u/index-of :failed? entries) str " " (availability-text loadable))))})))
 
 (def load-skill-tool
   "`load_skill`: one skill through [[tools/handle]], several through [[tools/run-batched]]."
