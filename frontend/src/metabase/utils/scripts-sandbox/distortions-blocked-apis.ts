@@ -7,10 +7,13 @@ const method = (proto: object, key: string): object | undefined =>
   // Unjustified type cast. FIXME
   Object.getOwnPropertyDescriptor(proto, key)?.value as object | undefined;
 
-const getter = (proto: object, key: string): object | undefined =>
+export type NativeGetter = (this: unknown) => unknown;
+export type NativeSetter = (this: unknown, value: unknown) => void;
+
+export const getter = (proto: object, key: string): NativeGetter | undefined =>
   Object.getOwnPropertyDescriptor(proto, key)?.get;
 
-const setter = (proto: object, key: string): object | undefined =>
+export const setter = (proto: object, key: string): NativeSetter | undefined =>
   Object.getOwnPropertyDescriptor(proto, key)?.set;
 
 const block = (ref: object | undefined, label: string) => {
@@ -208,12 +211,18 @@ for (const key of NAVIGATOR_BLOCKED_GETTERS) {
 }
 block(method(Navigator.prototype, "share"), "Navigator.share");
 
-// The `clipboard` getter above blocks these too. They're listed for a sandbox
-// that allows the getter so a script can copy, such as a data app's: the
-// iframe is same-origin, so it may read whatever the page is allowed to.
+// With the `clipboard` getter blocked above, a script can't reach these.
+// They're blocked for a sandbox that allows the getter so that its script can
+// copy, as a data app's does: the data-app iframe is same-origin with
+// Metabase, so without these blocks its script could read the clipboard
+// whenever Metabase's page can, or learn when the clipboard changes.
 if (window.Clipboard) {
   block(method(window.Clipboard.prototype, "read"), "Clipboard.read");
   block(method(window.Clipboard.prototype, "readText"), "Clipboard.readText");
+  block(
+    setter(window.Clipboard.prototype, "onclipboardchange"),
+    "Clipboard.set onclipboardchange",
+  );
 }
 
 // History

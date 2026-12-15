@@ -7,6 +7,34 @@ const SANDBOX_BLOCKED_URL = "https://blocked.data-app.test/ping";
 
 type Probe = { id: string; run: () => void };
 
+// Runs `run` on an element appended to the body, then removes it.
+function withElement<T extends HTMLElement>(
+  element: T,
+  run: (element: T) => void,
+) {
+  document.body.appendChild(element);
+
+  try {
+    run(element);
+  } finally {
+    element.remove();
+  }
+}
+
+function makeLink() {
+  const link = document.createElement("a");
+  link.href = "#sandbox-link";
+
+  return link;
+}
+
+function makeForm() {
+  const form = document.createElement("form");
+  form.addEventListener("submit", (event) => event.preventDefault());
+
+  return form;
+}
+
 const BLOCKED_PROBES: Probe[] = [
   { id: "script", run: () => document.createElement("script") },
   { id: "window-open", run: () => window.open("https://blocked.test") },
@@ -21,9 +49,19 @@ const BLOCKED_PROBES: Probe[] = [
     id: "sendbeacon",
     run: () => navigator.sendBeacon("https://blocked.test"),
   },
+  {
+    id: "link-click",
+    run: () => withElement(makeLink(), (link) => link.click()),
+  },
+  {
+    id: "clipboardchange-listener",
+    run: () =>
+      navigator.clipboard.addEventListener("clipboardchange", () => {}),
+  },
 ];
 
-// Overlay libraries listen for keys on the app's own document and window.
+// Overlay libraries listen for keys on the app's own document and window, and
+// their key handlers click, submit forms, copy and use constructed stylesheets.
 const ALLOWED_PROBES: Probe[] = [
   {
     id: "keydown-listener",
@@ -32,6 +70,34 @@ const ALLOWED_PROBES: Probe[] = [
   {
     id: "composition-listener",
     run: () => window.addEventListener("compositionstart", () => {}),
+  },
+  {
+    id: "click",
+    run: () =>
+      withElement(document.createElement("button"), (button) => button.click()),
+  },
+  {
+    id: "request-submit",
+    run: () => withElement(makeForm(), (form) => form.requestSubmit()),
+  },
+  {
+    id: "adopted-stylesheets",
+    run: () => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync("");
+
+      const sheets = document.adoptedStyleSheets;
+      document.adoptedStyleSheets = [...sheets, sheet];
+      document.adoptedStyleSheets = sheets;
+    },
+  },
+  {
+    id: "clipboard-getter",
+    run: () => {
+      if (!navigator.clipboard) {
+        throw new Error("navigator.clipboard is missing");
+      }
+    },
   },
 ];
 

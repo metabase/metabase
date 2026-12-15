@@ -36,10 +36,20 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "paste-listener",
       "websocket",
       "sendbeacon",
+      "link-click",
+      "clipboardchange-listener",
     ];
 
-    // Listeners overlay libraries add to the app's own document and window.
-    const ALLOWED_PROBE_IDS = ["keydown-listener", "composition-listener"];
+    // Listeners that overlay libraries add to the app's own document and
+    // window, and the calls their key handlers make.
+    const ALLOWED_PROBE_IDS = [
+      "keydown-listener",
+      "composition-listener",
+      "click",
+      "request-submit",
+      "adopted-stylesheets",
+      "clipboard-getter",
+    ];
 
     it("blocks dangerous globals, strips innerHTML, gates XHR, and blocks cross-origin fetch but permits allowed_hosts", () => {
       // The allowed host is stubbed with a CORS header so the sandbox's real

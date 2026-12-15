@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { makeSandboxDistortionCallback } from "metabase/utils/scripts-sandbox";
 
-import { makeAddEventListenerDistortion } from "./add-event-listener";
+import { isWindow, makeAddEventListenerDistortion } from "./add-event-listener";
 import { makeSandboxFetch } from "./allowed-hosts";
 import { makeCreateElementDistortion } from "./create-element";
 import { hostRealmElementGuard } from "./host-element-guard";
@@ -26,9 +26,11 @@ const REALM_CREATING_CTOR_NAMES = [
  * never allowlisted (it can't opt out of following a redirect to the instance), so
  * `blockHostRealmXhr` hard-blocks it. No per-plugin DOM scoping like custom-viz: a
  * data app is a full-page route owned by one bundle, with no sibling DOM. For the
- * same reason, it may listen for keys on its own `document` and `window`, and
- * call the APIs that keyboard handlers in UI libraries call, such as `click()`;
- * see `makeAddEventListenerDistortion` and `makeUnblockedApiDistortion`.
+ * same reason, a data app may listen for key and composition events on its own
+ * `document` and `window` (`makeAddEventListenerDistortion`). It may also call
+ * some APIs that the shared callback blocks, such as `click()` and the
+ * `navigator.clipboard` getter (`makeUnblockedApiDistortion`, which gives the
+ * reason for each).
  */
 export function makeDistortionCallback(
   label: string,
@@ -159,17 +161,7 @@ export function makeDistortionCallback(
     throw new Error(`[data-app ${label}] blocked API call: export grant`);
   };
 
-  const isOtherWindow = (value: object) => {
-    if (value === realm) {
-      return false;
-    }
-
-    try {
-      return Reflect.get(value, "window") === value;
-    } catch {
-      return false;
-    }
-  };
+  const isOtherWindow = (value: object) => value !== realm && isWindow(value);
 
   return function distortionCallback(value: object): object {
     const createElementDistortion = makeCreateElementDistortion(value, shared);
@@ -189,10 +181,7 @@ export function makeDistortionCallback(
       return addEventListenerDistortion;
     }
 
-    const unblockedApiDistortion = makeUnblockedApiDistortion(value, {
-      reportBlocked,
-      errorPrefix,
-    });
+    const unblockedApiDistortion = makeUnblockedApiDistortion(value, shared);
 
     if (unblockedApiDistortion) {
       return unblockedApiDistortion;

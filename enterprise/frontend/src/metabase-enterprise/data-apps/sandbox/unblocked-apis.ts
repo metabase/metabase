@@ -1,10 +1,8 @@
-type NativeGetter = (this: unknown) => unknown;
-
-const nativeGetter = (proto: object, key: string): NativeGetter | undefined =>
-  Object.getOwnPropertyDescriptor(proto, key)?.get;
-
-const nativeSetter = (proto: object, key: string): unknown =>
-  Object.getOwnPropertyDescriptor(proto, key)?.set;
+import {
+  type NativeGetter,
+  getter,
+  setter,
+} from "metabase/utils/scripts-sandbox/distortions-blocked-apis";
 
 /**
  * Native APIs the shared sandbox blocks that a data app may call as they are:
@@ -13,38 +11,39 @@ const nativeSetter = (proto: object, key: string): unknown =>
  *     `submit()`, which skips the event, stays blocked.
  *   - Constructed stylesheets load nothing a `<style>` element can't, and a
  *     data app may already create `<style>`. React Resizable Panels sets its
- *     resize cursor with one.
+ *     resize cursor with a constructed stylesheet.
  *   - The `navigator.clipboard` getter lets an app copy text, which its iframe
- *     already allows with `clipboard-write`. Reading stays blocked by the
- *     shared `Clipboard.read` and `Clipboard.readText` blocks.
+ *     already allows with `clipboard-write`. Reading the clipboard and
+ *     `onclipboardchange` stay blocked by the shared blocklist, and
+ *     `clipboardchange` listeners by `makeAddEventListenerDistortion`.
  */
 const UNBLOCKED_NATIVE_REFS = new Set<unknown>(
   [
     HTMLFormElement.prototype.requestSubmit,
-    nativeGetter(Document.prototype, "adoptedStyleSheets"),
-    nativeSetter(Document.prototype, "adoptedStyleSheets"),
-    nativeGetter(ShadowRoot.prototype, "adoptedStyleSheets"),
-    nativeSetter(ShadowRoot.prototype, "adoptedStyleSheets"),
+    getter(Document.prototype, "adoptedStyleSheets"),
+    setter(Document.prototype, "adoptedStyleSheets"),
+    getter(ShadowRoot.prototype, "adoptedStyleSheets"),
+    setter(ShadowRoot.prototype, "adoptedStyleSheets"),
     CSSStyleSheet.prototype.replace,
     CSSStyleSheet.prototype.replaceSync,
-    nativeGetter(Navigator.prototype, "clipboard"),
+    getter(Navigator.prototype, "clipboard"),
   ].filter(Boolean),
 );
 
 const CLICK = HTMLElement.prototype.click;
 
 // Captured once and called on the element, so the guest can't swap them. The
-// native getters check the element's real interface, which the guest can't
-// fake with its own properties or another prototype.
-const CLOSEST: (this: unknown, selectors: string) => unknown =
-  Element.prototype.closest;
-const GET_ROOT_NODE: NativeGetter = Node.prototype.getRootNode;
-const SHADOW_ROOT_HOST = nativeGetter(ShadowRoot.prototype, "host");
-const LABEL_CONTROL = nativeGetter(HTMLLabelElement.prototype, "control");
-const INPUT_TYPE = nativeGetter(HTMLInputElement.prototype, "type");
+// native functions read the element's own state, which the guest can't fake
+// with its own properties or another prototype.
+const HAS_ATTRIBUTE: (this: unknown, name: string) => unknown =
+  Element.prototype.hasAttribute;
+const LOCAL_NAME = getter(Element.prototype, "localName");
+const ASSIGNED_SLOT = getter(Element.prototype, "assignedSlot");
+const PARENT_NODE = getter(Node.prototype, "parentNode");
+const SHADOW_ROOT_HOST = getter(ShadowRoot.prototype, "host");
+const LABEL_CONTROL = getter(HTMLLabelElement.prototype, "control");
+const INPUT_TYPE = getter(HTMLInputElement.prototype, "type");
 
-// Undefined when `target` doesn't have the native API, such as the `control`
-// of an element that isn't a label.
 const callNative = (fn: NativeGetter | undefined, target: unknown): unknown => {
   try {
     return fn?.call(target);
@@ -53,57 +52,92 @@ const callNative = (fn: NativeGetter | undefined, target: unknown): unknown => {
   }
 };
 
-const closest = (node: unknown, selectors: string): unknown => {
+const hasHref = (link: unknown): boolean => {
   try {
-    return CLOSEST.call(node, selectors);
+    return !!HAS_ATTRIBUTE.call(link, "href");
   } catch {
-    return null;
+    return false;
   }
 };
 
-const isFileInputOrItsLabel = (inputOrLabel: unknown) => {
-  const control = callNative(LABEL_CONTROL, inputOrLabel) ?? inputOrLabel;
+// The next node on a click's event path: the slot an element is slotted into,
+// else its parent, and out of a shadow root to its host.
+const nextOnEventPath = (node: unknown): unknown => {
+  const slot = callNative(ASSIGNED_SLOT, node);
 
-  return callNative(INPUT_TYPE, control) === "file";
+  if (slot) {
+    return slot;
+  }
+
+  const parent = callNative(PARENT_NODE, node);
+
+  return callNative(SHADOW_ROOT_HOST, parent) ?? parent;
 };
 
-// A click follows a link around the element, or opens the file picker of an
-// input or label around it. It bubbles out of a shadow root to its host, so
-// the walk goes on around each host.
+const isFileInputLabel = (label: unknown) =>
+  callNative(INPUT_TYPE, callNative(LABEL_CONTROL, label)) === "file";
+
+// Walks the click's event path to the element whose default action the click
+// runs. A checkbox or radio inside a link toggles and follows no link, and a
+// label does nothing for a click on a control inside it.
 function opensLinkOrFilePicker(element: HTMLElement): boolean {
   let node: unknown = element;
+  let isInsideControl = false;
 
   while (node) {
-    const isInLink = closest(node, "a, area") != null;
-    const inputOrLabel = closest(node, "input, label");
+    const name = callNative(LOCAL_NAME, node);
 
-    if (isInLink || isFileInputOrItsLabel(inputOrLabel)) {
+    if ((name === "a" || name === "area") && hasHref(node)) {
       return true;
     }
 
-    node = callNative(SHADOW_ROOT_HOST, callNative(GET_ROOT_NODE, node));
+    if (name === "input") {
+      const type = callNative(INPUT_TYPE, node);
+
+      if (type === "file") {
+        return true;
+      }
+
+      if (type === "checkbox" || type === "radio") {
+        return false;
+      }
+    }
+
+    if (name === "label" && !isInsideControl && isFileInputLabel(node)) {
+      return true;
+    }
+
+    if (
+      name === "button" ||
+      name === "input" ||
+      name === "select" ||
+      name === "textarea"
+    ) {
+      isInsideControl = true;
+    }
+
+    node = nextOnEventPath(node);
   }
 
   return false;
 }
 
-type UnblockedApiDistortionOpts = {
-  /** Reports a blocked call, as the shared distortion does. */
-  reportBlocked: (message: string) => void;
-  errorPrefix: string;
-};
+/** The shared sandbox distortion callback, as the membrane types it. */
+type SharedDistortion = (value: object) => object;
 
 /**
- * Data-app distortion for native APIs the shared sandbox blocks. Headless UI
- * libraries, such as Radix and Base UI under shadcn/ui, call them from their
- * keyboard handlers: a menu item chosen with Enter, a radio moved with the
- * arrow keys. Returns the API itself for [[UNBLOCKED_NATIVE_REFS]], and a
- * `click()` that still refuses to follow a link or open a file picker.
- * Returns null for everything else, which goes to the shared distortion.
+ * Data-app distortion for some native APIs that the shared sandbox blocks.
+ * Returns the API itself for [[UNBLOCKED_NATIVE_REFS]], and for `click()` a
+ * wrapper that refuses a click that would follow a link or open a file picker.
+ * That keeps a library's `click()` from doing either by accident. It isn't a
+ * boundary: a dispatched click event or `showPicker()` does both. Returns null
+ * for every other value. Headless UI libraries, such as Radix and Base UI under
+ * shadcn/ui, call `click()` and `requestSubmit()` from their keyboard handlers:
+ * a menu item chosen with Enter, a radio moved with the arrow keys.
  */
 export function makeUnblockedApiDistortion(
   value: object,
-  { reportBlocked, errorPrefix }: UnblockedApiDistortionOpts,
+  shared: SharedDistortion,
 ): object | null {
   if (UNBLOCKED_NATIVE_REFS.has(value)) {
     return value;
@@ -113,12 +147,14 @@ export function makeUnblockedApiDistortion(
     return null;
   }
 
+  // A distortion callback is typed `object -> object` (the membrane erases the
+  // call signature), so restore the signature of the ref it stands in for.
+  const sharedClick = shared(value) as typeof CLICK;
+
   return function click(this: HTMLElement) {
     if (opensLinkOrFilePicker(this)) {
-      const message = `[${errorPrefix}] blocked API call: HTMLElement.click`;
-
-      reportBlocked(message);
-      throw new Error(message);
+      // Throws and reports the block, as for a custom visualization.
+      return sharedClick.call(this);
     }
 
     return CLICK.call(this);
