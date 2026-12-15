@@ -90,7 +90,6 @@ export async function setup({
 
   const settings = mockSettings({
     "enable-embedding": true,
-    "embedding-secret-key": "my_super_secret_key",
     "token-features": tokenFeatures,
     "available-fonts": enterprisePlugins ? FONTS_MOCK_VALUES : undefined,
   });
