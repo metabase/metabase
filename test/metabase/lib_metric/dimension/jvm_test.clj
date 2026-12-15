@@ -189,9 +189,7 @@
                                                :table_id      (mt/id :orders)
                                                :dataset_query (orders-metric-query)}]
     ;; A metric created before v64 that never stored a dimension list.
-    (t2/query-one {:update (t2/table-name :model/Card)
-                   :set    {:card_schema 23}
-                   :where  [:= :id old-metric]})
+    (metrics.tu/make-old-metric! old-metric)
     (let [mp             (lib-metric.metadata.jvm/metadata-provider)
           dimension-list (fn [card-id]
                            (dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp card-id)))]

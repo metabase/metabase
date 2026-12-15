@@ -2390,8 +2390,7 @@
 
   queries
   {:team "Querying"
-   :api  #{metabase.queries.card-schema
-           metabase.queries.core
+   :api  #{metabase.queries.core
            metabase.queries.init
            metabase.queries.models.card
            metabase.queries.models.parameter-card
@@ -4319,7 +4318,6 @@
            models
            permissions
            premium-features
-           queries
            remote-sync
            search
            serialization

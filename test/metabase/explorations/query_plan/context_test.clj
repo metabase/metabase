@@ -414,14 +414,9 @@
           orders-field   (mt/id :venues :longitude)]
       (mt/with-temp
         [:model/User u {:email "enrich-filter-ambig@example.com"}
-         :model/Card metric (assoc {:type          :metric
-                                    :creator_id    (:id u)
-                                    :dataset_query (count-metric-query)}
-                                   :dimensions
-                                   [{:id users-created  :name "LATITUDE"  :display-name "Created At"
-                                     :group {:id "g-users"  :type "main"       :display-name "Users"}}
-                                    {:id orders-created :name "LONGITUDE" :display-name "Created At"
-                                     :group {:id "g-orders" :type "connection" :display-name "Orders"}}])]
+         :model/Card metric {:type          :metric
+                             :creator_id    (:id u)
+                             :dataset_query (count-metric-query)}]
         (let [mp              (lib-be/application-database-metadata-provider (mt/id))
               block           {:dimensions [{:dimension-id users-created  :display-name "Created At"}
                                             {:dimension-id orders-created :display-name "Created At"}]}

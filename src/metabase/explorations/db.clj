@@ -738,8 +738,7 @@
 ;;; (which includes large blobs like `:result_metadata`, `:visualization_settings`, `:parameter_mappings`, etc.) so
 ;;; the response stays small and JSON encoding is fast.
 (def ^:private exploration-card-columns
-  [:id :name :description :collection_id :database_id :table_id :type :entity_id
-   :card_schema :dataset_query :result_metadata])
+  [:id :name :description :collection_id :database_id :table_id :type :entity_id :dataset_query])
 
 (mu/defn metric-cards-for-explorations
   "The exploration-relevant columns of the metric Cards with `card-ids`."
