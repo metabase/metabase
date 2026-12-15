@@ -13,11 +13,6 @@
   without encryption by default."
   #{:boolean :integer :positive-integer :double :keyword :timestamp})
 
-(def ^:private not-read
-  "Settings whose getter reaches outside Metabase. The tool does not read their values. `git-sync-type` opens the git
-  repository."
-  #{:git-sync-type})
-
 (def disclosures
   "What the `settings` tool does with the value of a text or JSON setting:
 
@@ -84,10 +79,10 @@
    :google-auth-auto-create-accounts-domain            :show
    :google-auth-client-id                              :show
    ;; Its getter writes the setting.
-   :gsheets                                            :withheld
+   :gsheets                                            :show
    :help-link-custom-destination                       :show
    ;; Its getter saves a value at the first read.
-   :instance-creation                                  :withheld
+   :instance-creation                                  :show
    :instance-workspace                                 :withheld
    :isolated-origin                                    :show
    :jwt-attribute-email                                :show
@@ -248,6 +243,5 @@
   [{setting-name :name :keys [sensitive?] :as setting} :- [:map [:name :keyword] [:type :keyword]]]
   (cond
     sensitive?              :secret
-    (not-read setting-name) :withheld
     (plain-type? setting)   :show
     :else                   (get text-settings setting-name :withheld)))

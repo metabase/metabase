@@ -1,7 +1,7 @@
 ---
 id: troubleshoot-sign-in
 title: People cannot sign in, or are signed out
-description: A person or everyone cannot sign in with a password, Google, LDAP, SAML, JWT or OIDC; an invite or a password reset does not arrive or does not work; two-factor authentication blocks someone; SSO or SCIM changes accounts or groups; people are signed out, also in an embed.
+description: A person or everyone cannot sign in with a password, Google, LDAP, SAML, JWT, OIDC or Slack; an invite or a password reset does not arrive or does not work; two-factor authentication blocks someone; SSO or SCIM changes accounts or groups; people are signed out, also in an embed.
 tools: [user_status, sign_in_status, settings, read_logs, notification_channels]
 priority: 50
 ---
@@ -36,16 +36,17 @@ Invites and password resets
 - A link opens the wrong address: `site-url` (`settings`) starts each link that Metabase makes: invites, password resets and SSO redirects. The admin sets it to the address that people open Metabase at.
 
 Everyone with a password
-- Password sign-in is off (`sign_in_status`), so only SSO signs people in. Metabase turns it off only while an SSO method is on: with no SSO method on, password sign-in is on, whatever `enable-password-login` is. The admin turns it on again, or the people sign in with SSO. When an environment variable sets it, the admin changes that variable and restarts Metabase.
+- Password sign-in is off (`sign_in_status`), so only SSO signs people in. Metabase turns it off only while an SSO method other than Slack is on: with none on, password sign-in is on, whatever `enable-password-login` is. The admin turns it on again, or the people sign in with SSO. When an environment variable sets it, the admin changes that variable and restarts Metabase.
 - Nobody can sign in, because password sign-in is off and SSO is broken, on this or another self-hosted Metabase: the admin sets the environment variable `MB_ENABLE_PASSWORD_LOGIN` to `true` and restarts that Metabase. An environment variable takes precedence over the saved setting, so an admin can then sign in with a password and fix SSO. On Metabase Cloud, Metabase support sets it.
 
 SSO: everyone
 - New setup: a setting does not match the identity provider: the issuer or entity ID, the sign-in URL, the certificate, or the attribute or claim that holds the email. `settings` with the query of the method shows the values in Metabase, for example `saml-attribute-email` or `jwt-attribute-email`; ask the admin for the values in the identity provider.
 - Worked before: the identity provider certificate expired or was rotated (`sign_in_status` shows its expiry), the JWT shared secret changed on one side (the logs show a refused signature), or the site URL changed.
 - LDAP: Metabase cannot reach the LDAP server. The logs have "LDAP user lookup failed" with the reason, and then a refused password. When LDAP cannot be reached, Metabase checks the password as a Metabase password, so an LDAP password fails. Check `ldap-host` and `ldap-port` (`settings`), DNS and the firewall.
+- Slack: `slack-connect-authentication-mode` (`settings`) is `link-only` by default. Then Slack only links the Slack accounts of people who are signed in, and signs nobody in. It must be `sso` to sign people in.
 
 SSO: specific people
-- New people are refused: user provisioning of that method is off (for example `jwt-user-provisioning-enabled?` or `saml-user-provisioning-enabled?` in `settings`), so an SSO sign-in with an address that no account has is refused. For Google, their domain is not in `google-auth-auto-create-accounts-domain`. An admin adds their accounts first, or turns on provisioning or adds the domain.
+- New people are refused: user provisioning of that method is off (for example `jwt-user-provisioning-enabled?`, `saml-user-provisioning-enabled?` or `slack-connect-user-provisioning-enabled` in `settings`), so an SSO sign-in with an address that no account has is refused. For Google, their domain is not in `google-auth-auto-create-accounts-domain`. An admin adds their accounts first, or turns on provisioning or adds the domain.
 - The person's address changed in the identity provider: Metabase matches an SSO sign-in by email address, so the new address made a second, empty account, or was refused. `user_status` with the part before `@` shows both accounts. The old account still has the person's questions and groups. The fix: in Admin > People, an admin changes the address of the new, empty account to another address with **Edit user** and deactivates it, then changes the address of the old account to the new address. Two accounts cannot have the same address, so the new account must give it up first. The person then signs in to the old account.
 - Groups or admin rights change at each sign-in: group sync of the method is on (for example `jwt-group-sync` or `saml-group-sync` in `settings`). At each sign-in Metabase sets the person's groups from the groups that the identity provider sends. With group mappings (`sign_in_status`), it adds and removes only the mapped groups. With no mappings, JWT adds the groups whose names the provider sends and removes every other group, Administrators too; SAML, LDAP and OIDC change no group.
 - An account that an admin reactivated is deactivated again, and `user_status` says SCIM manages it: the identity provider deactivates it through SCIM. The person must be assigned to Metabase in the identity provider.
