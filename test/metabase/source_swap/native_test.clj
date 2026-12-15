@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.lib.core :as lib]
    [metabase.lib.parameters.parse :as lib.params.parse]
    [metabase.lib.test-metadata :as meta]
@@ -277,6 +278,65 @@
       (is (= "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND orders_v2.status = {{s}} ]]"
              (#'source-swap.native/replace-table-in-native-sql
               :postgres "SELECT * FROM orders WHERE 1=1 [[AND orders.status = {{s}}]]" "orders" "orders_v2"))))))
+
+(defn- metric-value
+  "The value of the series of `metric` with `labels` in `system`, or 0 when it has none."
+  [system metric labels]
+  (or (mt/metric-value system metric labels) 0))
+
+;; Not ^:parallel: `with-prometheus-system!` redefs a process-global var.
+(deftest replace-table-in-native-sql-in-place-metrics-test
+  (testing "A table swap renamed in place counts one replacement and no failures"
+    (mt/with-prometheus-system! [_ system]
+      (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+        (#'source-swap.native/replace-table-in-native-sql :postgres "SELECT * FROM orders" "orders" "orders_v2"))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/native-table-replacements)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
+(deftest replace-table-in-native-sql-in-place-refused-metrics-test
+  (testing "A refused in-place rename is counted by driver and reason"
+    (mt/with-prometheus-system! [_ system]
+      (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+        (#'source-swap.native/replace-table-in-native-sql
+         :bigquery-cloud-sdk "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`) AS `source`"
+         {:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :bigquery-cloud-sdk})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
+                                                   {:driver :bigquery-cloud-sdk :reason "reference-not-located"})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
+(deftest replace-table-in-native-sql-in-place-throws-metrics-test
+  (testing "An in-place rename that throws is counted with reason exception"
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [sql-tools/swap-tables (fn [& _] (throw (ex-info "Parser error" {})))]
+        (#'source-swap.native/replace-table-in-native-sql :postgres "SELECT * FROM orders" "orders" "orders_v2"))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
+                                                   {:driver :postgres :reason "exception"})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
+(deftest replace-table-in-native-sql-regenerating-fails-metrics-test
+  (testing "A failed rename by regenerating the SQL is counted and rethrown"
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [sql-tools/swap-tables   (constantly {:reason "ambiguous-table-name" :detail "orders"})
+                                  sql-tools/replace-names (fn [& _] (throw (ex-info "Parser error" {})))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Parser error$"
+                              (#'source-swap.native/replace-table-in-native-sql
+                               :postgres "SELECT * FROM orders" "orders" "orders_v2"))))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
+                                                   {:driver :postgres :reason "ambiguous-table-name"})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/regenerating-rename-failures
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
 
 (deftest ^:parallel replace-table-in-native-sql-with-optional-clause-test
   (testing "Table rename works with optional clauses"
