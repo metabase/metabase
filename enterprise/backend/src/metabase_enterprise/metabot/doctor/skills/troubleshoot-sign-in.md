@@ -1,7 +1,7 @@
 ---
 id: troubleshoot-sign-in
 title: People cannot sign in, or are signed out
-description: A person or everyone cannot sign in with a password, Google, LDAP, SAML, JWT, OIDC or Slack; an invite or a password reset does not arrive or does not work; two-factor authentication blocks someone; SSO or SCIM changes accounts or groups; people are signed out, also in an embed.
+description: A person or everyone cannot sign in with a password, Google, LDAP, SAML, JWT, OIDC or Slack; an invite or a password reset does not arrive or does not work; two-factor authentication blocks someone; SSO or SCIM changes accounts or groups; people are signed out, also in an embed; an admin asks how to add or provision many people.
 tools: [user_status, sign_in_status, settings, read_logs, notification_channels]
 priority: 50
 ---
