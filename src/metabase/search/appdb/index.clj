@@ -693,21 +693,28 @@
 
 (defn- rebuild-batch-upsert!
   "Write a rebuild's `entries` to `table` on `conn`, leaving a row written at or after `since`.
-  Queues a fresh look at the documents whose rows it left, and returns what [[safe-batch-upsert!]] returns."
+  Returns what [[safe-batch-upsert!]] returns, and the `[model model_id]` keys of the rows it left."
   [conn table since entries]
-  ;; One time for the whole batch tells its rows apart from those it left. A row it left may come from a write that
-  ;; read its document before the rebuild did, so only a fresh read settles which version is current.
+  ;; One time for the whole batch tells its rows apart from those it left.
   (let [stamp   (search.db/current-timestamp conn)
         entries (map #(assoc % :updated_at stamp) entries)
         written (safe-batch-upsert! conn :pending table (constantly table)
                                     #(specialization/batch-upsert-unless-newer! %1 %2 %3 since)
                                     entries)]
-    (when-let [left (and written (not-empty (search.db/index-keys conn written entries [:<> :updated_at stamp])))]
+    [written (when written (search.db/index-keys conn written entries [:<> :updated_at stamp]))]))
+
+(defn- reread-left-rows!
+  "Queue the documents behind `left`, the `[model model_id]` keys of rows a rebuild batch left, to be read again."
+  [left]
+  ;; A row a rebuild left may come from a write that read its document before the rebuild did, so only a fresh read
+  ;; settles which version is current. Without an ingestion worker this runs here, so the batch must have committed
+  ;; and released the lease row. A fresh connection keeps the reads out of the rebuild reader's transaction.
+  (when (seq left)
+    (t2/with-connection [_conn (mdb/app-db)]
       (search.ingestion/ingest-maybe-async!
        ;; The index holds ids as strings. A compound id stays one, and the selector splits it into its columns.
        (for [[model ids] (u/group-by first #(or (parse-long (second %)) (second %)) left)]
-         (search.ingestion/reconcile model ids))))
-    written))
+         (search.ingestion/reconcile model ids))))))
 
 (defn- batch-update!
   "Create the given search index entries in bulk.
@@ -731,13 +738,16 @@
 
   (let [reindexing? (some? reindex-table)
         leased?     (search.lease/leased?)
+        left        (volatile! nil)
         do-writes   (fn [conn]
                       ;; Outside a leased rebuild this is a cheap no-op. During all rebuild modes (including in-place
                       ;; and force-sync) it stops a stale owner at the next batch boundary.
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (rebuild-batch-upsert! conn reindex-table since entries)
+                                      (let [[written kept] (rebuild-batch-upsert! conn reindex-table since entries)]
+                                        (vreset! left kept)
+                                        written)
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)
@@ -791,7 +801,8 @@
                                            :when missing]
                                  [model missing])))]
             (when (seq candidates)
-              (with-write-connection #(remove-deleted-documents! % reindex-table candidates)))))))))
+              (with-write-connection #(remove-deleted-documents! % reindex-table candidates)))
+            (reread-left-rows! @left)))))))
 
 (defn clear-active-table!
   "Delete the active table's contents on the lease's mutation connection."

@@ -1278,6 +1278,7 @@
 
 (deftest rebuild-rereads-a-document-whose-row-it-left-test
   ;; An incremental write can land after the rebuild read a document, carrying a version that write read earlier.
+  ;; Under a lease, with no ingestion worker, the re-read runs on the rebuild's thread once the batch has committed.
   (search.tu/with-temp-index-table
     (mt/test-helpers-set-global-values!
       (mt/with-temp [:model/Collection {id :id} {:name "Second edit"}]
@@ -1288,7 +1289,13 @@
                         (reduce [_ rf init]
                           (search.index/index-docs! :search/updating [(assoc (first read) :name "First edit")])
                           (reduce rf init read)))]
-          (search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table))
+          (let [coordinate {:engine "appdb", :version (str (random-uuid)), :lang_code "en"}]
+            (try
+              (is (:acquired? (search.lease/do-with-lease
+                               coordinate
+                               #(search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table)))))
+              (finally
+                (t2/delete! :search_index_lease :version (:version coordinate)))))
           (is (= "Second edit" (t2/select-one-fn :name table :model "collection" :model_id (str id)))))))))
 
 (deftest rebuild-row-not-yet-read-changes-during-the-scan-test
