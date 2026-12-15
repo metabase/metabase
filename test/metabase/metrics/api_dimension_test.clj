@@ -6,9 +6,7 @@
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
    [metabase.metrics.test-util :as metrics.tu]
-   [metabase.queries.models.card :as card]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
@@ -699,47 +697,6 @@
                 (when check-stored
                   (check-stored edited stored after))))))))))
 
-(deftest edit-of-list-in-earlier-format-stores-curated-dimensions-test
-  (testing "an edit of a metric that stores its dimension list in the earlier format, in `dimensions` and
-            `dimension_mappings`, stores the edited list as curated dimensions and clears those two columns"
-    (mt/with-temp [:model/Card metric {:name          "Orders Metric"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :orders)
-                                       :dataset_query (orders-metric-query)}]
-      (let [stored  (metrics.tu/store-every-reachable-dimension! (:id metric))
-            ids     (mapv :id (:dimensions stored))
-            removed (first ids)]
-        (is (some #(= "connection" (-> % :group :type)) (:dimensions stored))
-            "the stored list holds columns reachable through a foreign key")
-        (is (=? {:curated_dimensions nil, :dimensions some?, :dimension_mappings some?}
-                (metrics.tu/stored-dimension-list (:id metric))))
-        (testing "an edit that changes nothing leaves the row as it is"
-          (mt/user-http-request :crowberto :post 200 (str "metric/" (:id metric) "/dimension/reorder")
-                                {:dimension_ids ids})
-          (is (=? {:curated_dimensions nil, :dimensions some?, :dimension_mappings some?}
-                  (metrics.tu/stored-dimension-list (:id metric)))))
-        (let [response (mt/user-http-request :crowberto :post 200 (str "metric/" (:id metric) "/dimension/remove")
-                                             {:dimension_ids [removed]})
-              curated  (metrics.tu/curated-dimensions (:id metric))]
-          (is (= (vec (rest ids)) (mapv :id response)))
-          (testing "the other dimensions are stored as curated dimensions, in order and with their ids"
-            (is (= (vec (rest ids)) (mapv :id curated)))
-            (is (some :fk curated))
-            (is (every? #(and (string? (:column %)) (not-any? int? (vals %))) curated)))
-          (testing "the two columns of the earlier format are cleared"
-            (is (=? {:dimensions nil, :dimension_mappings nil}
-                    (metrics.tu/stored-dimension-list (:id metric)))))
-          (testing "a reader gets the same dimensions, each mapped to the column it was mapped to"
-            (let [target-key (fn [mapping] (lib-metric/field-ref->key (:target mapping)))
-                  after      (metrics.tu/metric-with-dimensions (:id metric))]
-              (is (= (vec (rest ids)) (mapv :id (:dimensions after))))
-              (is (= (into {}
-                           (comp (remove #(= removed (:dimension-id %)))
-                                 (map (juxt :dimension-id target-key)))
-                           (:dimension_mappings stored))
-                     (into {} (map (juxt :dimension-id target-key)) (:dimension_mappings after)))))))))))
-
 (deftest edit-that-changes-nothing-stores-nothing-test
   (testing "an edit that leaves the default list as it is stores nothing, so the metric keeps its default list"
     (let [post! (fn [metric-id path body]
@@ -813,8 +770,72 @@
           (is (= (set (map :dimension-id before)) (set (map :dimension-id after)))
               "every dimension is still mapped"))))))
 
+(deftest card-endpoints-return-no-earlier-format-list-after-an-edit-test
+  (testing "after an edit of a converted metric whose old columns still hold its list in the earlier format, the Card
+            endpoints return no list in the earlier format"
+    (with-blank-list-metric [metric]
+      (let [metric-id (:id metric)
+            {:keys [dimensions], dimension-mappings :dimension_mappings} (metrics.tu/store-every-reachable-dimension!
+                                                                          metric-id)
+            removed-id (:id (first dimensions))]
+        (t2/query-one {:update (t2/table-name :model/Card)
+                       :set    {:dimensions         (json/encode dimensions)
+                                :dimension_mappings (json/encode dimension-mappings)}
+                       :where  [:= :id metric-id]})
+        (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
+                              {:dimension_ids [removed-id]})
+        (testing "GET /api/metric/:id lists the edited list"
+          (is (= (mapv :id (rest dimensions))
+                 (mapv :id (:dimensions (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id)))))))
+        (testing "GET /api/card/:id"
+          (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                   :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                  (mt/user-http-request :crowberto :get 200 (str "card/" metric-id)))))
+        (testing "GET /api/dashboard/:id, the Card of a dashcard"
+          (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
+                         :model/DashboardCard _                  {:dashboard_id dashboard-id, :card_id metric-id}]
+            (is (=? {:id                 metric-id
+                     :dimensions         (symbol "nil #_\"key is not present.\"")
+                     :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                    (-> (mt/user-http-request :crowberto :get 200 (str "dashboard/" dashboard-id))
+                        :dashcards first :card)))))))))
+
+(deftest edit-leaves-columns-of-earlier-format-as-they-are-test
+  (testing "an edit of the dimensions leaves the `dimensions` and `dimension_mappings` columns as they were, so that a
+            downgrade finds the list that they hold"
+    (let [post! (fn [metric-id path body]
+                  (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/" path) body))]
+      (doseq [[edit request!] {"remove"      (fn [metric-id ids]
+                                               (post! metric-id "remove" {:dimension_ids [(first ids)]}))
+                               "reorder"     (fn [metric-id ids]
+                                               (post! metric-id "reorder" {:dimension_ids (vec (reverse ids))}))
+                               "set-default" (fn [metric-id ids]
+                                               (post! metric-id "set-default" {:dimension_id (second ids)}))}]
+        (testing edit
+          (with-blank-list-metric [metric]
+            (let [metric-id (:id metric)
+                  {:keys [dimensions], dimension-mappings :dimension_mappings}
+                  (metrics.tu/store-every-reachable-dimension! metric-id)
+                  ids       (mapv :id dimensions)
+                  _         (t2/query-one {:update (t2/table-name :model/Card)
+                                           :set    {:dimensions         (json/encode dimensions)
+                                                    :dimension_mappings (json/encode dimension-mappings)}
+                                           :where  [:= :id metric-id]})
+                  before    (metrics.tu/stored-dimension-list metric-id)]
+              (testing "premise: both columns and the curated list hold a list"
+                (is (string? (:dimensions before)))
+                (is (string? (:dimension_mappings before)))
+                (is (seq (:curated_dimensions before))))
+              (request! metric-id ids)
+              (let [after (metrics.tu/stored-dimension-list metric-id)]
+                (testing "the edit is stored in the curated list"
+                  (is (not= (:curated_dimensions before) (:curated_dimensions after))))
+                (testing "the columns of the earlier format hold what they held"
+                  (is (= (select-keys before [:dimensions :dimension_mappings])
+                         (select-keys after [:dimensions :dimension_mappings]))))))))))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
-;;; |                     Curated dimensions: pre-curation metric modernization on read                                   |
+;;; |                     Curated dimensions: a metric created before curated dimensions                             |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- pre-curation-metric!
@@ -910,136 +931,3 @@
                    "the filtered query executes and returns a count")
                (is (< filtered total)
                    "filtering by a single joined product category returns fewer rows than unfiltered")))))))))
-
-;;; +----------------------------------------------------------------------------------------------------------------+
-;;; |            Curated dimensions: modernizing a pre-curation metric that ALREADY has dimensions                     |
-;;; +----------------------------------------------------------------------------------------------------------------+
-
-(defn- legacy-curated-metric!
-  "Insert a metric on ORDERS whose row looks like a metric that was curated *before* schema 24: previous
-   release's `card_schema` and a persisted dimension set using the old un-prefixed `:display-name`s.
-   `f` receives the metric id.
-
-   Distinct from [[pre-curation-metric!]], which leaves `:dimensions` NULL, so that the metric has its default
-   dimensions and the schema-24 upgrade has nothing to modernize."
-  [f]
-  (let [orders-q (orders-metric-query)]
-    (mt/with-temp [:model/Card metric {:name          "Orders Count"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :orders)
-                                       :dataset_query orders-q}]
-      (let [{:keys [dimensions dimension-mappings]}
-            (metrics.tu/every-reachable-dimension-list (:entity_id metric) orders-q)]
-        ;; Raw UPDATE so nothing bumps the schema back up or re-modernizes on the way in.
-        (t2/query-one {:update (t2/table-name :model/Card)
-                       :set    {:card_schema        23
-                                :dimensions         (json/encode dimensions)
-                                :dimension_mappings (json/encode dimension-mappings)}
-                       :where  [:= :id (:id metric)]})
-        (f (:id metric))))))
-
-(defn- stored-card
-  "Read `card-id` straight out of `report_card`, bypassing `:model/Card`'s after-select. Necessary for any
-   assertion about what was actually *persisted* — a `t2/select-one` re-runs the schema upgrade on read and
-   would report the modernized value whether or not it ever reached the database."
-  [card-id]
-  (let [row (t2/query-one {:select [:card_schema :dimensions]
-                           :from   [(t2/table-name :model/Card)]
-                           :where  [:= :id card-id]})]
-    (update row :dimensions #(some-> % (json/decode true)))))
-
-(defn- display-name-by-field-id [dimensions]
-  (into {} (map (juxt #(-> % :sources first :field-id) :display-name)) dimensions))
-
-(deftest legacy-curated-metric-dimensions-modernized-on-read-test
-  (testing (str "UXW-4987: a metric with the previous release's `card_schema` and dimensions ALREADY "
-                "persisted in the old un-prefixed form is modernized on read — the schema-24 upgrade "
-                "rewrites implicitly-joined dimensions' `:display-name`s to carry their group prefix.")
-    (legacy-curated-metric!
-     (fn [metric-id]
-       (testing "precondition: the stored dimensions are the un-prefixed, pre-24 form"
-         (let [{:keys [card_schema dimensions]} (stored-card metric-id)
-               stored-names (display-name-by-field-id dimensions)]
-           (is (= 23 card_schema))
-           (is (= "ID" (stored-names (mt/id :products :id))))
-           (is (= "ID" (stored-names (mt/id :people :id))))))
-       (let [dims  (:dimensions (t2/select-one :model/Card :id metric-id))
-             names (display-name-by-field-id dims)]
-         (testing "implicitly-joined dimensions gain their group prefix"
-           (is (= "Product - ID" (names (mt/id :products :id))))
-           (is (= "User - ID" (names (mt/id :people :id)))))
-         (testing "own-table dimensions are left alone"
-           (is (= "ID" (names (mt/id :orders :id))))))))))
-
-(deftest legacy-curated-metric-unrelated-update-leaves-vintage-alone-test
-  (testing (str "UXW-4987: an update that touches no schema-governed column must NOT bump `card_schema`. "
-                "Stamping the current version while leaving the legacy dimensions in place would strand "
-                "them — the schema-24 upgrade would never run again and the un-prefixed `:display-name`s "
-                "would become permanent.")
-    (legacy-curated-metric!
-     (fn [metric-id]
-       (t2/update! :model/Card :id metric-id {:name "Renamed"})
-       (let [{:keys [card_schema dimensions]} (stored-card metric-id)
-             stored-names (display-name-by-field-id dimensions)]
-         (is (= "Renamed" (t2/select-one-fn :name :model/Card :id metric-id))
-             "the rename itself is persisted")
-         (is (= 23 card_schema)
-             "the vintage is left behind, so the read-time upgrade keeps applying")
-         (testing "the stored dimensions are untouched"
-           (is (= "ID" (stored-names (mt/id :products :id))))
-           (is (= "ID" (stored-names (mt/id :people :id))))))
-       (testing "and reads still modernize"
-         (let [names (display-name-by-field-id
-                      (:dimensions (t2/select-one :model/Card :id metric-id)))]
-           (is (= "Product - ID" (names (mt/id :products :id))))
-           (is (= "User - ID" (names (mt/id :people :id))))))))))
-
-(deftest legacy-curated-metric-governed-update-migrates-whole-group-test
-  (testing (str "UXW-4987: an update that DOES touch a schema-governed column migrates the whole group and "
-                "stamps `:card_schema`, so the vintage and the representation move together.")
-    (legacy-curated-metric!
-     (fn [metric-id]
-       ;; `:dataset_query` is a migration trigger: upgrade 24 derives a metric's dimensions from it.
-       (card/update-cards! [{:id metric-id :dataset_query (people-metric-query)}])
-       (let [{:keys [card_schema dimensions]} (stored-card metric-id)
-             stored-names (display-name-by-field-id dimensions)]
-         (is (= card/current-card-schema-version card_schema)
-             "the vintage advances alongside the migrated columns")
-         (testing "the dimensions written alongside that bump are the modernized ones"
-           (is (= "Product - ID" (stored-names (mt/id :products :id))))
-           (is (= "User - ID" (stored-names (mt/id :people :id))))
-           (is (= "ID" (stored-names (mt/id :orders :id))))))))))
-
-(deftest legacy-curated-metric-explicit-dimensions-win-over-migration-test
-  (testing (str "UXW-4987: when the caller supplies `:dimensions` explicitly, those values win over the "
-                "migrated ones — writing back an already-modernized set must not re-prefix it into "
-                "`User - User - ID`.")
-    (legacy-curated-metric!
-     (fn [metric-id]
-       (let [modernized (:dimensions (t2/select-one :model/Card :id metric-id))]
-         (card/update-cards! [{:id metric-id :dimensions modernized}])
-         (let [{:keys [card_schema dimensions]} (stored-card metric-id)
-               stored-names (display-name-by-field-id dimensions)]
-           (is (= card/current-card-schema-version card_schema))
-           (is (= "Product - ID" (stored-names (mt/id :products :id))))
-           (is (= "User - ID" (stored-names (mt/id :people :id))))
-           (doseq [[field-id display-name] stored-names]
-             (is (not (re-find #"(.+ - )\1" display-name))
-                 (format "field %d has a doubled group prefix: %s" field-id display-name)))))))))
-
-(deftest legacy-curated-metric-not-modernized-twice-test
-  (testing (str "UXW-4987: once persisted, the modernization must not be applied a second time. If the "
-                "`card_schema` bump were lost, the next read would re-prefix already-prefixed names and "
-                "produce `User - User - ID`.")
-    (legacy-curated-metric!
-     (fn [metric-id]
-       (metrics/sync-dimensions! :metadata/metric [metric-id])
-       (let [names (display-name-by-field-id
-                    (:dimensions (t2/select-one :model/Card :id metric-id)))]
-         (is (= "User - ID" (names (mt/id :people :id)))
-             "re-reading after the write does not double-prefix")
-         (is (= "Product - ID" (names (mt/id :products :id))))
-         (doseq [[field-id display-name] names]
-           (is (not (re-find #"(.+ - )\1" display-name))
-               (format "field %d has a doubled group prefix: %s" field-id display-name))))))))

@@ -1032,7 +1032,7 @@
 
 (deftest load-metric-with-both-dimension-list-formats-keeps-curated-list-test
   (testing "a metric whose file holds a curated list and a list in the earlier format loads the curated list, and
-            clears the earlier one"
+            does not write the earlier one"
     (let [mp       (mt/metadata-provider)
           query    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                        (lib/aggregate (lib/count)))
@@ -1049,7 +1049,7 @@
                                                                             :table-id     (mt/id :orders)
                                                                             :dimension-id total-id
                                                                             :target       [:field {} total-field]}]}}])]
-      (is (= {:curated_dimensions curated, :dimensions nil, :dimension_mappings nil}
+      (is (= {:curated_dimensions curated}
              (select-keys (:row item) [:curated_dimensions :dimensions :dimension_mappings]))))))
 
 (deftest serdes-load-legacy-query-integer-literals-test
