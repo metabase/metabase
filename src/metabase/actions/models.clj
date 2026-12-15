@@ -1,6 +1,5 @@
 (ns metabase.actions.models
   (:require
-   [malli.util :as mut]
    [medley.core :as m]
    [metabase.actions.actions :as actions]
    [metabase.actions.collection-items :as actions.collection-items]
@@ -581,7 +580,7 @@
           (enrich-implicit-action action (table-id->db-id table-id) (table-id->params table-id) field-id->viz))
         action))))
 
-(mu/defn adhoc-action :- ::actions.schema/action.for-insert
+(mu/defn adhoc-action :- ::actions.schema/action.create
   "The ad-hoc `action`, built without saving it: an implicit one with its parameters derived from its Table, and a query
   one writing to the database of its query. It has the `:collection_id` and `:model_id` its checks read, nil when not
   given."
@@ -1012,7 +1011,7 @@
   update event, a change of the details columns alone setting the update time of the Action and a change of its
   `:type` replacing its QueryAction or ImplicitAction."
   [id      :- ::actions.schema/id
-   changes :- (mut/dissoc ::actions.schema/action.update :id)
+   changes :- ::actions.schema/action.changes
    opts    :- :metabase.events.schema/write-opts]
   (update-actions! [(assoc changes :id id)] opts)
   nil)
@@ -1095,7 +1094,6 @@
                          :visualization_settings serialization/visualization-settings-transform}
    :children            {:query    :model/QueryAction
                          :implicit :model/ImplicitAction}
-   :defaults            {:archived false, :archived_directly false}
    :storage-paths       actions.serialization/storage-paths
    :import-dependencies actions.serialization/import-dependencies
    :export-dependencies actions.serialization/export-dependencies

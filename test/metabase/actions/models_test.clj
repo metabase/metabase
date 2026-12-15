@@ -29,7 +29,7 @@
   (mt/with-actions-enabled
     (mt/with-actions [{model-id :id, model-db-id :database_id} {:type :model, :dataset_query (mt/mbql-query categories)}]
       (testing "insert! derives :database_id from the query's database"
-        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                             {:type          :query
                                                                              :name          "derive db insert"
                                                                              :model_id      model-id
@@ -37,7 +37,7 @@
                                                                              :dataset_query (mt/native-query {:query "update categories set name = 'x' where id = 1"})})])))]
           (is (= model-db-id (:database_id (action/select-action :id action-id))))))
       (testing "update! refuses a :database_id without its query"
-        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                             {:type          :query
                                                                              :name          "derive db update"
                                                                              :model_id      model-id
@@ -69,9 +69,9 @@
 
 (deftest action-type-is-query-or-implicit-test
   (testing "the Action schema takes a query or an implicit action only"
-    (is (not (mr/validate ::actions.schema/action.for-insert {:type :http, :name "Bare"})))
-    (is (not (mr/validate ::actions.schema/action.for-update {:type :http})))
-    (is (mr/validate ::actions.schema/action.for-update {:type :implicit}))))
+    (is (not (mr/validate ::actions.schema/action.create {:type :http, :name "Bare"})))
+    (is (not (mr/validate ::actions.schema/action.update-request {:type :http})))
+    (is (mr/validate ::actions.schema/action.update-request {:type :implicit}))))
 
 (deftest query-action-database-is-derived-test
   (testing "the database of a query action is the one of its query, however it is written"
@@ -126,7 +126,7 @@
                    :model/Collection {coll-id :id} {:namespace "data-actions"}]
       (mt/with-model-cleanup [:model/Action]
         (let [action-in (fn [collection-id]
-                          (lib/normalize ::actions.schema/action.for-insert
+                          (lib/normalize ::actions.schema/action.create
                                          {:type          :implicit
                                           :kind          :row/create
                                           :name          "No model"
@@ -548,7 +548,7 @@
       (mt/with-model-cleanup [:model/Action]
         (let [native  (mt/native-query {:query "update categories set name = 'x' where id = 1"})
               actions (action/create-actions!
-                       (mapv #(lib/normalize ::actions.schema/action.for-insert %)
+                       (mapv #(lib/normalize ::actions.schema/action.create %)
                              [{:type :query :name "plain" :model_id model-id :dataset_query native}
                               {:type :query :name "described" :model_id model-id :dataset_query native :description "d"}]))]
           (is (= ["plain" "described"] (map :name actions)))

@@ -143,7 +143,7 @@
 
 (mu/defn insert-actions!
   "Insert the Action `rows` and return the inserted instances."
-  [rows :- [:sequential (mut/select-keys ::actions.schema/action.create action-columns)]]
+  [rows :- [:sequential ::actions.schema/action.create.columns]]
   (app-db/insert-returning-instances! :model/Action rows))
 
 (mu/defn update-actions! :- :nil

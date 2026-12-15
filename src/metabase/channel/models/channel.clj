@@ -337,7 +337,6 @@
   {:schema        ::channel.schema/external-channel
    :identity      [:name]
    :copy          [:name :description :type :details :active]
-   :defaults      {:active true}
    :storage-paths storage-paths
    :insert!       create-channels!
    :update!       #(do (update-channels! %) %)
