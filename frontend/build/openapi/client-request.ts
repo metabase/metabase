@@ -33,14 +33,16 @@ import {
   arrayLiteralShape,
   createJsonWalk,
   isAugmentedLibType,
+  isGlobalValue,
   isLibDeclaration,
   isLibType,
   isPrototypeMember,
   jsonField,
   jsonView,
   literalType,
-  numberInitializer,
+  numericUrlValue,
   propertyInitializer,
+  resolveConst,
   stringShapes,
   unresolvedKeys,
 } from "./value-conversion";
@@ -251,10 +253,7 @@ function urlValue(
 ): Shape {
   const value = literalType(checker, type, expression);
   if (expression && value.flags & ts.TypeFlags.NumberLike) {
-    const number = numberInitializer(checker, expression);
-    if (number !== undefined && !Number.isFinite(number)) {
-      return { kind: "text", text: String(number) };
-    }
+    return numericUrlValue(checker, expression, value) ?? typeShape(value);
   }
   return typeShape(value);
 }
@@ -387,6 +386,17 @@ function paramsPayloads(
       payloads: [typeShape(checker.getUndefinedType())],
       notes: [],
       unverified: undefined,
+    };
+  }
+  // TypeScript can merge both arms into one object type and lose the
+  // initializer of a field such as count in flag ? {count: NaN} : {count: 2}.
+  if (ts.isConditionalExpression(expression)) {
+    const yes = paramsPayloads(context, unwrap(expression.whenTrue));
+    const no = paramsPayloads(context, unwrap(expression.whenFalse));
+    return {
+      payloads: [...yes.payloads, ...no.payloads],
+      notes: [...yes.notes, ...no.notes],
+      unverified: yes.unverified ?? no.unverified,
     };
   }
   const type = checker.getTypeAtLocation(expression);
@@ -865,20 +875,15 @@ function encodedArgument(
   checker: ts.TypeChecker,
   expression: ts.Expression,
 ): ts.Expression | undefined {
-  const inner = unwrap(expression);
-  if (
-    !ts.isCallExpression(inner) ||
-    !ts.isIdentifier(inner.expression) ||
-    inner.arguments.length !== 1
-  ) {
+  const inner = resolveConst(checker, expression);
+  if (!ts.isCallExpression(inner) || inner.arguments.length !== 1) {
     return undefined;
   }
-  const declaration = checker.getSymbolAtLocation(inner.expression)
-    ?.declarations?.[0];
-  return declaration &&
-    ts.isFunctionDeclaration(declaration) &&
-    declaration.name?.text === "encodeURIComponent" &&
-    isLibDeclaration(declaration)
+  return isGlobalValue(
+    checker,
+    resolveConst(checker, inner.expression),
+    "encodeURIComponent",
+  )
     ? inner.arguments[0]
     : undefined;
 }

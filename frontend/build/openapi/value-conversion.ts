@@ -56,6 +56,56 @@ function valueSymbol(checker: ts.TypeChecker, name: ts.Identifier) {
     : checker.getSymbolAtLocation(name);
 }
 
+export function resolveConst(
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+) {
+  let value = unwrap(expression);
+  const seen = new Set<ts.Expression>();
+  while (ts.isIdentifier(value) && !seen.has(value)) {
+    seen.add(value);
+    const declaration = valueSymbol(checker, value)?.valueDeclaration;
+    if (
+      !declaration ||
+      !ts.isVariableDeclaration(declaration) ||
+      !(declaration.parent.flags & ts.NodeFlags.Const) ||
+      !declaration.initializer
+    ) {
+      break;
+    }
+    value = unwrap(declaration.initializer);
+  }
+  return value;
+}
+
+// These operands can contribute keys to a request object or values to a URL.
+function branches(
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+): ts.Expression[] | undefined {
+  if (ts.isConditionalExpression(expression)) {
+    return [expression.whenTrue, expression.whenFalse];
+  }
+  if (ts.isBinaryExpression(expression)) {
+    switch (expression.operatorToken.kind) {
+      case ts.SyntaxKind.AmpersandAmpersandToken:
+        // A falsy left operand cannot contribute object keys. Numeric values
+        // have their own truthiness check in numericUrlValue.
+        return [expression.right];
+      case ts.SyntaxKind.BarBarToken:
+        return [expression.left, expression.right];
+      case ts.SyntaxKind.QuestionQuestionToken: {
+        const left = checker.getTypeAtLocation(expression.left);
+        return checker.isTypeAssignableTo(checker.getNullType(), left) ||
+          checker.isTypeAssignableTo(checker.getUndefinedType(), left)
+          ? [expression.left, expression.right]
+          : [expression.left];
+      }
+    }
+  }
+  return undefined;
+}
+
 export function unresolvedKeys(
   checker: ts.TypeChecker,
   expression: ts.Expression,
@@ -66,11 +116,15 @@ export function unresolvedKeys(
     return undefined;
   }
   seen.add(expression);
-  if (ts.isConditionalExpression(expression)) {
-    return (
-      unresolvedKeys(checker, expression.whenTrue, seen) ??
-      unresolvedKeys(checker, expression.whenFalse, seen)
-    );
+  const alternatives = branches(checker, expression);
+  if (alternatives) {
+    for (const branch of alternatives) {
+      const reason = unresolvedKeys(checker, branch, seen);
+      if (reason) {
+        return reason;
+      }
+    }
+    return undefined;
   }
   if (ts.isObjectLiteralExpression(expression)) {
     for (const property of expression.properties) {
@@ -288,7 +342,7 @@ function isGlobalThis(checker: ts.TypeChecker, expression: ts.Expression) {
   );
 }
 
-function isGlobalValue(
+export function isGlobalValue(
   checker: ts.TypeChecker,
   expression: ts.Expression,
   name: string,
@@ -331,12 +385,12 @@ export function literalType(
     : type;
 }
 
-export function numberInitializer(
+function numberInitializer(
   checker: ts.TypeChecker,
   expression: ts.Expression,
   seen = new Set<ts.Expression>(),
 ): number | undefined {
-  expression = unwrap(expression);
+  expression = resolveConst(checker, expression);
   if (seen.has(expression)) {
     return undefined;
   }
@@ -357,24 +411,13 @@ export function numberInitializer(
         : operand;
     }
   }
-  const symbol = ts.isIdentifier(expression)
-    ? valueSymbol(checker, expression)
-    : checker.getSymbolAtLocation(
-        ts.isPropertyAccessExpression(expression)
-          ? expression.name
-          : expression,
-      );
-  const declaration = symbol?.valueDeclaration;
-  if (
-    ts.isIdentifier(expression) &&
-    declaration &&
-    ts.isVariableDeclaration(declaration) &&
-    declaration.parent.flags & ts.NodeFlags.Const &&
-    declaration.initializer
+  let symbol: ts.Symbol | undefined;
+  if (ts.isIdentifier(expression)) {
+    symbol = valueSymbol(checker, expression);
+  } else if (
+    ts.isPropertyAccessExpression(expression) ||
+    ts.isElementAccessExpression(expression)
   ) {
-    return numberInitializer(checker, declaration.initializer, seen);
-  }
-  if (ts.isPropertyAccessExpression(expression)) {
     const receiver = unwrap(expression.expression);
     if (
       !isGlobalValue(checker, receiver, "Number") &&
@@ -382,6 +425,10 @@ export function numberInitializer(
     ) {
       return undefined;
     }
+    const key = ts.isPropertyAccessExpression(expression)
+      ? expression.name
+      : expression.argumentExpression;
+    symbol = checker.getSymbolAtLocation(key);
   }
   if (!symbol?.valueDeclaration || !isLibDeclaration(symbol.valueDeclaration)) {
     return undefined;
@@ -397,6 +444,64 @@ export function numberInitializer(
     default:
       return undefined;
   }
+}
+
+// A conditional expression can widen NaN or Infinity to number. Preserve
+// those alternatives because String sends them as non-numeric text.
+export function numericUrlValue(
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+  type: ts.Type,
+): Shape | undefined {
+  // undefined stands for an unknown number, which can be truthy or falsy.
+  const memo = new Map<ts.Expression, (number | undefined)[]>();
+  function choices(candidate: ts.Expression): (number | undefined)[] {
+    const value = resolveConst(checker, candidate);
+    const cached = memo.get(value);
+    if (cached) {
+      return cached;
+    }
+    memo.set(value, [undefined]);
+    const result = [...new Set(evaluate(value))];
+    memo.set(value, result);
+    return result;
+  }
+
+  function evaluate(value: ts.Expression): (number | undefined)[] {
+    if (ts.isBinaryExpression(value)) {
+      const operator = value.operatorToken.kind;
+      if (
+        operator === ts.SyntaxKind.BarBarToken ||
+        operator === ts.SyntaxKind.AmpersandAmpersandToken
+      ) {
+        const left = choices(value.left);
+        const keepTruthy = operator === ts.SyntaxKind.BarBarToken;
+        const selected = left.filter(
+          (n) => n === undefined || Boolean(n) === keepTruthy,
+        );
+        return selected.length < left.length || left.includes(undefined)
+          ? [...selected, ...choices(value.right)]
+          : selected;
+      }
+    }
+    const alternatives = branches(checker, value);
+    return alternatives
+      ? alternatives.flatMap(choices)
+      : [numberInitializer(checker, value)];
+  }
+
+  const values = choices(expression);
+  if (!values.some((n) => n !== undefined && !Number.isFinite(n))) {
+    return undefined;
+  }
+  return unionShape(
+    values.map(
+      (n): Shape =>
+        n === undefined
+          ? { kind: "numeric-text", from: type }
+          : { kind: "text", text: String(n) },
+    ),
+  );
 }
 
 function jsonDate(

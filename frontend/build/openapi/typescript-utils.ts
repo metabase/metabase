@@ -9,6 +9,7 @@ export function propertyName(node: ts.Node): string | undefined {
 export function unwrap(node: ts.Expression): ts.Expression {
   while (
     ts.isParenthesizedExpression(node) ||
+    ts.isNonNullExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isSatisfiesExpression(node)
   ) {

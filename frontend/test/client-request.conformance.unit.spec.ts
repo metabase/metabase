@@ -813,6 +813,26 @@ describe("modelClientRequest against the real API client", () => {
       projected({ query: "unverified" }),
     ],
     [
+      "should send the short-circuit fallback for a missing query value",
+      {
+        endpoint:
+          '{ query: (limit: number | null) => { const count = limit ?? Infinity; return { url: "/api/x", params: { count } }; } }',
+        argument: "null",
+      },
+      sentRequest({ query: [["count", "Infinity"]] }),
+      projected({ query: [{ count: ['"Infinity"', "number"] }] }),
+    ],
+    [
+      "should retain the encoded tab when using an aliased encoder",
+      {
+        endpoint:
+          "{ query: (name: `id-${number}`) => { const encode = encodeURIComponent; const id = encode(name); return `/api/x/${id}`; } }",
+        argument: '"id-\\t"',
+      },
+      sentRequest({ path: "/api/x/id-%09" }),
+      projected({ path: "/api/x/{param}", parameters: [["`id-${number}`"]] }),
+    ],
+    [
       "should send NaN through a shorthand property as text",
       {
         endpoint:

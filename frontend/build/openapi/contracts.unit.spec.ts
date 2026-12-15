@@ -1130,6 +1130,83 @@ describe("request comparison rules", () => {
   );
 
   it.each([
+    ['arg && { ...arg, q: "ok" }', "unverified"],
+    ['{ ...arg && { ...arg, q: "ok" }, q: "ok" }', "unverified"],
+    ['base ?? { ...arg, q: "ok" }', "unverified"],
+    ['base || { ...arg, q: "ok" }', "unverified"],
+    ['base ?? { q: "ok" }', "compatible"],
+  ])(
+    "should track spreads in short-circuit params %s",
+    (expression, status) => {
+      const results = check({
+        frontend,
+        backend: operation({ query: "query?: {q?: string}" }),
+        endpoint: request(
+          "{arg: Record<string, string> | null; base: {q: string} | null}",
+          `({arg, base}) => { const params = ${expression}; return { url: "/api/user", params }; }`,
+        ),
+      });
+      expect(resultFor(results, "request.query")?.status).toBe(status);
+    },
+  );
+
+  it.each([
+    ["{ count: arg ? NaN : 2 }", "mismatch"],
+    ["arg ? { count: NaN } : { count: 2 }", "mismatch"],
+    ["arg ? { count: 2 } : { count: Infinity }", "mismatch"],
+    ["arg ? { count: 2 } : { count: 3 }", "compatible"],
+  ])(
+    "should retain numeric initializers in conditional params %s",
+    (params, status) => {
+      const results = check({
+        frontend,
+        backend: operation({ query: "query: {count: number}" }),
+        endpoint: request(
+          "boolean",
+          `arg => ({ url: "/api/user", params: ${params} })`,
+        ),
+      });
+      expect(resultFor(results, "request.query")?.status).toBe(status);
+    },
+  );
+
+  it.each([
+    ["arg ? 1 : NaN", "mismatch"],
+    ["arg ?? Number.NEGATIVE_INFINITY", "mismatch"],
+    ["arg || Infinity", "mismatch"],
+    ["arg ? (arg > 1 ? 2 : NaN) : 0", "mismatch"],
+    ['Number["NaN"]', "mismatch"],
+    ["NaN!", "mismatch"],
+    ["arg ?? 0", "compatible"],
+    ["NaN || 42", "compatible"],
+    ["Math.abs(arg ?? 2) ?? Infinity", "compatible"],
+    ["(arg ? NaN : 2) || 42", "compatible"],
+    ["arg ? 1 : -Number['POSITIVE_INFINITY']", "mismatch"],
+    ["arg ? 1 : 2", "compatible"],
+  ])(
+    "should check numeric alternatives in %s across URL channels",
+    (expression, status) => {
+      const results = check({
+        frontend,
+        backend: operation({
+          url: "/api/user/{id}",
+          path: "path: {id: number}",
+          query: "query: {count: number; ids: number[]}",
+        }),
+        endpoint: request(
+          "number | null",
+          `arg => { const count = ${expression}; return { url: \`/api/user/\${count}\`, params: {count, ids: [count]} }; }`,
+        ),
+      });
+      expect(resultFor(results, "request.path.0")?.status).toBe(status);
+      const query = resultFor(results, "request.query");
+      expect(query?.status).toBe(status);
+      expect(query?.message.includes("$.count")).toBe(status === "mismatch");
+      expect(query?.message.includes("$.ids")).toBe(status === "mismatch");
+    },
+  );
+
+  it.each([
     ["const count = NaN", "mismatch"],
     [
       "const limit = Number.POSITIVE_INFINITY; const count = -limit",
@@ -1515,6 +1592,35 @@ describe("request comparison rules", () => {
         endpoint: request(
           "`id-${number}`",
           `name => \`/api/user/\${${expression}}\``,
+        ),
+      });
+      expect(resultFor(results, "request.path.0")?.status).toBe(status);
+    },
+  );
+
+  it.each([
+    ["const encode = encodeURIComponent", "encode(name)", "compatible"],
+    ["const encoded = encodeURIComponent(name)", "encoded", "compatible"],
+    ["", "globalThis.encodeURIComponent(name)", "compatible"],
+    ["", "(encodeURIComponent)(name)", "compatible"],
+    ["const encode = (x: string) => x", "encode(name)", "mismatch"],
+    [
+      "let encode = encodeURIComponent; encode = (x) => String(x)",
+      "encode(name)",
+      "mismatch",
+    ],
+  ])(
+    "should recognize only the global URL encoder in %s / %s",
+    (setup, expression, status) => {
+      const results = check({
+        frontend,
+        backend: operation({
+          url: "/api/user/{name}",
+          path: "path: {name: `id-${number}`}",
+        }),
+        endpoint: request(
+          "`id-${number}`",
+          `name => { ${setup}; return \`/api/user/\${${expression}}\`; }`,
         ),
       });
       expect(resultFor(results, "request.path.0")?.status).toBe(status);
