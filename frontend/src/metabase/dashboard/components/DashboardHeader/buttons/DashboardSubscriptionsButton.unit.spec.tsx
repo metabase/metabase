@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
@@ -9,6 +10,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
 import { DashboardSidebars } from "metabase/dashboard/components/DashboardSidebars";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { getIsSharing } from "metabase/dashboard/selectors";
@@ -300,13 +302,20 @@ describe("DashboardSubscriptionsButton", () => {
       });
     });
 
-    it("should not render for non-admins without subscription permissions", () => {
+    it("should not render for non-admins without subscription permissions", async () => {
       setup({
         canManageSubscriptions: false,
         hasEmailSetup: true,
         isEnterprise: true,
         isAdmin: false,
       });
+
+      // With the permission, the button appears once the channel setup loads.
+      // Without it, the channel setup is never requested.
+      await waitForRequestsToSettle();
+      expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
+        false,
+      );
       expect(
         screen.queryByTestId("dashboard-subscriptions-button"),
       ).not.toBeInTheDocument();

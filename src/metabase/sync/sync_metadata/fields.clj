@@ -174,7 +174,7 @@
     ;; describe-fields to be used for field sync for databases with nested field columns
     ;; Also this should be a driver method, not a sql-jdbc.sync method
     {:table       table
-     :db-metadata (limit-fields-to-sync table (fetch-metadata/include-nested-fields-for-table (set table-metadata)
+     :db-metadata (limit-fields-to-sync table (fetch-metadata/include-nested-fields-for-table table-metadata
                                                                                               database
                                                                                               table
                                                                                               remap-table))}
@@ -214,12 +214,18 @@
   together, or one at a time when that fails."
   [database remap-table chunk]
   (let [resolve-table (table-resolver database chunk)
-        entries       (into []
+        tables        (into []
                             (keep (fn [table-metadata]
                                     (let [{:keys [table-name table-schema]} (first table-metadata)]
                                       (when-let [table (resolve-table table-name table-schema)]
-                                        (table-entry database remap-table table table-metadata)))))
+                                        [table (set table-metadata)]))))
                             chunk)
+        entries       (into []
+                            (keep (fn [[table fields]]
+                                    (table-entry database remap-table table fields)))
+                            tables)
+        searched      (count (filter (fn [[_table fields]] (fetch-metadata/searches-nested-fields? database fields))
+                                     tables))
         ;; a Table whose nested Fields the warehouse no longer has goes the nested way too, so they are retired
         had-nested    (when (seq entries)
                         (sync.db/table-ids-with-nested-fields (mapv (comp u/the-id :table) entries)))
@@ -227,18 +233,22 @@
                         (boolean (or (some :nested-fields db-metadata)
                                      (contains? had-nested (u/the-id table)))))
         {nested true flat false} (group-by nested-entry? entries)]
-    {:total-fields   (transduce (map count) + 0 chunk)
-     :updated-fields (+ (sync-tables-one-at-a-time! database nested)
-                        (if (empty? flat)
-                          0
-                          (try
-                            (sync-tables-together! database flat)
-                            (catch Exception e
-                              (when (sync-util/transient-exception? e)
-                                (throw e))
-                              (log/warnf "Error syncing the Fields of %d Tables together, syncing them one at a time: %s"
-                                         (count flat) (ex-message e))
-                              (sync-tables-one-at-a-time! database flat)))))}))
+    (cond->
+     {:total-fields   (transduce (map count) + 0 chunk)
+      :updated-fields (+ (sync-tables-one-at-a-time! database nested)
+                         (if (empty? flat)
+                           0
+                           (try
+                             (sync-tables-together! database flat)
+                             (catch Exception e
+                               (when (sync-util/transient-exception? e)
+                                 (throw e))
+                               (log/warnf "Error syncing the Fields of %d Tables together, syncing them one at a time: %s"
+                                          (count flat) (ex-message e))
+                               (sync-tables-one-at-a-time! database flat)))))}
+      ;; only when the search ran, so a database without nested field columns keeps the keys it had
+      (pos? searched)
+      (assoc :nested-field-tables searched))))
 
 (mu/defn sync-fields! :- [:or
                           [:map

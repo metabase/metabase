@@ -215,7 +215,12 @@ function FieldListItem({
     event.altKey ? onAdd(item.field) : onSelect(item.field);
 
   return (
-    <HoverParent as="li" data-testid="summary-field-item">
+    <HoverParent
+      as="li"
+      data-testid="summary-field-item"
+      // keep the focus in the well, so that a click adds to that well
+      onMouseDown={(event: MouseEvent) => event.preventDefault()}
+    >
       <UnstyledButton
         ref={setNodeRef}
         className={cx(S.fieldItem, { [S.isDragging]: isDragging })}

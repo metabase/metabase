@@ -292,6 +292,42 @@ describe("duplicateTab", () => {
     ]);
   });
 
+  it("should skip removed dashcards and their card filters (#88616)", async () => {
+    const removedDashcard = createMockDashboardCard({
+      id: 1,
+      dashboard_tab_id: 1,
+      card_id: ORDERS_CARD.id,
+      card: ORDERS_CARD,
+      inline_parameters: [CARD_PARAMETER.id],
+    });
+    const keptDashcard = createMockHeadingDashboardCard({
+      id: 2,
+      dashboard_tab_id: 1,
+    });
+
+    const { store } = setup({
+      parameters: [CARD_PARAMETER],
+      dashcards: [removedDashcard, keptDashcard],
+    });
+
+    await store.dispatch(
+      removeCardFromDashboard({
+        dashcardId: removedDashcard.id,
+        cardId: ORDERS_CARD.id,
+      }),
+    );
+    duplicateTab(1)(store.dispatch, store.getState);
+
+    const newTabId = -2;
+    const newTabDashcards = Object.values(
+      getDashcards(store.getState()),
+    ).filter((dashcard) => dashcard.dashboard_tab_id === newTabId);
+    expect(newTabDashcards).toEqual([
+      expect.objectContaining({ card: keptDashcard.card }),
+    ]);
+    expect(getDashboard(store.getState())?.parameters).toEqual([]);
+  });
+
   it("should not crash when dashcard data is not loaded yet (#78876)", () => {
     const questionDashcard = createMockDashboardCard({
       id: 1,

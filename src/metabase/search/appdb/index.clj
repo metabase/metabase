@@ -185,18 +185,38 @@
     (or (:active (sync-tracking-atoms!))
         (index-not-found! index-state cause))))
 
+(defn- isolate-write!
+  "Run `f` directly unless already in a transaction, in which case use a savepoint so the caller can catch an error
+  without aborting the enclosing transaction."
+  [f]
+  (if (mdb/in-transaction?)
+    (t2/with-transaction [_conn]
+      (f))
+    (f)))
+
+(defn- isolate-read
+  "[[isolate-write!]] on PostgreSQL, else `(f)`.
+  Only PostgreSQL aborts the enclosing transaction when a statement fails."
+  [f]
+  (if (= :postgres (mdb/db-type))
+    (isolate-write! f)
+    (f)))
+
 (defn do-with-active-table
   "Call `f` with the active index table and return its result.
 
   The tracking state syncs only every few minutes, so it can track no table after another node built the index, or a
   table that is gone. Then this syncs the tracking state and uses the table that the sync finds. When there is no
-  index, it throws an ex-info with `:search/index-not-found?` in its ex-data."
+  index, it throws an ex-info with `:search/index-not-found?` in its ex-data.
+
+  Inside a transaction, each call of `f` runs in its own savepoint on PostgreSQL, so a query of a missing table does not
+  abort the caller's transaction before the sync and the retry."
   [f]
   (let [table (or (active-table)
                   (u/prog1 (synced-active-table! nil)
                     (log/warn "The appdb search index was found only after a sync of the tracking state.")))]
     (try
-      (f table)
+      (isolate-read #(f table))
       (catch Exception e
         ;; Rule out the error coming from stale index metadata. The sync keeps only tables that exist.
         (let [index-state @indexes-component
@@ -214,7 +234,7 @@
 
             (not= active table)
             (do (log/warnf "The appdb search index %s is gone; querying the new index %s." table active)
-                (f active))
+                (isolate-read #(f active)))
 
             :else
             (throw e)))))))
@@ -397,15 +417,6 @@
             :initial-exception-class   (class e-before)
             :initial-exception-message (ex-message e-before)}
            e-after))
-
-(defn- isolate-write!
-  "Run `f` directly unless already in a transaction, in which case use a savepoint so the caller can catch an error
-  without aborting the enclosing transaction."
-  [f]
-  (if (mdb/in-transaction?)
-    (t2/with-transaction [_conn]
-      (f))
-    (f)))
 
 (defn- safe-batch-upsert!
   "Upsert a batch into the tracked table, refreshing stale tracking once when the table turns out to be missing.
@@ -590,19 +601,20 @@
     (let [table-name (gen-table-name "_temp")
           version    (str (string/random-string 8) "-temp")]
       (binding [*mocking-tables* true]
-        (mc/binding indexes-component {:active table-name}
-                    (fn []
-                      (try
-                        (search-index-metadata/create-search-index-metadata! {:engine     :appdb
-                                                                              :version    version
-                                                                              :lang_code  (i18n/site-locale-string)
-                                                                              :status     :pending
-                                                                              :index_name (name table-name)})
-                        (create-table! table-name)
-                        (thunk)
-                        (finally
-                          (drop-table! table-name)
-                          (search-index-metadata/delete-search-index-metadata-for-version! version)))))))))
+        ;; test support: only this thread, and threads that inherit its bindings, see the temporary table as the index
+        #_{:clj-kondo/ignore [:discouraged-var]}
+        (mc/with-bindings {indexes-component {:active table-name}}
+          (try
+            (search-index-metadata/create-search-index-metadata! {:engine     :appdb
+                                                                  :version    version
+                                                                  :lang_code  (i18n/site-locale-string)
+                                                                  :status     :pending
+                                                                  :index_name (name table-name)})
+            (create-table! table-name)
+            (thunk)
+            (finally
+              (drop-table! table-name)
+              (search-index-metadata/delete-search-index-metadata-for-version! version))))))))
 
 (defmacro with-temp-index-table
   "Create a temporary index table for the duration of the body. Uses the existing index if we're already mocking."

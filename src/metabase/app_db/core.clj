@@ -53,6 +53,7 @@
   transaction-state
   with-unshared-connection]
  [mdb.connection-pool-setup
+  application-db-max-pool-size
   recent-activity?]
  [mdb.data-source
   broken-out-details->DataSource]
@@ -105,7 +106,9 @@
   delete-oldest-rows!
   increment-counts!
   insert-returning-instances!
+  quartz-table
   query
+  reducible-quartz-trigger-job-data
   select-batched
   select-batched-by-keys
   select-batched-map
@@ -113,6 +116,7 @@
   select-batched-set
   select-or-insert!
   select-partitions
+  set-quartz-trigger-error-state!
   streaming-reducible
   streaming-reducible-query
   sum-batched

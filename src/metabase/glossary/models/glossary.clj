@@ -4,6 +4,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.glossary.db :as glossary.db]
    [metabase.glossary.schema :as glossary.schema]
@@ -33,10 +34,10 @@
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- glossary-writable?
-  "Whether the current user can write glossary entries: a superuser or an entitled data analyst, on an instance that is
-  not remote-sync read-only."
+  "Whether the current user can write glossary entries: a superuser or an entitled data analyst, unless synced
+  content is read-only here."
   []
-  (boolean (and (api/entitled-data-analyst?) (not (remote-sync/read-only?)))))
+  (boolean (and (api/entitled-data-analyst?) (not (remote-sync/current-worktree-read-only?)))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Glossary :can_read]
   "Whether the current user can read each of `entries`, which every user can."
@@ -117,12 +118,18 @@
   {:schema        ::glossary.schema/external-glossary
    :copy          [:entity_id :term :definition]
    :transform     {:creator_id serialization/user-transform}
-   :storage-paths storage-paths})
+   :storage-paths storage-paths
+   :insert!       create-glossaries!
+   :update!       #(do (update-glossaries! %) %)
+   :delete!       delete-glossaries!})
 
 (defmethod remote-sync/spec :model/Glossary
   [_model]
   {:name         :term
    :synced-items glossary.db/synced-glossary-items})
+
+(defmethod eid-translation/spec :model/Glossary [_model]
+  {:names [:glossary]})
 
 (defmethod audit/spec :model/Glossary [_model]
   {:track          [:term]

@@ -1,4 +1,4 @@
-(ns metabase.upload.db
+(ns ^{:instrument/args true} metabase.upload.db
   "Application database queries for the upload module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require

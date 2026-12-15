@@ -25,9 +25,17 @@ import {
   reinitialize,
 } from "metabase/plugins";
 import { Route } from "metabase/router";
-import type { Database, EnterpriseSettings } from "metabase-types/api";
+import {
+  DataPermissionValue,
+  type Database,
+  type DatabasePermissions,
+  type EnterpriseSettings,
+  type GroupId,
+  type Table,
+} from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockTable,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 import { createMockGroup } from "metabase-types/api/mocks/group";
@@ -39,40 +47,76 @@ const NATIVE_QUERIES_PERMISSION_INDEX = 0;
 const TEST_DATABASE = createSampleDatabase();
 
 const TEST_GROUPS = [
-  createMockGroup({ id: 2, name: "Administrators", magic_group_type: "admin" }),
+  createMockGroup({
+    id: 2,
+    name: "Administrators",
+    magic_group_type: "admin",
+    member_count: 1,
+  }),
   createMockGroup({
     id: 1,
     name: "All internal users",
     magic_group_type: "all-internal-users",
+    member_count: 3,
   }),
 ];
+
+const HIDDEN_TABLES = [
+  "Accounts",
+  "Analytic Events",
+  "Feedback",
+  "Invoices",
+].map((displayName, index) =>
+  createMockTable({
+    id: 100 + index,
+    db_id: TEST_DATABASE.id,
+    schema: "PUBLIC",
+    name: displayName.toUpperCase().replace(" ", "_"),
+    display_name: displayName,
+    data_layer: "hidden",
+  }),
+);
 
 interface SetupOpts {
   initialRoute?: string;
   databases?: Database[];
   settings?: Partial<EnterpriseSettings>;
+  permissionsByGroupId?: Partial<Record<GroupId, Partial<DatabasePermissions>>>;
+  /** Tables the metadata endpoint returns only with `include_hidden=true`. */
+  hiddenTables?: Table[];
 }
 
 const setup = async ({
   initialRoute = `/admin/permissions/data/group/${TEST_GROUPS[1].id}`,
   databases = [TEST_DATABASE],
   settings,
+  permissionsByGroupId,
+  hiddenTables = [],
 }: SetupOpts = {}) => {
   setupDatabasesEndpoints(databases);
-  setupPermissionsGraphEndpoints(TEST_GROUPS, databases);
+  setupPermissionsGraphEndpoints(TEST_GROUPS, databases, permissionsByGroupId);
   setupGroupsEndpoint(TEST_GROUPS);
 
-  // GET /api/database/:id/metadata does not return router_user_attribute
+  // GET /api/database/:id/metadata does not return router_user_attribute,
+  // and returns hidden tables only when asked to
   databases.forEach((database) => {
-    fetchMock.get(`path:/api/database/${database.id}/metadata`, {
-      ...database,
-      router_user_attribute: undefined,
+    fetchMock.get(`path:/api/database/${database.id}/metadata`, (call) => {
+      const includeHidden =
+        new URL(call.url).searchParams.get("include_hidden") === "true";
+      return {
+        ...database,
+        tables: [
+          ...(database.tables ?? []),
+          ...(includeHidden ? hiddenTables : []),
+        ],
+        router_user_attribute: undefined,
+      };
     });
   });
 
   const mockEventListener = jest.spyOn(window, "addEventListener");
 
-  renderWithProviders(
+  const { router } = renderWithProviders(
     <Route path="/admin/permissions/data" element={<DataPermissionsPage />}>
       {/*
        * v7 cannot parse v3 optional groups, so the app spells each depth out as
@@ -102,8 +146,19 @@ const setup = async ({
 
   await waitForLoaderToBeRemoved();
 
-  return { mockEventListener };
+  return { mockEventListener, router };
 };
+
+const getPermissionTableRows = () =>
+  within(screen.getByTestId("permission-table"))
+    .getAllByRole("row")
+    .slice(1) // header row
+    .map((row) => [
+      within(row).getAllByRole("cell")[0].textContent,
+      ...within(row)
+        .getAllByTestId("permissions-select")
+        .map((select) => select.textContent),
+    ]);
 
 const editDatabasePermission = async () => {
   const permissionsSelectElem = (
@@ -138,6 +193,87 @@ describe("GroupsPermissionsPage", () => {
 
       expect(screen.getByText("Cancel")).toBeInTheDocument();
       expect(screen.getByText("Save changes")).toBeInTheDocument();
+    });
+  });
+
+  describe("permission table", () => {
+    it("lists the hidden tables of a database", async () => {
+      await setup({
+        initialRoute: `/admin/permissions/data/group/${TEST_GROUPS[1].id}/database/${TEST_DATABASE.id}`,
+        hiddenTables: HIDDEN_TABLES,
+        permissionsByGroupId: {
+          1: { "create-queries": DataPermissionValue.NO },
+        },
+      });
+
+      expect(await screen.findByText("Analytic Events")).toBeInTheDocument();
+      expect(getPermissionTableRows()).toEqual([
+        ["Accounts", "No"],
+        ["Analytic Events", "No"],
+        ["Feedback", "No"],
+        ["Invoices", "No"],
+        ["Orders", "No"],
+        ["People", "No"],
+        ["Products", "No"],
+        ["Reviews", "No"],
+      ]);
+    });
+
+    it("does not show the View data column in OSS", async () => {
+      await setup();
+
+      const table = await screen.findByTestId("permission-table");
+      expect(
+        within(table).getByRole("columnheader", { name: "Database name" }),
+      ).toBeInTheDocument();
+      expect(
+        within(table).getByRole("columnheader", { name: "Create queries" }),
+      ).toBeInTheDocument();
+      // The EE positive control, with the View data column, is in
+      // GroupsPermissionsPageTenants.unit.spec.tsx
+      expect(
+        within(table).queryByRole("columnheader", { name: "View data" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the Administrators permissions down to the tables", async () => {
+      const { router } = await setup({
+        // All internal users is the open group, and has other values, so the
+        // values below can only come from the Administrators graph
+        permissionsByGroupId: {
+          1: { "create-queries": DataPermissionValue.NO },
+        },
+      });
+      expect(getPermissionTableRows()).toEqual([["Sample Database", "No"]]);
+
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: /Administrators/ }),
+      );
+
+      expect(router?.location.pathname).toBe(
+        `/admin/permissions/data/group/${TEST_GROUPS[0].id}`,
+      );
+      expect(
+        await screen.findByText("Permissions for the Administrators group"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("1 person")).toBeInTheDocument();
+      expect(getPermissionTableRows()).toEqual([
+        ["Sample Database", "Query builder and native"],
+      ]);
+
+      await userEvent.click(
+        within(screen.getByTestId("permission-table")).getByText(
+          "Sample Database",
+        ),
+      );
+
+      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(getPermissionTableRows()).toEqual([
+        ["Orders", "Query builder and native"],
+        ["People", "Query builder and native"],
+        ["Products", "Query builder and native"],
+        ["Reviews", "Query builder and native"],
+      ]);
     });
   });
 

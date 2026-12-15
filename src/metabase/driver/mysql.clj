@@ -318,10 +318,11 @@
   [driver hsql-form amount unit]
   (h2x/add-interval-honeysql-form driver hsql-form amount unit))
 
+;; MySQL has CTEs from 8.0. MariaDB is always on. Unknown version means off.
 (defmethod driver/database-supports? [:mysql :stage-ctes]
   [_driver _feature db]
-  (not (and (mysql? db)
-            (some-> db :dbms-version :semantic-version first (< 8)))))
+  (boolean (or (mariadb? db)
+               (some-> db :dbms-version :semantic-version (driver.u/semantic-version-gte [8])))))
 
 ;; now() returns current timestamp in seconds resolution; now(6) returns it in nanosecond resolution
 (defmethod sql.qp/current-datetime-honeysql-form :mysql
@@ -481,15 +482,28 @@
       [:substring_index text div pos]
       div -1]]))
 
-(defmethod sql.qp/->honeysql [:mysql :text]
-  [driver [_ _opts value]]
-  (h2x/maybe-cast "CHAR" (sql.qp/->honeysql driver value)))
-
 ;; MySQL/MariaDB `CAST` does not accept `TEXT` as a target type — the string cast target is
 ;; `CHAR`.
+;;
+;; Cast to `CHAR`, a `BIT` value gives its raw bytes, not digits. Under some collations (`utf8mb4_0900_ai_ci`,
+;; `utf8mb4_unicode_ci`) the bytes 0x00 and 0x01 also compare equal, so `GROUP BY CAST(bit_col AS CHAR)` merges
+;; true and false. Adding 0 first makes the value a number, which casts to its decimal digits ("0", "1", "255").
+;; A Boolean on MySQL is a `BIT`, a `TINYINT(1)` or a comparison, and each of them gives the same digits with `+ 0`.
+(defn- boolean-expression?
+  "Whether `expr` is an MBQL expression of a Boolean type. A HoneySQL form or a driver's own clause is not one."
+  [expr]
+  (and (vector? expr)
+       (simple-keyword? (first expr))
+       (map? (second expr))
+       (driver-api/expression-type-of? expr :type/Boolean)))
+
 (defmethod sql.qp/->honeysql [:mysql ::sql.qp/cast-to-text]
-  [driver [_ _opts expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "char"]))
+  [driver [_ {:keys [database-type]} expr]]
+  (let [compiled (sql.qp/->honeysql driver expr)]
+    (h2x/maybe-cast "char" (if (or (= "bit" (some-> database-type u/lower-case-en))
+                                   (boolean-expression? expr))
+                             [:+ compiled [:inline 0]]
+                             compiled))))
 
 (defmethod sql.qp/->honeysql [:mysql :regex-match-first]
   [driver [_ _opts arg pattern]]
@@ -510,6 +524,14 @@
    "double precision" "double"
    "bigint"           "unsigned"})
 
+(defn- regexp-replace-supported?
+  "False when the query's database is a MySQL older than 8.0.4, which has no `REGEXP_REPLACE`."
+  []
+  (let [version (when (driver-api/initialized?)
+                  (-> (driver-api/database (driver-api/metadata-provider)) :dbms-version :semantic-version))]
+    (or (nil? version)
+        (driver.u/semantic-version-gte version [8 0 4]))))
+
 (defmethod sql.qp/json-query :mysql
   [_driver unwrapped-identifier stored-field]
   {:pre [(h2x/identifier? unwrapped-identifier)]}
@@ -521,11 +543,19 @@
           jsonpath-query        (format "$.%s" (str/join "." (map handle-name (rest nfc-path))))
           json-extract+jsonpath [:json_unquote [:json_extract parent-identifier jsonpath-query]]]
       (case (u/lower-case-en field-type)
-        ;; If we see JSON datetimes we expect them to be in ISO8601. However, MySQL expects them as something different.
-        ;; We explicitly tell MySQL to go and accept ISO8601, because that is JSON datetimes, although there is no real standard for JSON, ISO8601 is the de facto standard.
-        "timestamp" [:convert
-                     [:str_to_date json-extract+jsonpath "\"%Y-%m-%dT%T.%fZ\""]
-                     [:raw "DATETIME"]]
+        "timestamp" (if (regexp-replace-supported?)
+                      [:convert
+                       [:regexp_replace
+                        [:regexp_replace
+                         [:regexp_replace json-extract+jsonpath "^(.{16})([+-]|Z|$)" "$1:00$2"]
+                         "([+-][0-9]{2}:[0-9]{2}):00$"
+                         "$1"]
+                        "(Z|-00:00)$"
+                        "+00:00"]
+                       [:raw "DATETIME(6)"]]
+                      [:convert
+                       [:str_to_date json-extract+jsonpath "\"%Y-%m-%dT%T.%fZ\""]
+                       [:raw "DATETIME"]])
 
         "boolean" json-extract+jsonpath
 

@@ -1,0 +1,17 @@
+.list .tab {
+  height: 2.5rem;
+  border-radius: var(--mantine-radius-sm);
+
+  &[data-active="true"] {
+    color: var(--mb-color-core-brand);
+    background-color: var(--mb-color-background_surface-selected);
+  }
+}
+
+.list {
+  gap: 2px;
+}
+
+.tabLabel {
+  text-align: start;
+}

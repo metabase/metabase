@@ -1,20 +1,26 @@
 (ns metabase-enterprise.dependencies.task.util
   "The scheduling the dependencies module's self-rescheduling jobs share, each job described by a map of its
   `:job-type`, `:job-key`, `:trigger-key` and `:job-name`, the getters of its `:batch-size`, `:delay-minutes` and
-  `:variance-minutes` settings, and `:run-batch!`, which processes a batch and returns how many seconds from now to
-  run again, or nil to stop."
+  `:variance-minutes` settings, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map
+  and returns how many seconds from now to run again, or nil to stop."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [com.climate.claypoole :as cp]
    [java-time.api :as t]
+   [metabase-enterprise.dependencies.schema :as dependencies.schema]
+   [metabase-enterprise.dependencies.settings :as deps.settings]
+   [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms])
   (:import
    (java.util Date)
+   (java.util.concurrent ExecutorService TimeUnit)
    (java.util.concurrent.locks ReentrantLock)
    (org.quartz Scheduler)))
 
@@ -45,13 +51,14 @@
   (get (swap! batch-locks update job-key #(or % (ReentrantLock. true))) job-key))
 
 (mu/defn- run-batch-locked! :- :any
-  "Run a batch of `job` once no other runner on this node is running one, and return its result. Two runners taking a
-  batch at once would process the same entities."
-  [{:keys [run-batch!] :as job} :- Job]
+  "Run a batch of `job` with `opts` once no other runner on this node is running one, and return its result. Two
+  runners taking a batch at once would process the same entities."
+  [{:keys [run-batch!] :as job} :- Job
+   opts                         :- ::dependencies.schema/job-opts]
   (let [lock (batch-lock job)]
     (.lock lock)
     (try
-      (run-batch!)
+      (run-batch! opts)
       (finally
         (.unlock lock)))))
 
@@ -114,7 +121,7 @@
    {:keys [job-name batch-size] :as job} :- Job]
   (if (pos? (batch-size))
     (try
-      (if-some [delay-in-seconds (run-batch-locked! job)]
+      (if-some [delay-in-seconds (run-batch-locked! job {})]
         (schedule-run! scheduler job delay-in-seconds)
         (log/debug "Job" job-name "has nothing more to do, stopping."))
       (catch Throwable e
@@ -133,14 +140,63 @@
   [:enum :worked :idle :disabled])
 
 (mu/defn run-batch-in-place! :- ::batch-outcome
-  "Run a batch of `job` now, under the lock its scheduled runs take."
-  [job :- Job]
+  "Run a batch of `job` with `opts` now on [[deps.settings/dependency-job-threads]] threads, under the lock its
+  scheduled runs take."
+  [job  :- Job
+   opts :- ::dependencies.schema/job-opts]
   (if (enabled? job)
     ;; a caller's metadata provider cache would still hold entities as they were before an earlier batch rewrote them
-    (if (some? (lib-be/with-existing-metadata-provider-cache nil (run-batch-locked! job)))
+    (if (some? (lib-be/with-existing-metadata-provider-cache nil
+                 (run-batch-locked! job (merge {:threads (deps.settings/dependency-job-threads)} opts))))
       :worked
       :idle)
     :disabled))
+
+(def ^:private drain-millis
+  "How long [[drain!]] runs the jobs at most, an hour, so writes made all the while can't hold its caller forever."
+  (* 60 60 1000))
+
+(mu/defn drain! :- [:enum :drained :disabled :limited]
+  "Run batches of the jobs in place, a batch of each of `run-batches`, their `run-batch-in-place!` fns, in turn, until
+  each in a row finds nothing to do, so neither work one leaves for a later one nor a write made meanwhile is left
+  pending, until one is disabled, or until [[drain-millis]] passed."
+  [run-batches :- [:sequential [:fn {:error/message "a function"} ifn?]]]
+  (let [deadline (u/deadline-in drain-millis)]
+    (loop [job 0, idle 0]
+      (cond
+        (= idle (count run-batches))  :drained
+        (u/deadline-passed? deadline) :limited
+        :else (case ((nth run-batches job))
+                :worked   (recur job 0)
+                :idle     (recur (rem (inc job) (count run-batches)) (inc idle))
+                :disabled :disabled)))))
+
+(mu/defn keep-in-parallel :- [:sequential :any]
+  "The non-nil values of `f` over `xs`, in order, on up to `threads` threads in the caller's bindings, or serially in a
+  transaction. Once a call throws, no further call starts, and the first failure in order is thrown once no call
+  runs."
+  [threads :- ms/PositiveInt
+   f       :- ifn?
+   xs      :- [:maybe [:sequential [:fn {:error/message "a value"} some?]]]]
+  (let [pool-size (min threads (count xs))]
+    (if (or (< pool-size 2) (mdb/in-transaction?))
+      (into [] (keep f) xs)
+      (let [pool    (cp/threadpool pool-size {:name "dependency-job"})
+            stopped (atom false)]
+        (try
+          (into [] (keep identity) (cp/pmap pool
+                                            (fn [x]
+                                              (when-not @stopped
+                                                (try
+                                                  (f x)
+                                                  (catch Throwable e
+                                                    (reset! stopped true)
+                                                    (throw e)))))
+                                            xs))
+          (finally
+            (cp/shutdown pool)
+            ;; a call outliving the batch would overlap the next batch of its job
+            (.awaitTermination ^ExecutorService pool Long/MAX_VALUE TimeUnit/NANOSECONDS)))))))
 
 (mu/defn trigger-run! :- :any
   "Schedule a run of `job` a second from now, unless a batch size that isn't positive disables it."

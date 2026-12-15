@@ -32,6 +32,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
@@ -132,6 +134,14 @@
         (log/errorf "Error calculating Segment description: %s" (ex-message e))
         nil))))
 
+(methodical/defmethod t2/batched-hydrate [:model/Segment :table]
+  "The whole Table of each of `segments`."
+  [_model k segments]
+  (mi/instances-with-hydrated-data
+   segments k
+   #(segments.db/tables-by-ids (distinct (keep :table_id segments)))
+   :table_id))
+
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Segment :definition_description]
   [_model _key segments]
   (for [segment segments]
@@ -139,10 +149,18 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
+(defn- check-definition
+  "Throws a 400 unless `definition` fits a Segment."
+  [definition]
+  (mu/validate-throw ::segments.schema/segment.definition (lib-be/normalize-query definition)))
+
 (defn- check-definitions-of-new-segments
-  "Throws unless every Segment that the definition of each of the new Segment `rows` refers to exists."
+  "Throws unless the definition of each of the new Segment `rows` fits a Segment and every Segment it refers to exists."
   [rows]
-  (run! #(lib/check-segment-overwrite nil (lib-be/normalize-query (:definition %))) rows))
+  (run! (fn [{:keys [definition]}]
+          (check-definition definition)
+          (lib/check-segment-overwrite nil (lib-be/normalize-query definition)))
+        rows))
 
 (mu/defn create-segments! :- [:sequential (ms/InstanceOf :model/Segment)]
   "Insert the Segment `rows` and return the inserted instances, in one transaction, publishing their create event, a
@@ -165,9 +183,12 @@
 (defn- check-segment-updates
   "Throw a 400 unless every one of `updates`, over the Segments `id->stored`, satisfies these rules:
 
+  - a new definition fits a Segment
   - a new definition does not refer to the Segment itself or make a cycle of Segments"
   [updates id->stored]
   (doseq [{:keys [id] :as row} updates]
+    (when (contains? row :definition)
+      (check-definition (:definition row)))
     (check-changed-definition [id] (dissoc row :id) id->stored)))
 
 (defn- assoc-segment-tables
@@ -207,6 +228,14 @@
   [ids :- [:sequential ::lib.schema.id/segment]]
   (app-db/delete-batched! :model/Segment ids
                           {:before-delete delete-tests-and-publish!}))
+
+(defmethod table/delete-for-tables! :model/Segment
+  [_model tables]
+  (delete-segments! (segments.db/segment-ids-of-tables (mapv :id tables))))
+
+(defmethod database/delete-for-databases! :model/Segment
+  [_model databases]
+  (delete-segments! (segments.db/segment-ids-of-databases (mapv :id databases))))
 
 (def ^:private revision-columns
   "The columns of a Segment that its Revisions track and a revert restores."
@@ -260,7 +289,7 @@
   {"segment"
    {:attrs {:archived true
             :collection-id false
-            :creator-id false
+            :creator-id true
             :database-id :table.db_id
             ;; should probably change this, but will break legacy search tests
             :created-at false

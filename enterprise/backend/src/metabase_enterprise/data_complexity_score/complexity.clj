@@ -188,6 +188,11 @@
   []
   (data-complexity-score.db/official-collection-ids))
 
+(defn- remote-synced-collection-id-set
+  "Set of remote-synced collection ids."
+  []
+  (data-complexity-score.db/remote-synced-collection-ids))
+
 (defn- routed-child-database-id-set
   "Set of database ids whose `router_database_id` is non-nil — the routed child databases whose
    tables Metabot/search hide. Tables with `:db_id` in this set are excluded from the `:metabot`
@@ -216,8 +221,9 @@
    `metabot-scope` is `{:curated-only? <bool> :collection-id <nil|Long>}` describing how the internal
    Metabot narrows its retrieval further — it only adds filters, never widens.
    `:curated-only?` mirrors Metabot search's `use_verified_content` filter (see [[curation/curated?]]).
-   The caller owns the scope decision (Metabot row lookup); this namespace does not read settings,
-   premium-feature gates, or Metabot rows directly."
+   The caller owns the scope decision (Metabot row lookup); this namespace reads no Metabot rows, and reads settings
+   and premium-feature gates only through [[curation/official-signals]], which decides the official content that
+   `:curated-only?` keeps."
   [{:keys [curated-only? collection-id]}]
   ;; An earlier revision fetched the three catalogs separately, which duplicated DB work up to 3× per
   ;; scoring run — most expensively on [[table-field-counts]] and [[table-measure-names]], each a
@@ -226,13 +232,13 @@
   ;; + 2 auxiliaries into 4 + up-to-2 and lets the aggregates run once each.
   (let [library-cids      (library-collection-ids)
         metabot-cids      (metabot-collection-scope-ids collection-id)
-        verified-ids      (when curated-only? (verified-card-id-set))
-        official-cids     (when curated-only? (official-collection-id-set))
+        counted           (curation/official-signals)
+        verified-ids      (when (and curated-only? (counted :verified)) (verified-card-id-set))
+        official-cids     (when (and curated-only? (counted :official_collection)) (official-collection-id-set))
+        synced-cids       (when (and curated-only? (counted :is_remote_synced)) (remote-synced-collection-id-set))
         routed-db-ids     (routed-child-database-id-set)
-        ;; Extra columns (`:collection_id`, `:is_published`, `:db_id`,
-        ;; `:data_layer`, `:data_authority`) are selected purely to drive the in-memory
-        ;; library/metabot derivations below — they're ignored by `->card-entity` /
-        ;; `->table-entity`.
+        ;; Extra columns (`:collection_id`, `:is_published`, `:db_id`, `:data_layer`) are selected purely to drive
+        ;; the in-memory library/metabot derivations below — they're ignored by `->card-entity` / `->table-entity`.
         universe-cards    (data-complexity-score.db/universe-cards audit/audit-db-id)
         universe-tables   (data-complexity-score.db/universe-tables audit/audit-db-id)
         field-counts      (table-field-counts  (mapv :id universe-tables))
@@ -247,12 +253,13 @@
                               (and is_published
                                    (contains? library-cids collection_id))))
         ;; Set-membership mirror of [[curation/curated?]] for Cards (same shape as
-        ;; `metabase.metabot.tools.util/metabot-metrics-and-models-query`): verified, in an
-        ;; official collection, or in the Library tree (≡ `root_collection_type` is a library
-        ;; type, since library-typed collections only exist inside the Library root's tree).
+        ;; `metabase.metabot.db/metabot-metrics-and-models-query`): verified, in an
+        ;; official or remote-synced collection, or in the Library tree (≡ `root_collection_type` is a
+        ;; library type, since library-typed collections only exist inside the Library root's tree).
         curated-card?     (fn [{:keys [id collection_id]}]
                             (or (contains? verified-ids id)
                                 (contains? official-cids collection_id)
+                                (contains? synced-cids collection_id)
                                 (contains? library-cids collection_id)))
         ;; A nil pred makes `pick-by-row` return [] without walking the universe; used here when the
         ;; card filter is statically empty (curated-only, but nothing anywhere is curated).
@@ -260,7 +267,7 @@
         ;; from the guard would collapse an unfiltered scope into an empty catalog.
         in-metabot-card?  (when (and (or (nil? metabot-cids) (seq metabot-cids))
                                      (or (not curated-only?)
-                                         (some seq [verified-ids official-cids library-cids])))
+                                         (some seq [verified-ids official-cids synced-cids library-cids])))
                             (fn [{:keys [collection_id] :as card-row}]
                               (and (or (nil? metabot-cids)
                                        (contains? metabot-cids collection_id))
@@ -270,7 +277,7 @@
                             (and (not= :hidden (some-> data_layer keyword))
                                  (not (contains? routed-db-ids db_id))
                                  (or (not curated-only?)
-                                     (curation/curated? (assoc (select-keys table-row [:is_published :data_layer :data_authority])
+                                     (curation/curated? (assoc (select-keys table-row [:is_published :data_layer])
                                                                :model "table")))))]
     {:universe (into card-entities table-entities)
      :library  (into (pick-by-row in-library-card?  universe-cards  card-entities)
@@ -567,9 +574,9 @@
                   :embedding-model {:provider ..., :model-name ..., :model-dimensions ...}
                   :text-variant :names-split}}
 
-  Pure: this fn does not read settings or feature flags. Callers (api / task) resolve the
-  synonym-axis source via [[metabase-enterprise.data-complexity-score.synonym-source]] and pass
-  the result here.
+  This fn reads settings and feature flags only through [[curation/official-signals]], for the curated content of
+  the Metabot catalog. Callers (api / task) resolve the synonym-axis source via
+  [[metabase-enterprise.data-complexity-score.synonym-source]] and pass the result here.
 
   Options:
     `:embedder`             — synonym-axis embedder. `nil` (or unset) disables synonym scoring.

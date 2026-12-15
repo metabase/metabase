@@ -26,7 +26,7 @@ import {
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
-import type { CollectionItem } from "metabase-types/api";
+import type { CollectionItem, Database } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
   createMockCardQueryMetadata,
@@ -135,6 +135,8 @@ function setupLibrary() {
 type SetupOpts = {
   rootCollectionItems?: CollectionItem[];
   hasLibrary?: boolean;
+  extraDatabases?: Database[];
+  writableDbTransformsPermission?: Database["transforms_permissions"];
 };
 
 const SAVED_TRANSFORM_ID = 42;
@@ -142,8 +144,14 @@ const SAVED_TRANSFORM_ID = 42;
 function setup({
   rootCollectionItems = [ANIMAL_QUESTION, ANIMAL_METRIC],
   hasLibrary = false,
+  extraDatabases = [],
+  writableDbTransformsPermission = "write",
 }: SetupOpts = {}) {
-  const databases = [SAMPLE_DB, WRITABLE_DB];
+  const databases = [
+    SAMPLE_DB,
+    { ...WRITABLE_DB, transforms_permissions: writableDbTransformsPermission },
+    ...extraDatabases,
+  ];
   mockGetBoundingClientRect();
   // `empty_schema` holds no tables, so only the syncable schemas list it.
   setupListSyncableDatabaseSchemasEndpoint(WRITABLE_DB_ID, [
@@ -321,13 +329,49 @@ describe("NewTransformPage", () => {
     });
   });
 
+  describe("transforms permission", () => {
+    // A database the user may write transforms on, unlike Writable Postgres12
+    const OTHER_DB = createMockDatabase({
+      id: 3,
+      name: "Other Postgres",
+      engine: "postgres",
+      features: [...TRANSFORM_DB_FEATURES],
+      transforms_permissions: "write",
+    });
+
+    it("does not offer a database the user lacks the transforms permission for as a source", async () => {
+      setup({
+        writableDbTransformsPermission: "none",
+        extraDatabases: [OTHER_DB],
+      });
+      await startTransform("Query builder");
+
+      const miniPicker = await screen.findByTestId("mini-picker");
+      expect(
+        await within(miniPicker).findByText("Other Postgres"),
+      ).toBeInTheDocument();
+      expect(within(miniPicker).getByText("Our analytics")).toBeVisible();
+      expect(
+        within(miniPicker).queryByText(/Writable Postgres/),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(within(miniPicker).getByText("Browse all"));
+      const modal = await screen.findByTestId("entity-picker-modal");
+      await userEvent.click(await within(modal).findByText("Databases"));
+      expect(
+        await within(modal).findByRole("link", { name: /Writable Postgres/ }),
+      ).toHaveAttribute("data-disabled", "true");
+      expect(
+        within(modal).getByRole("link", { name: /Other Postgres/ }),
+      ).not.toHaveAttribute("data-disabled");
+    });
+  });
+
   describe("SQL transforms", () => {
     it("can save into a schema that holds no tables (metabase#68378)", async () => {
       setup();
       await startTransform("SQL query");
-      await userEvent.click(
-        await screen.findByRole("option", { name: "Writable Postgres12" }),
-      );
+      // The only enabled database is picked on its own.
       expect(
         await within(await screen.findByTestId("gui-builder-data")).findByText(
           "Writable Postgres12",
@@ -378,10 +422,7 @@ describe("NewTransformPage", () => {
       setup();
       await startTransform("SQL query");
 
-      // The database popover opens on its own while no database is picked.
-      await userEvent.click(
-        await screen.findByRole("option", { name: "Writable Postgres12" }),
-      );
+      // The only enabled database is picked on its own.
       const databaseTrigger = await within(
         await screen.findByTestId("gui-builder-data"),
       ).findByText("Writable Postgres12", {}, { timeout: 5000 });

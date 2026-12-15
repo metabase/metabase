@@ -40,13 +40,13 @@
           (number-entries!)
           (is (= numbered (position a)))))
       (testing "a later entry gets a higher position, which is at least the clock"
-        (let [clock (* 1000 (System/currentTimeMillis))
+        (let [clock (* 1000 (u/now-epoch-ms))
               c     (entry!)]
           (number-entries!)
           (is (< (position b) (position c)))
           (is (<= clock (position c)))))
       (testing "a later entry gets a higher position than one that is ahead of the clock"
-        (let [ahead (+ (* 1000 (System/currentTimeMillis)) (* 1000 1000 60 60))
+        (let [ahead (+ (* 1000 (u/now-epoch-ms)) (* 1000 1000 60 60))
               _     (entry! ahead)
               d     (entry!)]
           (number-entries!)
@@ -84,24 +84,25 @@
   (t2/with-transaction [_conn nil {:rollback-only true}]
     (let [a (entry!)]
       (testing "asleep, it numbers nothing"
-        (#'change-log.numbering/number-while-awake! (atom 0))
+        (#'change-log.numbering/number-while-awake! (atom (u/deadline-in 0)))
         (is (nil? (position a))))
       (testing "awake, it numbers the entries"
-        (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE))
+        (#'change-log.numbering/number-while-awake! (atom (u/deadline-in 60000)))
         (is (some? (position a))))
       (testing "it keeps numbering while its batches are full"
         (let [ids (vec (repeatedly 5 entry!))]
           (with-redefs [change-log.numbering/batch-size 2]
-            (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE)))
+            (#'change-log.numbering/number-while-awake! (atom (u/deadline-in 60000))))
           (is (every? some? (map position ids))))))))
 
 (deftest number-while-awake-interrupt-test
   (testing "it stops numbering full batches when its thread is interrupted"
     (mt/with-dynamic-fn-redefs [change-log.numbering/number-entries! (constantly @#'change-log.numbering/batch-size)]
-      (let [thread (doto (Thread. ^Runnable (bound-fn []
-                                              (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE))))
-                     (.setDaemon true)
-                     (.start))]
+      (let [^Runnable run (bound-fn []
+                            (#'change-log.numbering/number-while-awake! (atom (u/deadline-in 60000))))
+            thread        (doto (Thread. run)
+                            (.setDaemon true)
+                            (.start))]
         (.interrupt thread)
         (.join thread 5000)
         (is (not (.isAlive thread)))))))

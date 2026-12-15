@@ -1,6 +1,5 @@
 (ns metabase.metabot.models.metabot
   (:require
-   [malli.util :as mut]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.metabot.db :as metabot.db]
@@ -24,9 +23,8 @@
   (derive :hook/timestamped?))
 
 ;; NOTE: the `use_verified_content` column now means "use only verified OR curated content" — when on,
-;; Metabot search is restricted via the precomputed `curated` flag (see metabase.collections.curation),
-;; which covers verified items, official collections, and library/published content, not just verified
-;; cards. The column keeps its original name on purpose: renaming it would need an appdb migration and
+;; Metabot search is restricted via the `curated` flag (see metabase.collections.curation).
+;; The column keeps its original name on purpose: renaming it would need an appdb migration and
 ;; would break the serdes `:copy`/`:defaults` contract and the API/FE field, for no behavioural gain.
 ;; The user-facing label ("Verified or curated content") carries the broadened meaning instead.
 
@@ -53,10 +51,20 @@
     (when-not (metabot.db/default-worktree-collections-exist? collection-ids)
       (throw (ex-info (tru "A Metabot can only use a Collection of the default worktree.") {:status-code 400})))))
 
+(mu/defn create-metabots! :- [:sequential :map]
+  "Insert the Metabot `rows` in one transaction and return the inserted instances, in the order of `rows`."
+  [rows :- [:sequential ::metabot.schema/metabot.create]]
+  (mdb/create-batched! :model/Metabot rows {:before-create check-metabot-collections}))
+
 (mu/defn update-metabots! :- :nil
   "Apply the changes in each of `rows`, the id of a Metabot and the columns to change, in one transaction."
-  [rows :- [:sequential (mut/select-keys ::metabot.schema/metabot.update [:id :use_verified_content :collection_id])]]
+  [rows :- [:sequential ::metabot.schema/metabot.update]]
   (mdb/update-batched! :model/Metabot rows {:before-update (fn [rows _id->stored] (check-metabot-collections rows))}))
+
+(mu/defn delete-metabots! :- :nil
+  "Delete the Metabots with `ids` in one transaction."
+  [ids :- [:sequential pos-int?]]
+  (mdb/delete-batched! :model/Metabot ids {}))
 
 ;;; ------------------------------------------------- Serialization -------------------------------------------------
 
@@ -87,4 +95,7 @@
    :children            {:prompts :model/MetabotPrompt}
    :defaults            {:use_verified_content false}
    :storage-paths       storage-paths
-   :import-dependencies import-dependencies})
+   :import-dependencies import-dependencies
+   :insert!             create-metabots!
+   :update!             #(do (update-metabots! %) %)
+   :delete!             delete-metabots!})

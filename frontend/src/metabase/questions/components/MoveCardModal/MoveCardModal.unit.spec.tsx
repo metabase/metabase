@@ -2,7 +2,9 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  type CardsDashboardsResponse,
   setupCardEndpoints,
+  setupCardsDashboardsEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
@@ -11,6 +13,9 @@ import {
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRootCollectionItemsEndpoint,
+  setupSearchEndpoints,
+  setupUpdateCardEndpointWithError,
+  setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
@@ -21,7 +26,7 @@ import {
   within,
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { Card, CardId, Dashboard, DashboardId } from "metabase-types/api";
+import type { Card, Dashboard } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -62,14 +67,6 @@ const ORANGE_DASHBOARD = ORANGE.dashboard;
 
 const CARD_ID = 42;
 
-type CardDashboardsResponse = {
-  card_id: CardId;
-  dashboards: (
-    | { id: DashboardId; name: string; error?: string }
-    | { error: "unreadable-dashboard" }
-  )[];
-}[];
-
 function setupPickerEndpoints({
   dashboardResponseDelay = 0,
 }: Pick<SetupOpts, "dashboardResponseDelay">) {
@@ -104,14 +101,14 @@ function setupPickerEndpoints({
     setupDashboardEndpoints(dashboard, { delay: dashboardResponseDelay });
     setupDashboardItemsEndpoint({ dashboard, dashboardItems: [] });
   });
-  fetchMock.get("path:/api/search", { data: [] });
-  fetchMock.get("path:/api/user/recipients", { data: [] });
+  setupSearchEndpoints([]);
+  setupUserRecipientsEndpoint({ users: [] });
 }
 
 type SetupOpts = {
   card: Card;
   dashboardResponseDelay?: number;
-  cardDashboards?: CardDashboardsResponse;
+  cardDashboards?: CardsDashboardsResponse;
   updateCardError?: { status: number; body: { message: string } };
 };
 
@@ -125,15 +122,13 @@ const setup = ({
   if (updateCardError) {
     // registered first, so it answers the first PUT only and later PUTs fall
     // through to the regular card endpoint
-    fetchMock.put(`path:/api/card/${card.id}`, updateCardError, {
+    setupUpdateCardEndpointWithError(card.id, {
+      ...updateCardError,
       repeat: 1,
-      name: "card-put-error",
     });
   }
   setupCardEndpoints(card);
-  fetchMock.post("path:/api/cards/dashboards", cardDashboards, {
-    body: { card_ids: [card.id] },
-  });
+  setupCardsDashboardsEndpoint([card.id], cardDashboards);
 
   const onClose = jest.fn<void, []>();
 

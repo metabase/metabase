@@ -1135,7 +1135,8 @@
       (let [{:keys [operator options args]} &match]
         #js {:operator (name operator)
              :options (fix-namespaced-values
-                       (clj->js (select-keys options [:case-sensitive :include-current :base-type :mode]) :keyword-fn u/qualified-name))
+                       (clj->js (select-keys options [:case-sensitive :include-current :percentile-type :base-type :mode])
+                                :keyword-fn u/qualified-name))
              :args (to-array (map #(if (keyword? %) (u/qualified-name %) %) args))}))))
 
 (defn ^:export string-filter-clause
@@ -2117,6 +2118,12 @@
   > **Code health:** Healthy"
   [a-query]
   (clj->js (lib.core/native-extras a-query)))
+
+(defn ^:export native-collection-table
+  "Returns the metadata of the table named by the `:collection` native extra of `a-query`, or `nil` when none matches."
+  [a-query]
+  (when-let [collection (:collection (lib.core/native-extras a-query))]
+    (first (lib.metadata/metadatas a-query {:lib/type :metadata/table, :name #{collection}}))))
 
 (defn ^:export engine
   "Returns the database engine of the database targeted by `a-query`, which must have a native first stage.

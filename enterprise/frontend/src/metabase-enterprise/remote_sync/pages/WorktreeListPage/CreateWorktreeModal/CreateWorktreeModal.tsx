@@ -4,6 +4,7 @@ import { jt, t } from "ttag";
 import _ from "underscore";
 import * as Yup from "yup";
 
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import {
   Form,
   FormErrorMessage,
@@ -56,21 +57,48 @@ export function CreateWorktreeModal({
   return (
     <Modal opened={opened} title={t`New worktree`} onClose={onClose}>
       <FocusTrap.InitialFocus />
-      <CreateWorktreeForm onCreate={onCreate} onClose={onClose} />
+      <CreateWorktreeModalBody onCreate={onCreate} onClose={onClose} />
     </Modal>
   );
 }
 
-type CreateWorktreeFormProps = {
+type CreateWorktreeModalBodyProps = {
   onCreate: (worktree: RemoteSyncWorktree) => void;
   onClose: () => void;
 };
 
-function CreateWorktreeForm({ onCreate, onClose }: CreateWorktreeFormProps) {
-  const { data, isLoading } = useGetRemoteSyncBranchesQuery();
+function CreateWorktreeModalBody({
+  onCreate,
+  onClose,
+}: CreateWorktreeModalBodyProps) {
+  const { data, isLoading, error } = useGetRemoteSyncBranchesQuery();
+
+  if (isLoading || error != null || data == null) {
+    return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
+  }
+
+  return (
+    <CreateWorktreeForm
+      branches={data.items}
+      onCreate={onCreate}
+      onClose={onClose}
+    />
+  );
+}
+
+type CreateWorktreeFormProps = {
+  branches: string[];
+  onCreate: (worktree: RemoteSyncWorktree) => void;
+  onClose: () => void;
+};
+
+function CreateWorktreeForm({
+  branches,
+  onCreate,
+  onClose,
+}: CreateWorktreeFormProps) {
   const [createBranch] = useCreateBranchMutation();
   const [createWorktree] = useCreateWorktreeMutation();
-  const branches = useMemo(() => data?.items ?? [], [data]);
   const validationSchema = useMemo(getValidationSchema, []);
 
   const handleSubmit = async ({ branch }: CreateWorktreeValues) => {
@@ -89,7 +117,7 @@ function CreateWorktreeForm({ onCreate, onClose }: CreateWorktreeFormProps) {
     >
       <Form>
         <Stack gap="lg">
-          <BranchSelect branches={branches} isLoading={isLoading} />
+          <BranchSelect branches={branches} />
           <Group>
             <Box flex={1}>
               <FormErrorMessage />
@@ -105,10 +133,9 @@ function CreateWorktreeForm({ onCreate, onClose }: CreateWorktreeFormProps) {
 
 type BranchSelectProps = {
   branches: string[];
-  isLoading: boolean;
 };
 
-function BranchSelect({ branches, isLoading }: BranchSelectProps) {
+function BranchSelect({ branches }: BranchSelectProps) {
   const [{ value }] = useField<string>("branch");
   const [searchValue, setSearchValue] = useState(value);
   const newBranchName = searchValue.trim();
@@ -123,14 +150,11 @@ function BranchSelect({ branches, isLoading }: BranchSelectProps) {
       <FormSelect
         name="branch"
         label={t`Branch`}
-        placeholder={
-          isLoading ? t`Loading branches…` : t`Pick or type a branch`
-        }
+        placeholder={t`Pick or type a branch`}
         data={options}
         searchable
         searchValue={searchValue}
         nothingFoundMessage={t`No branches found`}
-        disabled={isLoading}
         comboboxProps={{ width: DROPDOWN_WIDTH, position: "bottom-start" }}
         renderOption={({ option }) =>
           branches.includes(option.value) ? (

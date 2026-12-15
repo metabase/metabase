@@ -68,8 +68,10 @@ function shouldTemplateTagEditorBeVisible({
 }
 
 export type UpdateQuestionOpts = {
+  isInPlaceColumnChange?: boolean;
   run?: boolean;
   shouldUpdateUrl?: boolean;
+  replaceState?: boolean;
   shouldStartAdHocQuestion?: boolean;
 };
 
@@ -80,8 +82,10 @@ export const updateQuestion = (
   newQuestion: Question,
   {
     run = false,
+    isInPlaceColumnChange,
     shouldStartAdHocQuestion = true,
     shouldUpdateUrl = false,
+    replaceState,
   }: UpdateQuestionOpts = {},
 ) => {
   return async (dispatch: Dispatch, getState: GetState) => {
@@ -91,6 +95,7 @@ export const updateQuestion = (
     newQuestion = getAdHocQuestionWithVizSettings({
       question: newQuestion,
       currentQuestion,
+      isInPlaceColumnChange,
       onCloseQuestionInfo: () => dispatch(onCloseQuestionInfo()),
       shouldStartAdHocQuestion:
         shouldStartAdHocQuestion && queryBuilderMode !== "dataset",
@@ -148,7 +153,7 @@ export const updateQuestion = (
     });
 
     if (shouldUpdateUrl) {
-      dispatch(updateUrl(null, { dirty: true }));
+      dispatch(updateUrl(null, { dirty: true, replaceState }));
     }
 
     const isCurrentQuestionNative =
@@ -222,7 +227,12 @@ export const setArchivedQuestion = createThunkAction(
       );
 
       if (archived) {
-        dispatch(setUIControls({ isNativeEditorOpen: false }));
+        dispatch(
+          setUIControls({
+            isNativeEditorOpen: false,
+            isShowingSummarySidebar: false,
+          }),
+        );
       }
     };
   },

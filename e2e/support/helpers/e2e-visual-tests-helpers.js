@@ -49,17 +49,6 @@ export function trendLine() {
   );
 }
 
-export function getXYTransform(element) {
-  const transform = element.prop("transform");
-  const {
-    baseVal: [{ matrix }],
-  } = transform;
-
-  const { e: x, f: y } = matrix;
-
-  return { x, y };
-}
-
 export function timelineEventChip(label) {
   return cy.get(`[data-testid="timeline-event-chip"][aria-label="${label}"]`);
 }

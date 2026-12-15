@@ -42,9 +42,10 @@ Admins and data analysts can edit table and column descriptions in [Data Studio]
 
 Add acronyms, product names, and terms with a company-specific meaning to the [glossary](../data-modeling/semantic-layer/glossary.md) in **Data Studio > Glossary**.
 
-- Metabot gets the glossary with every message, in every place people use Metabot.
+- In Metabase, Metabot gets the glossary when a conversation starts, and uses that version for the whole conversation. To use a changed glossary, start a new conversation.
+- In Slack, Metabot gets the glossary with every message.
 - Metabot only gets the 100 most recently updated terms.
-- Keep definitions short, since they're sent with every message.
+- Keep definitions short. Each message sends the full glossary to the AI model again, so long definitions add cost to every message.
 
 For example, if you define "active customer" as "logged in during a quarter", Metabot knows what people mean when they ask "How many active customers did we have over the last four quarters?"
 
@@ -91,6 +92,8 @@ In **Admin > AI**, on the **Internal** tab, turn on **Only use verified or curat
 - In an [official collection](../exploration-and-organization/collections.md#official-collections).
 - Published to the [Library](../data-modeling/semantic-layer/library.md). Published tables only count if their visibility layer is **Final**.
 
+Metabot can also use a metric that isn't curated itself, if the metric was built in the query builder and only uses curated content. These metrics show up when Metabot looks up the items in a collection, a dashboard, or your recently viewed items. They don't show up in Metabot's search results, or in the recently viewed items that Metabot gets automatically when a conversation starts in the chat sidebar.
+
 Turn this on only once you've curated enough content. If nothing qualifies, Metabot's searches come back empty. See [Verified or curated content](./settings.md#verified-or-curated-content).
 
 ## Publish tables and metrics to the Library
@@ -126,7 +129,7 @@ Keep system prompts short. See [AI system prompts](./system-prompts.md).
 
 When a table, model, or question is open, Metabot sees its columns and their descriptions, its measures and segments, and the tables it joins to. Opening the right item first is the most direct way to point Metabot at the right data.
 
-In the chat sidebar, Metabot also sees the names and descriptions of up to five recently viewed items, so viewing a relevant table or question first helps. On self-hosted Metabases, admins can turn this off with the [`MB_METABOT_RECENT_VIEWS_ENABLED`](../configuring-metabase/environment-variables.md#mb_metabot_recent_views_enabled) environment variable. AI exploration and **Ask Metabot** in documents ignore recently viewed items.
+When you start a conversation in the chat sidebar, Metabot also gets the names and descriptions of up to five recently viewed items, and keeps that list for the whole conversation. So view a relevant table or question before you start the conversation. On self-hosted Metabases, admins can turn this off with the [`MB_METABOT_RECENT_VIEWS_ENABLED`](../configuring-metabase/environment-variables.md#mb_metabot_recent_views_enabled) environment variable. Turning it off only affects new conversations. AI exploration and **Ask Metabot** in documents ignore recently viewed items.
 
 Documents are an exception to this: when a document is open, the chat sidebar doesn't see what's in it. Metabot can still find a document by searching for it, so mention the document's name in your question if needed.
 

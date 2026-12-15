@@ -6,7 +6,9 @@
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.message :as message]
+   [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.search :as tools.search]
@@ -192,10 +194,10 @@
             natural unscoped call (e.g. created_by: \"me\" with no type) still returns results."
     (testing "created_by with no type: narrows to creator-indexing types and discloses it, does not throw"
       (let [{:keys [types disclosures]} (validate-filters! {:created_by "me"})]
-        (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question"] types))
+        (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question" "segment"] types))
         (is (= 1 (count disclosures)))
         (is (re-find #"\"created_by\" narrowed the search to" (first disclosures)))
-        (is (re-find #"\"collection\", \"database\", \"segment\", \"table\" don't index a creator"
+        (is (re-find #"\"collection\", \"database\", \"table\" don't index a creator"
                      (first disclosures)))))
     (testing "collection_id with no type: narrows to collection-dwelling types and discloses it, does not throw"
       ;; Features pinned: without :library the table exclusion is disclosed too, so the count
@@ -216,7 +218,9 @@
         (is (re-find #"\"archived: true\" narrowed the search to" (first disclosures)))))
     (testing "created_by with a type set that is entirely creator-supporting is unaffected — no narrowing"
       (is (= {:types nil :disclosures []}
-             (validate-filters! {:created_by "me" :type ["question" "dashboard"]}))))
+             (validate-filters! {:created_by "me" :type ["question" "dashboard"]})))
+      (is (= {:types nil :disclosures []}
+             (validate-filters! {:created_by "me" :type ["segment"]}))))
     (testing "naming an incompatible type explicitly is still a teaching error, not a silent narrow"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"created_by only applies to types that index a creator"
                             (validate-filters! {:created_by "me" :type ["database"]})))
@@ -262,16 +266,15 @@
             minus only its own exclusions, so a later disclosure advertised types an earlier filter
             had already removed — telling the model the search covered ground it did not."
     (let [{:keys [types disclosures]} (validate-filters! {:created_by "me" :archived true})
-          final-types "\"action\", \"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\""]
-      (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question"] types)
+          final-types "\"action\", \"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\", \"segment\""]
+      (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question" "segment"] types)
           "sanity: both filters narrow, so this exercises the multi-narrowing path")
       (is (= 2 (count disclosures)))
       (testing "every disclosure names exactly the final set, not its own private subtraction"
         (doseq [d disclosures]
           (is (= final-types (second (re-find #"narrowed the search to (.+?) —" d))) d)))
       (testing "each disclosure still explains why its own filter excluded what it did"
-        (is (some #(re-find (re-pattern (str "\"collection\", \"database\", \"segment\", \"table\" "
-                                             "don't index a creator"))
+        (is (some #(re-find (re-pattern "\"collection\", \"database\", \"table\" don't index a creator")
                             %)
                   disclosures))
         (is (some #(re-find #"\"database\", \"table\" have no archived state" %)
@@ -288,7 +291,7 @@
                 "are paged separately. List them in their own call, and search \"question\" in another.")
            (thrown-message #(validate-filters! {:type ["question" "snippet"]}))))
     (is (= (str "created_by only applies to types that index a creator: \"action\", \"dashboard\", \"document\", "
-                "\"measure\", \"metric\", \"model\", \"question\". Remove \"database\" from type or drop created_by.")
+                "\"measure\", \"metric\", \"model\", \"question\", \"segment\". Remove \"database\" from type or drop created_by.")
            (thrown-message #(validate-filters! {:created_by "me" :type ["database"]}))))
     (is (= (str "collection_id cannot filter \"database\", \"segment\" — these types don't live in collections. "
                 "Remove them from type or drop collection_id.")
@@ -302,7 +305,7 @@
            (thrown-message #(validate-filters! {:recent true :type ["measure"]})))))
   (testing "GHY-4544: a disclosure quotes its filter label and type lists, and states its reason as prose"
     (is (= [(str "\"created_by\" narrowed the search to \"action\", \"dashboard\", \"document\", \"measure\", "
-                 "\"metric\", \"model\", \"question\" — \"collection\", \"database\", \"segment\", \"table\" "
+                 "\"metric\", \"model\", \"question\", \"segment\" — \"collection\", \"database\", \"table\" "
                  "don't index a creator.")]
            (:disclosures (validate-filters! {:created_by "me"}))))))
 
@@ -451,10 +454,91 @@
                           (tools.search/search-tool {:collection_id "root" :type ["dashboard"]}
                                                     {:token-scopes #{"agent:content:read"}})))))
 
+(deftest ^:parallel weak-match-shows-in-search-rows-test
+  (testing "a hit semantic search found far by meaning keeps its weak_match flag, concise or detailed"
+    (let [weak   {:id 1 :type "question" :name "Holidays" :weak_match true}
+          strong {:id 2 :type "question" :name "Pipeline"}]
+      (doseq [fmt [:concise :detailed]]
+        (testing fmt
+          (is (true? (:weak_match (projections/project :search-result fmt weak))))
+          (is (not (contains? (projections/project :search-result fmt strong) :weak_match))))))))
+
+(deftest weak-rows-are-counted-and-explained-test
+  (let [strong {:id 1 :type "question" :name "Pipeline"}
+        weak   {:id 2 :type "question" :name "Leads" :weak_match true}
+        search (fn [rows strong-total args]
+                 (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx]
+                                                                     (with-meta rows {:total        (count rows)
+                                                                                      :strong-total strong-total}))]
+                   (mt/with-current-user (mt/user->id :crowberto)
+                     (-> (tools.search/search-tool (merge {:term_queries ["x"]} args)
+                                                   {:token-scopes #{"agent:content:read"}})
+                         :content first :text v2.tu/strip-data-boundary))))
+        page   (fn [text] (json/decode+kw (subs text 0 (inc (str/last-index-of text "}")))))]
+    (testing "a mixed page pages over every row, and says how many rows are close matches"
+      (let [text (search [strong weak] 1 {})]
+        (is (=? {:total 2 :returned 2} (page text)))
+        (is (= [nil true] (map :weak_match (:data (page text)))))
+        (is (str/includes? text "Rows with weak_match: true are only loosely related by meaning"))
+        (is (str/includes? text "Close matches in the retrieved pool: 1, all ranked before the weak rows"))))
+    (testing "a page of only weak rows past the close matches says how many close matches came before it"
+      (let [text (search [weak] 10 {:offset 10})]
+        (is (str/includes? text "Close matches in the retrieved pool: 10, all ranked before the weak rows"))
+        (is (not (str/includes? text "None of these results is close")))))
+    (testing "a page of only weak rows says that nothing close was found, and is not reported as empty"
+      (let [text (search [weak] 0 {})]
+        (is (=? {:total 1 :returned 1} (page text)))
+        (is (str/includes? text "None of these results is close in meaning to the semantic queries"))))
+    (testing "a page with no weak rows adds no line about them"
+      (is (not (str/includes? (search [strong] 1 {}) "weak_match"))))
+    (testing "a field selection keeps weak_match on the weak rows"
+      (is (= [{:name "Pipeline"} {:name "Leads" :weak_match true}]
+             (:data (page (search [strong weak] 1 {:fields ["name"]}))))))))
+
 (deftest engine-results-reports-total-test
   (testing "GHY-4137: engine-results passes the engine's total through unchanged"
     (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx] (with-meta [{:id 1 :type "question"}] {:total 30}))]
       (is (= 30 (:total (engine-results {} ["question" "dashboard"] nil 20 0)))))))
+
+(deftest engine-results-records-mcp-operation-test
+  (let [seen-caller (atom nil)
+        outcomes    (fn [system]
+                      (into {}
+                            (for [outcome ["success" "error"]]
+                              [outcome (mt/metric-value system :metabase-search/operations
+                                                        {:caller "mcp", :outcome outcome})])))]
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [ctx]
+                                                          (reset! seen-caller (:telemetry-caller ctx))
+                                                          (with-meta [] {:total 0}))]
+        (engine-results {:term_queries ["orders"]} ["question"] nil 20 0))
+      (testing "a failure after the search, while adding collection paths, is still an error"
+        (mt/with-dynamic-fn-redefs [metabot.search/search               (constantly (with-meta [{:collection {:id 1}}]
+                                                                                               {:total 1}))
+                                    mcp.db/collection-id->name+location (fn [_] (throw (ex-info "lookup failed" {})))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lookup failed"
+                                (engine-results {:term_queries ["orders"]} ["question"] nil 20 0)))))
+      (is (= :mcp @seen-caller))
+      (is (= {"success" 1.0, "error" 1.0}
+             (outcomes system)))
+      (is (= 2.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
+
+(deftest invalid-fields-fail-before-searching-test
+  (mt/with-prometheus-system! [_ system]
+    (let [searched? (atom false)]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx]
+                                                          (reset! searched? true)
+                                                          (with-meta [] {:total 0}))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (doseq [[args error] [[{:term_queries ["orders"], :fields ["no_such_field"]}
+                                 #"Unknown field path \"no_such_field\""]
+                                [{:term_queries ["orders"], :fields ["name"], :response_format "detailed"}
+                                 #"not both"]]]
+            (let [{:keys [result]} (registry/call-tool #{"agent:content:read"} "test-session" "search" args)]
+              (is (:isError result))
+              (is (re-find error (-> result :content first :text)))))))
+      (is (false? @searched?))
+      (is (= 0.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
 
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks
@@ -697,7 +781,7 @@
                                                     {:token-scopes #{"agent:content:read"}})
                   text    (-> content :content first :text v2.tu/strip-data-boundary)]
               (is (not (:isError content)) "the call must not 400")
-              (is (= #{"action" "dashboard" "document" "measure" "metric" "model" "question"}
+              (is (= #{"action" "dashboard" "document" "measure" "metric" "model" "question" "segment"}
                      (set @captured-entity-types))
                   "the engine only received the creator-indexing types")
               (is (re-find #"\"name\":\"My I5 Card\"" text))
@@ -736,3 +820,26 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Remove \"database\" from type"
                               (tools.search/search-tool {:term_queries ["x"] :type ["database"] :created_by "me"}
                                                         {:token-scopes #{"agent:content:read"}})))))))
+
+(deftest classic-copilot-keeps-search-disclosures-test
+  (mt/with-dynamic-fn-redefs [metabot.search/search
+                              (fn [_] (with-meta [{:id 1, :type "question", :name "My Card"}] {:total 1}))]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [options [{} {:classic-copilot-studio? true}]]
+        (let [outcome (registry/call-tool #{"agent:content:read"} nil "search"
+                                          {:term_queries ["Card"], :created_by "me"} options)
+              [_ data after] (v2.tu/data-parts (get-in outcome [:result :content 0 :text]))]
+          (is (not (get-in outcome [:result :isError])) (pr-str outcome))
+          (is (= "My Card" (-> data json/decode+kw :data first :name)))
+          (is (str/includes? after "\"created_by\" narrowed the search to")))))))
+
+(deftest classic-copilot-keeps-recents-floor-test
+  (let [rows (mapv (fn [id] {:id id, :type "question", :name (str "Card " id)}) (range 20))]
+    (mt/with-dynamic-fn-redefs [tools.search/recents-page (fn [& _] {:rows rows, :total 20})]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (doseq [options [{} {:classic-copilot-studio? true}]]
+          (let [outcome (registry/call-tool #{"agent:content:read"} nil "search" {:recent true} options)
+                [_ data after] (v2.tu/data-parts (get-in outcome [:result :content 0 :text]))]
+            (is (= {:data rows, :returned 20, :total 20} (json/decode+kw data)))
+            (is (str/includes? after "Returned 20 of at least 20"))
+            (is (str/includes? after "narrow with \"type\""))))))))

@@ -524,16 +524,33 @@
   (= (into #{} (map row-signature) current-rows)
      (into #{} (map row-signature) desired-rows)))
 
+(defn- active-table-values
+  "The value of each of `active-tables` in `rows`, from its own row or else from the database-level row."
+  [rows active-tables]
+  (let [db-value        (some #(when-not (:table_id %) (:perm_value %)) rows)
+        table-id->value (into {} (keep (fn [{:keys [table_id perm_value]}] (when table_id [table_id perm_value]))) rows)]
+    (into {} (map (fn [{:keys [id]}] [id (get table-id->value id db-value)])) active-tables)))
+
+(defn- keeps-active-table-values?
+  "Whether `current-rows` hold rows of inactive tables and `desired-rows` change no value of the active tables."
+  [current-rows desired-rows all-tables]
+  (let [inactive-ids  (into #{} (comp (remove :active) (map :id)) all-tables)
+        active-tables (filter :active all-tables)]
+    (and (some (comp inactive-ids :table_id) current-rows)
+         (= (active-table-values current-rows active-tables)
+            (active-table-values desired-rows active-tables)))))
+
 (defn- compute-diff
   "Given the desired state, current permissions index, and tables-by-db,
-   returns {:to-delete [id ...] :to-insert [row-map ...]}."
+   returns {:to-delete [id ...] :to-insert [row-map ...]}, keeping the rows of a tuple whose active tables keep their values."
   [desired-state current-perms-index tables-by-db]
   (reduce-kv
    (fn [acc [group-id db-id perm-type] desired-entries]
      (let [current-rows (get current-perms-index [group-id db-id perm-type] [])
            all-tables   (get tables-by-db db-id [])
            desired-rows (finalize-tuple group-id db-id perm-type desired-entries current-rows all-tables)]
-       (if (rows-match? current-rows desired-rows)
+       (if (or (rows-match? current-rows desired-rows)
+               (keeps-active-table-values? current-rows desired-rows all-tables))
          acc
          (-> acc
              (update :to-delete into (keep :id) current-rows)

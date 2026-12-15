@@ -19,3 +19,17 @@
        java.lang.UnsupportedOperationException
        #"You cannot set audit-max-retention-days"
        (setting/set! :audit-max-retention-days 30))))
+
+(deftest analytics-dev-mode-is-set-only-by-environment-variable-test
+  (testing "an admin cannot turn on analytics dev mode through the API"
+    (let [response (mt/user-http-request-full-response :crowberto :put "setting/analytics-dev-mode" {:value true})]
+      (is (not= 204 (:status response)))
+      (is (false? (audit.settings/analytics-dev-mode)))))
+  (testing "it cannot be set in code either"
+    (is (thrown-with-msg?
+         java.lang.UnsupportedOperationException
+         #"You cannot set analytics-dev-mode"
+         (setting/set! :analytics-dev-mode true))))
+  (testing "its environment variable turns it on"
+    (mt/with-temp-env-var-value! [mb-analytics-dev-mode "true"]
+      (is (true? (audit.settings/analytics-dev-mode))))))

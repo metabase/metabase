@@ -76,6 +76,6 @@ export type SummaryFormulaInput = {
     input: HTMLInputElement | null,
     trigger: SummaryFormulaEditTrigger,
   ) => void;
-  /** Closes the bar when it holds this formula. */
-  cancelEdit: (clause: SummaryFormulaClause) => void;
+  /** Closes the bar if it shows this formula. Returns false, and stays open, if the formula has changes. */
+  closeUnchanged: (clause: SummaryFormulaClause) => boolean;
 };

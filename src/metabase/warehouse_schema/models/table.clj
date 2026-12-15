@@ -17,7 +17,6 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
@@ -69,17 +68,15 @@
 (def writable-data-authority-types
   "Valid values we can configure for `Table.data_authority`.
   `:unconfigured`  - no data authority status has been set yet;
-  `:authoritative` - this table is the authoritative source of truth;
-  `:computed`      - this table is derived/computed from other authoritative sources within metabase;
-  `:ingested`      - this table is ingested from external sources;"
-  #{:unconfigured :authoritative :computed :ingested})
+  `:computed`      - this table is derived/computed from other sources within metabase;
+  `:ingested`      - this table is ingested from external sources, e.g. an uploaded CSV;"
+  #{:unconfigured :computed :ingested})
 
 (def readable-data-authority-types
   "Valid values we can return for `Table.data_authority`.
   `:unconfigured`  - no data authority status has been set yet;
-  `:authoritative` - this table is the authoritative source of truth;
-  `:computed`      - this table is derived/computed from other authoritative sources within metabase;
-  `:ingested`      - this table is ingested from external sources;
+  `:computed`      - this table is derived/computed from other sources within metabase;
+  `:ingested`      - this table is ingested from external sources, e.g. an uploaded CSV;
   `:unknown`       - fallback for an unexpected value from the database, e.g. from a newer version we rolled back from."
   (conj writable-data-authority-types :unknown))
 
@@ -296,8 +293,8 @@
     #{}))
 
 (methodical/defmethod t2/batched-hydrate [:model/Table :can_write]
-  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when a
-  read-only instance syncs the Table."
+  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when
+  the Table is synced where synced content is read-only."
   [_model k tables]
   (let [rows     (into [] (remove nil?) tables)
         _        (run! check-permission-keys rows)
@@ -361,13 +358,22 @@
    :id
    {:default nil}))
 
+(defn- readable-transforms-by-target-table-id
+  [table-ids]
+  (->> (warehouse-schema.db/transforms-by-target-table-id table-ids)
+       vals
+       mi/readable
+       ;; the Transform `:can_read` hydration also puts its answer in the row, not only in the metadata
+       (map #(dissoc % :can_read))
+       (u/index-by :target_table_id)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
    #(if-let [table-ids (not-empty (into #{} (keep :id) tables))]
-      (warehouse-schema.db/transforms-by-target-table-id table-ids)
+      (readable-transforms-by-target-table-id table-ids)
       {})
    :id
    {:default nil}))
@@ -406,19 +412,14 @@
 
 (mi/define-batched-hydration-method with-metrics
   :metrics
-  "Efficiently hydrate the Metrics for a collection of `tables`.
-
-  Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's `:dimensions`, so the
-  `card_schema` 24 backfill is skipped. Without that the upgrade builds the whole implicitly-joined dimension set
-  for every pre-curation metric on these tables -- work proportional to (metrics x columns), then discarded --
-  which is minutes of CPU and enough garbage to exhaust the heap on a wide table with many old metrics (#83937).
-  Every other `card_schema` upgrade still runs."
+  "Efficiently hydrate the Metrics for a collection of `tables`. A metric comes back without its dimensions (see
+  [[metabase.metrics.core/with-dimensions]] for those)."
+  ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
+  ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]
   (with-objects :metrics
     (fn [table-ids]
-      (->> (binding [card-schema/*skip-dimension-backfill?* true]
-             (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids))
-           mi/readable))
+      (mi/readable (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids)))
     tables))
 
 (defn with-fields
@@ -569,18 +570,33 @@
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/table-ids-of-database database-id))
 
+(defmulti delete-for-tables!
+  "Delete the rows of `model` that belong to the Table rows `tables`, through the write functions of `model`, as
+  [[delete-tables!]] deletes those Tables. Each model of [[table-follower-models]] implements it in its own model file."
+  {:arglists '([model tables])}
+  (fn [model _tables] model))
+
+(def ^:private table-follower-models
+  "The models that implement [[delete-for-tables!]], in the order their rows are deleted."
+  [:model/Measure :model/Segment])
+
 (defn- delete-table-content-and-publish!
-  "Delete the Fields of the Table rows `tables`, nested ones first, and the implicit Actions that write to them, then
+  "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
+  Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
   publish the Tables' delete event."
   [tables]
+  (doseq [model table-follower-models]
+    (t2/resolve-model model)
+    (delete-for-tables! model tables))
   (let [batches (partition-all mdb/delete-partition-size (map :id tables))]
     (field/delete-fields! (into [] (mapcat #(warehouse-schema.db/field-ids-for-tables (vec %))) batches))
     (actions.models/delete-actions! (into [] (mapcat #(actions.models/action-ids-of-tables (vec %))) batches)))
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
-  "Delete the Tables with `ids`, their Fields, nested ones first, and the implicit Actions that write to them, in one
-  transaction, publishing their delete event after those and before the Tables' own statements."
+  "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
+  with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
+  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 
@@ -599,6 +615,37 @@
   (mapv (fn [v id] (if (int? v) v id))
         values
         (serialization/column-ids store :model/User (map #(when-not (int? %) %) values) opts)))
+
+(defn retired-data-authority?
+  "Whether `data-authority`, a string or keyword, is the retired `authoritative`.
+  Older exports can hold it."
+  [data-authority]
+  (= "authoritative" (some-> data-authority name)))
+
+(defn- import-data-authorities
+  "A transform fn importing data authorities.
+  Older exports can hold the retired `authoritative`.
+  It imports as `ingested` for an upload and `unconfigured` otherwise, as the app DB migration that retired it does."
+  [_store entities values _opts]
+  (mapv (fn [{:keys [is_upload]} v]
+          (if (retired-data-authority? v)
+            (if is_upload :ingested :unconfigured)
+            (some-> v keyword)))
+        entities
+        values))
+
+(defn- keep-configured-data-authorities
+  "The load `items` of Tables, where an entity holding the retired `authoritative` keeps the stored Table's
+  configured data authority.
+  A configured data authority can't go back to `unconfigured`, which an authoritative non-upload imports as."
+  [items]
+  (mapv (fn [{:keys [entity local] :as item}]
+          (let [stored (keyword (:data_authority local :unconfigured))]
+            (cond-> item
+              (and (retired-data-authority? (:data_authority entity))
+                   (not= :unconfigured stored))
+              (assoc-in [:row :data_authority] stored))))
+        items))
 
 (defn- storage-paths
   "The storage path of each of the Table `entities`, in the directory of its Database and schema."
@@ -635,16 +682,17 @@
    :identity            [:db_id :schema :name]
    :copy                [:name :description :entity_type :active :display_name :schema
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
-                         :database_require_filter :is_writable :data_authority :data_source :data_layer
-                         :owner_email]
+                         :database_require_filter :is_writable :data_source :data_layer :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
                          :is_defective_duplicate :unique_table_helper]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
-                         :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)}
+                         :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)
+                         :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
+   :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :loaded-entities     loaded-entities
    :insert!             create-tables!
@@ -679,8 +727,7 @@
                    :collection-type     :collection.type
                    :collection-location :collection.location
                    :root-collection-type {:batch-fn collection/root-collection-types}
-                   :data-layer          :data_layer
-                   :data-authority      :data_authority}
+                   :data-layer          :data_layer}
     :search-terms {:name         search/explode-camel-case
                    :display_name true
                    :description  true}
