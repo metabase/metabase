@@ -361,6 +361,25 @@
   [& args]
   (map clean-result (apply search-request-data-with identity args)))
 
+(deftest search-policy-lookups-test
+  (let [calls (atom [])
+        check (fn [policy] #(do (swap! calls conj policy) false))]
+    (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (check :impersonation)
+                                perms-util/sandboxed-user?    (check :sandbox)
+                                perms-util/routed-user?       (check :routing)]
+      (testing "An explicit list of unrestricted models needs no policy queries"
+        (is (every? true? (vals (#'search.api/policy-flags {:models ["card" "dashboard"]}))))
+        (is (empty? @calls)))
+      (testing "Requests that can consider restricted models still check every policy"
+        (doseq [params [{}
+                        {:models []}
+                        {:models ["card" "indexed-entity"]}
+                        {:models ["card"] :calculate_available_models true}
+                        {:models ["card"] :expected_result_type "dashboard"}]]
+          (reset! calls [])
+          (is (every? false? (vals (#'search.api/policy-flags params))) (str params))
+          (is (= {:impersonation 1 :sandbox 1 :routing 1} (frequencies @calls)) (str params)))))))
+
 (deftest context-param-test
   (testing "context is an enum parameter that defaults to :api"
     (testing "a missing context is accepted and resolves to :api"
@@ -1072,6 +1091,13 @@
                 (is (= #{}
                        (into #{} (comp relevant-2 (map (juxt :name normalize)))
                              (search! "rom" :rasta))))))
+            (testing "Available models ignore the card filter but respect indexed entity visibility"
+              (let [available #(set (:available_models (make-search-request :crowberto
+                                                                            [:q "fort" :models "card"
+                                                                             :calculate_available_models true])))]
+                (is (contains? (available) "indexed-entity"))
+                (mt/with-dynamic-fn-redefs [perms-util/sandboxed-user? (constantly true)]
+                  (is (not (contains? (available) "indexed-entity"))))))
             (testing "Sandboxed, impersonated and routed users do not see indexed entities in search"
               (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (constantly true)]
                 (is (empty? (into #{} (comp relevant-1 (map :name)) (search! "fort")))))

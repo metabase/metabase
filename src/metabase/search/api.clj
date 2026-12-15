@@ -17,6 +17,7 @@
    [metabase.search.ingestion :as ingestion]
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
+   [metabase.search.spec :as search.spec]
    [metabase.search.task.search-index :as task.search-index]
    [metabase.settings.core :as setting]
    [metabase.task.core :as task]
@@ -275,6 +276,21 @@
                     (get-in search.config/filters [(second path) :type]))) (set value)
     :else value))
 
+(defn- policy-flags
+  [{:keys [models calculate_available_models expected_result_type]}]
+  ;; Model counts drop the models filter, and diagnostics probe outside the requested models.
+  (if (or (empty? models)
+          calculate_available_models
+          expected_result_type
+          (some #(= :app-user (:visibility (search.spec/search-model-spec %))) models))
+    {:is-impersonated-user? (perms/impersonated-user?)
+     :is-sandboxed-user?    (perms/sandboxed-user?)
+     :is-routed-user?       (perms/routed-user?)}
+    ;; Fail closed if an engine widens the search later.
+    {:is-impersonated-user? true
+     :is-sandboxed-user?    true
+     :is-routed-user?       true}))
+
 (defn- params->search-context
   "Build a search context from decoded search or debug query parameters."
   [params]
@@ -284,13 +300,11 @@
                   options
                   (let [path (http-param->context-path param)]
                     (assoc-in options path (http-param-value path value)))))
-              {:current-user-id       api/*current-user-id*
-               :is-superuser?         api/*is-superuser?*
-               :is-impersonated-user? (perms/impersonated-user?)
-               :is-sandboxed-user?    (perms/sandboxed-user?)
-               :is-routed-user?       (perms/routed-user?)
-               :limit-int             (request/limit)
-               :offset-int            (request/offset)}
+              (merge {:current-user-id api/*current-user-id*
+                      :is-superuser?   api/*is-superuser?*
+                      :limit-int       (request/limit)
+                      :offset-int      (request/offset)}
+                     (policy-flags params))
               params)))
 
 (defn- check-removed-parameters! [query-params]
