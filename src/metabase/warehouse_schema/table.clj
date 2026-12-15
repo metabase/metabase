@@ -268,7 +268,7 @@
                                      (mi/readable candidate-tables))
                             can-query? (#(t2/hydrate % :can_query))
                             can-query? (filter mi/can-query?))
-         hydration-keys   (cond-> [:collection]
+         hydration-keys   (cond-> [:collection :default_segment_id]
                             (premium-features/any-transforms-enabled?)   (conj :transform)
                             include-measures? (conj :measures))]
      (map #(update % :collection nil-if-unreadable)

@@ -15,7 +15,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   part or with only one part of an offset, and for a default without a required field or on a field that is not a
   date or time field. `null` clears the required field or the default segment. Clearing the required field, or
   deleting its field, also clears the default.
-  Table responses, such as `GET /api/table/:id` and `GET /api/table/:id/query_metadata`, return these keys and
+  Table responses, such as `GET /api/table/:id`, `GET /api/table/:id/query_metadata`, `GET /api/database/:id/metadata`
+  and the Tables of `GET /api/database` and `GET /api/database/:id` with `include=tables`, return these keys and
   `required_filter_set_at`, the time the server last set or changed the required field. `PUT /api/table` does not
   accept the new keys.
 
