@@ -28,7 +28,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection ResultSet SQLException SQLSyntaxErrorException)))
+   (java.sql Connection ResultSet SQLException SQLSyntaxErrorException SQLTimeoutException)))
 
 (set! *warn-on-reflection* true)
 
@@ -326,7 +326,7 @@
               (is (>= 1 (count (set/difference all-tables all-tables-sans-one)))))))))))
 
 (defn- run-retry-have-select-privilege!
-  [probe-errors query-canceled probe-error-fn]
+  [probe-errors query-canceled? probe-error-fn]
   (let [{schema :schema, table-name :name} (t2/select-one :model/Table :id (mt/id :checkins))]
     (sql-jdbc.execute/do-with-connection-with-options
      driver/*driver* (mt/id) nil
@@ -337,8 +337,8 @@
                        (fn [_driver conn' [sql]]
                          (let [n (swap! select-probes inc)]
                            (when (< n probe-errors)
-                             (probe-error-fn conn' sql))))
-                       driver/query-canceled? (constantly query-canceled)]
+                             (probe-error-fn conn' sql n))))
+                       driver/query-canceled? query-canceled?]
            [(try
               (sql-jdbc.sync/have-select-privilege? driver/*driver* conn schema table-name)
               (catch SQLException e
@@ -351,26 +351,37 @@
                      :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
                                          (get-method sql-jdbc.sync/have-select-privilege? %))]
                      :-features [:table-privileges]})
-    (letfn [(probe-error-fn [^Connection conn sql]
+    (letfn [(probe-error-fn [^Connection conn sql _attempt]
               (.close conn)
               (.prepareStatement conn sql))]
       (testing "we will retry syncing a table once if the connection is closed"
-        (let [[result probes] (run-retry-have-select-privilege! 2 false probe-error-fn)]
+        (let [[result probes] (run-retry-have-select-privilege! 2 (constantly false) probe-error-fn)]
           (is (true? result))
           (is (= 2 probes))))
       (testing "we will only retry syncing a table if the connection is closed"
-        (let [[result probes] (run-retry-have-select-privilege! 2 false (fn [_conn _sql]
-                                                                          (throw (ex-info "not connection closed error" {}))))]
+        (let [[result probes] (run-retry-have-select-privilege! 2 (constantly false) (fn [_conn _sql _attempt]
+                                                                                       (throw (ex-info "not connection closed error" {}))))]
           (is (false? result))
           (is (= 1 probes))))
       (testing "we won't retry syncing a table more than once, and throw if the connection is still closed (#61709)"
-        (let [[result probes] (run-retry-have-select-privilege! 3 false probe-error-fn)]
+        (let [[result probes] (run-retry-have-select-privilege! 3 (constantly false) probe-error-fn)]
           (is (instance? SQLException result))
           (is (= 2 probes))))
       (testing "we won't retry syncing a table if the probe query was canceled"
-        (let [[result probes] (run-retry-have-select-privilege! 3 true probe-error-fn)]
+        (let [[result probes] (run-retry-have-select-privilege! 3 (constantly true) probe-error-fn)]
           (is (true? result))
-          (is (= 1 probes)))))))
+          (is (= 1 probes))))
+      (testing "a canceled probe keeps the table if the database becomes reachable after the retry"
+        (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/database-reachable? (constantly true)]
+          (let [[result probes] (run-retry-have-select-privilege!
+                                 4
+                                 (fn [_driver e] (instance? SQLTimeoutException e))
+                                 (fn [conn sql attempt]
+                                   (if (= 3 attempt)
+                                     (throw (SQLTimeoutException.))
+                                     (probe-error-fn conn sql attempt))))]
+            (is (true? result))
+            (is (= 3 probes))))))))
 
 (deftest sync-keeps-tables-when-select-probe-loses-connection-test
   (mt/test-drivers (mt/normal-driver-select
