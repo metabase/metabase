@@ -263,9 +263,16 @@
         (testing "each word matches the name, the environment variable, the namespace or the description"
           (is (str/starts-with? out "The settings of this instance that match \"saml email\""))
           (is (= "- saml-attribute-email = \"mail\"; saved in Metabase. SAML attribute for the user's email address"
-                 (line out "saml-attribute-email"))))
-        (testing "the settings that are set come first"
-          (is (str/starts-with? (second (str/split-lines out)) "- saml-attribute-email "))))))
+                 (line out "saml-attribute-email")))))))
+  (testing "the settings that are set come first, also when `limit` cuts the result"
+    (mt/with-temporary-setting-values [ldap-attribute-email     nil
+                                       ldap-attribute-firstname nil
+                                       ldap-attribute-lastname  "surname"]
+      (let [setting-names (fn [out] (keep #(second (re-find #"^- ([^ :]+)" %)) (str/split-lines out)))
+            all-names     (setting-names (settings-out {:query "ldap attribute"}))]
+        (is (= "ldap-attribute-lastname" (first all-names)))
+        (is (some #{"ldap-attribute-email"} (rest all-names)))
+        (is (= ["ldap-attribute-lastname"] (setting-names (settings-out {:query "ldap attribute" :limit 1})))))))
   (testing "a namespace word finds the settings of a module"
     (is (line (settings-out {:query "sso settings"}) "ldap-host"))))
 
