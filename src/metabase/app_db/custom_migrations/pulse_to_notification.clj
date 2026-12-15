@@ -461,8 +461,9 @@
   (let [{:keys [counts trigger-keys]} (migrate-subscriptions!)]
     ;; kondo can't see that with-temp-schedule! binds scheduler
     #_{:clj-kondo/ignore [:unresolved-symbol]}
-    (custom-migrations.util/with-temp-schedule! [scheduler]
-      (run! #(qs/delete-trigger scheduler %) trigger-keys))
+    (when (seq trigger-keys)
+      (custom-migrations.util/with-temp-schedule! [scheduler]
+        (run! #(qs/delete-trigger scheduler %) trigger-keys)))
     (log/infof "Migrated dashboard subscriptions to notifications: %s" (pr-str counts))))
 
 (comment
