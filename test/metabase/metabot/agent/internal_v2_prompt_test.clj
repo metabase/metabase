@@ -147,18 +147,14 @@
   (let [prompt (render (profiles/get-profile :internal))]
     (testing "the v2 prompt holds the build rule of internal.selmer"
       (is (str/includes? prompt "build the visualization directly rather than describing how")))
-    (testing "the v2 prompt builds a found metric with a found filter, and stops when the data has no such quantity"
+    (testing "the v2 prompt builds a found metric with a found filter"
       (is (str/includes? prompt "**Build, don't describe.**"))
       (is (str/includes? prompt (str "build the metric with that filter and run it, even if no ready-made metric holds "
                                      "the filter")))
-      (is (str/includes? prompt "say that the data doesn't record it, and build nothing from a stand-in column")))
-    (testing "each rule fires only in its state"
       (is (str/includes? prompt (str "When you found the metric the user names and a field whose values hold the filter "
-                                     "they name, build the metric with that filter")))
-      (is (str/includes? prompt (str "When no metric, measure or field that you read holds the quantity the user names, "
-                                     "and no columns that you found compute it without a stand-in, "
-                                     "say that the data doesn't record it")))
-      (is (str/includes? prompt "one that records something other than what the user names")))
+                                     "they name, build the metric with that filter"))))
+    (testing "the v2 prompt does not tell the model to stop when the data has no such quantity"
+      (is (not (str/includes? prompt "say that the data doesn't record it"))))
     (testing "the bullet comes after the last-resort bullet and before the interpretation bullet"
       (let [indexes (map #(str/index-of prompt %) ["build the query from the columns that you found."
                                                    "**Build, don't describe.**"
@@ -173,5 +169,4 @@
       (is (not (str/includes? prompt "When no ready-made metric or matching value exists")))
       (is (not (str/includes? prompt "build one query for each database")))
       (is (not (str/includes? prompt "build the metric with that filter and run it")))
-      (is (not (str/includes? prompt "build nothing from a stand-in column")))
       (is (str/includes? prompt (prompt-snippet "cross-database-refusal.selmer"))))))
