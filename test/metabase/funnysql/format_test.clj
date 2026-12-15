@@ -689,6 +689,16 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FORCE INDEX requires MySQL"
                           (funnysql.format/format query :postgres)))))
 
+(deftest ^:parallel invalid-delete-index-hint-test
+  (mu/disable-enforcement
+    (doseq [index [:other/idx :a.b :* "idx" nil]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid index name"
+                            (funnysql.format/format {:delete-from [:card :c {:force-index index}]} :mysql))))
+    (doseq [clause [{:order-by [:id]} {:limit 1} {:returning [:id]}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"incompatible with FORCE INDEX"
+                            (funnysql.format/format (assoc clause :delete-from [:card :c {:force-index :idx}])
+                                                    :mysql))))))
+
 (deftest ^:parallel returning-test
   (is (= ["DELETE FROM \"card\" WHERE \"database_id\" = 1 RETURNING \"id\", \"x\""]
          (funnysql.format/format {:delete-from :card

@@ -176,13 +176,15 @@
                            s))
     (append-sql! context quote-char)))
 
+(def ^:private identifier-pattern #"^[A-Za-z_][?A-Za-z0-9_-]*$")
+
 (defn- identifier-part!
   "Emit a single quoted and escaped identifier part."
   [part context]
   (if (= part "*")
     (append-sql! context "*")
     (do
-      (when-not (re-matches #"^[A-Za-z_][?A-Za-z0-9_-]*$" part)
+      (when-not (re-matches identifier-pattern part)
         (throw (ex-info "Invalid identifier" {:identifier part})))
       (quoted-identifier! part context))))
 
@@ -1207,18 +1209,20 @@
 (defn- clause-delete-from!
   "Compile a delete target, using MySQL's multi-table syntax when an index hint is present."
   [identifier context]
-  (let [[_ alias {:keys [force-index]}] (when (vector? identifier) identifier)]
+  (let [[_ alias options] (when (vector? identifier) identifier)
+        index             (:force-index options)]
     (append-sql! context "DELETE ")
-    (when force-index
+    (when options
       (require-mysql! "FORCE INDEX" context)
+      (when-not (and (simple-keyword? index) (re-matches identifier-pattern (name index)))
+        (throw (ex-info "Invalid index name" {:index index})))
       (alias! alias context)
       (append-sql! context " "))
     (append-sql! context "FROM ")
     (identifier-with-optional-alias! identifier context :check-lhs check-identifier-form, :include-as? false)
-    (when force-index
-      (check-identifier-form force-index)
+    (when options
       (append-sql! context " FORCE INDEX (")
-      (identifier-part! (name force-index) context)
+      (quoted-identifier! (name index) context)
       (append-sql! context ")"))))
 
 (defn- select-items!
@@ -1538,6 +1542,9 @@
   "Compile a query map, its clauses in SQL order. This is normally only allowed by [[format]] but not by [[expr!]] to
   avoid accidentally compiling subqueries where unintended."
   [m context]
+  (when (get-in m [:delete-from 2 :force-index])
+    (when-let [clause (some #{:order-by :limit :returning} (keys m))]
+      (throw (ex-info (str clause " is incompatible with FORCE INDEX on DELETE") {:clause clause}))))
   (interpose-fn (sort-by clause-rank (keys m))
                 (fn [k]
                   (let [f (or (clause-fns k)
