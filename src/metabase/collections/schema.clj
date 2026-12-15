@@ -1,6 +1,5 @@
 (ns metabase.collections.schema
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
@@ -102,17 +101,37 @@
    [:authority_level {:optional true} [:maybe :string]]
    [:dashboard_count {:optional true} [:maybe ms/PositiveInt]]])
 
+(mr/def ::collection.row
+  "Every column of a Collection, with its default if it has one. The schemas of a Collection select theirs from it
+  and say which they require."
+  [:map {:closed true}
+   [:id                   ::lib.schema.id/collection]
+   [:name                 ::collection.name]
+   [:description          [:maybe :string]]
+   [:archived             [:boolean {:default false}]]
+   [:location             [:maybe :string]]
+   [:personal_owner_id    [:maybe ::lib.schema.id/user]]
+   [:slug                 [:maybe :string]]
+   [:namespace            [:maybe [:or ::lib.schema.common/keyword :string]]]
+   [:authority_level      [:maybe [:or ::lib.schema.common/keyword :string]]]
+   [:entity_id            :string]
+   [:created_at           [:maybe ms/TemporalInstant]]
+   [:type                 [:maybe ::collection.type]]
+   [:is_sample            [:boolean {:default false}]]
+   [:archive_operation_id [:maybe :string]]
+   [:archived_directly    [:maybe :boolean]]
+   [:is_remote_synced     [:maybe {:default false} :boolean]]])
+
 (mr/def ::collection
   "A Collection as selected from the app DB: every column of `:collection`."
   [:merge
-   ::collection.update
+   [:require-only ::collection.row [:id]]
    [:map {:closed true}
-    [:id                   ::lib.schema.id/collection]
-    [:can_write            {:optional true} :boolean]
-    [:is_personal          {:optional true} [:maybe :boolean]]
-    [:is_library_root      {:optional true} :boolean]
-    [:effective_location   {:optional true} [:maybe :string]]
-    [:effective_ancestors  {:optional true} [:sequential [:ref ::collection-or-root]]]]])
+    [:can_write           {:optional true} :boolean]
+    [:is_personal         {:optional true} [:maybe :boolean]]
+    [:is_library_root     {:optional true} :boolean]
+    [:effective_location  {:optional true} [:maybe :string]]
+    [:effective_ancestors {:optional true} [:sequential [:ref ::collection-or-root]]]]])
 
 (mr/def ::root-collection
   "The placeholder for the Root Collection, which has no row, as `metabase.collections.models.collection.root` builds it."
@@ -161,38 +180,29 @@
 
 (mr/def ::collection.update
   "A Collection by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                   ::lib.schema.id/collection]
-   [:name                 {:optional true} [:maybe ::collection.name]]
-   [:description          {:optional true} [:maybe :string]]
-   [:archived             {:optional true} [:maybe :boolean]]
-   [:location             {:optional true} [:maybe :string]]
-   [:personal_owner_id    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:slug                 {:optional true} [:maybe :string]]
-   [:namespace            {:optional true} [:maybe [:or ::lib.schema.common/keyword :string]]]
-   [:authority_level      {:optional true} [:maybe [:or ::lib.schema.common/keyword :string]]]
-   [:entity_id            {:optional true} [:maybe :string]]
-   [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:type                 {:optional true} [:maybe ::collection.type]]
-   [:is_sample            {:optional true} [:maybe :boolean]]
-   [:archive_operation_id {:optional true} [:maybe :string]]
-   [:archived_directly    {:optional true} [:maybe :boolean]]
-   [:is_remote_synced     {:optional true} [:maybe :boolean]]])
+  [:partial
+   [:select-keys ::collection.row
+    [:id :name :description :archived :location :personal_owner_id :slug :namespace :authority_level :entity_id
+     :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]]
+   [:id]])
 
 (mr/def ::collection.create
   "What a caller gives to create a Collection: the columns of an update without the `:id`, and a name."
-  [:merge
-   (mut/dissoc ::collection.update :id)
-   [:map {:closed true}
-    [:name ::collection.name]]])
+  [:partial
+   [:select-keys ::collection.row
+    [:name :description :archived :location :personal_owner_id :slug :namespace :authority_level :entity_id
+     :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]]
+   [:name]])
 
 (mr/def ::external-collection
   "A Collection as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::collection [:archive_operation_id :archived :archived_directly :authority_level :description
-                                :entity_id :is_remote_synced :is_sample :name :namespace :slug :type
-                                :personal_owner_id]]
+    [:require-only
+     [:select-keys ::collection.row
+      [:archive_operation_id :archived :archived_directly :authority_level :description :entity_id
+       :is_remote_synced :is_sample :name :namespace :slug :type :personal_owner_id]]
+     [:entity_id :name :archived :is_sample :is_remote_synced]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:parent_id {:optional true} [:maybe ::lib.schema.id/collection]]]]])

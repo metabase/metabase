@@ -300,19 +300,19 @@
 
 (mu/defn insert-collections!
   "Insert the Collection `rows`, with one statement for each set of columns they have, and return the new instances, in the order of `rows`."
-  [rows :- [:sequential (mut/select-keys ::collections.schema/collection collection-write-keys)]]
+  [rows :- [:sequential (mut/select-keys ::collections.schema/collection.update collection-write-keys)]]
   (app-db/insert-returning-instances! :model/Collection rows))
 
 (mu/defn update-collections!
   "Apply `changes` to the Collections with `collection-ids`, returning the number updated."
   [collection-ids :- [:sequential ::lib.schema.id/collection]
-   changes        :- (mut/select-keys ::collections.schema/collection collection-write-keys)]
+   changes        :- (mut/select-keys ::collections.schema/collection.update collection-write-keys)]
   (app-db/sum-batched app-db/update-partition-size #(t2/update! :model/Collection :id [:in %] changes) collection-ids))
 
 (mu/defn update-collections-by-columns!
   "Apply the columns of each of `id+columns`, a pair of the id of a Collection and the columns to write to it, with one
   statement for each distinct set of columns, returning nil."
-  [id+columns :- [:sequential [:tuple ::lib.schema.id/collection (mut/select-keys ::collections.schema/collection collection-write-keys)]]]
+  [id+columns :- [:sequential [:tuple ::lib.schema.id/collection (mut/select-keys ::collections.schema/collection.update collection-write-keys)]]]
   (doseq [[columns pairs] (group-by second id+columns)]
     (update-collections! (mapv first pairs) columns))
   nil)

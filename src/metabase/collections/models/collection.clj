@@ -3269,9 +3269,6 @@
                                              :export export-parent-ids
                                              :import import-parent-locations}
                          :personal_owner_id serialization/user-transform}
-   :defaults            {:archived         false
-                         :is_sample        false
-                         :is_remote_synced false}
    :storage-paths       storage-paths
    :import-dependencies import-dependencies
    :export-dependencies export-dependencies

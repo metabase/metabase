@@ -1,7 +1,6 @@
 (ns metabase.documents.schema
   (:require
    [clojure.string :as str]
-   [malli.util :as mut]
    [metabase.collections.schema]
    [metabase.documents.prose-mirror :as prose-mirror]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -35,55 +34,70 @@
   "The `:document` column of a Document, decoded."
   ::prose-mirror/ast)
 
+(mr/def ::document.row
+  "Every column of a Document, with its default if it has one. The schemas of a Document select theirs from it and
+  say which they require."
+  [:map {:closed true}
+   [:id                  ms/PositiveInt]
+   [:name                ::document.name]
+   [:document            [:maybe ::document.document]]
+   [:content_type        [:string {:default          prose-mirror/prose-mirror-content-type
+                                   :decode/normalize lib.schema.common/normalize-string-key}]]
+   [:creator_id          ::lib.schema.id/user]
+   [:collection_id       [:maybe ::lib.schema.id/collection]]
+   [:archived            [:boolean {:default false}]]
+   [:archived_directly   [:maybe {:default false} :boolean]]
+   [:entity_id           :string]
+   [:collection_position [:maybe :int]]
+   [:public_uuid         [:maybe :string]]
+   [:made_public_by_id   [:maybe ms/PositiveInt]]
+   [:exploration_id      [:maybe ms/PositiveInt]]
+   [:is_placeholder      [:maybe :boolean]]
+   [:created_at          [:maybe ms/TemporalInstant]]
+   [:updated_at          [:maybe ms/TemporalInstant]]
+   [:last_viewed_at      [:maybe ms/TemporalInstant]]
+   [:view_count          [:maybe :int]]
+   [:public_uuid_prefix  [:maybe :string]]])
+
 (mr/def ::document
   "A Document as selected from the app DB: every column of `:document`, plus `:creator` and `:collection` some
   callers hydrate onto it."
   [:merge
-   ::document.update
+   [:require-only ::document.row [:id]]
    [:map {:closed true}
-    [:id                  {:optional true} ms/PositiveInt]
-    [:creator             {:optional true} [:maybe :metabase.users.schema/user]]
-    [:collection          {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
-    [:can_write           {:optional true} :boolean]
-    [:can_delete          {:optional true} :boolean]
-    [:can_restore         {:optional true} :boolean]
-    [:is_remote_synced    {:optional true} :boolean]]])
+    [:creator          {:optional true} [:maybe :metabase.users.schema/user]]
+    [:collection       {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
+    [:can_write        {:optional true} :boolean]
+    [:can_delete       {:optional true} :boolean]
+    [:can_restore      {:optional true} :boolean]
+    [:is_remote_synced {:optional true} :boolean]]])
 
 (mr/def ::document.revision
   "A Document as a Revision stores it: its tracked columns."
-  [:select-keys ::document
-   [:name :document :content_type :exploration_id :is_placeholder :archived :archived_directly]])
+  [:partial
+   [:select-keys ::document.row
+    [:name :document :content_type :exploration_id :is_placeholder :archived :archived_directly]]
+   []
+   [:name]])
 
 (mr/def ::document.update
   "A Document by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                  ms/PositiveInt]
-   [:name                {:optional true} ::document.name]
-   [:document            {:optional true} [:maybe ::document.document]]
-   [:content_type        {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
-   [:creator_id          {:optional true} [:maybe ::lib.schema.id/user]]
-   [:collection_id       {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:archived            {:optional true} [:maybe :boolean]]
-   [:archived_directly   {:optional true} [:maybe :boolean]]
-   [:entity_id           {:optional true} [:maybe :string]]
-   [:collection_position {:optional true} [:maybe :int]]
-   [:public_uuid         {:optional true} [:maybe :string]]
-   [:made_public_by_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:exploration_id      {:optional true} [:maybe ms/PositiveInt]]
-   [:is_placeholder      {:optional true} [:maybe :boolean]]
-   [:created_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:last_viewed_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:view_count          {:optional true} [:maybe :int]]
-   [:public_uuid_prefix  {:optional true} [:maybe :string]]])
+  [:partial
+   [:select-keys ::document.row
+    [:id :name :document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
+     :collection_position :public_uuid :made_public_by_id :exploration_id :is_placeholder :created_at :updated_at
+     :last_viewed_at :view_count :public_uuid_prefix]]
+   [:id]
+   [:name]])
 
 (mr/def ::document.create
   "What creating a Document takes: the columns of an update without the `:id` and the columns the product sets, as the
   public uuid prefix, which follows from the public uuid, and the name."
-  [:merge
-   (reduce mut/dissoc ::document.update [:id :created_at :updated_at :last_viewed_at :view_count :public_uuid_prefix])
-   [:map {:closed true}
-    [:name ::document.name]]])
+  [:partial
+   [:select-keys ::document.row
+    [:name :document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
+     :collection_position :public_uuid :made_public_by_id :exploration_id :is_placeholder]]
+   [:name]])
 
 (mr/def ::external-path
   "An entity as a serialized document names it: its containers, outermost first, then the entity itself."
@@ -102,7 +116,10 @@
   "A Document as serialization writes it, with portable references in place of ids."
   [:schema {:registry external-registry}
    [:merge
-    [:select-keys ::document [:archived :archived_directly :content_type :entity_id :name :collection_position
-                              :document :collection_id :creator_id]]
+    [:require-only
+     [:select-keys ::document.row
+      [:archived :archived_directly :content_type :entity_id :name :collection_position :document :collection_id
+       :creator_id]]
+     [:entity_id :name :content_type :creator_id :archived :archived_directly]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
