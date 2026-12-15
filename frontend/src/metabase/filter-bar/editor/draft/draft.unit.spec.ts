@@ -5,7 +5,6 @@ import {
   AND,
   OR,
   TEST_ADAPTER,
-  createTestContext,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -317,7 +316,6 @@ describe("draft", () => {
       const { editor, read } = setupPillDraft(LIST, ["a"]);
       const draft = getCaretDraft(editor);
       handleNodeClick(
-        createTestContext(),
         editor,
         draft.node.child(0),
         draft.pos + 1,

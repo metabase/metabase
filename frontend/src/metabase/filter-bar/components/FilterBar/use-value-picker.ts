@@ -3,7 +3,6 @@ import { type Ref, useCallback, useState } from "react";
 import _ from "underscore";
 
 import {
-  type ExtensionContext,
   type ValuePickerInfo,
   returnToOperator,
   updateDraftValues,
@@ -23,10 +22,7 @@ export const useValuePicker = <F>(
     [],
   );
 
-  const render = (
-    editor: Editor,
-    context: ExtensionContext<F>,
-  ): ValuePickerView | null => {
+  const render = (editor: Editor): ValuePickerView | null => {
     if (!info) {
       return null;
     }
@@ -37,7 +33,7 @@ export const useValuePicker = <F>(
       inputIndex: info.inputIndex,
       keys: popoverKeyHandlerRef,
       onChange: ({ values, shouldCommit }) => {
-        updateDraftValues(context, editor, values, shouldCommit);
+        updateDraftValues(editor, values, shouldCommit);
         if (ownsFocus && shouldCommit) {
           editor.commands.focus();
         }

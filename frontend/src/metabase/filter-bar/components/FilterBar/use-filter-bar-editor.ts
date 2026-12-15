@@ -105,9 +105,9 @@ export const useFilterBarEditor = <F>({
         node: PmNode,
         pos: number,
         event: MouseEvent,
-      ) => handleNodeClick(extensionContext, editor, node, pos, event),
+      ) => handleNodeClick(editor, node, pos, event),
     }),
-    [adapter, extensionContext],
+    [adapter],
   );
 
   return {
@@ -135,7 +135,7 @@ export const useFilterBarEditor = <F>({
       }
     },
     externalEditor: externalEditor.render(editor),
-    valuePicker: valuePicker.render(editor, extensionContext),
+    valuePicker: valuePicker.render(editor),
     context,
   };
 };

@@ -1,7 +1,5 @@
 import type { Editor } from "@tiptap/core";
 
-import type { ExtensionContext } from "../extensions";
-
 import { commitDraft } from "./actions";
 import { placeDraftInput, setDraftValues } from "./layout";
 import { abandonDraft } from "./plugins/lifecycle";
@@ -46,8 +44,7 @@ export const returnToOperator = (editor: Editor) => {
   }
 };
 
-export const updateDraftValues = <F>(
-  context: ExtensionContext<F>,
+export const updateDraftValues = (
   editor: Editor,
   values: readonly unknown[],
   shouldCommit: boolean,
@@ -60,7 +57,7 @@ export const updateDraftValues = <F>(
   if (shouldCommit) {
     const updatedDraft = findDraftAt(editor.state.selection.$from);
     if (updatedDraft) {
-      commitDraft(context, editor, updatedDraft);
+      commitDraft(editor, updatedDraft);
     }
   }
 };

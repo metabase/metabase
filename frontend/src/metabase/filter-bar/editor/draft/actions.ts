@@ -4,9 +4,9 @@ import { match } from "ts-pattern";
 import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
 import { getTreeIndexAt, placePill } from "../document";
-import type { ExtensionContext } from "../extensions";
 import { getPillToken } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
+import { getExtensionContext } from "../plugins/context";
 
 import {
   insertDraftWithColumn,
@@ -41,13 +41,13 @@ export const addListValues = (values: readonly unknown[], text: string) => {
 };
 
 export const commitFilter = <F>(
-  { getAdapter }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
   filter: F,
   targetTree: number,
 ) => {
-  const token = pillToken(filter, getAdapter().tree(targetTree).toPill(filter));
+  const adapter = getExtensionContext<F>(editor).getAdapter();
+  const token = pillToken(filter, adapter.tree(targetTree).toPill(filter));
   placePill(editor, range, token, targetTree);
 };
 
@@ -77,12 +77,8 @@ const getCompleteParts = (draft: DraftState) => {
 export const getValueStep = (draft: DraftState) =>
   draft.step === "value" ? getCompleteParts(draft) : null;
 
-export const commitDraft = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  draft: DraftPos,
-) => {
-  const { getAdapter } = context;
+export const commitDraft = (editor: Editor, draft: DraftPos) => {
+  const adapter = getExtensionContext(editor).getAdapter();
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
     return false;
@@ -96,30 +92,30 @@ export const commitDraft = <F>(
     )
     .otherwise(() => values.length > 0);
   const filter = hasValues
-    ? getAdapter().tree(targetTree).toFilter({ column, operator, values })
+    ? adapter.tree(targetTree).toFilter({ column, operator, values })
     : null;
   if (filter) {
-    commitFilter(context, editor, getDraftRange(draft), filter, targetTree);
+    commitFilter(editor, getDraftRange(draft), filter, targetTree);
   }
   return true;
 };
 
-export const pickColumn = <F>(
-  context: ExtensionContext<F>,
+export const pickColumn = (
   editor: Editor,
   range: Range,
   column: FilterColumn,
   targetTree: number,
 ) => {
   if (column.editor) {
-    pickExternalEditor(context, editor, range, {
+    pickExternalEditor(editor, range, {
       editor: column.editor,
       column,
       targetTree,
     });
     return;
   }
-  const operators = context.getAdapter().tree(targetTree).operators(column);
+  const adapter = getExtensionContext(editor).getAdapter();
+  const operators = adapter.tree(targetTree).operators(column);
   const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
@@ -145,7 +141,6 @@ export const pickColumn = <F>(
 
 /** Opens an external editor in place of the draft at `range`. A pill being edited stays in the bar until the editor applies a filter. */
 export const pickExternalEditor = <F>(
-  { openExternalEditor }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
   request: Omit<ExternalEditorRequest<F>, "pos" | "filter">,
@@ -157,11 +152,10 @@ export const pickExternalEditor = <F>(
   );
   // the deletion can also remove `then`s left at the end of the document
   const pos = Math.min(range.from, editor.state.doc.content.size);
-  openExternalEditor({ ...request, pos });
+  getExtensionContext<F>(editor).openExternalEditor({ ...request, pos });
 };
 
-export const pickOperator = <F>(
-  context: ExtensionContext<F>,
+export const pickOperator = (
   editor: Editor,
   range: Range,
   operator: FilterOperator,
@@ -193,18 +187,17 @@ export const pickOperator = <F>(
     placedDraft !== undefined &&
     !readDraft(placedDraft).allowedSteps.includes("value");
   if (placedDraft && takesNoValues) {
-    commitDraft(context, editor, placedDraft);
+    commitDraft(editor, placedDraft);
   }
 };
 
-export const editPill = <F>(
-  { openExternalEditor }: ExtensionContext<F>,
+export const editPill = (
   editor: Editor,
   pos: number,
   step: DraftStep | null = null,
 ) => {
   const node = editor.state.doc.nodeAt(pos);
-  const token = isPillNode(node) ? getPillToken<F>(node) : null;
+  const token = isPillNode(node) ? getPillToken(node) : null;
   if (!node || !token) {
     return false;
   }
@@ -214,7 +207,7 @@ export const editPill = <F>(
     if (!externalEditor) {
       return false;
     }
-    openExternalEditor({
+    getExtensionContext(editor).openExternalEditor({
       editor: externalEditor,
       filter: token.filter,
       pos,

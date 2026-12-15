@@ -16,6 +16,7 @@ import type { ExternalEditorRequest, ValuePickerInfo } from "./draft/types";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";
+import { createContext } from "./plugins/context";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
@@ -45,6 +46,7 @@ export const createEditorExtensions = <F>({
   context,
 }: EditorExtensionsOptions<F>): AnyExtension[] => {
   return [
+    createContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
     UndoRedo,
     createFilterBarKeys(),
@@ -57,8 +59,8 @@ export const createEditorExtensions = <F>({
     createDraftLifecycle(),
     createDraftPlaceholders(),
     createDraftKeys(),
-    createDraftSuggestion(context),
-    createDraftKeysBeforeSuggestion(context),
-    createDraftValuePicker(context),
+    createDraftSuggestion<F>(),
+    createDraftKeysBeforeSuggestion(),
+    createDraftValuePicker(),
   ];
 };

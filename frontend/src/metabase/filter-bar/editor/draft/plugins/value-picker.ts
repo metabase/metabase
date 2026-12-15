@@ -1,16 +1,16 @@
-import { Extension, findChildren } from "@tiptap/core";
+import { type Editor, Extension, findChildren } from "@tiptap/core";
 import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-import type { ExtensionContext } from "../../extensions";
 import { isValueNode } from "../../nodes/types";
+import { getExtensionContext } from "../../plugins/context";
 import { findDraftAt, getInputs, readDraft } from "../read";
 import { hasFocusedValuePicker, readValuePickerInfo } from "../value-picker";
 
 // HACK: displays the previous (edited) value as if it was typed in the input
 // for visual consistency between `picker` and `single` values
-const createPickedValueDecorations = <F>(
-  context: ExtensionContext<F>,
+const createPickedValueDecorations = (
+  editor: Editor,
   { doc, selection }: EditorState,
 ) => {
   const draft = findDraftAt(selection.$from);
@@ -25,7 +25,7 @@ const createPickedValueDecorations = <F>(
     return DecorationSet.empty;
   }
   const valueFrom = draft.pos + 1 + valueNode.pos;
-  const text = context
+  const text = getExtensionContext(editor)
     .getAdapter()
     .tree(valuesPart.targetTree)
     .formatValues(valuesPart.parts);
@@ -50,12 +50,13 @@ const createPickedValueDecorations = <F>(
 };
 
 /** Forwards keystrokes and editor state to the value picker */
-export const createDraftValuePicker = <F>(context: ExtensionContext<F>) =>
+export const createDraftValuePicker = () =>
   Extension.create({
     name: "draftValuePicker",
     priority: 1170,
     addProseMirrorPlugins() {
       const { editor } = this;
+      const context = () => getExtensionContext(editor);
       return [
         new Plugin({
           view: () => ({
@@ -63,19 +64,18 @@ export const createDraftValuePicker = <F>(context: ExtensionContext<F>) =>
               const info = readValuePickerInfo(editor);
               const isVisible =
                 editor.isFocused || info?.parts.operator.valueKind === "picker";
-              context.onValuePickerChange(isVisible ? info : null);
+              context().onValuePickerChange(isVisible ? info : null);
             },
-            destroy: () => context.onValuePickerChange(null),
+            destroy: () => context().onValuePickerChange(null),
           }),
           props: {
             handleKeyDown: (_view, event) =>
               !event.isComposing &&
               readValuePickerInfo(editor) !== null &&
-              context.onPopoverKeyDown(event),
+              context().onPopoverKeyDown(event),
             // the value is edited in the picker; the input only holds the caret
             handleTextInput: () => hasFocusedValuePicker(editor),
-            decorations: (state) =>
-              createPickedValueDecorations(context, state),
+            decorations: (state) => createPickedValueDecorations(editor, state),
           },
         }),
       ];

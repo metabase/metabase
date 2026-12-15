@@ -46,7 +46,7 @@ export const TEST_ADAPTER: FilterBarAdapter<string> = {
   tree: () => TEST_TREE_ADAPTER,
 };
 
-export const createTestContext = <F = string>(
+const createTestContext = <F = string>(
   context: Partial<ExtensionContext<F>> = {},
 ): ExtensionContext<F> => ({
   getAdapter: () => {
