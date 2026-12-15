@@ -129,55 +129,62 @@
     [:rows    ::fixture-row-list]]
    rows-match])
 
-(def ^:private fixture-format
-  "The format of a test fixture: rows, the only one."
-  [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
-
-(mr/def ::test-fixture.update
-  "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
-  fixture's declared `:columns` after the update."
+(mr/def ::test-fixture.row
+  "Every column of a TestFixture, with its default if it has one. The schemas of a TestFixture select theirs from it
+  and say which they require."
   [:map {:closed true}
    [:id         ms/PositiveInt]
-   [:name       {:optional true} ::lib.schema.common/non-blank-string]
-   [:format     {:optional true} fixture-format]
-   [:columns    {:optional true} ::fixture-columns]
-   [:rows       {:optional true} ::fixture-row-list]
-   [:creator_id {:optional true} ::lib.schema.id/user]
-   [:entity_id  {:optional true} [:maybe :string]]])
-
-(mr/def ::test-fixture.update-request
-  "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
-  fields are left unchanged."
-  (-> ::test-fixture.update (mut/dissoc :id) (mut/dissoc :creator_id) (mut/dissoc :entity_id)))
-
-(mr/def ::test-fixture.request
-  "What a client sends to create a test fixture: an update request with its name, columns and rows. Every row carries
-  exactly the declared columns."
-  [:and (mut/required-keys ::test-fixture.update-request [:name :columns :rows]) rows-match])
-
-(mr/def ::test-fixture.create
-  "What creating a test fixture takes: an update without the `:id`, with its name, columns, rows and creator, and the
-  entity id of an import. Every row carries exactly the declared columns."
-  [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
-
-(def ^:private fixture-fields
-  "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
-  not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
-  [[:entity_id  :string]
+   [:entity_id  :string]
    [:name       ::lib.schema.common/non-blank-string]
+   [:format     [:= {:default "rows", :decode/normalize lib.schema.common/normalize-keyword} :rows]]
    [:columns    ::fixture-columns]
    [:rows       ::fixture-row-list]
-   [:creator_id ::lib.schema.id/user]])
+   [:creator_id ::lib.schema.id/user]
+   [:created_at ms/TemporalInstant]
+   [:updated_at ms/TemporalInstant]])
 
 (mr/def ::test-fixture
   "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
   the input that uses it does."
-  (into [:map {:closed true}
-         [:id         ms/PositiveInt]
-         [:format     fixture-format]
-         [:created_at ms/TemporalInstant]
-         [:updated_at ms/TemporalInstant]]
-        fixture-fields))
+  [:require-only
+   ::test-fixture.row
+   [:id :entity_id :name :format :columns :rows :creator_id :created_at :updated_at]])
+
+(mr/def ::test-fixture.update
+  "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
+  fixture's declared `:columns` after the update."
+  [:partial
+   [:select-keys ::test-fixture.row [:id :name :format :columns :rows :creator_id :entity_id]]
+   [:id]
+   [:name :format :columns :rows :creator_id]])
+
+(mr/def ::test-fixture.update-request
+  "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
+  fields are left unchanged."
+  [:partial
+   [:select-keys ::test-fixture.row [:name :format :columns :rows]]
+   []
+   [:name :format :columns :rows]])
+
+(mr/def ::test-fixture.request
+  "What a client sends to create a test fixture: an update request with its name, columns and rows. Every row carries
+  exactly the declared columns."
+  [:and
+   [:partial
+    [:select-keys ::test-fixture.row [:name :format :columns :rows]]
+    [:name :columns :rows]
+    [:format]]
+   rows-match])
+
+(mr/def ::test-fixture.create
+  "What creating a test fixture takes: an update without the `:id`, with its name, columns, rows and creator, and the
+  entity id of an import. Every row carries exactly the declared columns."
+  [:and
+   [:partial
+    [:select-keys ::test-fixture.row [:name :format :columns :rows :creator_id :entity_id]]
+    [:name :columns :rows :creator_id]
+    [:format]]
+   rows-match])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
@@ -188,10 +195,12 @@
 (mr/def ::external-test-fixture
   "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
   [:schema {:registry lib.schema.id/external-registry}
-   (into [:map {:closed true}
-          [:format      [:enum :rows "rows"]]
-          [:serdes/meta {:optional true} ::models.schema/external-meta]]
-         fixture-fields)])
+   [:merge
+    [:require-only
+     [:select-keys ::test-fixture.row [:entity_id :name :format :columns :rows :creator_id]]
+     [:entity_id :name :format :columns :rows :creator_id]]
+    [:map {:closed true}
+     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
@@ -626,22 +635,34 @@
    [:fn {:error/message "must have exactly one of test_id and test_entity_id"}
     (fn [member] (= 1 (count (select-keys member [:test_id :test_entity_id]))))]])
 
-(mr/def ::test-suite.update
-  "What an update of a test suite takes, without its members: its `:id` and the columns to change."
+(mr/def ::test-suite.row
+  "Every column of a TestSuite. The schemas of a TestSuite select theirs from it and say which they require."
   [:map {:closed true}
    [:id          ms/PositiveInt]
-   [:name        {:optional true} ::lib.schema.common/non-blank-string]
-   [:description {:optional true} [:maybe :string]]])
+   [:entity_id   :string]
+   [:name        ::lib.schema.common/non-blank-string]
+   [:description [:maybe :string]]
+   [:creator_id  ::lib.schema.id/user]
+   [:created_at  ms/TemporalInstant]
+   [:updated_at  ms/TemporalInstant]])
+
+(mr/def ::test-suite
+  "A saved test suite, without its members."
+  [:require-only ::test-suite.row [:id :entity_id :name :description :creator_id :created_at :updated_at]])
+
+(mr/def ::test-suite.update
+  "What an update of a test suite takes, without its members: its `:id` and the columns to change."
+  [:partial
+   [:select-keys ::test-suite.row [:id :name :description]]
+   [:id]
+   [:name]])
 
 (mr/def ::test-suite.create
   "What creating a test suite takes, without its members: the columns of an update without the `:id`, its name, creator
   and the entity id of an import."
-  [:merge
-   (mut/dissoc ::test-suite.update :id)
-   [:map {:closed true}
-    [:name       ::lib.schema.common/non-blank-string]
-    [:creator_id ::lib.schema.id/user]
-    [:entity_id  {:optional true} [:maybe :string]]]])
+  [:partial
+   [:select-keys ::test-suite.row [:name :description :creator_id :entity_id]]
+   [:name :creator_id]])
 
 (mr/def ::test-suite-member.update
   "What an update of a member of a test suite takes: its `:id` and the columns to change."
@@ -662,17 +683,6 @@
     [:test_type      ::test-type]
     [:test_entity_id :string]
     [:position       :int]]])
-
-(mr/def ::test-suite
-  "A saved test suite, without its members."
-  [:map {:closed true}
-   [:id          ms/PositiveInt]
-   [:entity_id   :string]
-   [:name        ::lib.schema.common/non-blank-string]
-   [:description [:maybe :string]]
-   [:creator_id  ::lib.schema.id/user]
-   [:created_at  ms/TemporalInstant]
-   [:updated_at  ms/TemporalInstant]])
 
 (mr/def ::test-suite.synced-item
   "A test suite as remote sync lists it."
@@ -862,13 +872,15 @@
   under `subject-key`, the `extra-keys` of `saved-test-schema` its subject type adds, and its `now` as an ISO-8601
   string when its test type has one."
   [saved-test-schema subject-key & extra-keys]
-  [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys saved-test-schema (into [:entity_id :name :description :inputs :expectations subject-key :creator_id]
-                                          extra-keys)]
-    (with-now [:map {:closed true}
-               [:serdes/meta {:optional true} ::models.schema/external-meta]]
-      subject-key ::now-string)]])
+  (let [required-keys [:entity_id :name :inputs :expectations subject-key :creator_id]]
+    [:schema {:registry lib.schema.id/external-registry}
+     [:merge
+      [:require-only
+       [:select-keys saved-test-schema (into (conj required-keys :description) extra-keys)]
+       required-keys]
+      (with-now [:map {:closed true}
+                 [:serdes/meta {:optional true} ::models.schema/external-meta]]
+        subject-key ::now-string)]]))
 
 (mr/def ::external-transform-test
   "A TransformTest as serialization writes it, with references in place of ids."
@@ -900,9 +912,10 @@
   "A TestSuite as serialization writes it, with its members nested in order. A test can be a member at most once."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::test-suite [:entity_id :name :creator_id]]
+    [:require-only
+     [:select-keys ::test-suite.row [:entity_id :name :description :creator_id]]
+     [:entity_id :name :creator_id]]
     [:map {:closed true}
-     [:description {:optional true} [:maybe :string]]
      [:members     {:optional true} [:maybe [:and
                                              [:sequential [:ref ::external-test-suite-member]]
                                              [:fn {:error/fn (fn [{members :value} _options]

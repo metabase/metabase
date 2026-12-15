@@ -292,7 +292,8 @@
 (deftest external-now-needs-an-offset-test
   (let [external (fn [now]
                    (mr/validate ::data-testing.schema/external-card-test
-                                {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now now :inputs [] :expectations []}))]
+                                {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now now :inputs [] :expectations []
+                                 :card_id "bbbbbbbbbbbbbbbbbbbbb" :creator_id "user@example.com"}))]
     (testing "a serialized `now` with an offset is accepted"
       (is (external "2026-10-13T00:00:00Z")))
     (testing "a serialized `now` without an offset is refused by the file's schema"
@@ -311,9 +312,11 @@
     (is (mr/validate ::data-testing.schema/measure-test.create
                      (assoc definition :measure_id 1 :creator_id 1 :now nil)))
     (is (mr/validate ::data-testing.schema/external-measure-test
-                     {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00Z" :inputs [] :expectations []}))
+                     {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00Z" :inputs [] :expectations []
+                      :measure_id "bbbbbbbbbbbbbbbbbbbbb" :creator_id "user@example.com"}))
     (is (not (mr/validate ::data-testing.schema/external-measure-test
-                          {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00" :inputs [] :expectations []})))))
+                          {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now "2026-10-13T00:00:00" :inputs [] :expectations []
+                           :measure_id "bbbbbbbbbbbbbbbbbbbbb" :creator_id "user@example.com"})))))
 
 (deftest import-refusal-of-now-names-the-reason-test
   (testing "an import that refuses a test's `now` says why, as the API does"
@@ -321,6 +324,8 @@
                     (try
                       (serialization/check-entity :model/CardTest {:entity_id    "aaaaaaaaaaaaaaaaaaaaa"
                                                                    :name         "t"
+                                                                   :card_id      "bbbbbbbbbbbbbbbbbbbbb"
+                                                                   :creator_id   "user@example.com"
                                                                    :now          now
                                                                    :inputs       []
                                                                    :expectations []})
