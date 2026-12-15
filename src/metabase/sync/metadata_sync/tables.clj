@@ -34,7 +34,8 @@
   {:active       "only active Tables are sent"
    :is_upload    "an upload belongs to the instance that made it"
    :is_published "publishing belongs to each instance"
-   :is_writable  "it depends on the login, so each instance reads its own"})
+   :is_writable  "it depends on the login, so each instance reads its own"
+   :required_filter_default "the required filter is not sent: an entry carries neither its field nor when it was set"})
 
 (def sent-data-sources
   "The values of a Table's `data_source` that are sent: the ones that say what the data is. `metabase-transform` and
