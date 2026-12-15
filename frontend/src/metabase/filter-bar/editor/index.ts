@@ -30,6 +30,7 @@ export {
   clearErrors,
   highlightErrors,
 } from "./plugins/error-highlight";
+export { hasSelectionDecoration } from "./plugins/selection-highlight";
 export type { DraftSuggestion } from "./draft/plugins/suggestion";
 export type { DraftPick } from "./draft/types";
 export { createEditorExtensions } from "./extensions";

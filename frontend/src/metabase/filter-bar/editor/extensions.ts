@@ -17,6 +17,7 @@ import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
+import { createSelectionHighlight } from "./plugins/selection-highlight";
 import { createTrailingThens } from "./plugins/trailing-thens";
 
 type EditorExtensionsOptions<F> = {
@@ -41,6 +42,7 @@ export const createEditorExtensions = <F>({
     createFilterBarKeys(),
     createParens(),
     createErrorHighlight(),
+    createSelectionHighlight(),
     createHiddenThen(),
     createTrailingThens(),
     createBlankClick(),

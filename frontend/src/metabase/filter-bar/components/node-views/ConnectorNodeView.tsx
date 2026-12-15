@@ -4,14 +4,17 @@ import { t } from "ttag";
 
 import { Flex, Icon } from "metabase/ui";
 
-import { getConnectorToken, hasErrorDecoration } from "../../editor";
+import {
+  getConnectorToken,
+  hasErrorDecoration,
+  hasSelectionDecoration,
+} from "../../editor";
 import { PAREN_TEXT } from "../../model";
 
 import S from "./ConnectorNodeView.module.css";
 
 export const ConnectorNodeView = ({
   node,
-  selected,
   decorations,
   deleteNode,
 }: NodeViewProps) => {
@@ -33,7 +36,7 @@ export const ConnectorNodeView = ({
         lh={1.15}
         tt="uppercase"
         data-paren={type in PAREN_TEXT || undefined}
-        data-selected={selected || undefined}
+        data-selected={hasSelectionDecoration(decorations) || undefined}
         data-error={hasErrorDecoration(decorations) || undefined}
         onMouseDown={(event) => event.preventDefault()}
         onClick={deleteNode}
