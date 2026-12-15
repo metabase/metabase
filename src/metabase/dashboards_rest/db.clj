@@ -1,4 +1,4 @@
-(ns metabase.dashboards-rest.db
+(ns ^{:instrument/args true} metabase.dashboards-rest.db
   "Application database queries for the dashboards REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -16,7 +16,7 @@
   (t2/select :model/Dashboard {:where    [:and
                                           (when creator-id [:= :creator_id creator-id])
                                           [:= :archived archived?]]
-                               :order-by [:%lower.name]}))
+                               :order-by [[[:lower :name]]]}))
 
 (mu/defn dashboard
   "The Dashboard with `dashboard-id`, or nil."

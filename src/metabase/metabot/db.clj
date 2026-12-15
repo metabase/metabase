@@ -1,13 +1,15 @@
-(ns metabase.metabot.db
+(ns ^{:instrument/args true} metabase.metabot.db
   "Application database queries for the metabot module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
   (:require
    [clojure.string :as str]
+   [java-time.api :as t]
    [malli.util :as mut]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit-app]
+   [metabase.collections.curation :as curation]
    [metabase.collections.models.collection :as collection.model]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -20,7 +22,9 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time LocalDateTime)))
 
 (declare collection metabot-metrics-and-models-query root-collections-of-types)
 
@@ -60,10 +64,10 @@
 
 (defn- prompts-for-metabot-query
   "Honey SQL `:join`/`:where` restricting to MetabotPrompts of the Metabot with `metabot-id` whose Card is within
-  scope, optionally further restricted to Cards of `card-type` or the Card with `card-id`."
-  [metabot-id card-type card-id]
+  scope under the curation `gates`, optionally further restricted to Cards of `card-type` or the Card with `card-id`."
+  [metabot-id gates card-type card-id]
   (cond-> {:join  [[^:allow-subquery {:select [:id :name :type]
-                                      :from   [[(metabot-metrics-and-models-query metabot-id nil) :scope]]}
+                                      :from   [[(metabot-metrics-and-models-query metabot-id gates nil) :scope]]}
                     :card]
                    [:and
                     [:= :card.id (u/qualified-key (t2/table-name :model/MetabotPrompt) :card_id)]]]
@@ -80,10 +84,12 @@
        :rand)]]])
 
 (mu/defn prompts
-  "The prompt, model, and Card columns of the MetabotPrompts of the Metabot with `metabot-id` whose Card is within
-  scope, optionally restricted to Cards of `card-type` or the Card with `card-id`, ordered randomly if `sample?` else
-  by Card name, and limited/offset by `limit`/`offset`."
+  "The prompt and Card columns of the MetabotPrompts of the Metabot with `metabot-id` whose Card is within scope, the
+  model being the Card's current type, optionally restricted to Cards of `card-type` or the Card with `card-id`,
+  ordered randomly if `sample?` else by Card name, and limited/offset by `limit`/`offset`. `gates` says which curation
+  signals count."
   [metabot-id :- ms/PositiveInt
+   gates :- ::metabot.schema/curation-gates
    card-type :- [:maybe [:enum "metric" "model"]]
    card-id :- [:maybe ::lib.schema.id/card]
    sample? :- [:maybe :boolean]
@@ -92,13 +98,13 @@
   (t2/select [:model/MetabotPrompt
               :id
               :prompt
-              :model
+              [:card.type :model]
               [:card_id :model_id]
               [:card.name :model_name]
               :created_at
               :updated_at]
              (h2x/assert-map-or-nil!
-              (cond-> (prompts-for-metabot-query metabot-id card-type card-id)
+              (cond-> (prompts-for-metabot-query metabot-id gates card-type card-id)
                 true   (assoc :order-by (if sample?
                                           (prompt-sample-order-by)
                                           [[:card.name :asc] [:id :asc]]))
@@ -107,11 +113,13 @@
 
 (mu/defn prompt-count
   "The number of MetabotPrompts of the Metabot with `metabot-id` whose Card is within scope, optionally restricted to
-  Cards of `card-type` or the Card with `card-id`."
+  Cards of `card-type` or the Card with `card-id`. `gates` says which curation signals count."
   [metabot-id :- ms/PositiveInt
+   gates :- ::metabot.schema/curation-gates
    card-type :- [:maybe [:enum "metric" "model"]]
    card-id :- [:maybe ::lib.schema.id/card]]
-  (t2/count :model/MetabotPrompt (h2x/assert-map-or-nil! (prompts-for-metabot-query metabot-id card-type card-id))))
+  (t2/count :model/MetabotPrompt
+            (h2x/assert-map-or-nil! (prompts-for-metabot-query metabot-id gates card-type card-id))))
 
 (mu/defn prompt-count-for-metabot
   "The number of MetabotPrompts of the Metabot with `metabot-id`."
@@ -247,6 +255,15 @@
    changes         :- :map]
   (t2/update! :model/MetabotConversation :id conversation-id changes))
 
+(mu/defn set-missing-conversation-title! :- :int
+  "Set `title` on the MetabotConversation with `conversation-id` if it still has none, returning the number of rows
+  updated."
+  ;; Toucan selects the matching row for the before-update hook, then keeps this condition map in the UPDATE's WHERE,
+  ;; so a title another writer set since that read makes the update match no row. Keep the conditions a map.
+  [conversation-id :- :string
+   title           :- :string]
+  (t2/update! :model/MetabotConversation {:id conversation-id, :title nil} {:title title}))
+
 (mu/defn titleless-conversation
   "The MetabotConversation with `conversation-id` if it has no title, or nil."
   [conversation-id :- :string]
@@ -360,6 +377,64 @@
   [rows :- [:sequential ::metabot.schema/metabot-used-table.create]]
   (t2/insert! :model/MetabotUsedTable rows))
 
+;;; ------------------------------------------- LLM calls and tool calls -------------------------------------------
+
+(mu/defn app-db-now
+  "The app database's time now, as an `OffsetDateTime`. A time read here and a `created_at` that the app database
+  stamped are times of one clock, whatever the clock of this server reads.
+
+  On Postgres this is the time of the statement, because `now()` there is the start of the transaction. On H2 the
+  value is fixed for a transaction: every read in one transaction gives the time of its start.
+
+  H2 and MySQL give this time with no zone, as the local time of the session. It gets its instant the way the
+  `created_at` of a row gets one:
+
+  - On H2 a `created_at` is the column default `LOCALTIMESTAMP`, which H2 stores with the zone of the session.
+    The cast here is the same conversion.
+  - On MySQL [[metabase.app-db.jdbc-protocols]] reads a `TIMESTAMP` as a local time in the zone of this JVM. The
+    conversion here is the same one.
+
+  In the hour that a zone repeats in autumn, a local time is two instants. Both sides then take the earlier one,
+  so the difference between two times is right unless the clock change is between them."
+  []
+  (let [now (:now (t2/query-one {:select [[(case (mdb/db-type)
+                                             :postgres [:statement_timestamp]
+                                             :h2       [:cast [:current-timestamp] :timestamp-with-time-zone]
+                                             [:current-timestamp])
+                                           :now]]}))]
+    (cond-> now
+      (instance? LocalDateTime now) (t/offset-date-time (t/zone-id)))))
+
+(mu/defn abort-open-llm-calls! :- :int
+  "Set the MetabotLlmCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
+  `finished-at`, one statement per partition of ids. Returns the number of rows updated."
+  [message-ids :- [:sequential ms/PositiveInt]
+   finished-at :- ms/TemporalInstant]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/MetabotLlmCall :message_id [:in %] :finished_at nil
+                                {:status "aborted" :finished_at finished-at})
+                   message-ids))
+
+(mu/defn abort-open-tool-calls! :- :int
+  "Set the MetabotToolCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
+  `finished-at`, one statement per partition of ids. Returns the number of rows updated."
+  [message-ids :- [:sequential ms/PositiveInt]
+   finished-at :- ms/TemporalInstant]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/MetabotToolCall :message_id [:in %] :finished_at nil
+                                {:status "aborted" :finished_at finished-at})
+                   message-ids))
+
+(mu/defn llm-call-ids-started-before :- [:sequential ms/PositiveInt]
+  "The ids of the MetabotLlmCalls started before `cutoff`."
+  [cutoff :- ms/TemporalInstant]
+  (vec (t2/select-pks-vec :model/MetabotLlmCall {:where [:< :started_at cutoff]})))
+
+(mu/defn tool-call-ids-created-before :- [:sequential ms/PositiveInt]
+  "The ids of the MetabotToolCalls submitted before `cutoff`."
+  [cutoff :- ms/TemporalInstant]
+  (vec (t2/select-pks-vec :model/MetabotToolCall {:where [:< :created_at cutoff]})))
+
 ;;; -------------------------------------------------- AI usage --------------------------------------------------
 
 (mu/defn usage-log-ids-created-before :- [:sequential ms/PositiveInt]
@@ -447,7 +522,7 @@
              :is_audit false
              :is_stub false
              :router_database_id nil
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 ;;; ------------------------------------------------- Tables -------------------------------------------------
 
@@ -465,7 +540,7 @@
                                   :db_id database-id
                                   :name [:in %]
                                   :active true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       table-names))
 
 (mu/defn active-table-with-columns
@@ -479,7 +554,7 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one-fn :db_id :model/Table :id table-id))
 
-(defn readable-active-table-database-id
+(mu/defn readable-active-table-database-id :- [:maybe ::lib.schema.id/database]
   "The Database ID of the active Table with `table-id`, or nil when there is no such table *or*
   the current user cannot read it.
 
@@ -490,7 +565,7 @@
 
   Selects the whole row rather than the two columns this fn returns, so `mi/can-read?` for a Table
   answers for the row as stored."
-  [table-id]
+  [table-id :- ::lib.schema.id/table]
   (when-let [table (t2/select-one :model/Table :id table-id :active true)]
     (when (mi/can-read? (t2/hydrate table :can_read))
       (:db_id table))))
@@ -511,11 +586,11 @@
   (mdb/select-batched #(t2/select [:model/Table :id :name :schema :db_id] :id [:in %]) table-ids))
 
 (mu/defn table-curation-rows
-  "The ID, Database ID, active flag, visibility type, data layer, data authority, and published flag (nil when not set)
-  of the Tables with `table-ids`."
+  "The ID, Database ID, active flag, data layer, and published flag (nil when not set) of the Tables with
+  `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched
-   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.visibility_type :t.data_layer :t.data_authority :s.is_published]
+   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.data_layer :s.is_published]
                {:from      [[(t2/table-name :model/Table) :t]]
                 :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
                 :where     [:in :t.id %]})
@@ -530,7 +605,7 @@
                                   :db_id database-id
                                   :id [:in %]
                                   :active true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       table-ids))
 
 (defn- current-user-visible-table-clause
@@ -552,7 +627,7 @@
                                     :db_id database-id
                                     :id [:in %]
                                     :active true
-                                    :visibility_type nil
+                                    :data_layer [:not= :hidden]
                                     visible-clause)
                         table-ids)))
 
@@ -569,7 +644,7 @@
                         (t2/reducible-select [:model/Table :id :name :schema :description]
                                              :db_id database-id
                                              :active true
-                                             :visibility_type nil
+                                             :data_layer [:not= :hidden]
                                              clause))
         clause        (current-user-visible-table-clause)]
     (if (> (count excluded-table-ids) mdb/select-partition-size)
@@ -592,7 +667,7 @@
   (t2/select [:model/Table :id :db_id :name :schema :description]
              :db_id database-id
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              (assoc (current-user-visible-table-clause)
                     :order-by [[:view_count :desc]]
                     :limit    limit)))
@@ -604,34 +679,63 @@
   (t2/select [:model/Table :id :name :schema]
              :db_id database-id
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:limit limit}))
 
-(mu/defn active-tables-for-database
-  "The presentable columns of the active Tables in the Database with `database-id`, ordered by schema and name."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :active true
-             {:order-by [[:%lower.schema :asc] [:%lower.name :asc]]}))
+(defn- readable-table-query [database-id]
+  (let [user-info (api/current-user-info)
+        visible?  #(perms/visible-tables-filter-clause :t.id user-info %
+                                                       {:active-only? false, :include-published-via-collection? true})]
+    {:from  [[(t2/table-name :model/Table) :t]]
+     :where [:and
+             [:= :t.db_id database-id]
+             [:= :t.active true]
+             [:!= :t.data_layer "hidden"]
+             [:or
+              (visible? {:perms/view-data :unrestricted, :perms/create-queries :query-builder})
+              (visible? {:perms/manage-table-metadata :yes})]]}))
 
-(mu/defn active-tables-in-schema
-  "The presentable columns of the active Tables in `schema` of the Database with `database-id`, ordered by name."
+(mu/defn readable-tables
+  "Active, visible tables the current user can read in a database, optionally limited to one schema."
   [database-id :- ::lib.schema.id/database
-   schema :- [:maybe :string]]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :schema schema
-             :active true
-             {:order-by [[:%lower.name :asc]]}))
+   schema      :- [:maybe :string]]
+  (t2/query (cond-> (assoc (readable-table-query database-id)
+                           :select [:t.id :t.name :t.display_name :t.schema :t.db_id :t.description]
+                           :order-by [[[:lower :t.schema] :asc] [[:lower :t.name] :asc]])
+              (some? schema) (update :where conj [:= :t.schema schema]))))
 
-(mu/defn active-schemas-for-database
-  "The distinct `:schema` rows of the active Tables in the Database with `database-id`, ordered by schema."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select-distinct [:schema]
-             :from            [(t2/table-name :model/Table)]
-             :where           [:and [:= :db_id database-id] [:= :active true]]
-             :order-by        [[:schema :asc]]}))
+(defn- named-schema-query [database-id curated-only?]
+  (let [query (update (readable-table-query database-id) :where conj [:> [:length :t.schema] 0])]
+    (if-not curated-only?
+      query
+      (-> query
+          (assoc :join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]])
+          (update :where conj
+                  (premium-features/has-feature? :library)
+                  [:!= :t.db_id audit-app/audit-db-id]
+                  (curation/curated-honeysql {:model        "table"
+                                              :is_published :s.is_published
+                                              :data_layer   :t.data_layer}
+                                             #{}))))))
+
+(mu/defn schema-count
+  "Number of distinct, nonempty schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean]
+  (:total (t2/query-one (assoc (named-schema-query database-id curated-only?)
+                               :select [[[:count [:distinct :t.schema]] :total]]))))
+
+(mu/defn schema-page
+  "One ordered page of distinct schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean
+   limit :- ms/PositiveInt
+   offset :- ms/IntGreaterThanOrEqualToZero]
+  (mapv :schema (t2/query (assoc (named-schema-query database-id curated-only?)
+                                 :select-distinct [:t.schema]
+                                 :order-by [:t.schema]
+                                 :limit limit
+                                 :offset offset))))
 
 (def ^:private quoted-identifier-chars
   "Characters that quote a SQL identifier, making its match against a Table name/schema case-sensitive."
@@ -754,26 +858,21 @@
 (defn- metabot-metrics-and-models-query
   "Honey SQL query selecting the metric and model Cards in scope of the Metabot with `metabot-id` that are visible to
   the current user, ignoring analytics content. If the Metabot has `:use_verified_content` enabled, restricts to
-  verified-or-curated content (verified, official-collection, or library-published). `limit`, if given, caps the
-  number of rows."
-  [metabot-id limit]
+  curated content, of the signals that the curation `gates` count. `limit`, if given, caps the number of rows."
+  [metabot-id {:keys [verified? official? remote-synced? library?]} limit]
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
-        verified?              (premium-features/has-feature? :content-verification)
-        official?              (premium-features/has-feature? :official-collections)
-        library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content
         library-coll-ids (when library?
                            (let [roots (root-collections-of-types (mapv name collection.model/library-collection-types))]
                              (into (set (map :id roots)) (mapcat collection.model/descendant-ids roots))))
-        ;; Mirror collections.curation/curated? for card scope: verified, official-collection, or
-        ;; library-published (under a Library root). Each disjunct is gated on its feature.
         curated-conds (cond-> []
-                        verified? (conj [:= :mr.status "verified"])
-                        official? (conj [:= :c.authority_level "official"])
+                        verified?      (conj [:= :mr.status "verified"])
+                        official?      (conj [:= :c.authority_level "official"])
+                        remote-synced? (conj [:= :c.is_remote_synced true])
                         (seq library-coll-ids) (conj [:in :card.collection_id (vec library-coll-ids)]))
-        ;; Columns are qualified with `card` because the official-collections branch joins
+        ;; Columns are qualified with `card` because the official and remote-synced branches join
         ;; `collection` as `c`, which shares column names (type, archived, id) — unqualified refs would be ambiguous.
         collection-filter (if metabot-collection-id
                             (let [metabot-collection (collection metabot-collection-id)
@@ -796,7 +895,7 @@
                                                                                         [:= :mr.moderated_item_type "card"]
                                                                                         [:= :mr.most_recent true]]])
 
-      official?
+      (or official? remote-synced?)
       (update :left-join (fnil into []) [[(t2/table-name :model/Collection) :c]
                                          [:= :c.id :card.collection_id]])
 
@@ -819,17 +918,19 @@
 (mu/defn metabot-metrics-and-models
   "The metric and model Cards in scope of the Metabot with `metabot-id` that are visible to the current user (see
   [[metabot-metrics-and-models-query]]), ordered to prioritize curated content and then by Card id. `limit`, if
-  given, caps the number of rows returned."
+  given, caps the number of rows returned. `gates` says which curation signals count."
   [metabot-id :- ms/PositiveInt
+   gates      :- ::metabot.schema/curation-gates
    limit      :- [:maybe ms/PositiveInt]]
   (t2/select :model/Card (h2x/assert-map-or-nil!
-                          (-> (metabot-metrics-and-models-query metabot-id limit)
+                          (-> (metabot-metrics-and-models-query metabot-id gates limit)
                               (update :order-by (fnil conj []) [:card.id])))))
 
 (mu/defn card-entity-ids
-  "A map of Card ID to entity ID for `card-ids`."
+  "A map of Card ID to entity ID for `card-ids`.
+  Selecting only the IDs skips saved-query and metric-dimension upgrades."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched-map #(t2/select-pk->fn :entity_id :model/Card :id [:in %]) card-ids))
+  (mdb/select-batched-map #(t2/select-pk->fn :entity_id [:model/Card :id :entity_id] :id [:in %]) card-ids))
 
 (mu/defn card-source-info
   "Return a map of Card IDs to stored metric definitions for `card-ids`.
@@ -893,7 +994,7 @@
   [collection-id :- [:maybe ::lib.schema.id/collection]]
   (t2/select [:model/Card :id :name :type :description :collection_id :database_id :table_id]
              {:where    [:and [:= :collection_id collection-id] [:= :archived false]]
-              :order-by [[:%lower.name :asc]]}))
+              :order-by [[[:lower :name] :asc]]}))
 
 (mu/defn cards-for-table
   "The presentable columns of the unarchived Cards on the Table with `table-id`, ordered by name."
@@ -901,7 +1002,7 @@
   (t2/select [:model/Card :id :name :type :description :collection_id :database_id :table_id]
              :table_id table-id
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn models-for-database
   "The presentable columns of the unarchived model Cards on the Database with `database-id`, ordered by name."
@@ -910,7 +1011,7 @@
              :type :model
              :database_id database-id
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn saved-cards-for-conversation
   "The ID and chart ID of the unarchived Cards saved from the MetabotConversation with `conversation-id`, in ID order."
@@ -965,12 +1066,6 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Collection :id :name :authority_level] :id [:in %]) collection-ids))
 
-(mu/defn collection-curation-info-by-id
-  "A map of ID to the ID, authority level, location, and type of the Collections with `collection-ids`."
-  [collection-ids :- [:set ::lib.schema.id/collection]]
-  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :location :type] :id [:in %])
-                          collection-ids))
-
 (mu/defn navigable-collections
   "The presentable columns of the non-trash Collections in the default namespace, ordered by location and name.
   Restricted to top-level Collections unless `include-nested?`."
@@ -982,7 +1077,7 @@
                                  [:= :namespace nil]
                                  [:or [:= :type nil] [:!= :type "trash"]]]
                           (not include-nested?) (conj [:= :location "/"]))
-              :order-by [[:location :asc] [:%lower.name :asc]]}))
+              :order-by [[:location :asc] [[:lower :name] :asc]]}))
 
 (mu/defn unarchived-collections-at-location
   "The presentable columns of the unarchived Collections directly at `location`, ordered by name."
@@ -991,7 +1086,7 @@
               :is_remote_synced]
              :location location
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn root-collections-of-types
   "The top-level Collections whose type is one of `types`."
@@ -1026,12 +1121,23 @@
   (t2/select [:model/Dashboard :id :name :description :collection_id]
              :collection_id collection-id
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn dashboard-tabs
   "The ID and name of the DashboardTabs of the Dashboard with `dashboard-id`, in position order."
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select [:model/DashboardTab :id :name] :dashboard_id dashboard-id {:order-by [[:position :asc] [:id :asc]]}))
+
+(mu/defn dashcard
+  "The DashboardCard with `dashcard-id` on the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-id  :- ::lib.schema.id/dashcard]
+  (t2/select-one :model/DashboardCard :id dashcard-id :dashboard_id dashboard-id))
+
+(mu/defn dashcard-has-series?
+  "Whether the DashboardCard with `dashcard-id` shows other Cards as series beside its own."
+  [dashcard-id :- ::lib.schema.id/dashcard]
+  (t2/exists? :model/DashboardCardSeries :dashboardcard_id dashcard-id))
 
 (mu/defn dashcards
   "The ID, Card, action, tab, position, size, filter mappings, and settings of the DashboardCards of the Dashboard
@@ -1051,16 +1157,16 @@
              :collection_id collection-id
              :archived false
              :exploration_id nil
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn documents-in-archived-state
-  "The Documents with `document-ids` whose archived flag matches `archived?`. The flag is the
-  caller's search state, not a constant: an archived search validates its hits against the
-  archived set, and hardcoding `false` here drops every archived hit while the caller's total
-  still counts it."
+  "Documents in `document-ids` whose live archived state matches `archived?`.
+  Select only the ID, collection ID and exploration ID used for permission checks."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
-  (mdb/select-batched #(t2/select :model/Document :id [:in %] :archived (boolean archived?)) document-ids))
+  (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
+                                  :id [:in %] :archived (boolean archived?))
+                      document-ids))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
@@ -1073,18 +1179,7 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select [:model/Transform :id :name :description :source_database_id :source]
              :source_database_id database-id
-             {:order-by [[:%lower.name :asc]]}))
-
-(mu/defn verified-item-ids
-  "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."
-  [item-ids :- [:sequential ms/PositiveInt]
-   item-type :- :string]
-  (mdb/select-batched-set #(t2/select-fn-set :moderated_item_id :model/ModerationReview
-                                             :moderated_item_id   [:in %]
-                                             :moderated_item_type item-type
-                                             :most_recent         true
-                                             :status              "verified")
-                          item-ids))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn latest-review-status-row
   "The `:status` row of the most recent moderation review of the item with `item-id` of `item-type`, or nil."
@@ -1145,11 +1240,6 @@
   [ids :- [:sequential ms/PositiveInt]]
   ;; select only the two columns: a full Card row runs its query-dependent after-select hooks
   (into {} (map (juxt :id :database_id)) (mdb/select-batched #(t2/select [:model/Card :id :database_id] :id [:in %]) ids)))
-
-(mu/defn card-curation-rows
-  "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
-  [ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :archived :document_id] :id [:in %]) ids))
 
 (mu/defn database-card-read-rows
   "The ID, Collection ID, and Document ID of the Cards of `database-id` with `ids`: the columns that the `:can_read`
@@ -1284,3 +1374,58 @@
   "The ids of the MetabotConversations created before `cutoff`."
   [cutoff :- ms/TemporalInstant]
   (mapv :id (conversations-created-before cutoff)))
+
+(mu/defn default-worktree-cards-exist? :- :boolean
+  "Whether every one of `card-ids` names a Card of the default worktree."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (let [card-ids (distinct card-ids)]
+    (= (count card-ids)
+       (t2/count :model/Card :id [:in card-ids] :worktree_id mdb/default-worktree-id))))
+
+(mu/defn default-worktree-collections-exist? :- :boolean
+  "Whether every one of `collection-ids` names a Collection of the default worktree."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
+  (let [collection-ids (distinct collection-ids)]
+    (= (count collection-ids)
+       (t2/count :model/Collection :id [:in collection-ids] :worktree_id mdb/default-worktree-id))))
+
+;;; ----------------------------------------------- Prompt snapshots -----------------------------------------------
+
+(mu/defn prompt-snapshot-exists? :- :boolean
+  "Whether a MetabotPromptSnapshot with `kind` and `hash` exists."
+  [kind  :- ::metabot.schema/metabot-prompt-snapshot.kind
+   hash  :- :string]
+  (t2/exists? :model/MetabotPromptSnapshot :kind kind :hash hash))
+
+(mu/defn prompt-snapshots :- [:sequential ::metabot.schema/metabot-prompt-snapshot]
+  "The MetabotPromptSnapshots with one of `kind+hashes`, a collection of `[kind hash]` pairs, in one statement."
+  [kind+hashes :- [:sequential [:tuple ::metabot.schema/metabot-prompt-snapshot.kind :string]]]
+  (if (empty? kind+hashes)
+    []
+    (t2/select :model/MetabotPromptSnapshot
+               {:where (into [:or]
+                             (map (fn [[kind hash]] [:and [:= :kind kind] [:= :hash hash]]))
+                             kind+hashes)})))
+
+(def ^:private prompt-snapshot-kind->message-column
+  "The `metabot_message` column that names the MetabotPromptSnapshots of each kind."
+  {"system_prompt"       :system_prompt_hash
+   "custom_instructions" :custom_instructions_hash
+   "tools"               :tools_hash})
+
+(mu/defn delete-unreferenced-prompt-snapshots! :- :int
+  "Delete the MetabotPromptSnapshots created before `cutoff` that no MetabotMessage names by the hash column of
+  their kind, one statement per kind. Returns the number of rows deleted."
+  [cutoff :- ms/TemporalInstant]
+  (transduce
+   (map (fn [[kind column]]
+          (t2/delete! :model/MetabotPromptSnapshot
+                      {:where [:and
+                               [:= :kind kind]
+                               [:< :created_at cutoff]
+                               [:not [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                                                                :from   [[:metabot_message :m]]
+                                                                :where  [:= (keyword (str "m." (name column)))
+                                                                         :metabot_prompt_snapshot.hash]}]]]})))
+   + 0
+   prompt-snapshot-kind->message-column))

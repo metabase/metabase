@@ -9,8 +9,9 @@
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
     store, the batch (rows on export, entities on import), the column's values in that batch, and the import options
     (empty on export), returning the transformed values in the same order. An `:as` key exports the column under
-    another key. A transform with no `:export` is never exported. A transform with `:validates-query?` imports a query
-    that it validates against the query schema itself, so an import leaves its column out of the check of the entity
+    another key. A transform with `:fk`, a model, holds the ids of rows of that model, as `fk-transform` sets it. A
+    transform with no `:export` is never exported. A transform with `:validates-query?` imports a query that it
+    validates against the query schema itself, so an import leaves its column out of the check of the entity
     against `:schema`.
   - `:defaults`, the default `true` or `false` of boolean columns. An export leaves out the columns that are nil or at
     their default, and an import sets each column the spec copies or exports that an entity lacks to its default, or
@@ -19,8 +20,8 @@
     `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
     under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the
-    children of a batch, it calls the `:update!` of the model, when it has one, once with the rows `{pk id}` of the
-    parents whose children, at any depth, it inserted, updated or deleted, so that the parent learns of the change.
+    children of a batch, it calls the `:update!` of the model once with the rows `{pk id}` of the parents whose
+    children, at any depth, it inserted, updated or deleted, so that the parent learns of the change.
   - `:parent`, for a child model, `{:model parent-model :key column :order key-fn :import-only? bool}`: `column` holds
     the primary key of the parent, `key-fn` sorts the children nested in its entity, and with `:import-only?` the
     children export as entities of their own and load nested only from older exports.
@@ -37,19 +38,20 @@
   - `:before-load`, `(fn [items])`, the load items to load (see [[metabase.serialization.load/before-load]]), by
     default all of them as they are.
   - `:after-load`, `(fn [items])`, the side effects of loading `items`, by default none.
-  - `:insert!`, `(fn [rows])`, inserts `rows` and returns the inserted instances, in any order; a row it leaves out
-    is not loaded, and neither are its children. By default one plain insert.
-  - `:update!`, `(fn [rows])`, updates rows, each of `rows` holding a primary key and the columns to change, and
-    returns the rows it updated, in any order, each with its primary key; a row it leaves out counts as not loaded.
-    By default one plain update per row.
-  - `:delete!`, `(fn [pks])`, deletes the rows with the primary keys `pks`. By default one plain delete. An import
-    deletes only child rows; remote sync deletes the rows its repository no longer holds.
-  These three are the write functions of the model, so an import writes a model the way the product does.
   - `:entity-ref`, `(fn [entity])`, the ref of `entity`, by default made of the exported values of its `:identity`.
   - `:rows-by-refs`, `(fn [refs columns])`, the map from each of the set `refs` to the oldest row of the app DB with
     that ref, with only `columns` unless nil, by default found by entity id.
   - `:rows-by-parent-pks`, `(fn [parent-pks columns])`, the rows of the app DB, with `columns`, whose parent has its
     primary key in `parent-pks`, a batch of them, by default those whose `:parent` `:key` column holds one of them.
+
+  And, required, the write functions of the model, so an import writes a model the way the product does:
+
+  - `:insert!`, `(fn [rows])`, inserts `rows` and returns the inserted instances, in any order; a row it leaves out
+    is not loaded, and neither are its children.
+  - `:update!`, `(fn [rows])`, updates rows, each of `rows` holding a primary key and the columns to change, and
+    returns the rows it updated, in any order, each with its primary key; a row it leaves out counts as not loaded.
+  - `:delete!`, `(fn [pks])`, deletes the rows with the primary keys `pks`. An import deletes only child rows; remote
+    sync deletes the rows its repository no longer holds.
 
   A method of [[spec]] returns a literal map whose fns are references to fns defined elsewhere, which keeps reading a
   spec cheap."
@@ -78,6 +80,7 @@
    [:export           {:optional true} ifn?]
    [:import           {:optional true} ifn?]
    [:as               {:optional true} :keyword]
+   [:fk               {:optional true} :keyword]
    [:validates-query? {:optional true} :boolean]])
 
 (mr/def ::parent
@@ -106,9 +109,9 @@
    [:loaded-entities     {:optional true} fn?]
    [:before-load         {:optional true} fn?]
    [:after-load          {:optional true} fn?]
-   [:insert!             {:optional true} fn?]
-   [:update!             {:optional true} fn?]
-   [:delete!             {:optional true} fn?]
+   [:insert!             fn?]
+   [:update!             fn?]
+   [:delete!             fn?]
    [:entity-ref          {:optional true} fn?]
    [:rows-by-refs        {:optional true} fn?]
    [:rows-by-parent-pks  {:optional true} fn?]])
@@ -118,6 +121,110 @@
   [model]
   (or (spec model)
       (throw (ex-info (str "No serialization spec defined for model " model) {:model model}))))
+
+(defn schema
+  "The `:schema` of the spec of `model`, throwing when it has none."
+  [model]
+  (or (:schema (spec-of model))
+      (throw (ex-info (format "No :schema in the serialization spec of %s" model) {:model model}))))
+
+(defn copy-columns
+  "The `:copy` columns of the spec of `model`."
+  [model]
+  (:copy (spec-of model)))
+
+(defn skip-columns
+  "The `:skip` columns of the spec of `model`."
+  [model]
+  (:skip (spec-of model)))
+
+(defn transforms
+  "The `:transform` of the spec of `model`, the map from a column to its transform."
+  [model]
+  (:transform (spec-of model)))
+
+(defn defaults
+  "The `:defaults` of the spec of `model`, the map from a boolean column to its default."
+  [model]
+  (:defaults (spec-of model)))
+
+(defn- call
+  "What the fn under `k` in the spec of `model` returns for `args`, or `default` returns for them when the spec has none."
+  [model k default & args]
+  (apply (or (get (spec model) k) default) args))
+
+(defn storage-paths
+  "The storage path of each of `entities` of `model` by the `:storage-paths` of its spec, or by `default`, a fn of the
+  same arguments."
+  [model entities ctx default]
+  (call model :storage-paths default entities ctx))
+
+(defn resource-paths
+  "The paths of the files stored next to the file of `entity`, an entity of `model`, by the `:resource-paths` of its
+  spec, none by default."
+  [model entity]
+  (call model :resource-paths (constantly nil) entity))
+
+(defn export-dependencies
+  "The set of `[model id]` each of `rows` of `model` depends on, by the `:export-dependencies` of its spec, none by
+  default."
+  [model rows]
+  (call model :export-dependencies #(mapv (constantly #{}) %) rows))
+
+(defn import-dependencies
+  "The set of `[model ref]` each of `entities` of `model` depends on, by the `:import-dependencies` of its spec, none
+  by default."
+  [model entities]
+  (call model :import-dependencies #(mapv (constantly #{}) %) entities))
+
+(defn loaded-entities
+  "The `entities` of `model` an import loads, by the `:loaded-entities` of its spec, all of them by default."
+  [model entities]
+  (call model :loaded-entities identity entities))
+
+(defn before-load
+  "The load `items` of `model` to load, by the `:before-load` of its spec, the items as they are by default."
+  [model items]
+  (call model :before-load identity items))
+
+(defn after-load
+  "Runs the side effects of loading `items` of `model` by the `:after-load` of its spec, none by default."
+  [model items]
+  (call model :after-load (constantly nil) items)
+  nil)
+
+(defn entity-ref
+  "The ref of `entity`, an entity of `model`, by the `:entity-ref` of its spec, or by `default`, a fn of the entity."
+  [model entity default]
+  (call model :entity-ref default entity))
+
+(defn rows-by-refs
+  "The map from each of `refs` to the row of `model` with that ref, with only `columns` unless nil, by the
+  `:rows-by-refs` of its spec, or by `default`, a fn of the same arguments."
+  [model refs columns default]
+  (call model :rows-by-refs default refs columns))
+
+(defn rows-by-parent-pks
+  "The rows of `model`, with `columns`, whose parent has its primary key in `parent-pks`, by the `:rows-by-parent-pks`
+  of its spec, or by `default`, a fn of the same arguments."
+  [model parent-pks columns default]
+  (call model :rows-by-parent-pks default parent-pks columns))
+
+(defn insert!
+  "Insert `rows` of `model` with the `:insert!` of its spec, returning what that returns."
+  [model rows]
+  ((:insert! (spec-of model)) (vec rows)))
+
+(defn update!
+  "Update rows of `model` with `rows` with the `:update!` of its spec, returning what that returns."
+  [model rows]
+  ((:update! (spec-of model)) (vec rows)))
+
+(defn delete!
+  "Delete the rows of `model` whose primary key is in `pks` with the `:delete!` of its spec, returning what that
+  returns."
+  [model pks]
+  ((:delete! (spec-of model)) (vec pks)))
 
 (defn identity-columns
   "The `:identity` columns of the spec of `model`, `[:entity_id]` by default."
@@ -146,7 +253,6 @@
 (defn columns
   "The columns an export of `model` selects: its primary key and the columns its spec copies or exports."
   [model]
-  (let [spec (spec-of model)]
-    (into [] (distinct) (concat [(primary-key model)]
-                                (:copy spec)
-                                (keep (fn [[k t]] (when (:export t) k)) (:transform spec))))))
+  (into [] (distinct) (concat [(primary-key model)]
+                              (copy-columns model)
+                              (keep (fn [[k t]] (when (:export t) k)) (transforms model)))))

@@ -10,8 +10,10 @@ export function setupSearchEndpoints(
   {
     nativeQueryContents,
     filterByScope = false,
+    curatedIds,
   }: {
     nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
+    curatedIds?: ReadonlySet<SearchResult["id"]>;
     /**
      * Filter on the `collection` and `include_dashboard_questions` params:
      * a scoped search returns the scoped collection and the items in it or in
@@ -32,7 +34,8 @@ export function setupSearchEndpoints(
       const limit = Number(url.searchParams.get("limit")) || 50;
       const offset = Number(url.searchParams.get("offset"));
       const table_db_id = url.searchParams.get("table_db_id") || null;
-      const queryText = url.searchParams.get("q")?.toLowerCase();
+      // the backend trims `q` (metabase.search.api)
+      const queryText = url.searchParams.get("q")?.trim().toLowerCase();
       const searchNativeQuery =
         url.searchParams.get("search_native_query") === "true";
 
@@ -55,6 +58,10 @@ export function setupSearchEndpoints(
               !("dashboard" in item) ||
               item.dashboard == null),
         );
+      }
+
+      if (curatedIds && url.searchParams.get("curated") === "true") {
+        matchedItems = matchedItems.filter(({ id }) => curatedIds.has(id));
       }
 
       const availableModels = [
@@ -95,9 +102,11 @@ function isInCollection(
       : "";
   return (
     String(collection.id) === collectionId ||
-    (collection.effective_ancestors ?? []).some(
-      (ancestor) => String(ancestor.id) === collectionId,
-    ) ||
+    ("effective_ancestors" in collection &&
+      Array.isArray(collection.effective_ancestors) &&
+      collection.effective_ancestors.some(
+        (ancestor) => String(ancestor.id) === collectionId,
+      )) ||
     location.split("/").includes(collectionId)
   );
 }

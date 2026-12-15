@@ -29,7 +29,7 @@
                   :collection-id        true
                   :creator-id           true
                   :dashboard-id         true
-                  :dashboardcard-count  ^:allow-subquery {:select [:%count.*]
+                  :dashboardcard-count  ^:allow-subquery {:select [[[:count :*]]]
                                                           :from   [(t2/table-name :model/DashboardCard)]
                                                           :where  [:= (u/qualified-key (t2/table-name :model/DashboardCard) :card_id) :this.id]}
                   :database-id          true
@@ -37,6 +37,7 @@
                   :native-query         {:fn maybe-extract-native-query
                                          :fields [:dataset_query :query_type]}
                   :official-collection  [:= "official" :collection.authority_level]
+                  :is-remote-synced     :collection.is_remote_synced
                   :last-edited-at       :r.timestamp
                   :last-editor-id       :r.user_id
                   :pinned               [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]

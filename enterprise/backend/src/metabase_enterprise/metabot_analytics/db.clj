@@ -1,4 +1,4 @@
-(ns metabase-enterprise.metabot-analytics.db
+(ns ^{:instrument/args true} metabase-enterprise.metabot-analytics.db
   "Application database queries for the metabot-analytics module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -181,6 +181,19 @@
   "The MetabotMessages of the MetabotConversation with `conversation-id`, oldest first."
   [conversation-id :- :string]
   (t2/select :model/MetabotMessage :conversation_id conversation-id {:order-by [[:created_at :asc] [:id :asc]]}))
+
+(mu/defn llm-calls-for-messages
+  "The MetabotLlmCalls of the MetabotMessages with `message-ids`."
+  [message-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/MetabotLlmCall :message_id [:in %]) message-ids))
+
+(mu/defn tool-calls-for-messages
+  "The MetabotToolCalls of the MetabotMessages with `message-ids`, without their input and output."
+  [message-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/MetabotToolCall :id :message_id :tool_call_id :tool_name :created_at
+                                   :started_at :finished_at :status :error_class :trace_id]
+                                  :message_id [:in %])
+                      message-ids))
 
 (mu/defn message-data-for-conversations
   "The conversation, data, and data version of the MetabotMessages of the MetabotConversations with

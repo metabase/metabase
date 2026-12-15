@@ -1,4 +1,4 @@
-(ns metabase.agent-api.db
+(ns ^{:instrument/args true} metabase.agent-api.db
   "Application database queries for the agent API module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -55,7 +55,7 @@
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one :model/User :%lower.email (u/lower-case-en email) :is_active true))
+  (t2/select-one :model/User :is_active true {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn call-log-ids-created-before :- [:sequential ms/PositiveInt]
   "The ids of the AgentApiCallLogs created before `cutoff`."

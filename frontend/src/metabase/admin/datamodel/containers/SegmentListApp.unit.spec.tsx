@@ -97,7 +97,7 @@ const ORDERS_SEGMENT_REVISIONS: Revision[] = [
 
 interface SetupOpts {
   segments?: Segment[];
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   initialRoute?: string;
 }
 
@@ -139,8 +139,8 @@ function setup({
       "token-features": createMockTokenFeatures({
         remote_sync: !!remoteSyncType,
       }),
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
     }),
   });
   if (remoteSyncType) {

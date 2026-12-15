@@ -8,6 +8,11 @@ run-name: Manage milestones for ${{ inputs.version }}
 on:
   workflow_call:
     inputs:
+      runner:
+        description: Runner label for this workflow's job. The caller passes ci-conductor's runner for it.
+        required: false
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       version:
         description: 'Metabase version (e.g. v0.46.3)'
         type: string
@@ -28,7 +33,7 @@ jobs:
     # Only run milestone management in https://github.com/metabase/metabase since this is the only place milestones are used.
     if: github.repository == 'metabase/metabase'
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7

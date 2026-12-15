@@ -57,6 +57,18 @@
           (is (true? (stamped? a)))
           (is (true? (stamped? b))))))))
 
+(deftest invalidate-read-only-entity-test
+  (testing "a finding whose entity the caller can read but not write can still be dismissed"
+    (with-cards!
+      (fn [card _ _]
+        (let [id (cd.tu/insert-finding! "scan" card nil)]
+          (is (=? {:id id, :can_write_entity false}
+                  (some #(when (= id (:id %)) %)
+                        (:data (mt/user-http-request :rasta :get 200 "ee/content-diagnostics/stale")))))
+          (is (= {:invalidated [id], :skipped []}
+                 (invalidate! [id])))
+          (is (true? (stamped? id))))))))
+
 (deftest invalidate-mixed-test
   (testing "nonexistent and already-invalidated ids are skipped"
     (with-cards!

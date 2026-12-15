@@ -663,16 +663,8 @@
       (every? #(isa? % Number) [acc-type second-type])
       java.lang.Number
 
-      (every?
-       (fn [column-type]
-         (some (fn [allowed-type]
-                 (isa? column-type allowed-type))
-               [String Number Boolean java.time.LocalDateTime]))
-       [acc-type second-type])
-      java.lang.String
-
       :else
-      nil)))
+      java.lang.String)))
 
 (def ^:const max-nested-field-columns-factor
   "Multiplier for intermediate type analysis working set limit.
@@ -791,7 +783,7 @@
              (delay))]
     (into #{}
           (comp
-           (filter #(isa? (:base-type %) :type/JSON))
+           (filter sql-jdbc.sync.interface/nested-field-source?)
            (remove #(contains? @fields-with-json-unfolding-disabled (:name %)))
            (describe-table-fields-xf driver table))
           (table-fields-for-json-unfolding driver conn database table))))

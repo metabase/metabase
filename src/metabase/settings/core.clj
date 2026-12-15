@@ -128,6 +128,7 @@
   validate-settable
   validate-settable-for-db
   warn-about-ignored-csv-lines!
+  without-shadowed-deprecated-names
   writable-settings]
  [metabase.settings.models.setting.cache
   cache-update-check-interval-ms

@@ -375,9 +375,9 @@
 (defmethod metabase-instance FieldDefinition
   [this table]
   (t2/select-one :model/Field
-                 :table_id    (u/the-id table)
-                 :%lower.name (u/lower-case-en (:field-name this))
-                 {:order-by [[:id :asc]]}))
+                 :table_id (u/the-id table)
+                 {:where    [:= [:lower :name] (u/lower-case-en (:field-name this))]
+                  :order-by [[:id :asc]]}))
 
 (defmethod metabase-instance TableDefinition
   [this database]
@@ -385,9 +385,9 @@
   ;; like Oracle
   (letfn [(table-with-name [table-name]
             (t2/select-one :model/Table
-                           :db_id       (:id database)
-                           :%lower.name table-name
-                           {:order-by [[:id :asc]]}))]
+                           :db_id (:id database)
+                           {:where    [:= [:lower :name] table-name]
+                            :order-by [[:id :asc]]}))]
     (or (table-with-name (u/lower-case-en (:table-name this)))
         (when-let [dataset-name (get-in database [:settings :database-source-dataset-name])]
           (table-with-name (db-qualified-table-name dataset-name (:table-name this)))))))
@@ -655,15 +655,15 @@
   false)
 
 (defmulti fake-sync-schema
-  "Return the schema name to use for fake sync Table rows. Returns nil by default.
-   Drivers opting into fake sync (via `:test/use-fake-sync` feature) should implement this to return
-   their session schema name."
-  {:arglists '([driver]), :added "0.56.0"}
+  "Return the schema name to use for the fake sync Table rows of the dataset named `database-name`. Returns nil by
+   default. Drivers opting into fake sync (via `:test/use-fake-sync` feature) should implement this to return the
+   schema that holds the dataset's tables."
+  {:arglists '([driver database-name]), :added "0.56.0"}
   dispatch-on-driver-with-test-extensions
   :hierarchy #'driver/hierarchy)
 
 (defmethod fake-sync-schema ::test-extensions
-  [_driver]
+  [_driver _database-name]
   nil)
 
 (defmulti fake-sync-table-name
@@ -723,6 +723,30 @@
   [_driver _native-type]
   ;; Default: return :type/* for unknown native types
   :type/*)
+
+(defmulti fake-sync-table-rows
+  "The rows that fake sync inserts for one table of `database-definition`, as
+   `{:table-name ..., :table-row ..., :field-rows [...]}`, with anything changed that the other `fake-sync-` methods
+   cannot express. For example, BigQuery's sync says of every Field whether its column partitions the table, and no
+   dataset definition says that. Returns `rows` unchanged by default."
+  {:arglists '([driver database-definition rows]), :added "0.67.0"}
+  dispatch-on-driver-with-test-extensions
+  :hierarchy #'driver/hierarchy)
+
+(defmethod fake-sync-table-rows ::test-extensions
+  [_driver _database-definition rows]
+  rows)
+
+(defmulti fake-sync-dataset?
+  "Whether fake sync can write what a real sync of `database-definition` would. When it cannot, the dataset gets a real
+   sync, even for a driver with `:test/use-fake-sync`. True by default."
+  {:arglists '([driver database-definition]), :added "0.67.0"}
+  dispatch-on-driver-with-test-extensions
+  :hierarchy #'driver/hierarchy)
+
+(defmethod fake-sync-dataset? ::test-extensions
+  [_driver _database-definition]
+  true)
 
 (defn on-master-or-release-branch?
   "Returns true if running on master or a release-* branch.

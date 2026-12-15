@@ -33,6 +33,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
+   [metabase.warehouse-schema-rest.natural-keys :as natural-keys]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as schema.table-user-settings]
@@ -45,10 +46,6 @@
 (set! *warn-on-reflection* true)
 
 (events/derive! :event/table-update :metabase/event)
-
-(def ^:private TableVisibilityType
-  "Schema for a valid table visibility type."
-  (into [:enum {:decode/normalize lib.schema.common/normalize-keyword}] table/visibility-types))
 
 (def ^:private FieldOrder
   "Schema for a valid table field ordering."
@@ -90,11 +87,10 @@
   - `include-editable-data-model=true` - filter to only tables the user can edit the data model of, instead of the
     tables the user can read"
   [_
-   {:keys [term visibility-type data-layer data-source owner-user-id owner-email orphan-only unused-only
+   {:keys [term data-layer data-source owner-user-id owner-email orphan-only unused-only
            published-only can-query include-editable-data-model include-transform-targets]}
    :- [:map {:closed true}
        [:term {:optional true} :string]
-       [:visibility-type {:optional true} :string]
        [:data-layer {:optional true} ::data-layers]
        [:data-source {:optional true} ::data-sources]
        [:owner-user-id {:optional true} [:maybe :int]]
@@ -109,7 +105,6 @@
                      (premium-features/any-transforms-enabled?) (conj :transform))]
     (as-> (warehouse-schema-rest.db/matching-tables
            {:term                       term
-            :visibility-type            visibility-type
             :data-layer                 data-layer
             :data-source                data-source
             :owner-user-id              owner-user-id
@@ -128,9 +123,39 @@
       (schema.table/present-tables tables)
       (mapv (fn [table db] (assoc table :db db)) tables (database/add-json-access (map :db tables))))))
 
+(def ^:private GetTableQuery
+  "The query params of `GET /api/table/:id`, which `GET /api/table/by-name` takes too."
+  [:map {:closed true}
+   [:include_editable_data_model {:optional true} [:maybe :boolean]]])
+
+(defn- fetch-table
+  "The Table with `id`, as `GET /api/table/:id` returns it."
+  [id {:keys [include_editable_data_model]}]
+  (let [api-perm-check-fn (if include_editable_data_model
+                            schema.table/check-data-model-perms
+                            api/read-check)]
+    (-> (api/check-404 (warehouse-schema-rest.db/table id))
+        api-perm-check-fn
+        (t2/hydrate :db :pk_field :collection)
+        schema.table/present-table)))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
+(api.macros/defendpoint :get "/by-name"
+  ;; partial schema only
+  :- [:map {:closed false}
+      [:data_authority ::data-authority-read]]
+  "Get the Table named by `db`, its Database's name, `schema`, its schema, left out or empty for none, and `table`, its
+  name, as `GET /api/table/:id` does, taking its query params too. These are the names serialization and remote sync
+  name a Table by. A name names only a Table the user can read; when several share it, the one of the oldest Database
+  with the name."
+  {:scope api-scope/data-app}
+  [_route-params
+   query-params :- (into GetTableQuery natural-keys/table-entries)]
+  (fetch-table (natural-keys/table-id query-params false) query-params))
+
+;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
+;; of the REST API
 (api.macros/defendpoint :get "/:id"
   ;; partial schema only
   :- [:map {:closed false}
@@ -139,16 +164,8 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [include_editable_data_model]}
-   :- [:map {:closed true}
-       [:include_editable_data_model {:optional true} [:maybe :boolean]]]]
-  (let [api-perm-check-fn (if include_editable_data_model
-                            schema.table/check-data-model-perms
-                            api/read-check)]
-    (-> (api/check-404 (warehouse-schema-rest.db/table id))
-        api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
-        schema.table/present-table)))
+   query-params :- GetTableQuery]
+  (fetch-table id query-params))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -186,7 +203,6 @@
   "User-settable Table columns, as optional `:map` entries."
   [[:display_name            {:optional true} [:maybe ms/NonBlankString]]
    [:entity_type             {:optional true} [:maybe EntityType]]
-   [:visibility_type         {:optional true} [:maybe TableVisibilityType]]
    [:description             {:optional true} [:maybe :string]]
    [:caveats                 {:optional true} [:maybe :string]]
    [:points_of_interest      {:optional true} [:maybe :string]]
@@ -194,7 +210,7 @@
    [:field_order             {:optional true} [:maybe FieldOrder]]
    [:data_authority          {:optional true} ::data-authority-write]
    [:data_source             {:optional true} [:maybe ::data-source-write]]
-   [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
+   [:data_layer              {:optional true} ::lib.schema.common/keyword]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]])
@@ -217,7 +233,7 @@
   (when-let [changes (-> body
                          (u/select-keys-when
                           :non-nil [:display_name :show_in_getting_started :entity_type :field_order :collection_id]
-                          :present [:description :caveats :points_of_interest :visibility_type
+                          :present [:description :caveats :points_of_interest
                                     :data_layer :data_authority :data_source :owner_email :owner_user_id])
                          (u/update-some :data_layer keyword)
                          (u/update-some :data_source keyword)
@@ -242,15 +258,15 @@
     (api/check-403 (every? mi/can-query? (t2/hydrate tables :can_query)))))
 
 (defn- update-tables!
-  [ids {:keys [collection_id visibility_type] :as body}]
+  [ids {:keys [collection_id data_layer] :as body}]
   (let [existing-tables (warehouse-schema-rest.db/tables-by-ids ids)]
     (api/check-404 (= (count existing-tables) (count ids)))
     (run! api/write-check (t2/hydrate existing-tables :can_write))
     (when collection_id
       (check-can-publish-tables-to-collection! existing-tables collection_id))
     (let [updated-tables (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
-          newly-unhidden (when (and (contains? body :visibility_type) (nil? visibility_type))
-                           (into [] (filter (comp some? :visibility_type)) existing-tables))]
+          newly-unhidden (when (and (contains? body :data_layer) (not= :hidden (keyword data_layer)))
+                           (into [] (filter #(= :hidden (:data_layer %))) existing-tables))]
       (sync/sync-tables-in-background! newly-unhidden)
       updated-tables)))
 
@@ -265,6 +281,18 @@
    _query-params
    body :- TableUpdateBodySingle]
   (first (update-tables! [id] body)))
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/by-name"
+  "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`.
+  A 409 refuses a name that several Tables the user can read share."
+  [_route-params
+   query-params :- natural-keys/TableQuery
+   body :- TableUpdateBodySingle]
+  (first (update-tables! [(natural-keys/table-id query-params true)] body)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -495,6 +523,7 @@
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
     (if-let [ex (try
+                  (driver.u/check-not-stub database)
                   (binding [driver.settings/*allow-testing-h2-connections* true
                             driver.settings/*allow-testing-sqlite-connections* true]
                     (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))

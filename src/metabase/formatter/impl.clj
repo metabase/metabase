@@ -17,7 +17,7 @@
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.ui-logic :as ui-logic]
+   [metabase.visualization-settings.ui-logic :as ui-logic]
    [potemkin :as p]
    [potemkin.types :as p.types])
   (:import
@@ -277,11 +277,11 @@
 (defn row-preprocess
   "Preprocess rows.
 
-  - Removes any rows that have a nil value for the `x-axis-fn` OR `y-axis-fn`
+  - Removes any rows that have a nil value for the `x-axis-fn`, or a nil or false value for the `y-axis-fn`
   - Normalizes bigints and bigdecs to ordinary sizes"
   [x-axis-fn y-axis-fn rows]
   (->> rows
-       (filter (every-pred x-axis-fn y-axis-fn))
+       (filter (every-pred (comp some? x-axis-fn) y-axis-fn))
        (map coerce-bignum-to-int)))
 
 (defn format-geographic-coordinates
@@ -334,6 +334,12 @@
      (or (isa? (:semantic_type col) :type/SerializedJSON)
          (isa? ((some-fn :effective_type :base_type) col) :type/Dictionary))
      dictionary-formatter
+
+     (and apply-formatting? (isa? ((some-fn :effective_type :base_type) col) :type/JSON))
+     (fn [value]
+       (if (instance? java.util.Map value)
+         (json/encode value)
+         (->TextWrapper (str value) value)))
 
      :else
      (if apply-formatting?

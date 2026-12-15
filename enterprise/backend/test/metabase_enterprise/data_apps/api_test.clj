@@ -10,9 +10,9 @@
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase.events.test-util :as events.tu]
-   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.server.middleware.security :as security]
@@ -86,8 +86,8 @@
                    :model/DataApp    app           {:name "Demo app" :resource_collection_id coll-id}]
       (let [url     (data-apps.tu/app-url app)
             enabled #(t2/select-one-fn :enabled :model/DataApp :id (:id app))]
-        (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                           remote-sync-type :read-only]
+        (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                           git-sync-type :read-only]
           (testing "a superuser disables and enables an app on a read-only instance"
             (is (=? {:enabled false} (mt/user-http-request :crowberto :put 200 url {:enabled false})))
             (is (false? (enabled)))
@@ -471,43 +471,79 @@
                (is (str/includes? contents "export const checkins = {"))))))))))
 
 (deftest generate-schema-metric-ids-statement-count-test
-  (testing "generating schema of many new metrics saves their dimensions with one write and reads them in as many statements as of few"
+  (testing (str "generating the schema of many metrics that store no dimensions stores none, and computes their "
+                "default dimensions in no more statements than for a few metrics")
     (mt/with-premium-features #{:data-apps}
       (data-apps.tu/do-with-library!
        (fn [{:keys [metrics-id]}]
          (mt/with-model-cleanup [:model/Card]
-           (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/enrich-columns-with-has-field-values identity]
-             (let [mp       (mt/metadata-provider)
-                   query    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
-                   metrics! (fn [n]
-                              (vec (t2/insert-returning-pks! :model/Card
-                                                             (for [i (range n)]
-                                                               (assoc (mt/with-temp-defaults :model/Card)
-                                                                      :name          (str "Venue count " n " " i)
-                                                                      :type          :metric
-                                                                      :collection_id metrics-id
-                                                                      :database_id   (mt/id)
-                                                                      :dataset_query query)))))
-                   generate (fn [metric-ids]
-                              (let [[{:keys [contents]}] (apply mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
-                                                                (mapcat (fn [id] [:metric-ids id]) metric-ids))]
-                                (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))))
-                   saved?   (fn [metric-ids]
-                              (every? (comp some? :dimensions)
-                                      (t2/query {:select [:dimensions]
-                                                 :from   [(t2/table-name :model/Card)]
-                                                 :where  [:in :id metric-ids]})))]
-               (generate (metrics! 1))
-               (let [small (metrics! 2)
-                     large (metrics! 6)]
-                 (testing "the consumers of the dimension writes run once"
-                   (is (= (events.tu/delivery-statement-count! #(generate small))
-                          (events.tu/delivery-statement-count! #(generate large))))
-                   (is (saved? small))
-                   (is (saved? large)))
-                 (testing "metrics with saved dimensions"
-                   (is (= (t2/with-call-count [call-count] (generate small) (call-count))
-                          (t2/with-call-count [call-count] (generate large) (call-count))))))))))))))
+           (let [mp       (mt/metadata-provider)
+                 query    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
+                 metrics! (fn [n]
+                            (vec (t2/insert-returning-pks! :model/Card
+                                                           (for [i (range n)]
+                                                             (assoc (mt/with-temp-defaults :model/Card)
+                                                                    :name          (str "Venue count " n " " i)
+                                                                    :type          :metric
+                                                                    :collection_id metrics-id
+                                                                    :database_id   (mt/id)
+                                                                    :dataset_query query)))))
+                 generate (fn [metric-ids]
+                            (let [[{:keys [contents]}] (apply mt/user-http-request
+                                                              :crowberto :get 200 "ee/apps/generate/schema"
+                                                              (mapcat (fn [id] [:metric-ids id]) metric-ids))]
+                              (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))
+                              contents))
+                 stored?  (fn [metric-ids]
+                            (some #(some? (:dimensions (metrics.tu/stored-dimension-list %))) metric-ids))]
+             (testing "the schema holds the default dimensions of the metric: the columns of its own table only"
+               (let [contents (generate (metrics! 1))]
+                 (is (str/includes? contents (str "venues: /* @__PURE__ */ pickFields(venues, [ "
+                                                  "\"categoryId\", \"id\", \"latitude\", "
+                                                  "\"longitude\", \"name\", \"price\" ])")))
+                 (is (not (str/includes? contents "categories")))))
+             (let [small (metrics! 2)
+                   large (metrics! 6)]
+               (testing "no dimension is written, and delivering events takes no more statements for more metrics"
+                 (is (= (events.tu/delivery-statement-count! #(generate small))
+                        (events.tu/delivery-statement-count! #(generate large))))
+                 (is (not (stored? small)))
+                 (is (not (stored? large))))
+               (testing "the default dimensions of more metrics take no more statements"
+                 (is (= (t2/with-call-count [call-count] (generate small) (call-count))
+                        (t2/with-call-count [call-count] (generate large) (call-count)))))))))))))
+
+(deftest generate-schema-of-unconverted-metric-writes-nothing-test
+  (testing "generating the schema of a metric that stores its dimension list in the earlier format writes nothing to it"
+    (mt/with-premium-features #{:data-apps}
+      (data-apps.tu/do-with-library!
+       (fn [{:keys [metrics-id]}]
+         (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
+                                                     :type          :metric
+                                                     :collection_id metrics-id
+                                                     :database_id   (mt/id)
+                                                     :dataset_query (metrics.tu/count-metric-query :venues)}]
+           (let [{:keys [dimensions]} (metrics.tu/store-every-reachable-dimension! metric-id)
+                 row                  #(t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings
+                                                               :updated_at]
+                                                      :from   [(t2/table-name :model/Card)]
+                                                      :where  [:= :id metric-id]})]
+             ;; The column of PRICE exists, so a generation that refreshes the stored status has something to write.
+             (t2/update! :model/Card :id metric-id
+                         {:dimensions (mapv #(cond-> % (= "PRICE" (:name %)) (assoc :status :status/orphaned))
+                                            dimensions)
+                          :updated_at #t "2000-01-01T00:00:00Z"})
+             (let [before (row)]
+               (testing "premise: the row stores a stale status and no curated list"
+                 (is (nil? (:curated_dimensions before)))
+                 (is (= #{:status/orphaned}
+                        (into #{}
+                              (comp (filter (comp #{"PRICE"} :name)) (map :status))
+                              (t2/select-one-fn :dimensions :model/Card :id metric-id)))))
+               (let [[{:keys [contents]}] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
+                                                                :metric-ids metric-id)]
+                 (is (str/includes? contents (str "id: " metric-id ","))))
+               (is (= before (row)))))))))))
 
 (deftest generate-queries-test
   (mt/with-premium-features #{:data-apps}

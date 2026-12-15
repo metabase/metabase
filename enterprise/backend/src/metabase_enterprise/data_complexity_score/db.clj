@@ -1,4 +1,4 @@
-(ns metabase-enterprise.data-complexity-score.db
+(ns ^{:instrument/args true} metabase-enterprise.data-complexity-score.db
   "Application database queries for the data-complexity-score module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration methods."
   (:require
@@ -13,7 +13,7 @@
 (mu/defn active-field-counts-by-table
   "Rows of `:table_id` and `:field_count` of active Fields for `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (mdb/select-batched #(t2/query {:select   [:table_id [:%count.* :field_count]]
+  (mdb/select-batched #(t2/query {:select   [:table_id [[:count :*] :field_count]]
                                   :from     [(t2/table-name :model/Field)]
                                   :where    [:and
                                              [:= :active true]
@@ -44,6 +44,11 @@
   []
   (t2/select-fn-set :id :model/Collection :authority_level "official"))
 
+(mu/defn remote-synced-collection-ids
+  "The IDs of the remote-synced Collections."
+  []
+  (t2/select-fn-set :id :model/Collection :is_remote_synced true))
+
 (mu/defn routed-child-database-ids
   "The IDs of the Databases that are routing destinations."
   []
@@ -61,7 +66,7 @@
 (mu/defn universe-tables
   "The scoring columns of the active Tables outside the Database with `audit-database-id`."
   [audit-database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :t.id :t.name :t.visibility_type :t.db_id :t.data_layer :t.data_authority
+  (t2/select [:model/Table :t.id :t.name :t.db_id :t.data_layer
               [:s.collection_id :collection_id]
               [:s.is_published :is_published]]
              {:from      [[(t2/table-name :model/Table) :t]]
@@ -96,7 +101,7 @@
               {:where [:and
                        [:= :fingerprint fingerprint]
                        [:= :source source]
-                       [:>= :created_at [:date-add :%now (- hours) :hour]]]}))
+                       [:>= :created_at [:date-add [:now] (- hours) :hour]]]}))
 
 (mu/defn insert-score!
   "Insert `score-entry` and return its ID."

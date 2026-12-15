@@ -1,4 +1,4 @@
-(ns metabase.activity-feed.db
+(ns ^{:instrument/args true} metabase.activity-feed.db
   "Application database queries for the activity feed module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -19,7 +19,7 @@
                                    :dataset_query :type :archived :card_schema
                                    ;; required alongside :card_schema for the Card schema upgrade
                                    :entity_id :result_metadata :dimensions :dimension_mappings
-                                   :collection.authority_level [:collection.name :collection_name]
+                                   :collection.authority_level [:collection.is_remote_synced :collection_is_remote_synced] [:collection.name :collection_name]
                                    [:dashboard.name :dashboard_name] :dashboard_id]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Card) :id) %]
                                    :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id (u/qualified-key (t2/table-name :model/Card) :collection_id)]
@@ -32,7 +32,9 @@
   (mdb/select-batched #(t2/select [:model/Dashboard
                                    :id :name :collection_id :description
                                    :archived
-                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level) [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
+                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level)
+                                   [(u/qualified-key (t2/table-name :model/Collection) :is_remote_synced) :collection_is_remote_synced]
+                                   [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Dashboard) :id) %]
                                    :left-join [(t2/table-name :model/Collection) [:= (u/qualified-key (t2/table-name :model/Collection) :id) (u/qualified-key (t2/table-name :model/Dashboard) :collection_id)]]})
                       ids))
@@ -43,7 +45,7 @@
   (mdb/select-batched #(t2/select [:model/Table
                                    :id :name :db_id :active
                                    :display_name [(u/qualified-key (t2/table-name :model/Database) :initial_sync_status) :initial-sync-status]
-                                   [:visibility_type :visibility_type]
+                                   :data_layer
                                    [(u/qualified-key (t2/table-name :model/Database) :name) :database-name]]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Table) :id) %]
                                    :left-join [(t2/table-name :model/Database) [:= (u/qualified-key (t2/table-name :model/Database) :id) (u/qualified-key (t2/table-name :model/Table) :db_id)]]})
@@ -58,7 +60,7 @@
               :model
               :model_id
               [[:max [:coalesce :d.view_count :t.view_count]] :cnt]
-              [:%max.timestamp :max_ts]]
+              [[:max :timestamp] :max_ts]]
              {:group-by  [:model :model_id]
               :where     [:and
                           [:= :context "view"]
@@ -80,10 +82,10 @@
   "Up to `limit` most recently run question Cards with their run counts and last runner."
   [limit :- ms/PositiveInt]
   (t2/select [:model/QueryExecution
-              [:%min.executor_id :user_id]
+              [[:min :executor_id] :user_id]
               [(u/qualified-key (t2/table-name :model/QueryExecution) :card_id) :model_id]
-              [:%count.* :cnt]
-              [:%max.started_at :max_ts]]
+              [[:count :*] :cnt]
+              [[:max :started_at] :max_ts]]
              {:group-by [(u/qualified-key (t2/table-name :model/QueryExecution) :card_id) :context]
               :where    [:and
                          [:= :context [:literal :question]]]

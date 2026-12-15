@@ -1,6 +1,6 @@
-import { type JSX, memo, useEffect, useId, useRef } from "react";
+import { type JSX, memo, useEffect, useId, useRef, useState } from "react";
 
-import { recordSdkPageMark } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/event";
+import { SdkProviderRenderTimeContext } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/react";
 import { useInitSdkTracker } from "embedding-sdk-bundle/analytics/tracker";
 import { ContentTranslationsProvider } from "embedding-sdk-bundle/components/private/ContentTranslationsProvider";
 import { SdkThemeProvider } from "embedding-sdk-bundle/components/private/SdkThemeProvider";
@@ -204,7 +204,7 @@ export const ComponentProvider = memo(function ComponentProvider({
   children,
   ...props
 }: ComponentProviderProps) {
-  recordSdkPageMark("first_component_provider_render");
+  const [renderTimeMs] = useState(() => performance.now());
 
   const reduxStoreRef = useRef<SdkStore | null>(null);
 
@@ -225,7 +225,9 @@ export const ComponentProvider = memo(function ComponentProvider({
           {...props}
           reduxStore={reduxStoreRef.current}
         >
-          {children}
+          <SdkProviderRenderTimeContext.Provider value={renderTimeMs}>
+            {children}
+          </SdkProviderRenderTimeContext.Provider>
         </ComponentProviderInternal>
       </METABOT_SDK_EE_PLUGIN.MetabotProvider>
     </MetabaseReduxProvider>

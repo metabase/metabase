@@ -7,6 +7,7 @@ import { createThunkAction } from "metabase/redux";
 import type { Path } from "metabase/router";
 import { getPendingNavigationPath, navigate } from "metabase/router";
 import { getBasename } from "metabase/utils/basename";
+import { uuid } from "metabase/utils/uuid";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import { isAdHocModelOrMetricQuestion } from "metabase-lib/v1/metadata/utils/models";
@@ -85,13 +86,14 @@ export const updateUrl = createThunkAction(
       const card = isAdHocModelOrMetric
         ? getCard(getState())!
         : question.card();
+      const { currentState } = getState().qb;
       const newState = {
         card,
         cardId: question.id(),
         objectId,
+        questionVisitId: currentState?.questionVisitId ?? uuid(),
       };
 
-      const { currentState } = getState().qb;
       const queryParams = preserveParameters ? getCurrentQueryParams() : {};
       // While we're on the /table/:slug route and the question is still the
       // pristine default view of that table, keep the canonical /table URL.

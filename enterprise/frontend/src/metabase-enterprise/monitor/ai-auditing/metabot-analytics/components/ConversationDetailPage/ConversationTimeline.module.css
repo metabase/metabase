@@ -1,0 +1,107 @@
+.transcript {
+  --timeline-row-gap: var(--mantine-spacing-lg);
+  --timeline-track-width: 0.75rem;
+  --timeline-head-height: 1.25rem;
+
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--mantine-spacing-lg);
+  row-gap: var(--timeline-row-gap);
+
+  & > [data-message-role],
+  & > .content {
+    grid-column: 2;
+  }
+
+  & > [data-message-role="user"] {
+    justify-self: end;
+  }
+}
+
+.entry {
+  /* The distance from the top of the row to the centre of its marker. */
+  --timeline-marker-y: 50%;
+
+  grid-column: 1;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  min-width: var(--timeline-track-width);
+
+  &[data-kind="user"] {
+    --timeline-marker-y: 1.25rem;
+  }
+
+  &[data-kind="reply"] {
+    --timeline-marker-y: 0.75rem;
+  }
+
+  &[data-kind="tool"] {
+    align-items: center;
+  }
+
+  &[data-line-above]::before,
+  &[data-line-below]::after {
+    content: "";
+    position: absolute;
+    right: calc(var(--timeline-track-width) / 2);
+    border-right: 1px solid var(--mb-color-border-neutral);
+    transform: translateX(50%);
+  }
+
+  &[data-line-above]::before {
+    top: calc(-1 * var(--timeline-row-gap));
+    bottom: calc(100% - var(--timeline-marker-y));
+  }
+
+  &[data-line-below]::after {
+    top: var(--timeline-marker-y);
+    bottom: 0;
+  }
+}
+
+.head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  height: var(--timeline-head-height);
+
+  .entry:not([data-kind="tool"]) > & {
+    margin-top: calc(
+      var(--timeline-marker-y) - var(--timeline-head-height) / 2
+    );
+  }
+}
+
+.time {
+  color: var(--mb-color-text-secondary);
+  font-size: var(--mantine-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.marker {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: var(--timeline-track-width);
+  height: var(--timeline-track-width);
+  border-radius: 50%;
+  border: 2px solid var(--mb-color-border-neutral);
+  background: var(--mb-color-background_surface-primary);
+
+  .entry[data-kind="user"] & {
+    border: 3px solid var(--mb-color-core-brand);
+  }
+
+  .entry[data-kind="reply"] & {
+    border-color: var(--mb-color-text-primary);
+    background: var(--mb-color-text-primary);
+  }
+}
+
+.toolCallTiming {
+  white-space: nowrap;
+}

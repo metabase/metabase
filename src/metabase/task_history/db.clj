@@ -1,4 +1,4 @@
-(ns metabase.task-history.db
+(ns ^{:instrument/args true} metabase.task-history.db
   "Application database queries for the task history module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -133,9 +133,10 @@
                                      (when started-at-end [:< :started_at started-at-end])])}))
 
 (mu/defn nth-newest-task-history-ended-at
-  "The `ended_at` of the TaskHistory row `offset` rows from the most recently ended, or nil."
+  "The `ended_at` of the ended TaskHistory row `offset` rows from the most recently ended, or nil."
   [offset :- ms/IntGreaterThanOrEqualToZero]
-  (t2/select-one-fn :ended_at :model/TaskHistory {:limit    1
+  (t2/select-one-fn :ended_at :model/TaskHistory {:where    [:not= :ended_at nil]
+                                                  :limit    1
                                                   :offset   offset
                                                   :order-by [[:ended_at :desc]]}))
 
@@ -189,6 +190,69 @@
    task   :- [:maybe ms/NonBlankString]]
   (t2/count :model/TaskHistory (if-let [where (task-history-where status task)] {:where where} {})))
 
+(def ^:private database-task-columns
+  "The columns of a TaskHistory row of one Database that the database task queries select."
+  [:id :task :status :started_at :ended_at :task_details])
+
+(mu/defn database-task-histories
+  "Up to `limit` TaskHistory rows of the Database with `db-id` and the task names `tasks`, newest first. It does not
+  check the current user: the caller makes sure that the user may read task history."
+  [db-id :- ms/PositiveInt
+   tasks :- [:set {:min 1} ms/NonBlankString]
+   limit :- ms/PositiveInt]
+  (t2/select (into [:model/TaskHistory] database-task-columns)
+             {:where    [:and [:= :db_id db-id] [:in :task tasks]]
+              :order-by [[:started_at :desc] [:id :desc]]
+              :limit    limit}))
+
+(mu/defn database-failed-task-histories
+  "The newest `per-task` failed TaskHistory rows of each task name of the Database with `db-id` that started at
+  `failed-since` or later, newest first. One task that fails often does not push the failures of the other tasks out.
+  It does not check the current user: the caller makes sure that the user may read task history."
+  [db-id        :- ms/PositiveInt
+   per-task     :- ms/PositiveInt
+   failed-since :- ms/TemporalInstant]
+  ;; The window ranks only the ids, so only the rows that it keeps read their `task_details`.
+  (t2/select (into [:model/TaskHistory] database-task-columns)
+             {:where    [:in :id ^:allow-subquery
+                         {:select [:id]
+                          :from   [[^:allow-subquery
+                                    {:select [:id
+                                              [[:over [[:row_number]
+                                                       ^:allow-subquery
+                                                       {:partition-by [:task]
+                                                        :order-by     [[:started_at :desc] [:id :desc]]}]]
+                                               :rn]]
+                                     :from   [(t2/table-name :model/TaskHistory)]
+                                     :where  [:and
+                                              [:= :db_id db-id]
+                                              [:= :status [:literal "failed"]]
+                                              [:>= :started_at failed-since]]}
+                                    :ranked]]
+                          :where  [:<= :rn per-task]}]
+              :order-by [[:started_at :desc] [:id :desc]]}))
+
+(mu/defn database-sync-summaries
+  "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
+  successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at
+  `failed-since` or later."
+  [db-ids       :- [:sequential ms/PositiveInt]
+   sync-task    :- ms/NonBlankString
+   failed-since :- ms/TemporalInstant]
+  (let [recent-failure? [:and [:= :status [:literal "failed"]] [:>= :started_at failed-since]]]
+    (mdb/select-batched #(t2/query {:select   [:db_id
+                                               [[:max [:case [:and [:= :task sync-task]
+                                                              [:= :status [:literal "success"]]]
+                                                       :ended_at]]
+                                                :last_sync_ended_at]
+                                               [[:sum [:case recent-failure? [:inline 1] :else [:inline 0]]]
+                                                :failed_count]
+                                               [[:max [:case recent-failure? :started_at]] :newest_failed_at]]
+                                    :from     (t2/table-name :model/TaskHistory)
+                                    :where    [:in :db_id %]
+                                    :group-by [:db_id]})
+                        db-ids)))
+
 (mu/defn distinct-task-names
   "The distinct task names of the TaskHistory rows, in alphabetical order."
   []
@@ -200,7 +264,7 @@
   inside a transaction."
   []
   (case (mdb/db-type)
-    :postgres :%statement_timestamp
+    :postgres [:statement_timestamp]
     [:current-timestamp]))
 
 (defn- duration-clause
@@ -252,7 +316,7 @@
 (mu/defn heartbeat-started-task-runs!
   "Touch `updated_at` of the started TaskRuns of `process-uuid` with the app DB's now, returning the number updated."
   [process-uuid :- :string]
-  (t2/update! :model/TaskRun {:status :started, :process_uuid process-uuid} {:updated_at :%now}))
+  (t2/update! :model/TaskRun {:status :started, :process_uuid process-uuid} {:updated_at [:now]}))
 
 (mu/defn mark-started-tasks-unknown!
   "Set the started TaskHistory rows of the TaskRuns with `run-ids` to unknown, ended at the app DB's now, returning
@@ -260,15 +324,15 @@
   [run-ids :- [:set ms/PositiveInt]]
   (mdb/sum-batched mdb/update-partition-size #(t2/update! :model/TaskHistory
                                                           {:status :started, :run_id [:in %]}
-                                                          {:status :unknown, :ended_at :%now}) run-ids))
+                                                          {:status :unknown, :ended_at [:now]}) run-ids))
 
 (mu/defn set-started-task-runs-terminal!
   "Apply the `terminal` column values to the started TaskRuns with `run-ids`, returning the number updated."
   [run-ids  :- [:sequential ms/PositiveInt]
    terminal :- [:map {:closed true}
                 [:status    {:optional true} [:maybe [:or :string :keyword]]]
-                [:end_time  {:optional true} [:maybe [:or :string :keyword]]]
-                [:ended_at  {:optional true} [:maybe [:or :string :keyword]]]
+                [:end_time  {:optional true} [:maybe [:or :string [:= [:now]]]]]
+                [:ended_at  {:optional true} [:maybe [:or :string [:= [:now]]]]]
                 [:is_active {:optional true} [:maybe :boolean]]
                 [:message   {:optional true} [:maybe :string]]]]
   [(mdb/sum-batched mdb/update-partition-size #(first (t2/query (rt/terminal-statement :model/TaskRun [:status "started"] % terminal))) run-ids)])

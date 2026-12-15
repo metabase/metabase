@@ -110,6 +110,7 @@
     [:id                   ::lib.schema.id/collection]
     [:can_write            {:optional true} :boolean]
     [:is_personal          {:optional true} [:maybe :boolean]]
+    [:is_library_root      {:optional true} :boolean]
     [:effective_location   {:optional true} [:maybe :string]]
     [:effective_ancestors  {:optional true} [:sequential [:ref ::collection-or-root]]]]])
 
@@ -137,7 +138,10 @@
    [:name              :string]
    [:type              [:maybe :string]]
    [:personal_owner_id [:maybe ms/PositiveInt]]
-   [:can_write         {:optional true} :boolean]])
+   [:can_write         {:optional true} :boolean]
+   [:authority_level   {:optional true} [:maybe [:or :keyword :string]]]
+   [:is_remote_synced  {:optional true} [:maybe :boolean]]
+   [:is_library_root   {:optional true} :boolean]])
 
 (mr/def ::collection-or-root
   "A Collection row, or the Root Collection placeholder."
@@ -192,12 +196,7 @@
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:parent_id {:optional true} [:maybe ::lib.schema.id/collection]]]]])
-(mr/def ::positions
-  "A range of `collection_position` values as plain data: from `:from` up to `:to`, either bound left out for none."
-  [:map {:closed true}
-   [:from {:optional true} ms/PositiveInt]
-   [:to   {:optional true} ms/PositiveInt]])
 
-(mr/def ::position-direction
-  "Which way a shift moves positions: `:+` adds one to each, `:-` subtracts one."
-  [:enum :+ :-])
+(mr/def ::official-signals
+  "A set of the official signals that count, of `:verified`, `:official_collection` and `:is_remote_synced`."
+  [:set [:enum :verified :official_collection :is_remote_synced]])

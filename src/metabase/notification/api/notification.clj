@@ -15,6 +15,7 @@
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.schema :as notification.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -49,7 +50,7 @@
   "Notification schema for an update request, restricted to what an update writes. On PUT
   the URL, not the body, identifies the target (RFC 9110 §9.3.4), so a client-sent id is stripped."
   (models.notification/hydrated-notification-schema
-   (handler-api-input ::models.notification/NotificationHandler
+   (handler-api-input ::notification.schema/notification-handler
                       ::models.notification/NotificationRecipient)
    {:with-id? true :update-input? true}))
 

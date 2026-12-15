@@ -255,30 +255,29 @@
   [format-settings {semantic-type  :semantic_type
                     effective-type :effective_type
                     base-type      :base_type
-                    unit           :unit :as col}
+                    unit           :unit}
    format-rows?]
   (when format-rows?
-    (let [col-type (streaming.common/col-type col)]
-      (u/one-or-many
-       (cond
-         ;; Primary key or foreign key
-         (isa? col-type :Relation/*)
-         "0"
+    (u/one-or-many
+     (cond
+       ;; Primary key or foreign key
+       (isa? semantic-type :Relation/*)
+       "0"
 
-         (isa? semantic-type :type/Coordinate)
-         nil
+       (isa? semantic-type :type/Coordinate)
+       nil
 
-         ;; This logic is a guard against someone setting the semantic type of a non-temporal value like 1.0 to temporal.
-         ;; It will not apply formatting to the value in this case.
-         (and (or (some #(contains? datetime-setting-keys %) (keys format-settings))
-                  (isa? semantic-type :type/Temporal))
-              (or (isa? effective-type :type/Temporal)
-                  (isa? base-type :type/Temporal)))
-         (datetime-format-string format-settings unit)
+       ;; This logic is a guard against someone setting the semantic type of a non-temporal value like 1.0 to temporal.
+       ;; It will not apply formatting to the value in this case.
+       (and (or (some #(contains? datetime-setting-keys %) (keys format-settings))
+                (isa? semantic-type :type/Temporal))
+            (or (isa? effective-type :type/Temporal)
+                (isa? base-type :type/Temporal)))
+       (datetime-format-string format-settings unit)
 
-         (or (some #(contains? number-setting-keys %) (keys format-settings))
-             (isa? col-type :type/Currency))
-         (number-format-strings format-settings))))))
+       (or (some #(contains? number-setting-keys %) (keys format-settings))
+           (isa? semantic-type :type/Currency))
+       (number-format-strings format-settings)))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                             XLSX export logic                                                  |
@@ -437,7 +436,7 @@
   ;; by the user later somehow
   (let [encoded-obj (cond-> (json/encode value)
                       (json/has-custom-encoder? value) json/decode)]
-    (.setCellValue cell (str encoded-obj))))
+    (.setCellValue cell ^String (u/truncate (str encoded-obj) *number-of-characters-cell*))))
 
 (defmethod set-cell! nil [^Cell cell _value _styles _typed-styles]
   (.setBlank cell))
@@ -449,9 +448,19 @@
          (catch Exception _
            value))))
 
+(defn- local-temporal
+  "Drop the offset of a temporal value, keeping its wall-clock time in the zone format-rows wrote it in."
+  [t]
+  (condp instance? t
+    OffsetDateTime (.toLocalDateTime ^OffsetDateTime t)
+    ZonedDateTime  (.toLocalDateTime ^ZonedDateTime t)
+    OffsetTime     (.toLocalTime ^OffsetTime t)
+    t))
+
 (defn- maybe-parse-temporal-value
   "The format-rows qp middleware formats rows into strings, which circumvents the formatting done in this namespace.
-  To gain the formatting back, we parse the temporal strings back into their java.time objects.
+  To gain the formatting back, we parse the temporal strings back into their java.time objects, keeping the wall-clock
+  time of the zone format-rows chose, which is the converted timezone of a `convert-timezone` column.
 
   TODO: find a way to avoid this java.time -> string -> java.time conversion by making sure the format-rows middleware
         works effectively with the streaming-results-writer implementations for CSV, JSON, and XLSX.
@@ -460,7 +469,7 @@
   [value col]
   (when (and (isa? (or (:base_type col) (:effective_type col)) :type/Temporal)
              (string? value))
-    (try (u.date/parse value)
+    (try (local-temporal (u.date/parse value))
          ;; Fallback to plain string value if it couldn't be parsed
          (catch Exception _
            value))))
@@ -725,12 +734,12 @@
                    :or   {format-rows? true
                           pivot?       false}} :data}
                viz-settings]
-        (let [pivot-spec       (when (and pivot? pivot-export-options (qp.settings/enable-pivoted-exports))
+        (vreset! pivot-grouping-index (pivot.postprocess/pivot-grouping-index (mapv :display_name ordered-cols)))
+        (let [pivot-spec       (when (and pivot? pivot-export-options @pivot-grouping-index (qp.settings/enable-pivoted-exports))
                                  (pivot-opts->pivot-spec (merge {:pivot-cols []
                                                                  :pivot-rows []}
                                                                 (m/filter-vals some? pivot-export-options)) ordered-cols))
               non-pivot-cols (pivot/columns-without-pivot-group ordered-cols)]
-          (vreset! pivot-grouping-index (pivot.postprocess/pivot-grouping-index (mapv :display_name ordered-cols)))
           (if pivot-spec
             ;; If we're generating a pivot table, just initialize the `pivot-data` volatile but not the workbook, yet
             (vreset! pivot-data

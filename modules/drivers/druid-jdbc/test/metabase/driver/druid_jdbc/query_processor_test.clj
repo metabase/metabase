@@ -6,7 +6,7 @@
    [metabase.query-processor.timeseries-test.util :as tqpt]
    [metabase.test :as mt]))
 
-(deftest metrics-inside-aggregation-clauses-test
+(deftest ^:parallel metrics-inside-aggregation-clauses-test
   (mt/test-driver :druid-jdbc
     (testing "check that we can handle METRICS inside expression aggregation clauses"
       (tqpt/with-flattened-dbdef

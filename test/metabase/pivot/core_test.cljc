@@ -572,20 +572,20 @@
     ;; because the frontend has no way to enrich the click with the aggregation
     ;; column, and the backend drill therefore can't find the aggregation UUID.
     (let [values-by-key {["A" 1] {:values (object-array [10 20])
-                                  :valueColNames ["count" "sum"]
                                   :row [1 "A" 10 20]}}
           subtotal-values {[1] {[1] [100 200]}}
           value-formatters [#(str "$" %) #(str % "%")]
           col-indexes [1]
           row-indexes [0]
           val-indexes [2 3]
+          value-col-names ["count" "sum"]
           col-paths [["A"]]
           row-paths [[1]]
           color-getter (constantly "blue")
           ;; columns 0 and 1 (breakout values "1" and "A") are the breakout columns
           breakout-col-indexes [0 1]
           getter (#'pivot/create-row-section-getter values-by-key subtotal-values value-formatters
-                                                    col-indexes row-indexes val-indexes
+                                                    col-indexes row-indexes val-indexes value-col-names
                                                     col-paths row-paths color-getter
                                                     breakout-col-indexes)
           result (getter 0 0)]
@@ -611,6 +611,22 @@
                          :value 20}}]
              #?(:cljs (js->clj result :keywordize-keys true)
                 :clj result))))))
+
+(deftest create-row-section-getter-missing-cell-color-test
+  (testing "Colors cells without data as null values (#41708)"
+    (let [values-by-key {["A" 1] {:values (object-array [10 20])
+                                  :row [1 "A" 10 20]}}
+          color-getter (fn [value _index col-name]
+                         (when (nil? value)
+                           (str col-name " is null")))
+          getter (#'pivot/create-row-section-getter values-by-key {} [str str]
+                                                    [1] [0] [2 3] ["count" "sum"]
+                                                    [["A"] ["B"]] [[1]] color-getter
+                                                    [0 1])]
+      (is (= [{:value nil :backgroundColor "count is null"}
+              {:value nil :backgroundColor "sum is null"}]
+             #?(:cljs (js->clj (getter 1 0) :keywordize-keys true)
+                :clj (getter 1 0)))))))
 
 (deftest tree-to-array-test
   (testing "Correctly flattens a tree to array with position information"

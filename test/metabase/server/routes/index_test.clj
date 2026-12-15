@@ -40,6 +40,15 @@
       (is (= "en"
              (:userLocale (#'index/template-parameters true {:params {:locale "es"}})))))))
 
+(deftest locale-script-emitted-once-when-user-and-site-locale-match-test
+  (with-redefs [index/locale-script-urls (constantly {"es" "app/dist/locale-es-json.abc123.js"
+                                                      "fr" "app/dist/locale-fr-json.def456.js"})]
+    (binding [i18n/*user-locale* "es"]
+      (mt/with-temporary-setting-values [site-locale "es"]
+        (let [scripts (:localeScripts (#'index/template-parameters false {}))]
+          (is (= 1 (count (re-seq #"<script" scripts))))
+          (is (str/includes? scripts "locale-es-json.abc123.js")))))))
+
 (deftest load-entrypoint-template-contains-user-locale
   (binding [i18n/*user-locale* "es"]
     (is (= "es" (:language (#'index/template-parameters false {})))))
@@ -51,6 +60,15 @@
     ;; but we can override with the user locale
     (binding [i18n/*user-locale* "fr"]
       (is (= "fr" (:language (#'index/template-parameters false {})))))))
+
+(deftest base-href-keeps-the-case-of-the-site-path-test
+  (testing "the document's assets, bundled fonts included, load relative to <base href> (#82893)"
+    (mt/with-temporary-setting-values [site-url "https://example.com/CAPITALS.Analytics"]
+      (let [html (#'index/load-template "frontend_client/index_template.html"
+                                        (#'index/template-parameters false {:uri "/"}))]
+        (is (str/includes? html "<base href=\"/CAPITALS.Analytics/\" />"))
+        (testing "index_bootstrap.js compares this value with the path the browser is on"
+          (is (str/includes? html "<meta name=\"base-href\" content=\"/CAPITALS.Analytics/\" />")))))))
 
 (defn- data-app-response
   "What the `/embed/apps` entrypoint responds to `request`."
@@ -69,3 +87,26 @@
   (testing "without the feature the request falls through to the generic embed handler"
     (mt/with-premium-features #{}
       (is (nil? (data-app-response {:uri "/embed/apps/sales" :metabase-user-id (mt/user->id :crowberto)}))))))
+
+(defn- permission-preview-content-response
+  [request]
+  (let [response (promise)]
+    (index/permission-preview-content request #(deliver response %) #(throw %))
+    @response))
+
+(deftest permission-preview-content-entrypoint-test
+  (mt/with-dynamic-fn-redefs [index/embed (fn [_request respond _raise] (respond {:status 200 :body "embed.html"}))]
+    (let [uri "/embed/permission-preview-content/question/1"]
+      (testing "an admin's session gets the embed document"
+        (is (= {:status 200 :body "embed.html"}
+               (permission-preview-content-response
+                {:uri uri :metabase-user-id 1 :is-superuser? true :metabase/authed-session-key-hash "hash"}))))
+      (testing "a signed-in person who isn't an admin is refused"
+        (is (= 403 (:status (permission-preview-content-response
+                             {:uri                              uri
+                              :metabase-user-id                 2
+                              :is-superuser?                    false
+                              :metabase/authed-session-key-hash "hash"})))))
+      (testing "an admin who is signed in by something other than a session, such as an API key, is refused"
+        (is (= 403 (:status (permission-preview-content-response
+                             {:uri uri :metabase-user-id 1 :is-superuser? true}))))))))

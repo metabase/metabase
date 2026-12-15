@@ -108,10 +108,11 @@
 (defn filter-visible
   "The `instances`, all of one model, that are present, visible, unarchived, active, and readable by the current user."
   [instances]
-  (let [visible (filter (fn [{:keys [archived visibility_type active] :as instance}]
+  (let [visible (filter (fn [{:keys [archived visibility_type data_layer active] :as instance}]
                           (and (some? instance)
                                (or (nil? visibility_type)
                                    (= (qp.util/normalize-token visibility_type) :normal))
+                               (not= (some-> data_layer keyword) :hidden)
                                (not archived)
                                (not= active false)))
                         instances)]
@@ -221,7 +222,8 @@
   (->> cards
        (m/distinct-by :collection_id)
        interesting-mix
-       (keep (comp xrays.db/collection :collection_id))
+       ;; A card in the root collection has no collection_id: there is no Collection to look up.
+       (keep #(some-> % :collection_id xrays.db/collection))
        filter-visible))
 
 (defn related-metric
