@@ -165,8 +165,8 @@ export const TOOL_MESSAGES = {
     done: () => t`Read the notification setup`,
   },
   notification_task_history: {
-    active: () => t`Reading the notification sends`,
-    done: () => t`Read the notification sends`,
+    active: () => t`Reading the notification history`,
+    done: () => t`Read the notification history`,
   },
   question_status: {
     active: () => t`Reading the question status`,

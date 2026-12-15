@@ -27,16 +27,13 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase.api-scope.core :as api-scope]
-   [metabase.channel.models.channel :as models.channel]
-   [metabase.channel.settings :as channel.settings]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.util.string :as u.str])
   (:import
-   (java.net URL URLDecoder URLEncoder)
-   (java.nio.charset StandardCharsets)
+   (java.net URL)
    (java.time OffsetDateTime ZonedDateTime)
    (java.util.regex Pattern)))
 
@@ -118,47 +115,10 @@
             (replace text)))))))
 
 (mu/defn parse-url :- [:maybe (ms/InstanceOfClass URL)]
-  "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
-  `java.net.URI` refuses, such as one with an underscore, is read here too."
+  "`url` as a `java.net.URL`, or nil when it is not a URL. It reads a host that `java.net.URI` refuses, such as one with
+  an underscore."
   [url :- [:maybe :string]]
   (try
     (some-> url io/as-url)
     (catch Exception _
       nil)))
-
-(defn- url-secrets
-  "The parts of a webhook `url` that the doctor replaces in error texts: the URL and its user info. The host
-  stays, as `notification_channels` also shows it."
-  [url]
-  (let [^URL parsed (parse-url url)]
-    (cons url (when-let [user-info (some-> parsed .getUserInfo)]
-                [user-info (URLDecoder/decode user-info StandardCharsets/UTF_8)]))))
-
-(defn- auth-info-values
-  "The strings and the numbers, as text, anywhere in the webhook `auth-info`, and the URL-encoded form of each that is
-  different. The API stores only string values, but a webhook saved by an older version can hold a number or a nested
-  map. The send puts a `query-param` auth value URL-encoded in the URL, and the receiver can quote it in its error."
-  [auth-info]
-  (distinct
-   (for [value   (tree-seq coll? #(if (map? %) (vals %) (seq %)) auth-info)
-         :when   (or (string? value) (number? value))
-         variant [(str value) (URLEncoder/encode (str value) StandardCharsets/UTF_8)]]
-     variant)))
-
-(mu/defn secret-values :- [:vector :string]
-  "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
-  those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and the
-  [[auth-info-values]] of each webhook. It keeps only strings. The SMTP host is not one of them, as
-  `notification_channels` shows it."
-  []
-  (filterv
-   string?
-   (concat
-    [(channel.settings/email-smtp-username) (channel.settings/email-smtp-password)
-     (channel.settings/email-smtp-username-override) (channel.settings/email-smtp-password-override)
-     (channel.settings/unobfuscated-slack-app-token)]
-    (for [{channel-type :type :keys [details]} (models.channel/channels)
-          :when (= :channel/http channel-type)
-          value (concat (url-secrets (:url details))
-                        (when (map? (:auth-info details)) (auth-info-values (:auth-info details))))]
-      value))))

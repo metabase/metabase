@@ -1,6 +1,5 @@
 (ns metabase-enterprise.metabot.doctor.tools.common-test
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.redact :as redact]
@@ -76,39 +75,3 @@
   (testing "a long value that is cut is replaced"
     (let [token (apply str (repeat 1000 "aB3+/="))]
       (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))
-
-(deftest ^:parallel url-secrets-test
-  (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"
-    (is (= ["http://u:p%40ss@alert_receiver:9000/hook" "u:p%40ss" "u:p@ss"]
-           (#'doctor.common/url-secrets "http://u:p%40ss@alert_receiver:9000/hook"))))
-  (testing "a URL with a bad escape, which the webhook send also refuses, is the only secret"
-    (is (= ["http://u:p%zz@hooks.example.com"]
-           (#'doctor.common/url-secrets "http://u:p%zz@hooks.example.com"))))
-  (testing "a URL with no user info is the only secret"
-    (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.common/url-secrets "https://hooks.example.com/T0K3N")))))
-
-(deftest ^:parallel auth-info-values-test
-  (testing "the strings and the numbers of a webhook auth info are secrets, also in a nested map or a list"
-    (is (= #{"Bearer s3cret" "Bearer+s3cret" "987654321" "n3sted-s3cret" "l1st-s3cret"}
-           (set (#'doctor.common/auth-info-values {"Authorization" "Bearer s3cret"
-                                                   "token"         987654321
-                                                   "creds"         {"secret" "n3sted-s3cret" "on" true}
-                                                   "keys"          ["l1st-s3cret" nil]})))))
-  (testing "a value that the send puts URL-encoded in a query param is also a secret in that form"
-    (is (= ["Zk9+aB/cD=" "Zk9%2BaB%2FcD%3D"] (#'doctor.common/auth-info-values {"api_key" "Zk9+aB/cD="})))))
-
-(deftest secret-values-test
-  (testing "the SMTP credentials, also those of the Cloud SMTP server, and the URL, user info and auth values of a webhook"
-    (mt/with-premium-features #{:cloud-custom-smtp}
-      (mt/with-temporary-setting-values [email-smtp-username          "smtp-us3r"
-                                         email-smtp-password          "smtp-pa55"
-                                         email-smtp-username-override "cloud-us3r"
-                                         email-smtp-password-override "cloud-pa55"]
-        (mt/with-temp [:model/Channel _ {:name    "Heron hook"
-                                         :type    :channel/http
-                                         :details {:url         "https://u:p%40ss@hooks.example.com/T0K3N"
-                                                   :auth-method "query-param"
-                                                   :auth-info   {"creds" {"api_key" "n3sted key"}}}}]
-          (is (set/subset? #{"smtp-us3r" "smtp-pa55" "cloud-us3r" "cloud-pa55"
-                             "https://u:p%40ss@hooks.example.com/T0K3N" "u:p%40ss" "u:p@ss" "n3sted key" "n3sted+key"}
-                           (set (doctor.common/secret-values)))))))))

@@ -11,6 +11,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.driver :as driver]
    [metabase.pulse.db :as pulse.db]
+   [metabase.pulse.schema :as pulse.schema]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.task.core :as task]
    [metabase.util.cron :as u.cron]
@@ -104,10 +105,7 @@
   * To remove 2 pulse channels from a trigger
     (update-send-pulse-trigger-if-needed! pulse-id schedule-map :remove-pc-ids #{1 2}))"
   [pulse-id schedule-map & {:keys [add-pc-ids remove-pc-ids]}]
-  (let [schedule-map     (update-vals (select-keys schedule-map u.cron/schedule-keys)
-                                      #(if (keyword? %)
-                                         (name %)
-                                         %))
+  (let [schedule-map     (pulse.schema/pulse-channel-schedule-map schedule-map)
         trigger-key      (send-pulse-trigger-key pulse-id schedule-map)
         ;; there should be at most one existing trigger
         existing-trigger (->> (-> send-pulse-job-key task/job-info :triggers)
