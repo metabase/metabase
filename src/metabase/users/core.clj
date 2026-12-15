@@ -10,7 +10,8 @@
 (p/import-vars
  [metabase.users.db
   user-group-ids-for-users
-  users-matching]
+  users-matching
+  users-with-email]
  [metabase.users.util
   check-self-or-superuser
   fetch-user

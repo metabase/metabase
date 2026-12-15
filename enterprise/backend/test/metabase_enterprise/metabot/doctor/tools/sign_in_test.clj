@@ -32,6 +32,14 @@
                            out)]
     block))
 
+(defn- do-with-temp-users
+  "Call `f` with the users made from `rows`. The users exist only while `f` runs."
+  [rows f]
+  (if-let [[row & more] (seq rows)]
+    (mt/with-temp [:model/User user row]
+      (do-with-temp-users more #(f (cons user %))))
+    (f [])))
+
 ;;; --------------------------------------------------- user_status ----------------------------------------------------
 
 (deftest user-status-mistyped-address-test
@@ -44,6 +52,19 @@
   (testing "with no match, it says how to search again"
     (is (str/includes? (user-status "nobody.at.all@example.com")
                        "- none. Call again with a part of the name or of the email address"))))
+
+(deftest user-status-exact-email-test
+  (testing "the account with the exact email is shown, also when more than 10 other addresses contain it"
+    (do-with-temp-users
+     (cons {:first_name "Zeta" :last_name "Kestrel" :email "kestrel@example.com"}
+           (for [i (range 11)]
+             {:first_name "Kestrel" :last_name (str "Other " i) :email (str "a" i ".kestrel@example.com")}))
+     (fn [_]
+       (let [out (user-status "KESTREL@example.com")]
+         (is (str/includes? out "(10 shown):"))
+         (is (str/includes? out "- \"Zeta Kestrel\", kestrel@example.com (user id "))
+         (testing "it is the first account"
+           (is (re-find #"\):\n- \"Zeta Kestrel\", kestrel@example.com " out))))))))
 
 (deftest user-status-account-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Herons"}
