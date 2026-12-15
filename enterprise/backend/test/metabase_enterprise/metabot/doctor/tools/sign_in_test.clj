@@ -101,6 +101,16 @@
               (is (re-find #"Sign-in methods: JWT \(added [^,]+, last used \S+\)" jwt))
               (is (str/includes? jwt "  - Signs in only with JWT SSO: a password reset email")))))))))
 
+(deftest user-status-slack-account-test
+  (mt/with-temp [:model/User {user-id :id} {:first_name "Swift" :last_name "Alpine" :email "swift.alpine@example.com"}
+                 :model/AuthIdentity _ {:user_id user-id :provider "slack-connect" :last_used_at (t/instant)}]
+    (testing "a Slack account signs in when Slack signs people in"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "sso"]
+        (is (re-find #"Sign-in methods: Slack \(added " (user-status "swift.alpine")))))
+    (testing "a Slack account that is only linked is not a sign-in method"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "link-only"]
+        (is (str/includes? (user-status "swift.alpine") "Sign-in methods: none recorded"))))))
+
 ;;; -------------------------------------------------- sign_in_status --------------------------------------------------
 
 (deftest sign-in-status-methods-test
@@ -126,6 +136,22 @@
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
         (is (str/includes? (status-out) "- Password: on\n"))))))
+
+(deftest sign-in-status-slack-test
+  (mt/with-temporary-setting-values [slack-connect-client-id     "123.456"
+                                     slack-connect-client-secret "slack-secret-heron"
+                                     slack-connect-enabled       true]
+    (testing "Slack that signs people in"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "sso"]
+        (let [out (status-out)]
+          (is (str/includes? out "- Slack: on, set up. `settings` with query \"slack-connect\" reads its settings"))
+          (is (not (str/includes? out "heron"))))))
+    (testing "Slack that only links accounts"
+      (mt/with-temporary-setting-values [slack-connect-authentication-mode "link-only"]
+        (is (str/includes? (status-out) "- Slack: on, but it only links the Slack accounts of people who are signed in")))))
+  (testing "Slack that is not set up"
+    (mt/with-temporary-setting-values [slack-connect-client-id nil slack-connect-client-secret nil]
+      (is (str/includes? (status-out) "- Slack: off, not set up\n")))))
 
 (deftest sign-in-status-env-var-test
   (testing "it says when an environment variable sets a method"

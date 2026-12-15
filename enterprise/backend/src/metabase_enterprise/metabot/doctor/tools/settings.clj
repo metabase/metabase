@@ -11,7 +11,10 @@
   much it reads. The tool sets no limit of its own.
 
   The tool reads a value only for a line that shows it, and reads it with `read-setting`, which does not run the `:init`
-  function of a setting, so a read saves no new value. The match runs on the setting definitions."
+  function of a setting. The getters of `instance-creation` and `gsheets` save a first value when there is none, and the
+  getter of `search-engine` can test whether the application database can hold pgvector, in a transaction that it rolls
+  back. Each page that an admin opens runs the same getters, so the tool changes nothing that a page does not. The match
+  runs on the setting definitions."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
@@ -137,9 +140,15 @@
                 :else                                                                          kind)]
     (str "- " (name setting-name)
          (if (= :show kind)
-           (if (and (nil? value) (nil? (setting/get-raw-value-source setting)))
-             ": no value"
-             (str " = " (value-text value) "; " (source-text setting) (override-text setting value)))
+           (cond
+             (setting/get-raw-value-source setting)
+             (str " = " (value-text value) "; " (source-text setting) (override-text setting value))
+
+             (some? value)
+             (str " = " (value-text value) "; computed by Metabase")
+
+             :else
+             ": no value")
            (str ": " (source-text setting) "; "
                 (case kind
                   :unreadable     "Metabase could not read its value"

@@ -13,7 +13,7 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once (fixtures/initialize :db))
+(use-fixtures :once (fixtures/initialize :db :web-server))
 
 (defn- settings-out [args]
   (mt/with-current-user (mt/user->id :crowberto)
@@ -59,7 +59,8 @@
     (is (= #{} (set/difference (set (vals disclosure/text-settings)) disclosure/disclosures)))))
 
 (deftest every-setting-line-saves-nothing-test
-  (testing "the line of each setting that the tool reads runs no `:init` and no getter that saves a value"
+  (testing "the line of each setting that the tool reads saves nothing that a page that an admin opens does not save"
+    (mt/user-http-request :crowberto :get 200 "session/properties")
     (let [before (t2/select-fn-set :key :model/Setting)
           lines  (mapv #(#'doctor.settings/setting-line % false) (vals (#'doctor.settings/readable-settings)))]
       (is (every? #(str/starts-with? % "- ") lines))
@@ -103,6 +104,8 @@
                (plain-line :notification-link-base-url)))))))
 
 (deftest value-in-effect-test
+  (testing "a value that a getter computes when nothing sets the setting"
+    (is (re-find #"^- search-engine = [a-z-]+; computed by Metabase$" (plain-line :search-engine))))
   (testing "a getter that computes another value than the saved one"
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
@@ -116,6 +119,14 @@
           (is (= (str "- jwt-enabled = false; saved in Metabase; the stored value is \"true\", but the license has no "
                       "`sso-jwt` feature, so Metabase uses the default")
                  (plain-line :jwt-enabled))))))))
+
+(deftest git-sync-type-test
+  (testing "the git sync type shows without a call to the git remote, so also when nothing can reach it"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url  "https://git.invalid/acme/metabase.git"
+                                         git-sync-type :read-write]
+        (is (= "- git-sync-type = read-write; saved in Metabase"
+               (plain-line :git-sync-type)))))))
 
 (deftest withheld-and-pointer-test
   (let [out (settings-out {:keys ["custom-geojson" "saml-identity-provider-certificate"]})]
