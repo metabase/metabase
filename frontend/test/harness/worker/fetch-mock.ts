@@ -3,56 +3,11 @@
 // under jest, and a little stricter where node:test's scheduling differs.
 import { createRequire } from "node:module";
 
-import type { CallLog, FetchMock } from "fetch-mock";
-
-/**
- * Where the current test is. "between" lasts from one test's cleanup to the
- * next test's start.
- */
-type TestPhase =
-  | "init"
-  | "beforeEach"
-  | "body"
-  | "afterBody"
-  | "afterEach"
-  | "between";
-const PHASES_AFTER_BODY = new Set<TestPhase>([
-  "afterBody",
-  "afterEach",
-  "between",
-]);
-type MarkedCallLog = CallLog & { arrivedAfterBody?: boolean };
+import type { FetchMock } from "fetch-mock";
 
 const require = createRequire(import.meta.url);
 
 let fetchMock: FetchMock | null = null;
-let phase: TestPhase = "init";
-
-export function setTestPhase(next: TestPhase): void {
-  phase = next;
-}
-
-/**
- * The unmatched-route check in a setup file's afterEach reads the call
- * history. A request that was still in flight when the body finished can
- * reach fetch on either side of that check, by a few microtasks, and jest's
- * own overhead happens to put it after. Here the rule is explicit: an
- * unmatched call that reaches fetch after the body has finished is not this
- * test's call.
- */
-export function ignoreUnmatchedCallsAfterBody(): void {
-  const history = loadFetchMock().callHistory;
-  const recordCall = history.recordCall.bind(history);
-  history.recordCall = (callLog: MarkedCallLog) => {
-    callLog.arrivedAfterBody = PHASES_AFTER_BODY.has(phase);
-    recordCall(callLog);
-  };
-  const calls = history.calls.bind(history);
-  history.calls = (...args: Parameters<typeof calls>) =>
-    calls(...args).filter(
-      (callLog: MarkedCallLog) => callLog.route || !callLog.arrivedAfterBody,
-    );
-}
 
 /**
  * Work that outlives a test keeps fetching in the gap before the next test

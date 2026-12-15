@@ -38,7 +38,6 @@ import {
   dropUnmatchedCalls,
   flushAndRemoveRoutes,
   removeRoutes,
-  setTestPhase,
 } from "./fetch-mock.ts";
 import { logFile } from "./file-log.ts";
 import {
@@ -499,7 +498,6 @@ async function runHooksAndBody(
 ): Promise<Failure | null> {
   let failure = await runBeforeEachAndBody(test, hooks.beforeEach);
   await yieldMicrotaskTurnsBeforeAfterEach();
-  setTestPhase("afterEach");
   for (const fn of hooks.afterEach) {
     // A hook that never settles would skip every cleanup after it, and the
     // routes and timers it leaves behind would fail the following tests.
@@ -509,10 +507,7 @@ async function runHooksAndBody(
       failure ??= { error };
     }
   }
-  tryTo(() => {
-    removeRoutes();
-    setTestPhase("between");
-  });
+  tryTo(removeRoutes);
   return failure;
 }
 
@@ -542,22 +537,18 @@ async function runBeforeEachAndBody(
 ): Promise<Failure | null> {
   try {
     tryTo(clearCallHistory);
-    setTestPhase("beforeEach");
     for (const fn of beforeEach) {
       await runHook(fn);
     }
     tryTo(dropUnmatchedCalls);
-    setTestPhase("body");
     const body = test.fn ?? (() => {});
     await withDeadline(
       () => invokeTestFunction(body, "test"),
       test.timeoutMs ?? defaultTestTimeoutMs(),
       "test",
     );
-    setTestPhase("afterBody");
     return null;
   } catch (error) {
-    setTestPhase("afterBody");
     // A body that ran out of time keeps running. Under a fake clock that
     // advances in real time it also keeps allocating, so its timers go and
     // the real clock comes back before the next test. Any other failure
