@@ -16,26 +16,14 @@ const removeSummary = (query: Lib.Query, stageIndex: number) =>
   );
 
 /**
- * Leaves what defines the rows that stats are computed from. The comments
- * show what is left after each step of
- *
- *   SELECT * FROM (
- *     SELECT month, count(*) FROM orders
- *     WHERE total > 10
- *     GROUP BY month ORDER BY month LIMIT 100
- *   ) WHERE count > 5
+ * Leaves what defines the rows of the stage: drops the later stages, the
+ * sort, the limit and the summary
  */
 export const getStatsBaseQuery = (
   query: Lib.Query,
   stageIndex: number,
 ): Lib.Query => {
-  // later stages work on the result of this one, not on its rows:
-  //   SELECT month, count(*) FROM orders
-  //   WHERE total > 10
-  //   GROUP BY month ORDER BY month LIMIT 100
   const stageQuery = dropStagesAfter(query, stageIndex);
-  // the sort, the limit and the summary only shape the result:
-  //   SELECT * FROM orders WHERE total > 10
   return removeSummary(
     Lib.limit(Lib.removeOrderBys(stageQuery, stageIndex), stageIndex, null),
     stageIndex,
