@@ -160,19 +160,6 @@
            (filter #(or (nil? (:user_id %))
                         (= (recipient-tenant-id @id->tenant-id %) caller-tenant-id)))))))
 
-(defn- payload-readable?
-  "Whether the current user may read the notification's payload.
-   [[models.notification/current-user-can-read-payload?]] has no `:notification/dashboard` clause
-   (its `case` throws on one), and a migrated dashboard row has no payload to check against: no
-   payload table stands behind `:payload_id`, and the `:payload` batched hydration only has a
-   `:notification/card` branch, so `:payload` hydrates nil. With no dashboard reachable, the check
-   is superuser — the one caller who can read every dashboard — mirroring how
-   `:notification/system-event` is handled there."
-  [notification]
-  (if (= :notification/dashboard (:payload_type notification))
-    (mi/superuser?)
-    (models.notification/current-user-can-read-payload? notification)))
-
 (defn redact-notification
   "`notification`, hydrated, with handler recipients redacted for the current user the way
    `/api/pulse` redacts them. A caller who can read the notification only as its creator or
@@ -180,7 +167,7 @@
    recipients are filtered by [[visible-recipients]]."
   [notification]
   (let [strip? (and (#{:notification/card :notification/dashboard} (:payload_type notification))
-                    (not (payload-readable? notification)))]
+                    (not (models.notification/current-user-can-read-payload? notification)))]
     (update notification :handlers
             (fn [handlers]
               (let [id->tenant-id (delay (lookup-recipient-tenant-ids (mapcat :recipients handlers)))]

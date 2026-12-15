@@ -163,15 +163,27 @@
   "A function of a notification, whether the current user can read its payload, with the Cards of the payloads of
   `notifications` read together."
   [notifications]
-  (let [card-ids       (into #{}
-                             (comp (filter #(= :notification/card (:payload_type %)))
-                                   (keep #(-> % :payload :card_id)))
-                             notifications)
-        readable-cards (into #{} (map :id) (when (seq card-ids) (mi/readable (notification.db/cards card-ids))))]
+  (let [card-ids            (into #{}
+                                  (comp (filter #(= :notification/card (:payload_type %)))
+                                        (keep #(-> % :payload :card_id)))
+                                  notifications)
+        readable-cards      (into #{} (map :id) (when (seq card-ids) (mi/readable (notification.db/cards card-ids))))
+        dashboard-ids       (into #{}
+                                  (comp (filter #(= :notification/dashboard (:payload_type %)))
+                                        (keep #(-> % :payload :dashboard_id)))
+                                  notifications)
+        readable-dashboards (into #{} (map :id)
+                                  (when (and (seq dashboard-ids) (not (mi/superuser?)))
+                                    (mi/readable (notification.db/dashboards dashboard-ids))))]
     (fn [notification]
       (case (:payload_type notification)
         :notification/card
         (contains? readable-cards (-> notification :payload :card_id))
+
+        ;; a payload that is missing (no notification_dashboard row) is readable by a superuser only
+        :notification/dashboard
+        (or (mi/superuser?)
+            (contains? readable-dashboards (-> notification :payload :dashboard_id)))
 
         :notification/system-event
         (mi/superuser?)
@@ -218,10 +230,38 @@
                                 (current-user-is-creator? notification)
                                 (contains? recipient-ids (:id notification)))))))))
 
+(defn- dashcards-permitted?
+  "Whether the current user can read the Card of each of `dashcards`, and download the results of those that attach
+  a CSV or XLSX, the Cards read together."
+  [dashcards]
+  (let [card-ids (into #{} (keep :card_id) dashcards)]
+    (or (empty? card-ids)
+        (let [cards    (notification.db/cards card-ids)
+              readable (mi/readable cards)
+              id->card (m/index-by :id cards)
+              queries  (into [] (comp (filter #(or (:include_csv %) (:include_xls %)))
+                                      (map #(:dataset_query (id->card (:card_id %)))))
+                             dashcards)]
+          (and (= (count readable) (count card-ids))
+               (every? #(and % (not= % :no))
+                       (perms/download-perms-levels queries (mi/current-user-id))))))))
+
+(defn- added-dashcards
+  "The `:dashboard_subscription_dashcards` of the dashboard payload of `merged` that its `existing` notification does
+  not hold, by card and attachments."
+  [existing merged]
+  (when (= :notification/dashboard (:payload_type merged))
+    (let [dashcard-key (fn [dashcard] (-> dashcard (select-keys [:card_id :include_csv :include_xls])
+                                          (update :include_csv boolean) (update :include_xls boolean)))
+          held         (into #{} (map dashcard-key) (-> existing :payload :dashboard_subscription_dashcards))]
+      (into [] (remove #(contains? held (dashcard-key %))) (-> merged :payload :dashboard_subscription_dashcards)))))
+
 (defmethod mi/can-create? :model/Notification
   [_ notification]
   (or (mi/superuser?)
       (and (current-user-can-read-payload? notification)
+           (dashcards-permitted? (when (= :notification/dashboard (:payload_type notification))
+                                   (-> notification :payload :dashboard_subscription_dashcards)))
            ;; if advanced-permissions is enabled, we require users to have subscription permissions.
            (or (not (premium-features/enable-advanced-permissions?))
                (perms/current-user-has-application-permissions? :subscription)))))
@@ -239,9 +279,12 @@
                          (mi/can-write? instance)))
         readable? (payload-readable-fn (when-not (mi/superuser?)
                                          (into [] (comp (filter allowed?) (map #(merge % changes))) notifications)))]
-    (every? #(and (allowed? %)
-                  (or (mi/superuser?) (readable? (merge % changes))))
-            notifications)))
+    (and (every? #(and (allowed? %)
+                       (or (mi/superuser?) (readable? (merge % changes))))
+                 notifications)
+         (or (mi/superuser?)
+             (not (contains? changes :payload))
+             (dashcards-permitted? (mapcat #(added-dashcards % (merge % changes)) notifications))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Notification :can_write]
   "Whether the current user writes each of `notifications`: a superuser, or the creator with subscription permissions
