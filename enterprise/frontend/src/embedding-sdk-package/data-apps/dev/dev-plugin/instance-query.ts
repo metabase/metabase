@@ -1,3 +1,6 @@
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the Node config bundle of the dev server runs this, not the package's browser bundle
+import { isObject } from "metabase-types/guards";
+
 import {
   DATA_APP_MB_API_KEY_ENV,
   DATA_APP_MB_URL_ENV,
@@ -11,9 +14,6 @@ type InstanceQueryOptions = {
   apiKey: string | undefined;
   query: unknown;
 };
-
-const isQuery = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 const isRedirect = (status: number) => status >= 300 && status < 400;
 
@@ -62,7 +62,7 @@ export async function toInstanceQuery({
 
   const body: unknown = await response.json();
 
-  if (!isQuery(body) || !isQuery(body.query)) {
+  if (!isObject(body) || !isObject(body.query)) {
     throw new Error("The instance returned no query.");
   }
 

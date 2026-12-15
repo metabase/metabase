@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { load as parseYaml } from "js-yaml";
+import { parseYamlFile } from "../config/read-manifest";
 
 type Entity = Record<string, unknown>;
 
@@ -33,16 +33,6 @@ const listEntityFiles = (folder: string): string[] =>
         .map((file) => path.join(folder, file))
     : [];
 
-const parseEntityFile = (file: string, contents: string): unknown => {
-  try {
-    return parseYaml(contents);
-  } catch (error) {
-    throw new Error(
-      `Could not parse ${file}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-};
-
 const findEntity = (
   files: string[],
   entityId: string,
@@ -51,7 +41,7 @@ const findEntity = (
     const contents = fs.readFileSync(file, "utf8");
 
     if (contents.includes(entityId)) {
-      const entity = parseEntityFile(file, contents);
+      const entity = parseYamlFile(file, contents);
 
       if (isEntity(entity) && entity.entity_id === entityId) {
         return { file, entity };
