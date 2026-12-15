@@ -1,0 +1,324 @@
+import userEvent from "@testing-library/user-event";
+
+import { act, screen, waitFor, within } from "__support__/ui";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+
+import {
+  CLOSE_MODAL_TITLE,
+  getClauseNames,
+  getFilterStep,
+  openClause,
+  queryEditor,
+  run,
+  setup,
+  typeFormula,
+} from "./custom-filter-and-summary-setup";
+
+registerVisualizations();
+
+describe("Notebook > custom filter editor", () => {
+  it("should open a custom filter in the inline editor with its formula", async () => {
+    setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+
+    expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
+    expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
+    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Open list of expressions" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should mark a standard filter that Custom Expression opens in the inline editor", async () => {
+    setup();
+
+    await userEvent.click(
+      within(getFilterStep()).getByText("Quantity is greater than 2"),
+    );
+    await userEvent.click(await screen.findByLabelText("Back"));
+    await userEvent.click(await screen.findByText(/Custom expression/i));
+
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toBeInTheDocument();
+    const quantityPill = within(getFilterStep())
+      .getAllByTestId("notebook-cell-item")
+      .find((item) => item.textContent === "Quantity is greater than 2");
+    expect(quantityPill).toHaveAttribute("aria-current", "true");
+  });
+
+  it("should keep the popover for a standard filter", async () => {
+    setup();
+
+    await userEvent.click(
+      within(getFilterStep()).getByText("Quantity is greater than 2"),
+    );
+
+    expect(await screen.findByTestId("clause-popover")).toBeInTheDocument();
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should preview on Run, and apply only the edited filter once on Done", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    const doneButton = await run();
+
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(doneButton);
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      filters: [originalNames.filters[0], "Subtotal + Tax is greater than 200"],
+    });
+  });
+
+  it("should show the applied formula when the filter is opened again", async () => {
+    setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await userEvent.click(await run());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+
+    const reopenedInput = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 200",
+    );
+    expect(reopenedInput).toHaveValue("[Subtotal] + [Tax] > 200");
+  });
+
+  it("should run the formula on Mod+Enter", async () => {
+    setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+    expect(
+      await screen.findByRole("button", { name: "Done" }),
+    ).toBeInTheDocument();
+  });
+
+  it("should show an error for a formula that isn't a filter, and keep the question", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax]");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(input).toHaveValue("[Subtotal] + [Tax]");
+    expect(
+      screen.queryByRole("button", { name: "Done" }),
+    ).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should clear the error when the same formula runs after the query gains its column", async () => {
+    const { changeHostQuery } = setup();
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Doubled] > 1");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    changeHostQuery((query) =>
+      Lib.expression(query, 0, "Doubled", Lib.expressionClause("+", [1, 1])),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Done" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("should ask before Escape discards a changed formula, and keep the question", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await userEvent.keyboard("{Escape}");
+
+    expect(await screen.findByText(CLOSE_MODAL_TITLE)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" }),
+    );
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should close an emptied filter on Cancel and keep its formula", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+    expect(
+      within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
+    ).toBeInTheDocument();
+  });
+
+  it("should keep a changed formula when its open pill is clicked after another step changes", async () => {
+    const { changeHostQuery } = setup();
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    changeHostQuery((query) => {
+      const [, , , totalSum] = Lib.aggregations(query, 0);
+      return Lib.removeClause(query, 0, totalSum);
+    });
+    await userEvent.click(
+      within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
+    );
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
+      "[Subtotal] + [Tax] > 200",
+    );
+  });
+
+  it("should ask before removing a filter whose formula has changes", async () => {
+    const { onUpdateQuestion, getUpdatedQuery } = setup();
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Remove Subtotal + Tax is greater than 100",
+      }),
+    );
+    expect(await screen.findByText(CLOSE_MODAL_TITLE)).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" }),
+    );
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Quantity is greater than 2",
+    ]);
+  });
+
+  it("should close the editor when its filter is removed", async () => {
+    const { getUpdatedQuery } = setup();
+
+    await openClause(getFilterStep(), "Subtotal + Tax is greater than 100");
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Remove Subtotal + Tax is greater than 100",
+      }),
+    );
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Quantity is greater than 2",
+    ]);
+  });
+});
+
+describe("Notebook > new custom filter", () => {
+  it("should add a custom filter from the step once on Done, and drop a removed draft", async () => {
+    const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove New filter" }),
+    );
+    expect(queryEditor()).not.toBeInTheDocument();
+
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(within(getFilterStep()).getByText("New filter")).toBeInTheDocument();
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "[Discount] > 0");
+    await userEvent.click(await run());
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      filters: [...originalNames.filters, "Discount is greater than 0"],
+    });
+  });
+});
+
+describe("Notebook > custom filter pills from the keyboard", () => {
+  it("should open a custom filter on Enter, mark the open pill, and focus it again on close", async () => {
+    setup();
+
+    const filterPill = within(getFilterStep()).getByRole("group", {
+      name: "Subtotal + Tax is greater than 100",
+    });
+    expect(filterPill).toHaveAccessibleDescription(
+      "Press Enter or Space to edit the formula",
+    );
+    act(() => filterPill.focus());
+    await userEvent.keyboard("{Enter}");
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toHaveValue("[Subtotal] + [Tax] > 100");
+    expect(filterPill).toHaveAttribute("aria-current", "true");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(filterPill).toHaveFocus();
+  });
+
+  it("should remove a custom filter with its own button", async () => {
+    const { getUpdatedQuery } = setup();
+
+    const removeButton = within(getFilterStep()).getByRole("button", {
+      name: "Remove Subtotal + Tax is greater than 100",
+    });
+    act(() => removeButton.focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(getClauseNames(getUpdatedQuery()).filters).toEqual([
+      "Quantity is greater than 2",
+    ]);
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+});
