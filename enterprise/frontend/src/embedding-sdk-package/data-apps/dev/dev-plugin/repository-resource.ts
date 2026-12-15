@@ -104,7 +104,8 @@ type ReadRepositoryResourceOptions = {
 };
 
 /**
- * The question or implicit action with `entityId` that the published app may run: one of the app's collection.
+ * The question or implicit action with `entityId`. It must be in the app's collection, since the published app runs
+ * only the questions and actions there.
  */
 export async function readRepositoryResource({
   collectionsPath,
