@@ -4711,6 +4711,7 @@
            sso.auth-identity
            task.history
            users
+           users.tenants
            util
            util.config
            warehouses
