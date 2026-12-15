@@ -17,6 +17,7 @@ import {
 import * as Lib from "metabase-lib";
 import type { IconName } from "metabase-types/api";
 
+import E from "../../explorer_v3/Explorer.module.css";
 import {
   type BarItem,
   DROPDOWN_WIDTH,
@@ -427,7 +428,7 @@ export function PillExpressionStep({
           }}
         />
       </Popover.Target>
-      <Popover.Dropdown p={0}>
+      <Popover.Dropdown p={0} className={E.dropdown}>
         <SuggestionList
           items={matches}
           highlight={list.highlight}
@@ -588,7 +589,6 @@ function itemsFor(
     {
       id: "agg:count",
       label: "Count",
-      description: "of rows",
       icon: "sum",
       section: "Summaries",
       sectionIcon: "sum",
@@ -597,7 +597,6 @@ function itemsFor(
       (fn): BarItem => ({
         id: `fn:${fn}`,
         label: FUNCTIONS[fn].label,
-        description: "of a column or calculation",
         icon: "sum",
       }),
     ),
