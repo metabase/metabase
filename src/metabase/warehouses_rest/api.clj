@@ -1126,7 +1126,8 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
-  "Trigger a manual update of the schema metadata for this `Database`."
+  "Trigger a manual update of the schema metadata for this `Database`. In a remote sync worktree other than the default
+  one that has a workspace for it, describe the worktree's copies of its tables instead."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
@@ -1144,7 +1145,8 @@
       (do
         (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
         (analytics/track-event! :snowplow/simple_event {:event "database_manual_sync" :target_id id})
-        (sync/schedule-database-sync! (u/the-id db))
+        (when-not (sync/sync-worktree-copies-in-background! (u/the-id db) nil)
+          (sync/schedule-database-sync! (u/the-id db)))
         {:status :ok}))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API

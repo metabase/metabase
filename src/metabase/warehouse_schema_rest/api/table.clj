@@ -513,7 +513,8 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
-  "Trigger a manual update of the schema metadata for this `Table`."
+  "Trigger a manual update of the schema metadata for this `Table`. In a remote sync worktree other than the default
+  one that has a workspace for its Database, describe the worktree's copy of the table instead, if it has one."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [table    (api/check-404 (warehouse-schema-rest.db/table id))
@@ -534,5 +535,6 @@
                     e))]
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
-        (sync-schema-async! table api/*current-user-id*)
+        (when-not (sync/sync-worktree-copies-in-background! (:db_id table) table)
+          (sync-schema-async! table api/*current-user-id*))
         {:status :ok}))))
