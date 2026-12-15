@@ -283,24 +283,11 @@
       (is (nil? (doctor.docs/read-doc "troubleshooting-guide/sync.md"))))))
 
 (deftest ^:parallel repo-docs-test
-  (testing "from source, the doctor reads the repo's docs/ without the developers guide"
+  ;; Only the pages that a doctor skill lists: `docs/util/check-links.sh src` checks them on each PR, so a docs change
+  ;; that moves one fails in its own PR. The fixtures above test the parser.
+  (testing "from source, the doctor reads the repo's docs/"
     (is (doctor.docs/available?))
-    (is (some #(= "troubleshooting-guide/sync-fingerprint-scan.md" (:path %))
-              (doctor.docs/search "sync fingerprint scan")))
-    (is (str/includes? (:text (doctor.docs/read-doc "troubleshooting-guide/sync-fingerprint-scan.md#syncing"))
-                       "## Syncing"))
-    (is (nil? (doctor.docs/read-doc "developers-guide/start.md"))))
-  (testing "edge cases of the real docs: subsections, page plans, snippet includes, snippets that are not pages"
-    (is (str/includes? (:text (doctor.docs/read-doc
-                               "troubleshooting-guide/permissions.md#troubleshooting-data-permissions"))
-                       "### Row and column permissions"))
-    (is (str/starts-with? (:text (doctor.docs/read-doc
-                                  "people-and-groups/saml-google.md#filling-out-the-metabase-saml-form"))
-                          "> Google SAML authentication is only available on Pro and Enterprise plans."))
-    (is (str/includes? (:text (doctor.docs/read-doc
-                               "embedding/browser-reference.md#web-component-metabase-browser-attributes"))
-                       "`collection-page-size`"))
-    (is (nil? (doctor.docs/read-doc "embedding/sdk/api/snippets/CollectionBrowserProps.md")))))
+    (is (some? (:text (doctor.docs/read-doc "troubleshooting-guide/sync-fingerprint-scan.md"))))))
 
 (deftest ^:parallel plans-blockquote-test
   (with-docs {"config.md"  (str/join "\n" ["# Config"

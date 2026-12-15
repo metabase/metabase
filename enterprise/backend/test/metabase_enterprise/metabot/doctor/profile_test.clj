@@ -132,10 +132,14 @@
   (testing "each docs page that a doctor skill lists is a page of the docs, and each `#anchor` is a section of it"
     (let [pages (for [skill   (skills/all-skills)
                       :when   (= [:doctor] (:profiles skill))
-                      [_ page] (re-seq #"(?m)^- ([\w./-]+\.md(?:#[\w-]+)?)\s*$" (:body skill))]
+                      [_ page] (re-seq #"(?m)^- (\S+\.(?:md|html)(?:#[\w-]+)?)\s*$" (:body skill))]
                   [(:id skill) page])]
       (is (seq pages))
       (doseq [[id page] pages]
+        ;; `docs/util/check-links.sh src` checks the metabase.com/docs/latest URLs of `src` against `docs/` on each
+        ;; PR, also on a PR that changes only the docs.
+        (is (str/starts-with? page "https://www.metabase.com/docs/latest/")
+            (str id ": " page " is not a metabase.com/docs/latest URL"))
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
 

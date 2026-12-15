@@ -18,6 +18,7 @@
                     (and (re-matches #"bundled-docs/.+\.md" path)
                          (.isFile file)))
                   files))
+      ;; A doctor skill lists this page, so `docs/util/check-links.sh src` fails the docs PR that moves it.
       (is (some #(= "bundled-docs/troubleshooting-guide/sync-fingerprint-scan.md" (first %)) files)))))
 
 (deftest ^:parallel other-editions-get-no-docs-test
