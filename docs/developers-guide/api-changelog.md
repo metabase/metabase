@@ -34,8 +34,16 @@ summary: Breaking changes to the Metabase API, listed by release.
   `404 Not Found`. Use the MCP server at `/api/metabase-mcp` instead. The settings `deprecated-agent-api-enabled?` and
   `agent-api-enabled?` are removed: `GET /api/session/properties` no longer returns `deprecated-agent-api-enabled?`,
   `GET` and `PUT /api/setting/:key` treat both keys as unknown settings, and the env vars
-  `MB_DEPRECATED_AGENT_API_ENABLED` and `MB_AGENT_API_ENABLED` have no effect. The OAuth server no longer advertises the
-  scopes of the Agent API endpoints, for example `agent:search` and `agent:question:create`, in `scopes_supported`.
+  `MB_DEPRECATED_AGENT_API_ENABLED` and `MB_AGENT_API_ENABLED` have no effect.
+
+- The OAuth server no longer advertises the scopes of the Agent API endpoints, for example `agent:search` and
+  `agent:question:create`, in `scopes_supported`. No endpoint accepts these scopes. A client registration or token
+  from before 0.67 that holds one stays valid, and the scope gives no access. Eleven of them are no longer registered
+  scopes: `agent:query`, `agent:query:construct`, `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`,
+  `agent:question:update`, `agent:question:execute`, `agent:metric:create`, `agent:metric:update`,
+  `agent:dashboard:update` and `agent:collection:create`. `POST /oauth/register` refuses a `scope` that names one with
+  `invalid_client_metadata`. `GET /oauth/authorize` and a refresh that names a `scope` drop them from the grant, and
+  return `invalid_scope` when no other scope is requested.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,

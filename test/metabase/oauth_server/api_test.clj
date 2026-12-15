@@ -263,7 +263,8 @@
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (doseq [scope ["*" "agent:*" "bogus" "agent:content:read *" "agent:ü\"x\\"]]
+        ;; `agent:query:execute` is a scope of the Agent API removed in 0.67, no longer registered
+        (doseq [scope ["*" "agent:*" "bogus" "agent:content:read *" "agent:ü\"x\\" "agent:query:execute"]]
           (testing (pr-str scope)
             (let [before   (t2/count :model/OAuthClient)
                   response (register-client! {:redirect_uris ["https://example.com/callback"]
@@ -1948,6 +1949,11 @@
                   ["mb:full" "agent:question:create" "agent:table:read"]
                   "agent:table:read mb:full agent:question:create" nil
                   "mb:full agent:question:create" ["agent:table:read"]]
+                 ;; The client's stored scopes still hold it, so the request passes the client's ceiling. It is not
+                 ;; registered any more, so it is dropped, and it does not make this a REST request.
+                 ["a scope of the Agent API removed in 0.67, alongside an MCP scope and with no resource"
+                  ["agent:content:read" "agent:query:execute"] "agent:query:execute agent:content:read" nil
+                  "agent:content:read" ["agent:query:execute"]]
                  ["a resource indicator narrowing the survivors further"
                   ["agent:content:read" "agent:question:create" "agent:table:read"]
                   "agent:table:read agent:content:read agent:question:create"
@@ -2078,7 +2084,10 @@
             (doseq [[registered requested] [[["*"] "*"]
                                             [["agent:*"] "agent:*"]
                                             ;; shipped in v0.60-v0.61 and since removed, so older DCR clients hold it
-                                            [["agent:table:read"] "agent:table:read"]]
+                                            [["agent:table:read"] "agent:table:read"]
+                                            ;; scopes of the Agent API removed in 0.67
+                                            [["agent:query:execute" "agent:sql:execute"]
+                                             "agent:query:execute agent:sql:execute"]]
                     resource [nil (str site-url (mcp/mcp-canonical-path))]]
               (testing (pr-str {:requested requested :resource resource})
                 (let [client-id   (:client_id (create-test-client! {:scopes registered}))

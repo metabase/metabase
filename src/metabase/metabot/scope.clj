@@ -17,10 +17,13 @@
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Scope declarations
 ;;; ──────────────────────────────────────────────────────────────────
+;;
+;; A scope that only an endpoint of the Agent API (removed in 0.67) declared is not registered here any more, for
+;; example `agent:query:execute`. A stored OAuth client or token can still hold such a name. It gives no access: no
+;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope from a new
+;; grant.
 
 ;; SQL
-(api-scope/defscope agent-sql-construct "agent:sql:construct"
-  (deferred-tru "Construct SQL queries"))
 (api-scope/defscope agent-sql-create "agent:sql:create"
   (deferred-tru "Create SQL queries"))
 (api-scope/defscope agent-sql-edit "agent:sql:edit"
@@ -28,15 +31,9 @@
 (api-scope/defscope agent-sql-read "agent:sql:read"
   (deferred-tru "Read and clarify SQL queries"))
 
-;; Notebook / Query
+;; Notebook
 (api-scope/defscope agent-notebook-create "agent:notebook:create"
   (deferred-tru "Create notebook queries"))
-(api-scope/defscope agent-query "agent:query"
-  (deferred-tru "Construct and execute queries"))
-(api-scope/defscope agent-query-construct "agent:query:construct"
-  (deferred-tru "Construct queries"))
-(api-scope/defscope agent-query-execute "agent:query:execute"
-  (deferred-tru "Execute queries"))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Rationalized MCP v2 scopes (GHY-4225)
@@ -65,16 +62,6 @@
 ;; Question (saved cards)
 (api-scope/defscope agent-question-create "agent:question:create"
   (deferred-tru "Create saved questions"))
-(api-scope/defscope agent-question-update "agent:question:update"
-  (deferred-tru "Update saved questions"))
-(api-scope/defscope agent-question-execute "agent:question:execute"
-  (deferred-tru "Run saved questions"))
-
-;; Metric (saved metric cards)
-(api-scope/defscope agent-metric-create "agent:metric:create"
-  (deferred-tru "Create metrics"))
-(api-scope/defscope agent-metric-update "agent:metric:update"
-  (deferred-tru "Update metrics"))
 
 ;; Snippets
 (api-scope/defscope agent-snippets-read "agent:snippets:read"
@@ -93,20 +80,8 @@
 ;; Dashboard
 (api-scope/defscope agent-dashboard-create "agent:dashboard:create"
   (deferred-tru "Create dashboards"))
-(api-scope/defscope agent-dashboard-update "agent:dashboard:update"
-  (deferred-tru "Update dashboards"))
 (api-scope/defscope agent-dashboard-subscribe "agent:dashboard:subscribe"
   (deferred-tru "Subscribe to dashboard alerts"))
-
-;; Collection
-;; `create` still gates the v1 `create_collection` endpoint; tokens carry the literal string, so it
-;; can never be renamed away. The v2 surface gates on `agent:content:write` instead.
-(api-scope/defscope agent-collection-create "agent:collection:create"
-  (deferred-tru "Create collections"))
-
-;; SQL execution (MCP execute_sql tool, distinct from execute_query)
-(api-scope/defscope agent-sql-execute "agent:sql:execute"
-  (deferred-tru "Execute raw SQL queries"))
 
 ;; Document
 (api-scope/defscope agent-document-read "agent:document:read"
@@ -232,7 +207,6 @@
    :permission/metabot-nlq            #{"agent:notebook:*"
                                         "agent:query:*"
                                         "agent:question:*"
-                                        "agent:metric:*"
                                         "agent:timelines:*"
                                         "agent:explorations:*"
                                         "agent:content:read"}
@@ -245,7 +219,6 @@
                                         "agent:alert:*"
                                         "agent:delivery:*"
                                         "agent:timelines:*"
-                                        "agent:collection:*"
                                         "agent:content:*"}})
 
 (def always-granted-scopes

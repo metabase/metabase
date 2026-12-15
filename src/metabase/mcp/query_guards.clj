@@ -160,8 +160,8 @@
 (defn reject-native-query!
   "Throw a 400 if `query-map` is a native query.
 
-  The MBQL execution paths are gated by the MBQL-execution scopes (`agent:query` /
-  `agent:query:execute`), not `agent:sql:execute`. The opaque base64 payloads they accept (a
+  The MBQL execution paths are gated by the MBQL-execution scope `agent:query:run`, not
+  `agent:sql:run`. The opaque base64 payloads they accept (a
   query_handle, a continuation token) could carry a native query — legacy top-level `:type :native`
   or an MBQL 5 native stage; allowing either would let a token without the SQL-execution scope run
   raw SQL, defeating the scope split and bypassing the execute-sql kill switch. Force native
@@ -222,8 +222,8 @@
       ;; would leak that config bit — an unauthorized caller could tell `mcp-execute-sql-enabled`'s
       ;; state apart by which 403 message it got back.
       (let [token-scopes (:token-scopes claims)]
-        ;; Exact match on the MCP scope: wildcards, the unrestricted sentinel, and v1's agent:sql:execute are not
-        ;; MCP scopes, so none of them stands in for agent:sql:run.
+        ;; Exact match on the MCP scope: wildcards, the unrestricted sentinel, and agent:sql:execute of the removed
+        ;; Agent API are not MCP scopes, so none of them stands in for agent:sql:run.
         (when-not (contains? token-scopes metabot.scope/agent-sql-run)
           (throw (ex-info (str "Running raw SQL requires the " metabot.scope/agent-sql-run
                                " scope, which this client was not granted.")
