@@ -28,6 +28,14 @@
       (is (= [{:path [:stages 0 :joins 0 :stages 1 :limit], :reason :join-source}]
              (diagnostics (assoc table :joins [(join table {:limit 3})])))))))
 
+(deftest ^:parallel nested-join-source-test
+  (let [inner (assoc table :joins [{:stages [(assoc summary :limit 3)]}])
+        outer (assoc table :joins [{:stages [inner]}])]
+    (is (= [{:path [:stages 0 :joins 0 :stages 0 :joins],                          :reason :join-source}
+            {:path [:stages 0 :joins 0 :stages 0 :joins 0 :stages 0 :aggregation], :reason :join-source}
+            {:path [:stages 0 :joins 0 :stages 0 :joins 0 :stages 0 :limit],       :reason :join-source}]
+           (diagnostics outer)))))
+
 (deftest ^:parallel later-stage-fields-test
   (let [projection {:fields [[:field {} 2]]}]
     (is (empty? (diagnostics (merge table projection))))

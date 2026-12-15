@@ -58,7 +58,12 @@ export function notebookAllowsStep(
   stageIndex: number,
   clauseType: ClauseType,
 ): boolean {
-  return ML.notebook_allows_step(query, stageIndex, clauseType);
+  const allowed: unknown = ML.notebook_allows_step(
+    query,
+    stageIndex,
+    clauseType,
+  );
+  return allowed === true;
 }
 
 export function stageIndexes(query: Query): number[] {

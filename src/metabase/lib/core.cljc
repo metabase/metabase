@@ -1636,6 +1636,7 @@
   orderable-columns]
  [lib.notebook
   hidden-clauses
+  single-row-summary?
   step-restriction]
  [lib.normalize
   normalize

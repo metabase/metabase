@@ -54,27 +54,35 @@
 
 (defn- join-source-issues [stage path]
   ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
-  (for [[j join]   (map-indexed vector (:joins stage))
-        [i source] (map-indexed vector (:stages join))
-        clause     (sort (lib.stage.util/stage-clause-keys source))]
-    {:path   (conj path :joins j :stages i clause)
-     :reason :join-source}))
+  (mapcat identity
+          (for [[j join]   (map-indexed vector (:joins stage))
+                [i source] (map-indexed vector (:stages join))
+                :let       [source-path (conj path :joins j :stages i)]]
+            (concat (for [clause (sort (lib.stage.util/stage-clause-keys source))]
+                      {:path   (conj source-path clause)
+                       :reason :join-source})
+                    (join-source-issues source source-path)))))
 
+;; A window can depend on sort order and return multiple rows. Saved aggregations can expand into windows.
 (defn- window-or-saved-aggregation? [expression]
   (or (lib.schema.aggregation/window-aggregation-expression? expression)
       (match/match-one expression [#{:metric :measure} _ _] true)))
+
+(defn single-row-summary?
+  "Whether an ungrouped summary stage is known to return at most one row."
+  [stage]
+  (and (ungrouped-summary? stage)
+       (not (some window-or-saved-aggregation? (concat (:aggregation stage) (:expressions stage))))))
 
 (defn- redundant-clause? [stage clause reason]
   (case reason
     ;; The query processor drops field selections in summarizing stages.
     :later-stage-fields (or (seq (:aggregation stage)) (seq (:breakout stage)))
-    ;; A window can depend on sort order and return more than one row. Saved aggregations can expand into windows.
-    :ungrouped-summary  (and (case clause
+    :ungrouped-summary  (and (single-row-summary? stage)
+                             (case clause
                                :order-by true
                                :limit    (pos-int? (:limit stage))
-                               false)
-                             (not (some window-or-saved-aggregation?
-                                        (concat (:aggregation stage) (:expressions stage)))))
+                               false))
     false))
 
 (mu/defn hidden-clauses :- [:sequential [:map

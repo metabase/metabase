@@ -1283,7 +1283,7 @@
            :ungrouped-summary " The notebook does not show this step on a summary with no grouping columns."
            nil)
          (when (= :remove-clause rewrite)
-           " Safe rewrite: remove only this clause. It does not affect the result."))))
+           " Safe rewrite: Removing only this clause preserves the result."))))
 
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
@@ -1515,21 +1515,28 @@
     :queries                [(structured->query-data structured)]
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
-(def ^:private notebook-warnings-lead
-  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Apply only "
-       "changes explicitly marked Safe rewrite, then rebuild the query with those changes. Keep every other clause "
-       "and the working query if no safe rewrite is listed. Tell the user which limitations remain. "
+(defn- notebook-warning-instructions [chart-emitted?]
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. "
+       (if chart-emitted?
+         (str "Keep this query because its chart has already been emitted. "
+              "Do not rebuild the query to address these notes. Tell the user which parts they cannot edit. ")
+         (str "Apply only changes explicitly marked Safe rewrite, then rebuild the query with those changes. "
+              "Keep every other clause and the working query if no safe rewrite is listed. "
+              "Tell the user which limitations remain. "))
        "Do not save a question to work around a limitation unless the user asks."))
 
 (defn notebook-query-output
-  "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
-  [result-xml instruction-text warnings]
-  (str "<result>\n" result-xml "\n</result>\n"
-       "<instructions>\n"
-       (te/lines instruction-text
-                 (when (seq warnings)
-                   ["" notebook-warnings-lead (map llm-shape/escape-xml-content warnings)]))
-       "\n</instructions>"))
+  "Wrap the rendered result and instructions for the model, including any XML-escaped notebook warnings.
+  When `:chart-emitted?` is true, the instructions tell the model to keep the delivered query."
+  ([result-xml instruction-text warnings]
+   (notebook-query-output result-xml instruction-text warnings nil))
+  ([result-xml instruction-text warnings {:keys [chart-emitted?]}]
+   (str "<result>\n" result-xml "\n</result>\n"
+        "<instructions>\n"
+        (te/lines instruction-text
+                  (when (seq warnings)
+                    ["" (notebook-warning-instructions chart-emitted?) (map llm-shape/escape-xml-content warnings)]))
+        "\n</instructions>")))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------
 
@@ -1603,7 +1610,8 @@
           {:output            (notebook-query-output
                                (structured->chart-xml structured (:chart-id chart) chart-type)
                                instruction-text
-                               (:notebook-warnings structured))
+                               (:notebook-warnings structured)
+                               {:chart-emitted? true})
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)
