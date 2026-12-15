@@ -408,15 +408,22 @@
   "A test query spec as callers write it, possibly with string or camelCase keys and without defaults, before parsing."
   [:map {:closed false, :description "an unparsed test query spec"}])
 
+(def ^:private spec-transformer
+  "Transformer that turns a spec as callers write it into the one its schema describes."
+  (mtx/transformer
+   mtx/json-transformer
+   (mtx/key-transformer {:decode #(-> % u/->kebab-case-en keyword)})
+   {:name :normalize}
+   mtx/strip-extra-keys-transformer
+   mtx/default-value-transformer))
+
 (def parse-query-spec
   "Parser for query-spec."
-  (mc/decoder [:ref ::lib.schema.test-spec/test-query-spec]
-              (mtx/transformer
-               mtx/json-transformer
-               (mtx/key-transformer {:decode #(-> % u/->kebab-case-en keyword)})
-               {:name :normalize}
-               mtx/strip-extra-keys-transformer
-               mtx/default-value-transformer)))
+  (mc/decoder [:ref ::lib.schema.test-spec/test-query-spec] spec-transformer))
+
+(def ^:private parse-stage-spec
+  "Parser for a stage of a query-spec that has no source."
+  (mc/decoder [:ref ::lib.schema.test-spec/test-stage-spec] spec-transformer))
 
 (mu/defn test-query :- ::lib.schema/query
   "Creates a query from a test query spec."
@@ -426,6 +433,12 @@
         source           (->> stages first :source (find-source metadata-providerable))
         query            (lib.query/query metadata-providerable source)]
     (reduce-kv append-stage-clauses query stages)))
+
+(mu/defn append-test-stage :- ::lib.schema/query
+  "Appends to `query` a stage with the clauses of `stage-spec`, a stage of a test query spec that has no source."
+  [query      :- ::lib.schema/query
+   stage-spec :- ::raw-spec]
+  (append-stage-clauses query (lib.query/stage-count query) (parse-stage-spec stage-spec)))
 
 (mu/defn- merge-template-tags :- ::lib.schema.template-tag/template-tags
   [inferred-template-tags :- ::lib.schema.template-tag/template-tags
