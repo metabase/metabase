@@ -1066,13 +1066,17 @@
       false)))
 
 (defn- default-absolute-datetime-units*
-  "Supply the unbucketed unit required by MBQL when a portable datetime literal omits it."
+  "Preserve the precision of a partial date when a portable datetime literal omits its unit."
   [form]
   (match/replace-all form
     [(op :guard (and (string? op) (= "absolute-datetime" (u/lower-case-en op))))
      #'map?
-     (literal :guard (and (string? literal) (parseable-temporal-literal? literal)))]
-    (conj &match "default")))
+     (literal :guard string?)]
+    (let [s (str/trim literal)]
+      (conj &match (cond
+                     (re-matches year-month-pattern s) "month"
+                     (re-matches year-pattern s)       "year"
+                     :else                              "default")))))
 
 (defn- truncation-units-for
   "The bucketing units a widened literal of this shape can carry.
@@ -3454,6 +3458,13 @@
 
 ;;; ----- E7: a temporal clause Pass 2.95 could not rewrite ----------------------------
 
+(defn- unencodable-datetime? [node comparison-operand?]
+  (match/matches? node
+                  [(op :guard (and (string? op) (= (u/lower-case-en op) "absolute-datetime")))
+                   #'map?
+                   (literal :guard (or (not (string? literal)) (parseable-temporal-literal? literal)))
+                   (unit :guard (or comparison-operand? (not= unit "default")))]))
+
 (defn- unencodable-temporal-clause-error!
   "Reject temporal clauses that the repair passes could not rewrite.
 
@@ -3484,11 +3495,14 @@
                     {:agent-error? true
                      :error        :unencodable-temporal-clause
                      :clause       node})))]
-    (match/match-one form
-      (:or [(op :guard (= (u/lower-case-en op) "absolute-datetime"))
-            #'map?
-            (literal :guard (or (not (string? literal)) (parseable-temporal-literal? literal)))
-            _]
+    (match/match-all form
+      ;; A default literal is a valid expression value. Only direct comparison operands need a range.
+      [(op :guard (or (= op "between") (contains? bucket-hoistable-heads op))) #'map? & operands]
+      (doseq [operand operands]
+        (when (unencodable-datetime? operand true)
+          (err operand)))
+
+      (:or (node :guard (unencodable-datetime? node false))
            [(op :guard (= (u/lower-case-en op) "during")) #'map? _ _ _]
            [(op :guard (= (u/lower-case-en op) "value")) {"unit" &truthy} _])
       (err &match))))

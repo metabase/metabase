@@ -234,12 +234,12 @@
   ;; whole-query argument against `::lib.schema/query`, so under test instrumentation it would throw a
   ;; raw "Invalid input" on an otherwise-malformed query (e.g. an `:offset` in `:expressions`) here,
   ;; pre-empting the friendlier not-runnable gate downstream. We only need to inspect literals, and
-  ;; matching a bare `[:absolute-datetime _ s _]` vector suffices — the same shape check the sibling
-  ;; `annotate-field-types` pass uses. Separate walks rather than one with several patterns:
+  ;; normalization can leave the head as a string when the literal fails the date schema.
+  ;; Separate walks rather than one with several patterns:
   ;; `match-many` does not descend into a form it matched, so a wrapped literal inside a comparison
   ;; has to be reached by a walk that did not match the comparison.
   (match/match-many pmbql-query
-    [:absolute-datetime _ (s :guard string?) _]
+    [#{:absolute-datetime "absolute-datetime"} #'map? (s :guard string?) _]
     (assert-parseable-temporal-literal! s))
   (match/match-many pmbql-query
     [:between _ ref lo hi]
