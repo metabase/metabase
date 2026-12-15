@@ -9,7 +9,7 @@
    [clojure.string :as str]
    [mage.color :as c]
    [mage.util :as u])
-  (:import [java.io File]))
+  (:import (java.io File)))
 
 (set! *warn-on-reflection* true)
 

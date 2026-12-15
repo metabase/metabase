@@ -165,6 +165,7 @@ config:
     git-sync-auto-import-rate: 5
     git-sync-branch: null
     git-sync-branch-read-only: false
+    git-sync-mark-official: true
     git-sync-task-time-limit-ms: 300000
     git-sync-timeout-seconds: 60
     git-sync-token: null
@@ -284,8 +285,6 @@ config:
     metabot-query-execution-enabled?: true
     metabot-quota-reached-message: You have reached your AI usage limit for the current period. Please contact your administrator.
     metabot-recent-views-enabled?: true
-    metabot-search-vector-k: 10
-    metabot-search-vector-selection: floor
     metabot-show-illustrations: true
     metabot-slack-signing-secret: null
     metabot-sql-execution-enabled?: true

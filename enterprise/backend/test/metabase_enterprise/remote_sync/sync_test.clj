@@ -12,11 +12,39 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(deftest has-synced-content-filter-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/Card])]
+    (mt/with-temp [:model/Collection collection {:is_remote_synced false}
+                   :model/Card       card       {:collection_id (:id collection)}]
+      (testing "content outside the synced scope does not count"
+        (is (false? (sync/has-synced-content?))))
+      (t2/update! :model/Collection :id (:id collection) {:is_remote_synced true})
+      (testing "content in the synced scope counts, even before Git sync is enabled"
+        (is (true? (sync/has-synced-content?))))
+      (t2/update! :model/Card :id (:id card) {:archived true})
+      (testing "archived content outside the synced filter does not count"
+        (is (false? (sync/has-synced-content?)))))))
+
+(deftest has-synced-content-default-filter-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/TransformTag :model/Glossary])]
+    (mt/with-temp [:model/Glossary _ {:term "Birds" :definition "Feathered friends"}]
+      (testing "models that sync every row count, including those after an empty model"
+        (is (true? (sync/has-synced-content?)))))))
+
+(deftest has-synced-content-built-ins-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/TransformTag])]
+    (testing "built-in tags do not count"
+      (is (false? (sync/has-synced-content?))))
+    (mt/with-temp [:model/TransformTag _ {:name "Birds"}]
+      (testing "custom tags count"
+        (is (true? (sync/has-synced-content?)))))))
 
 (deftest push-test
   (remote-sync.tu/with-repository [url]
@@ -215,9 +243,14 @@
       (fetch! [_] (protocol/fetch! repo))
       (branches [_] (protocol/branches repo))
       (default-branch [_] (protocol/default-branch repo))
+      (default-branch [_ settings] (protocol/default-branch repo settings))
       (version [_ branch] (protocol/version repo branch))
       (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
-      (create-branch! [_ branch version] (protocol/create-branch! repo branch version)))))
+      (create-branch! [_ branch version] (protocol/create-branch! repo branch version))
+      (check-connection [_] (protocol/check-connection repo))
+      (check-connection [_ settings] (protocol/check-connection repo settings))
+      (writable? [_] (protocol/writable? repo))
+      (keeps-history? [_] (protocol/keeps-history? repo)))))
 
 (deftest state-reads-only-files-app-db-lacks-test
   (remote-sync.tu/with-repository [url]
@@ -234,8 +267,9 @@
               other-yaml    (remote-sync.tu/read-file! url "main" other-path)
               _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
               read          (atom [])
-              state         (with-open [repo (remote-sync.tu/repository! url)]
-                              (sync/state (instrumented-repository! repo {:read read}) "main" v1))]
+              state         (remote-sync.tu/with-repository-settings [url]
+                              (with-open [repo (remote-sync.tu/repository!)]
+                                (sync/state (instrumented-repository! repo {:read read}) "main" v1)))]
           (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
             (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
           (testing "no YAML of app DB is read"
@@ -250,9 +284,10 @@
                      :model/Card       changed {:name "Changed card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)
               push!         (fn [write!]
-                              (with-open [repo (remote-sync.tu/repository! url)]
-                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
-                                            "main" v1 {:message "Push" :force? true})))]
+                              (remote-sync.tu/with-repository-settings [url]
+                                (with-open [repo (remote-sync.tu/repository!)]
+                                  (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
+                                              "main" v1 {:message "Push" :force? true}))))]
           (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
           (testing "row exported again between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/update-cards! [{:id (:id renamed) :name "Renamed meanwhile"}])))))

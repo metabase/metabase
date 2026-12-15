@@ -1549,7 +1549,167 @@
         "prefixItems" : [ {
           "const" : "median"
         }, {
-          "$ref" : "#/components/schemas/metabase.lib.schema.common.options"
+          "default" : { },
+          "description" : "`:percentile` and `:median` take `:percentile-type` (see [[::percentile-options.percentile-type]]) in addition to\n  the common options. Absent means `:continuous`.",
+          "type" : "object",
+          "properties" : {
+            "metabase.query-processor.util.add-alias-info/source-table" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common..add-alias-info.source-table"
+            },
+            "metabase.mcp.v2.query/keyset" : {
+              "type" : "boolean"
+            },
+            "qp/allow-coercion-for-columns-without-integer-qp.add.source-table" : {
+              "type" : "boolean"
+            },
+            "inherited-temporal-unit" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+            },
+            "database-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.driver.sql.query-processor/forced-alias" : {
+              "type" : "boolean"
+            },
+            "metabase.driver.sql.parameters.substitution/compiling-field-filter?" : {
+              "type" : "boolean"
+            },
+            "display-name" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "effective-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "base-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "lib/transformation-added-base-type" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.query-processor.util.add-alias-info/nfc-path" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "metabase.driver.sql.query-processor/add-cast" : {
+              "type" : "string"
+            },
+            "lib/uuid" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.uuid"
+            },
+            "percentile-type" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.aggregation..percentile-options.percentile-type"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "lib/expression-name" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            },
+            "metabase.query-processor.middleware.add-remaps/original-field-dimension-id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.dimension"
+            },
+            "metabase.driver.sqlserver/optimized-bucketing?" : {
+              "type" : "boolean"
+            },
+            "metabase.query-processor.middleware.add-remaps/new-field-dimension-id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.dimension"
+            },
+            "case-sensitive" : {
+              "type" : "boolean"
+            },
+            "lib/original-effective-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.query-processor.util.add-alias-info/source-alias" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.driver.sql.query-processor/wrap-in-case" : {
+              "type" : "boolean"
+            },
+            "metabase.query-processor.util.add-alias-info/desired-alias" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "lib/source-name" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            },
+            "qp/ignore-coercion" : {
+              "type" : "boolean"
+            },
+            "source-field" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.field"
+            },
+            "join-alias" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
+            },
+            "metabase.driver.mongo.query-processor/join-local" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
+            },
+            "qp/native-sandbox-column.force-coercion-strategy" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.coercion-strategy"
+            },
+            "metabase.query-processor.util.add-alias-info/resolved" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata.column"
+            },
+            "include-current" : {
+              "type" : "boolean"
+            },
+            "temporal-unit" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+            },
+            "default" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.expression.expression"
+            },
+            "semantic-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.semantic-or-relation-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "lib/uuid" ],
+          "additionalProperties" : false
         }, {
           "$ref" : "#/components/schemas/metabase.lib.schema.expression.number"
         } ],
@@ -1693,7 +1853,167 @@
         "prefixItems" : [ {
           "const" : "percentile"
         }, {
-          "$ref" : "#/components/schemas/metabase.lib.schema.common.options"
+          "default" : { },
+          "description" : "`:percentile` and `:median` take `:percentile-type` (see [[::percentile-options.percentile-type]]) in addition to\n  the common options. Absent means `:continuous`.",
+          "type" : "object",
+          "properties" : {
+            "metabase.query-processor.util.add-alias-info/source-table" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common..add-alias-info.source-table"
+            },
+            "metabase.mcp.v2.query/keyset" : {
+              "type" : "boolean"
+            },
+            "qp/allow-coercion-for-columns-without-integer-qp.add.source-table" : {
+              "type" : "boolean"
+            },
+            "inherited-temporal-unit" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+            },
+            "database-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.driver.sql.query-processor/forced-alias" : {
+              "type" : "boolean"
+            },
+            "metabase.driver.sql.parameters.substitution/compiling-field-filter?" : {
+              "type" : "boolean"
+            },
+            "display-name" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "effective-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "base-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "lib/transformation-added-base-type" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.query-processor.util.add-alias-info/nfc-path" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "metabase.driver.sql.query-processor/add-cast" : {
+              "type" : "string"
+            },
+            "lib/uuid" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.uuid"
+            },
+            "percentile-type" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.aggregation..percentile-options.percentile-type"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "lib/expression-name" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            },
+            "metabase.query-processor.middleware.add-remaps/original-field-dimension-id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.dimension"
+            },
+            "metabase.driver.sqlserver/optimized-bucketing?" : {
+              "type" : "boolean"
+            },
+            "metabase.query-processor.middleware.add-remaps/new-field-dimension-id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.dimension"
+            },
+            "case-sensitive" : {
+              "type" : "boolean"
+            },
+            "lib/original-effective-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.query-processor.util.add-alias-info/source-alias" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.driver.sql.query-processor/wrap-in-case" : {
+              "type" : "boolean"
+            },
+            "metabase.query-processor.util.add-alias-info/desired-alias" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "lib/source-name" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            },
+            "qp/ignore-coercion" : {
+              "type" : "boolean"
+            },
+            "source-field" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.field"
+            },
+            "join-alias" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
+            },
+            "metabase.driver.mongo.query-processor/join-local" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
+            },
+            "qp/native-sandbox-column.force-coercion-strategy" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.coercion-strategy"
+            },
+            "metabase.query-processor.util.add-alias-info/resolved" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata.column"
+            },
+            "include-current" : {
+              "type" : "boolean"
+            },
+            "temporal-unit" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+            },
+            "default" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.expression.expression"
+            },
+            "semantic-type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.common.semantic-or-relation-type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "lib/uuid" ],
+          "additionalProperties" : false
         }, {
           "$ref" : "#/components/schemas/metabase.lib.schema.expression.number"
         }, {
@@ -3127,7 +3447,7 @@
           "required" : [ "name", "type", "status", "columns", "sample", "truncated" ],
           "additionalProperties" : false
         } ],
-        "description" : "What an `empty` expectation found.\n\n  A pass carries nothing beyond the shared keys. A failure adds the rows the query returned as\n  `:sample`, with `:columns` describing them. The sample holds at most `row-cap` rows. `:truncated`\n  is 0 when the sample holds every row the query returned, and 1 when the query returned more: how\n  many more is not known."
+        "description" : "What an `empty` expectation found.\n\n  A pass carries nothing beyond the shared keys. A failure adds the rows the query returned as\n  `:sample`, with `:columns` describing them. The sample holds at most `row-cap` rows. `:truncated`\n  is 0 when the sample holds every row the query returned, and positive when it leaves rows out: a\n  lower bound on how many."
       },
       "metabase-enterprise.data-testing.expectations.equals.cell-mismatch" : {
         "description" : "A cell that differs between the one missing row and the one extra row.",
@@ -3341,7 +3661,7 @@
           "required" : [ "name", "type", "status", "columns", "row-counts", "extra-rows", "missing-rows", "cell-mismatches", "truncated" ],
           "additionalProperties" : false
         } ],
-        "description" : "What an `equals` expectation found.\n\n  Unless `:status` is `error`, every key is present on a pass as well as a failure:\n  `:extra-rows`, `:missing-rows` and `:cell-mismatches` come back empty rather than missing.\n  `:row-counts` sets the output's row count against the number of expected rows.\n  `:cell-mismatches` is filled only when exactly one row is missing and exactly one is extra.\n  `:extra-rows` and `:missing-rows` are capped; `:truncated` is how many rows that cap dropped, and is positive\n  whenever the result leaves out any differing row."
+        "description" : "What an `equals` expectation found.\n\n  Unless `:status` is `error`, every key is present on a pass as well as a failure:\n  `:extra-rows`, `:missing-rows` and `:cell-mismatches` come back empty rather than missing.\n  `:row-counts` sets the output's row count against the number of expected rows.\n  `:cell-mismatches` is filled only when exactly one row is missing and exactly one is extra.\n  `:extra-rows` and `:missing-rows` are capped; `:truncated` is positive whenever the result leaves out any\n  differing row, and is a lower bound on how many."
       },
       "metabase-enterprise.data-testing.measure-api.create-request" : {
         "description" : "What a client sends to create a test.",
@@ -3425,7 +3745,7 @@
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..action-test.response" : {
-        "description" : "An action test as the read endpoints return it, with its newest run.",
+        "description" : "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a\n  database with actions turned off, and `can_run` is also false for an action that is not a query action.",
         "type" : "object",
         "properties" : {
           "entity_id" : {
@@ -3461,6 +3781,16 @@
               "type" : "null"
             } ]
           },
+          "database_refusal" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.database-refusal"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "can_run" : {
+            "type" : "boolean"
+          },
           "created_at" : {
             "description" : "value must be a valid date/time/datetime",
             "type" : "string",
@@ -3490,11 +3820,11 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run" ],
+        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..card-test.response" : {
-        "description" : "A card test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the\n  permissions that a run needs, the card is not archived, and the user may read the test fixtures that the inputs\n  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an\n  input that lacks a column the card reads, or a Database with routing where the user's routing names no destination.",
+        "description" : "A card test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`.\n  `database_refusal` is nil, or the refusal that every run on the card's Database gets for how the Database is\n  configured. `can_run` is whether the current user has the permissions that a run needs, the card is not archived,\n  `database_refusal` is nil, and the user may read the test fixtures that the inputs name, all of which exist. A run\n  of a test with `can_run` true can still be refused for other reasons, such as a default login that may change a\n  table, or an input that lacks a column the card reads.",
         "type" : "object",
         "properties" : {
           "entity_id" : {
@@ -3525,6 +3855,13 @@
             "description" : "value must be a valid date/time/datetime",
             "type" : "string",
             "format" : "date-time"
+          },
+          "database_refusal" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.database-refusal"
+            }, {
+              "type" : "null"
+            } ]
           },
           "can_run" : {
             "type" : "boolean"
@@ -3562,7 +3899,7 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run", "can_run" ],
+        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..data-test-run.detail" : {
@@ -3841,7 +4178,7 @@
         "description" : "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
       },
       "metabase-enterprise.data-testing.schema..measure-test.response" : {
-        "description" : "A measure test as the read endpoints return it, with its newest run.",
+        "description" : "A measure test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for a measure what `::card-test.response` says they mean for a card.",
         "type" : "object",
         "properties" : {
           "measure_id" : {
@@ -3880,6 +4217,16 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "database_refusal" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.database-refusal"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "can_run" : {
+            "type" : "boolean"
+          },
           "created_at" : {
             "description" : "value must be a valid date/time/datetime",
             "type" : "string",
@@ -3906,11 +4253,11 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run" ],
+        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..segment-test.response" : {
-        "description" : "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the\n  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs\n  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an\n  input that lacks a column the segment reads, or a Database with routing where the user's routing names no destination.",
+        "description" : "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for a segment what `::card-test.response` says they mean for a card.",
         "type" : "object",
         "properties" : {
           "segment_id" : {
@@ -3949,6 +4296,13 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "database_refusal" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.database-refusal"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "can_run" : {
             "type" : "boolean"
           },
@@ -3978,7 +4332,7 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run", "can_run" ],
+        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..test-fixture.request" : {
@@ -4357,7 +4711,7 @@
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..transform-test.response" : {
-        "description" : "A transform test as the read endpoints return it, with its newest run.",
+        "description" : "A transform test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for a transform what `::card-test.response` says they mean for a card.",
         "type" : "object",
         "properties" : {
           "entity_id" : {
@@ -4396,6 +4750,16 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "database_refusal" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.database-refusal"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "can_run" : {
+            "type" : "boolean"
+          },
           "created_at" : {
             "description" : "value must be a valid date/time/datetime",
             "type" : "string",
@@ -4422,7 +4786,7 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run" ],
+        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema.action-test" : {
@@ -4622,6 +4986,20 @@
           }
         },
         "required" : [ "id", "test_type", "test_id", "initiated_by", "database_id", "start_time", "end_time", "status", "last_heartbeat" ],
+        "additionalProperties" : false
+      },
+      "metabase-enterprise.data-testing.schema.database-refusal" : {
+        "description" : "The refusal that every run of a test on a Database gets from the app-DB checks of the Database: the message, and the\n  `:error-code` naming the refusal.",
+        "type" : "object",
+        "properties" : {
+          "error-code" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "message", "error-code" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema.expectation" : {
@@ -6342,11 +6720,11 @@
           "message" : {
             "type" : "string"
           },
-          "ruleId" : {
+          "rule_id" : {
             "$ref" : "#/components/schemas/metabase-enterprise.lint.api.rule-id"
           }
         },
-        "required" : [ "ruleId", "entity_id", "message", "detail", "cause" ],
+        "required" : [ "rule_id", "entity_id", "message", "detail", "cause" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.lint.api.rule" : {
@@ -7392,6 +7770,16 @@
           }
         },
         "required" : [ "has_changes", "remote_version", "local_version" ]
+      },
+      "metabase-enterprise.remote-sync.schema.has-synced-content-response" : {
+        "description" : "Schema for GET /has-synced-content response.",
+        "type" : "object",
+        "properties" : {
+          "has_synced_content" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "has_synced_content" ]
       },
       "metabase-enterprise.remote-sync.schema.import-response" : {
         "description" : "Schema for POST /import response.",
@@ -12961,6 +13349,9 @@
             }, {
               "type" : "null"
             } ]
+          },
+          "is_library_root" : {
+            "type" : "boolean"
           },
           "entity_id" : {
             "anyOf" : [ {
@@ -19543,6 +19934,10 @@
           "additionalProperties" : false
         } ]
       },
+      "metabase.lib-metric.schema.curated-dimension" : {
+        "description" : "One entry of the curated dimension list of a metric, as the app DB stores it.",
+        "$ref" : "#/components/schemas/metabase.lib.schema.metadata.curated-dimension"
+      },
       "metabase.lib-metric.schema.dimension" : {
         "description" : "Schema for a dimension definition, plus what the metrics module annotates a dimension with before handing it to a\n  client: the column it came from, its group, its field values status and how interesting it looks.",
         "type" : "object",
@@ -20761,6 +21156,11 @@
           }
         } ]
       },
+      "metabase.lib.schema.aggregation..percentile-options.percentile-type" : {
+        "description" : "How a `:percentile` or `:median` clause picks its result. `:continuous`, the default when the option is absent,\n  interpolates between the two nearest values. `:discrete` returns an actual value from the column: the first one\n  whose cumulative distribution reaches the percentile. A driver may find that value approximately, but still returns\n  a value from the column.",
+        "type" : "string",
+        "enum" : [ "continuous", "discrete" ]
+      },
       "metabase.lib.schema.aggregation..percentile.percentile" : {
         "$ref" : "#/components/schemas/metabase.lib.schema.expression.number"
       },
@@ -20773,6 +21173,15 @@
           "$ref" : "#/components/schemas/metabase.lib.schema.aggregation.aggregation"
         },
         "minItems" : 1
+      },
+      "metabase.lib.schema.aggregation.percentile-options" : {
+        "description" : "`:percentile` and `:median` take `:percentile-type` (see [[::percentile-options.percentile-type]]) in addition to\n  the common options. Absent means `:continuous`.",
+        "type" : "object",
+        "properties" : {
+          "percentile-type" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.aggregation..percentile-options.percentile-type"
+          }
+        }
       },
       "metabase.lib.schema.binning.bin-width" : {
         "description" : "Bin width (size of each bin).",
@@ -23716,6 +24125,22 @@
         "type" : "string",
         "enum" : [ "retired", "sensitive", "normal", "hidden", "details-only" ]
       },
+      "metabase.lib.schema.metadata..curated-dimension.column-key" : {
+        "description" : "The keys of a `::curated-dimension` that name its column, by name, so that a column key means the same on every\n  instance. A key converted from a list in the earlier format whose column is gone holds a placeholder that names no\n  column: the dimension's id as `:column`, or, when the Field of its foreign key was gone as well, `field-<id>` as\n  `:fk`.\n\n  | Where the column lives                                            | Keys                          |\n  |-------------------------------------------------------------------|-------------------------------|\n  | The Metric's own table, or the Card it is based on                | `:column`                     |\n  | Another table, reached through a foreign key                      | `:column` `:fk`               |\n  | A table joined in the Metric's query                              | `:column` `:join-alias`       |\n  | Another table, reached through a foreign key that sits in a join  | `:column` `:fk` `:join-alias` |",
+        "type" : "object",
+        "properties" : {
+          "column" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "fk" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "join-alias" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          }
+        },
+        "required" : [ "column" ]
+      },
       "metabase.lib.schema.metadata..dimension-mapping.target" : {
         "description" : "Target field reference for a dimension mapping, e.g. [:field {:source-field 1} 2].",
         "$ref" : "#/components/schemas/mbql.clause.field"
@@ -24503,6 +24928,40 @@
         }, {
           "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.validate-for-source"
         } ]
+      },
+      "metabase.lib.schema.metadata.curated-dimension" : {
+        "description" : "One entry of the curated dimension list of a Metric: a dimension that a user or an import chose, as the app DB\n  stores it. It names its column (see `::curated-dimension.column-key`) and holds what was chosen for the\n  dimension. Everything else about the dimension, such as its types, its group, its field reference and its status,\n  is computed from table metadata when the Metric is read.",
+        "type" : "object",
+        "properties" : {
+          "display-name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.metadata.dimension-id"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "column" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "fk" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "join-alias" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "default-temporal-unit" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+          },
+          "default" : {
+            "const" : true
+          },
+          "description" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "column", "id", "name" ]
       },
       "metabase.lib.schema.metadata.deduplicated-name" : {
         "anyOf" : [ {
@@ -32664,7 +33123,7 @@
           },
           "collection" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.collections.schema.collection"
+              "$ref" : "#/components/schemas/metabase.collections.schema.collection-or-root"
             }, {
               "type" : "null"
             } ]
@@ -34453,6 +34912,9 @@
                     "type" : "null"
                   } ]
                 },
+                "collection_is_personal" : {
+                  "type" : "boolean"
+                },
                 "cache_invalidated_at" : {
                   "anyOf" : [ {
                     "anyOf" : [ {
@@ -34475,6 +34937,13 @@
                 },
                 "can_delete" : {
                   "type" : "boolean"
+                },
+                "collection_is_remote_synced" : {
+                  "anyOf" : [ {
+                    "type" : "boolean"
+                  }, {
+                    "type" : "null"
+                  } ]
                 },
                 "initially_published_at" : {
                   "anyOf" : [ {
@@ -34561,6 +35030,16 @@
                 "embedding_type" : {
                   "anyOf" : [ {
                     "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "curated_dimensions" : {
+                  "anyOf" : [ {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+                    }
                   }, {
                     "type" : "null"
                   } ]
@@ -34732,6 +35211,9 @@
                   }, {
                     "type" : "null"
                   } ]
+                },
+                "curated" : {
+                  "type" : "boolean"
                 },
                 "table_id" : {
                   "anyOf" : [ {
@@ -36210,6 +36692,9 @@
                     "type" : "null"
                   } ]
                 },
+                "collection_is_personal" : {
+                  "type" : "boolean"
+                },
                 "cache_invalidated_at" : {
                   "anyOf" : [ {
                     "anyOf" : [ {
@@ -36232,6 +36717,13 @@
                 },
                 "can_delete" : {
                   "type" : "boolean"
+                },
+                "collection_is_remote_synced" : {
+                  "anyOf" : [ {
+                    "type" : "boolean"
+                  }, {
+                    "type" : "null"
+                  } ]
                 },
                 "initially_published_at" : {
                   "anyOf" : [ {
@@ -36318,6 +36810,16 @@
                 "embedding_type" : {
                   "anyOf" : [ {
                     "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "curated_dimensions" : {
+                  "anyOf" : [ {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+                    }
                   }, {
                     "type" : "null"
                   } ]
@@ -36489,6 +36991,9 @@
                   }, {
                     "type" : "null"
                   } ]
+                },
+                "curated" : {
+                  "type" : "boolean"
                 },
                 "table_id" : {
                   "anyOf" : [ {
@@ -37515,6 +38020,24 @@
           "additionalProperties" : false
         } ],
         "description" : "The `:payload` of a system event notification on its way to being sent: the event topic, plus the `:disable_links`\n  `POST /api/notification` stamps on, plus the event map published under the topic, keyed the way\n  [[metabase.events.core/publish-event!]] was handed it. A `:notification/testing` notification's payload is empty."
+      },
+      "metabase.notification.models.channel-usage" : {
+        "description" : "The counts of the active Notifications that send to a Channel.",
+        "type" : "object",
+        "properties" : {
+          "notifications" : {
+            "description" : "value must be an integer greater or equal to than zero.",
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "notifications_with_no_other_destination" : {
+            "description" : "value must be an integer greater or equal to than zero.",
+            "type" : "integer",
+            "minimum" : 0
+          }
+        },
+        "required" : [ "notifications", "notifications_with_no_other_destination" ],
+        "additionalProperties" : false
       },
       "metabase.notification.models.event-topic" : {
         "description" : "One of the event topics a `:notification/system-event` notification can be triggered for.",
@@ -38709,6 +39232,10 @@
           "pattern" : "\\A[^\\r\\n]*\\z"
         } ]
       },
+      "metabase.queries.schema..card.curated-dimension" : {
+        "description" : "One entry of the `:curated_dimensions` column of a Card, decoded.",
+        "$ref" : "#/components/schemas/metabase.lib-metric.schema.curated-dimension"
+      },
       "metabase.queries.schema..card.dataset-query" : {
         "description" : "The `:dataset_query` column of a Card as stored, decoded, which may be the empty query of an old row.",
         "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-empty-query"
@@ -38900,6 +39427,16 @@
           "embedding_type" : {
             "anyOf" : [ {
               "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "curated_dimensions" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+              }
             }, {
               "type" : "null"
             } ]
@@ -39480,6 +40017,9 @@
               "type" : "null"
             } ]
           },
+          "collection_is_personal" : {
+            "type" : "boolean"
+          },
           "cache_invalidated_at" : {
             "anyOf" : [ {
               "description" : "value must be a valid date/time/datetime",
@@ -39497,6 +40037,13 @@
           },
           "can_delete" : {
             "type" : "boolean"
+          },
+          "collection_is_remote_synced" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
           },
           "initially_published_at" : {
             "anyOf" : [ {
@@ -39580,6 +40127,16 @@
           "embedding_type" : {
             "anyOf" : [ {
               "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "curated_dimensions" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+              }
             }, {
               "type" : "null"
             } ]
@@ -39750,6 +40307,9 @@
             }, {
               "type" : "null"
             } ]
+          },
+          "curated" : {
+            "type" : "boolean"
           },
           "table_id" : {
             "anyOf" : [ {
@@ -41001,6 +41561,60 @@
         "type" : "object",
         "properties" : { }
       },
+      "metabase.sync.metadata-sync.blocks.block" : {
+        "description" : "One of a receiver's blocks: the key it starts at and the hash of its entries. Open, as the maps of the wire are.",
+        "type" : "object",
+        "properties" : {
+          "hash" : {
+            "type" : "string"
+          },
+          "start" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.key"
+          }
+        },
+        "required" : [ "start", "hash" ]
+      },
+      "metabase.sync.metadata-sync.blocks.hash" : {
+        "description" : "A hash, as lowercase hex.",
+        "type" : "string",
+        "pattern" : "^[0-9a-f]{64}$"
+      },
+      "metabase.sync.metadata-sync.blocks.key" : {
+        "description" : "A Table's place in the order of a Database's Tables: its schema, nil first, then its name.",
+        "type" : "array",
+        "prefixItems" : [ {
+          "anyOf" : [ {
+            "type" : "string"
+          }, {
+            "type" : "null"
+          } ]
+        }, {
+          "type" : "string"
+        } ],
+        "minItems" : 2,
+        "maxItems" : 2
+      },
+      "metabase.sync.metadata-sync.blocks.range" : {
+        "description" : "A range of Table keys: `:from` inclusive, `:to` exclusive, and nil for an open end. Open, as the maps of the wire\n  are: a key that only a newer version sends is ignored.",
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.key"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "to" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.key"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "from", "to" ]
+      },
       "metabase.sync.metadata-sync.links.field-path" : {
         "description" : "A Field's name, after the names of its parents. Always one name today.",
         "type" : "array",
@@ -41075,13 +41689,25 @@
         "description" : "What an apply did. The keys are snake_case: the counts are part of an API response.",
         "type" : "object",
         "properties" : {
-          "row_counts_set" : {
+          "tables_updated" : {
             "type" : "integer"
           },
-          "fks_set" : {
+          "fields_updated" : {
+            "type" : "integer"
+          },
+          "stats_tables_updated" : {
+            "type" : "integer"
+          },
+          "tables_unchanged" : {
+            "type" : "integer"
+          },
+          "link_tables_cleared" : {
             "type" : "integer"
           },
           "values_dropped" : {
+            "type" : "integer"
+          },
+          "fields_retired" : {
             "type" : "integer"
           },
           "field_values_inserted" : {
@@ -41093,10 +41719,22 @@
           "left_out" : {
             "type" : "integer"
           },
+          "link_tables_updated" : {
+            "type" : "integer"
+          },
           "fields_inserted" : {
             "type" : "integer"
           },
-          "tables_existing" : {
+          "fks_changed" : {
+            "type" : "integer"
+          },
+          "tables_retired" : {
+            "type" : "integer"
+          },
+          "stats_tables_cleared" : {
+            "type" : "integer"
+          },
+          "field_values_updated" : {
             "type" : "integer"
           },
           "tables_skipped" : {
@@ -41106,7 +41744,7 @@
             "type" : "integer"
           }
         },
-        "required" : [ "values_dropped", "tables_skipped", "left_out", "database_updated", "tables_inserted", "tables_existing", "fields_inserted", "fks_set", "row_counts_set", "field_values_inserted" ],
+        "required" : [ "values_dropped", "tables_skipped", "left_out", "database_updated", "tables_inserted", "tables_updated", "tables_unchanged", "tables_retired", "fields_inserted", "fields_updated", "fields_retired", "link_tables_updated", "link_tables_cleared", "fks_changed", "stats_tables_updated", "stats_tables_cleared", "field_values_inserted", "field_values_updated" ],
         "additionalProperties" : false
       },
       "metabase.sync.metadata-sync.receive.result" : {
@@ -41115,15 +41753,14 @@
           "counts" : {
             "$ref" : "#/components/schemas/metabase.sync.metadata-sync.receive.counts"
           },
-          "next" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-            }, {
-              "type" : "null"
-            } ]
+          "more" : {
+            "type" : "boolean"
+          },
+          "progress" : {
+            "type" : "boolean"
           }
         },
-        "required" : [ "counts" ],
+        "required" : [ "more", "progress", "counts" ],
         "additionalProperties" : false
       },
       "metabase.sync.metadata-sync.stats.entry" : {
@@ -41241,7 +41878,7 @@
         "required" : [ "path", "base_type", "database_type" ]
       },
       "metabase.sync.metadata-sync.tables.schema-filter" : {
-        "description" : "Which schemas of a Database to send, in the form of a Database's own schema filters.",
+        "description" : "Which schemas of a Database to send, in the form of a Database's own schema filters. Open, as the maps of the wire\n  are.",
         "type" : "object",
         "properties" : {
           "patterns" : {
@@ -41252,8 +41889,7 @@
             "enum" : [ "inclusion", "exclusion" ]
           }
         },
-        "required" : [ "type", "patterns" ],
-        "additionalProperties" : false
+        "required" : [ "type", "patterns" ]
       },
       "metabase.sync.metadata-sync.tables.table" : {
         "description" : "a Table's entry: each of `table-columns` that has a value, and its Fields",
@@ -41327,10 +41963,6 @@
           "required" : [ "type" ]
         } ]
       },
-      "metabase.sync.metadata-sync.wire.cursor" : {
-        "description" : "the cursor of an answer, which only the sender that wrote it reads",
-        "$ref" : "#/components/schemas/metabase.lib.schema.common.open-json"
-      },
       "metabase.sync.metadata-sync.wire.database" : {
         "type" : "object",
         "properties" : {
@@ -41364,6 +41996,13 @@
               "type" : "null"
             } ]
           },
+          "hash" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "timezone" : {
             "anyOf" : [ {
               "type" : "string"
@@ -41378,7 +42017,7 @@
         "required" : [ "type" ]
       },
       "metabase.sync.metadata-sync.wire.envelope" : {
-        "description" : "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type\n  for each batch, and the cursor. It refuses an answer without them.",
+        "description" : "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type\n  for each batch, and whether there is more. It refuses an answer without them.",
         "type" : "object",
         "properties" : {
           "batches" : {
@@ -41408,19 +42047,78 @@
           "format_version" : {
             "type" : "integer"
           },
-          "next" : {
+          "more" : {
+            "type" : "boolean"
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          }
+        },
+        "required" : [ "format_version", "database", "engine", "receiver_database_id", "batches", "more" ]
+      },
+      "metabase.sync.metadata-sync.wire.hashed" : {
+        "type" : "object",
+        "properties" : {
+          "hash" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+          }
+        },
+        "required" : [ "hash" ]
+      },
+      "metabase.sync.metadata-sync.wire.known" : {
+        "description" : "What a receiver has: its blocks of each kind, and the hash of its database values.",
+        "type" : "object",
+        "properties" : {
+          "database" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "links" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.block"
+              }
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "stats" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.block"
+              }
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "tables" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.block"
+              }
             }, {
               "type" : "null"
             } ]
           }
-        },
-        "required" : [ "format_version", "database", "engine", "batches" ]
+        }
       },
       "metabase.sync.metadata-sync.wire.links-batch" : {
         "type" : "object",
         "properties" : {
+          "covers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.range"
+            }
+          },
           "tables" : {
             "type" : "array",
             "items" : {
@@ -41431,11 +42129,14 @@
             "const" : "links"
           }
         },
-        "required" : [ "type", "tables" ]
+        "required" : [ "type", "covers", "tables" ]
       },
       "metabase.sync.metadata-sync.wire.links-table" : {
         "type" : "object",
         "properties" : {
+          "hash" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+          },
           "links" : {
             "anyOf" : [ {
               "type" : "array",
@@ -41459,19 +42160,12 @@
             } ]
           }
         },
-        "required" : [ "name" ]
+        "required" : [ "name", "hash" ]
       },
       "metabase.sync.metadata-sync.wire.request" : {
         "description" : "a request for the metadata of one Database; a key that this version does not know is ignored, so that a newer receiver is not refused",
         "type" : "object",
         "properties" : {
-          "after" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-            }, {
-              "type" : "null"
-            } ]
-          },
           "database" : {
             "description" : "value must be a non-blank string.",
             "type" : "string",
@@ -41489,6 +42183,18 @@
             },
             "minItems" : 1
           },
+          "known" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.known"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
           "schema_filters" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.schema-filter"
@@ -41497,10 +42203,10 @@
             } ]
           }
         },
-        "required" : [ "database", "engine" ]
+        "required" : [ "database", "engine", "format_versions" ]
       },
       "metabase.sync.metadata-sync.wire.response" : {
-        "description" : "An answer. It names the Database of its request, by `database` and `engine`, so that a receiver can refuse an\n  answer that is for another Database.",
+        "description" : "An answer. It names the Database of its request, by `database` and `engine`, and repeats the request's\n  `receiver_database_id`, so that a receiver can refuse an answer that is for another Database, also one of its own\n  with the same name and engine.",
         "type" : "object",
         "properties" : {
           "batches" : {
@@ -41522,19 +42228,26 @@
           "format_version" : {
             "type" : "integer"
           },
-          "next" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-            }, {
-              "type" : "null"
-            } ]
+          "more" : {
+            "type" : "boolean"
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
           }
         },
-        "required" : [ "format_version", "database", "engine", "batches" ]
+        "required" : [ "format_version", "database", "engine", "receiver_database_id", "batches", "more" ]
       },
       "metabase.sync.metadata-sync.wire.stats-batch" : {
         "type" : "object",
         "properties" : {
+          "covers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.range"
+            }
+          },
           "tables" : {
             "type" : "array",
             "items" : {
@@ -41545,7 +42258,7 @@
             "const" : "stats"
           }
         },
-        "required" : [ "type", "tables" ]
+        "required" : [ "type", "covers", "tables" ]
       },
       "metabase.sync.metadata-sync.wire.stats-table" : {
         "type" : "object",
@@ -41567,6 +42280,9 @@
               "type" : "null"
             } ]
           },
+          "hash" : {
+            "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+          },
           "name" : {
             "description" : "value must be a non-blank string.",
             "type" : "string",
@@ -41580,22 +42296,78 @@
             } ]
           }
         },
-        "required" : [ "name" ]
+        "required" : [ "name", "hash" ]
       },
       "metabase.sync.metadata-sync.wire.tables-batch" : {
         "type" : "object",
         "properties" : {
+          "covers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.range"
+            }
+          },
           "tables" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.table"
+              "description" : "a Table's entry: each of `table-columns` that has a value, and its Fields",
+              "type" : "object",
+              "properties" : {
+                "data_source" : {
+                  "anyOf" : [ {
+                    "description" : "value must be a non-blank string.",
+                    "type" : "string",
+                    "minLength" : 1
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "fields" : {
+                  "anyOf" : [ {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.field"
+                    }
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "hash" : {
+                  "$ref" : "#/components/schemas/metabase.sync.metadata-sync.blocks.hash"
+                },
+                "name" : {
+                  "description" : "value must be a non-blank string.",
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "schema" : {
+                  "anyOf" : [ {
+                    "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "user_set" : {
+                  "anyOf" : [ {
+                    "type" : "array",
+                    "items" : {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }
+                  }, {
+                    "type" : "null"
+                  } ]
+                }
+              },
+              "required" : [ "name", "hash" ]
             }
           },
           "type" : {
             "const" : "tables"
           }
         },
-        "required" : [ "type", "tables" ]
+        "required" : [ "type", "covers", "tables" ]
       },
       "metabase.sync.schedules.ExpandedSchedulesMap" : {
         "description" : "value must be a valid map of schedule maps for a DB.",
@@ -46555,6 +47327,9 @@
         "description" : "The `:dbms_version` column of a Database, decoded.",
         "type" : "object",
         "properties" : {
+          "chained-ctes" : {
+            "type" : "boolean"
+          },
           "cloud" : {
             "type" : "boolean"
           },
@@ -51991,6 +52766,62 @@
         "tags" : [ "/api/channel" ]
       }
     },
+    "/api/channel/{id}/usage-info" : {
+      "get" : {
+        "operationId" : "get-api-channel-id-usage-info",
+        "summary" : "GET /api/channel/{id}/usage-info",
+        "description" : "What sends to the channel with `id`: the number of active alerts, the number of those for which it is the only\n  destination, and the number of unarchived dashboard subscriptions. Returns a 400 outside the default remote sync\n  worktree, where the channel cannot be changed.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "The counts of the active Notifications that send to a Channel.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "description" : "The counts of the active Notifications that send to a Channel.",
+                  "type" : "object",
+                  "properties" : {
+                    "dashboard_subscriptions" : {
+                      "description" : "value must be an integer greater or equal to than zero.",
+                      "type" : "integer",
+                      "minimum" : 0
+                    },
+                    "notifications" : {
+                      "description" : "value must be an integer greater or equal to than zero.",
+                      "type" : "integer",
+                      "minimum" : 0
+                    },
+                    "notifications_with_no_other_destination" : {
+                      "description" : "value must be an integer greater or equal to than zero.",
+                      "type" : "integer",
+                      "minimum" : 0
+                    }
+                  },
+                  "required" : [ "notifications", "notifications_with_no_other_destination", "dashboard_subscriptions" ],
+                  "additionalProperties" : false
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/channel" ]
+      }
+    },
     "/api/cloud-migration" : {
       "post" : {
         "operationId" : "post-api-cloud-migration",
@@ -52053,7 +52884,7 @@
       "get" : {
         "operationId" : "get-api-collection",
         "summary" : "GET /api/collection",
-        "description" : "Fetch a list of all Collections that the current user has read permissions for (`:can_write` is returned as an\n  additional property of each Collection so you can tell which of these you have write permissions for.)\n\n  By default, this returns non-archived Collections, but instead you can show archived ones by passing\n  `?archived=true`.\n\n  By default, admin users will see all collections. To hide other user's collections pass in\n  `?exclude-other-user-collections=true`.\n\n  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.\n\n  If `authority-level` is given, return only the Collections with that authority level, each with its\n  `effective_ancestors`; the list then leaves out the Root Collection.",
+        "description" : "Fetch a list of all Collections that the current user has read permissions for (`:can_write` is returned as an\n  additional property of each Collection so you can tell which of these you have write permissions for.)\n\n  By default, this returns non-archived Collections, but instead you can show archived ones by passing\n  `?archived=true`.\n\n  By default, admin users will see all collections. To hide other user's collections pass in\n  `?exclude-other-user-collections=true`.\n\n  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.",
         "parameters" : [ {
           "in" : "query",
           "name" : "archived",
@@ -52066,18 +52897,6 @@
               "type" : "null"
             } ],
             "default" : false
-          }
-        }, {
-          "in" : "query",
-          "name" : "authority-level",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "string",
-              "enum" : [ "official" ]
-            }, {
-              "type" : "null"
-            } ]
           }
         }, {
           "in" : "query",
@@ -52145,7 +52964,7 @@
       "post" : {
         "operationId" : "post-api-collection",
         "summary" : "POST /api/collection",
-        "description" : "Create a new Collection.",
+        "description" : "Create a new Collection. Only an admin can set `is_remote_synced`, which a Collection otherwise takes from its\n  parent.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -52184,6 +53003,13 @@
                       "description" : "value must be a non-blank string.",
                       "type" : "string",
                       "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_remote_synced" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
@@ -56444,6 +57270,309 @@
         "tags" : [ "/api/database" ]
       }
     },
+    "/api/database/by-name" : {
+      "get" : {
+        "operationId" : "get-api-database-by-name",
+        "summary" : "GET /api/database/by-name",
+        "description" : "Get the Database named `db`, as `GET /api/database/:id` does, taking its query params too. A name names only a\n  Database the user can read and never a routing destination, as in serialization; when several share it, the oldest.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "include",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string",
+              "enum" : [ "tables", "tables.fields" ]
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          },
+          "description" : "value must be a valid boolean string ('true' or 'false')."
+        }, {
+          "in" : "query",
+          "name" : "exclude_uneditable_details",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          },
+          "description" : "value must be a valid boolean string ('true' or 'false')."
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/database" ]
+      },
+      "put" : {
+        "operationId" : "put-api-database-by-name",
+        "summary" : "PUT /api/database/by-name",
+        "description" : "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a\n  name that several Databases the user can read share.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "points_of_interest" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "write_data_details" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.connection-details"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "settings" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.local-settings"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "name" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_on_demand" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid boolean string ('true' or 'false').",
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "cache_ttl" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "engine" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid database engine.",
+                      "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "details" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.connection-details"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_full_sync" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid boolean string ('true' or 'false').",
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "auto_run_queries" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "caveats" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "is_stub" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "admin_details" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouses.schema..database.connection-details"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "refingerprint" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "schedules" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.sync.schedules.ExpandedSchedulesMap"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "description" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/database" ]
+      }
+    },
+    "/api/database/by-name/schema" : {
+      "get" : {
+        "operationId" : "get-api-database-by-name-schema",
+        "summary" : "GET /api/database/by-name/schema",
+        "description" : "Return the Tables of the Database named `db` whose schema is `schema`, as `GET /api/database/:id/schema/` does,\n  taking its query params too. No `schema`, or an empty one, names the Tables with no schema; unlike by id, a schema\n  of whitespace is a schema, as in `GET /api/table/by-name` and serialization. See `GET /api/database/by-name` for\n  which Database a name names.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_hidden",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "can-query",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "include_measures",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/database" ]
+      }
+    },
     "/api/database/sample_database" : {
       "post" : {
         "operationId" : "post-api-database-sample_database",
@@ -58887,7 +60016,7 @@
       "post" : {
         "operationId" : "post-api-ee-action-test",
         "summary" : "POST /api/ee/action-test",
-        "description" : "Create an action test. A run gives the action's parameters the test's `parameters`, by parameter id or slug, as\n  `POST /api/action/:id/execute` does: a parameter left out takes its default, and a value for a hidden parameter or\n  for no parameter of the action is refused. A test that leaves a required parameter with no value and no default is\n  refused. The action's SQL then runs against the test's inputs, and the expectations read the tables after it, by\n  their real names.\n\n  Only query actions can be tested, on a database with actions enabled and a writable connection. A workspace instance\n  needs no writable connection. A run sends the action's SQL to the database as written, with the test's tables in\n  place of the tables it names. An `equals` expectation is refused: an action\n  has no output to compare. A test is refused when the action's SQL, or the SQL of an input or of an expectation, is\n  or holds a statement that the SQL parser keeps as text and lists no table for, such as `CALL` or MySQL's\n  `REPLACE INTO`: the test cannot find the tables that such a statement names.\n\n  The test's tables have the columns that the test's inputs give, and none of the keys, constraints, defaults or\n  triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to\n  conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not\n  refused.",
+        "description" : "Create an action test. A run gives the action's parameters the test's `parameters`, by parameter id or slug, as\n  `POST /api/action/:id/execute` does: a parameter left out takes its default, and a value for a hidden parameter or\n  for no parameter of the action is refused. A test that leaves a required parameter with no value and no default is\n  refused. The action's SQL then runs against the test's inputs, and the expectations read the tables after it, by\n  their real names.\n\n  Only query actions can be tested, on a database with actions enabled, a writable connection of its own, a default\n  login that may not change tables where the driver lists table privileges, and no database routing. A database with a\n  workspace schema is exempt from the writable-connection and default-login requirements. A run sends the action's SQL\n  to the database as written, with the test's tables in place of the tables it names. An `equals` expectation is\n  refused: an action has no output to compare. A test is refused when the action's SQL, or the SQL of an input or of an\n  expectation, is or holds a statement that the SQL parser keeps as text and lists no table for, such as `CALL` or\n  MySQL's `REPLACE INTO`: the test cannot find the tables that such a statement names.\n\n  The test's tables have the columns that the test's inputs give, and none of the keys, constraints, defaults or\n  triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to\n  conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not\n  refused.\n\n  Refused with a 400 when another test of the action has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -58957,7 +60086,7 @@
       "put" : {
         "operationId" : "put-api-ee-action-test-id",
         "summary" : "PUT /api/ee/action-test/{id}",
-        "description" : "Update an action test. When the request body holds the action, the parameter values, the inputs or the expectations,\n  the updated test is checked as a new test is checked. The update is refused when it leaves the test on an archived\n  action.",
+        "description" : "Update an action test. When the request body changes the action, the parameter values, the inputs or the\n  expectations, the updated test is checked as a new test is checked. The update is refused when it leaves the test on\n  an archived action.\n\n  Refused with a 400 when the update changes the test's name or its action, and another test of the\n  resulting action has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -59036,7 +60165,7 @@
       "post" : {
         "operationId" : "post-api-ee-action-test-id-run",
         "summary" : "POST /api/ee/action-test/{id}/run",
-        "description" : "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,\n  and native query access to the action's database, with no connection impersonation there. A run on a database with\n  actions turned off, or with no writable connection, is refused; a workspace instance needs no writable connection.\n  The action's SQL runs as written on the database's default connection, with temp tables in place of the tables it\n  names, in a transaction that rolls back. A rollback does not undo every change that SQL can make: where the default\n  connection's login can write to the database's own tables, a run can change real data. A persisted model that the\n  action's SQL includes runs as its query, not from its cache table. The temp tables have none of the keys,\n  constraints, defaults or triggers of the tables they stand for, so a run can differ from the action where its SQL\n  depends on them.\n  The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the\n  action.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed` or `query-failed` means the run started and failed: it is recorded\n  in the run history with the status `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,\n  including the 403 for a user whose connection to the database is impersonated; a missing test (404), missing read\n  or run permission (403) or missing feature (402) carries none.",
+        "description" : "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,\n  and native query access to the action's database, with no connection impersonation there. A run is refused on a\n  database with actions turned off, with no writable connection of its own, with a default login that may change tables\n  where the driver lists table privileges, or with database routing. A database with a workspace schema is exempt from\n  the writable-connection and default-login requirements. The action's SQL runs as written on the database's default\n  connection, with temp tables in place of the tables it names, in a transaction that rolls back. A rollback does not\n  undo every change that SQL can make: where the default connection's login can write to the database's own tables, a\n  run can change real data. A persisted model that the action's SQL includes runs as its query, not from its cache\n  table. The temp tables have none of the keys, constraints, defaults or triggers of the tables they stand for, so a run\n  can differ from the action where its SQL depends on them. The run is recorded in the test's run history and in the\n  audit log as an action-test run, not as an execution of the action.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed` or `query-failed` means the run started and\n  failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was refused and\n  nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, including the 403\n  for a user whose connection to the database is impersonated; a missing test (404), missing read or run permission\n  (403) or missing feature (402) carries none.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -61513,7 +62642,7 @@
       "post" : {
         "operationId" : "post-api-ee-card-test",
         "summary" : "POST /api/ee/card-test",
-        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the card's SQL, or the SQL of an input or of an expectation, is or holds a statement that\n  the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such a\n  statement names.\n\n  A test of an archived card is refused.\n\n  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the\n  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for\n  every user, admins included: no one has native query access to the audit database.",
+        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the card's SQL, or the SQL of an input or of an expectation, is or holds a statement that\n  the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such a\n  statement names.\n\n  A test of an archived card is refused.\n\n  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the\n  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for\n  every user, admins included: no one has native query access to the audit database.\n\n  Refused with a 400 when another test of the card has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -61589,7 +62718,7 @@
       "put" : {
         "operationId" : "put-api-ee-card-test-id",
         "summary" : "PUT /api/ee/card-test/{id}",
-        "description" : "Update a card test. The update is refused when it leaves the test on an archived card.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  `id` is a numeric id or an entity id.",
+        "description" : "Update a card test. The update is refused when it leaves the test on an archived card.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  `id` is a numeric id or an entity id.\n\n  Refused with a 400 when the update changes the test's name or its card, and another test of the\n  resulting card has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -61680,7 +62809,7 @@
       "post" : {
         "operationId" : "post-api-ee-card-test-id-run",
         "summary" : "POST /api/ee/card-test/{id}/run",
-        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query, with no connection impersonation there.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,\n  including the two 403s: the one for a user whose connection to the database is impersonated, and\n  `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test fixtures.\n  A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every\n  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of\n  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native\n  query access to the audit database.",
+        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query, with no connection impersonation there.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the two 403s: the one for a user whose connection to the database\n  is impersonated, and `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read\n  test fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every\n  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of\n  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native\n  query access to the audit database.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -66459,7 +67588,7 @@
       "post" : {
         "operationId" : "post-api-ee-measure-test",
         "summary" : "POST /api/ee/measure-test",
-        "description" : "Create a measure test. Its expectations read the output: one row with one column, `result`, holding the measure's\n  aggregated value over the inputs, whatever the measure computes. Expectation SQL names the output `{{output}}`, spaces\n  inside the braces allowed; any other `{{...}}` is refused. The test needs an input for each table that the measure's\n  query reads.\n\n  An input that gives rows must declare every column that the measure's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns\n  that the SQL parser can assign to a single table, and skips the tables that Metabase hides and the columns marked\n  sensitive or retired. A test that passes the check can still fail when it runs. On a database that keeps the case\n  of column names, a declared name that differs from the table's name for the column only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived measure is refused. A test is refused with 403 when the current user's connection to the\n  measure's database is impersonated.\n\n  A test of a measure whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a measure on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is\n  refused as one whose query cannot be compiled.",
+        "description" : "Create a measure test. Its expectations read the output: one row with one column, `result`, holding the measure's\n  aggregated value over the inputs, whatever the measure computes. Expectation SQL names the output `{{output}}`, spaces\n  inside the braces allowed; any other `{{...}}` is refused. The test needs an input for each table that the measure's\n  query reads.\n\n  An input that gives rows must declare every column that the measure's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns\n  that the SQL parser can assign to a single table, and skips the tables that Metabase hides and the columns marked\n  sensitive or retired. A test that passes the check can still fail when it runs. On a database that keeps the case\n  of column names, a declared name that differs from the table's name for the column only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived measure is refused. A test is refused with 403 when the current user's connection to the\n  measure's database is impersonated.\n\n  A test of a measure whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a measure on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is\n  refused as one whose query cannot be compiled.\n\n  Refused with a 400 when another test of the measure has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -66535,7 +67664,7 @@
       "put" : {
         "operationId" : "put-api-ee-measure-test-id",
         "summary" : "PUT /api/ee/measure-test/{id}",
-        "description" : "Update a measure test. Needs edit access to the measure. An update that changes the inputs or expectations also\n  needs native query access to the measure's database, and one that changes the measure needs what creating a test of\n  the new measure needs.\n\n  An update that sets the measure, inputs, expectations or `now`, changed or not, is refused when the definition of a\n  new test with those values would be: for example, when the current user's connection to the measure's database is\n  impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an\n  entity id.",
+        "description" : "Update a measure test. Needs edit access to the measure. An update that changes the inputs, the expectations or\n  `now` also needs native query access to the measure's database, and one that changes the measure needs what creating\n  a test of the new measure needs.\n\n  An update that changes the measure, the inputs, the expectations or `now` is refused when the definition of a new test\n  with the resulting values would be: for example, when the current user's connection to the measure's database is\n  impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an\n  entity id.\n\n  Refused with a 400 when the update changes the test's name or its measure, and another test of the\n  resulting measure has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -66626,7 +67755,7 @@
       "post" : {
         "operationId" : "post-api-ee-measure-test-id-run",
         "summary" : "POST /api/ee/measure-test/{id}/run",
-        "description" : "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query\n  access to the database of that definition. The checks come in this order: read access; a typed 403 for a user whose\n  connection to that database is impersonated; run permission and native query access; then the test's other\n  refusals. A definition that is empty or cannot be read names no database, so a run of a test of it returns 403 for\n  every user, admins included. A run of a test of a measure on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal carries the `:error-code` naming which refusal it was, including the two 403s: the\n  one for a user whose connection to the database is impersonated, and `measure-test.unreadable-fixture`, for an input\n  that names a test fixture when the user may not read test fixtures. A missing test (404), missing read, run or\n  native query permission (403), or missing feature (402) carries none.\n\n  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,\n  names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be\n  compiled.",
+        "description" : "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query\n  access to the database of that definition. The checks come in this order: read access; a typed 403 for a user whose\n  connection to that database is impersonated; run permission and native query access; then the test's other\n  refusals. A definition that is empty or cannot be read names no database, so a run of a test of it returns 403 for\n  every user, admins included. A run of a test of a measure on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal carries the `:error-code` naming\n  which refusal it was, including the two 403s: the one for a user whose connection to the database is\n  impersonated, and `measure-test.unreadable-fixture`, for an input that names a test fixture when the user may not\n  read test fixtures. A missing test (404), missing read, run or native query permission (403), or missing\n  feature (402) carries none.\n\n  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,\n  names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be\n  compiled.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -68550,7 +69679,7 @@
       "get" : {
         "operationId" : "get-api-ee-remote-sync-dirty",
         "summary" : "GET /api/ee/remote-sync/dirty",
-        "description" : "The synced content of this instance that changed since the last sync.",
+        "description" : "The synced content of this instance that changed since the last sync; none in the `folder` mode, whose folder keeps\n  no history.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68677,11 +69806,38 @@
         "tags" : [ "/api/ee/remote-sync" ]
       }
     },
+    "/api/ee/remote-sync/has-synced-content" : {
+      "get" : {
+        "operationId" : "get-api-ee-remote-sync-has-synced-content",
+        "summary" : "GET /api/ee/remote-sync/has-synced-content",
+        "description" : "Whether the app DB holds any content in the scope of a Git sync pull, even when Git sync is not configured.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase-enterprise.remote-sync.schema.has-synced-content-response"
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/remote-sync" ]
+      }
+    },
     "/api/ee/remote-sync/import" : {
       "post" : {
         "operationId" : "post-api-ee-remote-sync-import",
         "summary" : "POST /api/ee/remote-sync/import",
-        "description" : "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,\n  keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some otherwise.",
+        "description" : "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,\n  discarding its local changes in the `folder` mode; otherwise keeping them when `merge`, discarding them when `force`,\n  and refusing when it has some.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68726,7 +69882,7 @@
       "get" : {
         "operationId" : "get-api-ee-remote-sync-is-dirty",
         "summary" : "GET /api/ee/remote-sync/is-dirty",
-        "description" : "Whether the synced content of this instance changed since the last sync.",
+        "description" : "Whether the synced content of this instance changed since the last sync; always false in the `folder` mode, whose\n  folder keeps no history.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68753,7 +69909,7 @@
       "put" : {
         "operationId" : "put-api-ee-remote-sync-settings",
         "summary" : "PUT /api/ee/remote-sync/settings",
-        "description" : "Update the remote sync settings, and which collections are synced.",
+        "description" : "Update the remote sync settings, and which collections are synced. A `git-sync-*` key of a setting that was renamed\n  from `remote-sync-*` is also accepted under its old name, which loses to the `git-sync-*` key when both are given.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68779,6 +69935,42 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
+                  "git-sync-branch" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-branch-read-only" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "remote-sync-branch" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "remote-sync-type" : {
+                    "anyOf" : [ {
+                      "type" : "string",
+                      "enum" : [ "read-only", "read-write" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-url" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
                   "collections" : {
                     "anyOf" : [ {
                       "type" : "object",
@@ -68789,14 +69981,21 @@
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-auto-import" : {
+                  "remote-sync-url" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-auto-import" : {
                     "anyOf" : [ {
                       "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-branch" : {
+                  "git-sync-token" : {
                     "anyOf" : [ {
                       "type" : "string"
                     }, {
@@ -68817,7 +70016,14 @@
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-type" : {
+                  "git-sync-mark-official" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-type" : {
                     "anyOf" : [ {
                       "type" : "string",
                       "enum" : [ "read-only", "read-write" ]
@@ -68825,9 +70031,9 @@
                       "type" : "null"
                     } ]
                   },
-                  "remote-sync-url" : {
+                  "remote-sync-auto-import" : {
                     "anyOf" : [ {
-                      "type" : "string"
+                      "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
@@ -68895,7 +70101,7 @@
       "post" : {
         "operationId" : "post-api-ee-remote-sync-test-connection",
         "summary" : "POST /api/ee/remote-sync/test-connection",
-        "description" : "Check that the saved repository, or the one of `remote-sync-url` and `remote-sync-token`, can be reached.",
+        "description" : "Check that the repository at `git-sync-url` can be reached; the `git` mode reaches it with `git-sync-token`. Each of\n  the two is the saved one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for\n  them, and lose to them when both are given.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68921,6 +70127,20 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
+                  "git-sync-token" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "git-sync-url" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
                   "remote-sync-token" : {
                     "anyOf" : [ {
                       "type" : "string"
@@ -70180,7 +71400,7 @@
       "get" : {
         "operationId" : "get-api-ee-security-center-advisories",
         "summary" : "GET /api/ee/security-center/advisories",
-        "description" : "List all security advisories with match status.",
+        "description" : "List all security advisories with match status.\n  Requires the Monitoring application permission (superuser only, when `advanced-permissions` is off). Admins also get\n  who acknowledged each advisory and the raw error of the last sync. For other users, `acknowledged_by` is absent\n  and `last_sync_error` is a fixed message.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -70288,7 +71508,7 @@
                             } ]
                           }
                         },
-                        "required" : [ "advisory_id", "title", "severity", "description", "advisory_url", "remediation", "published_at", "match_status", "last_evaluated_at", "acknowledged_by", "acknowledged_at", "affected_versions", "download_jar_urls" ]
+                        "required" : [ "advisory_id", "title", "severity", "description", "advisory_url", "remediation", "published_at", "match_status", "last_evaluated_at", "acknowledged_at", "affected_versions", "download_jar_urls" ]
                       }
                     },
                     "last_checked_at" : {
@@ -70730,7 +71950,7 @@
       "post" : {
         "operationId" : "post-api-ee-segment-test",
         "summary" : "POST /api/ee/segment-test",
-        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived segment is refused.\n\n  A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a segment on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be\n  compiled.",
+        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.\n\n  A test of an archived segment is refused.\n\n  A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a segment on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be\n  compiled.\n\n  Refused with a 400 when another test of the segment has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -70806,7 +72026,7 @@
       "put" : {
         "operationId" : "put-api-ee-segment-test-id",
         "summary" : "PUT /api/ee/segment-test/{id}",
-        "description" : "Update a segment test. The update is refused when it leaves the test on an archived segment. `id` is a numeric id\n  or an entity id.",
+        "description" : "Update a segment test. The update is refused when it leaves the test on an archived segment. `id` is a numeric id\n  or an entity id.\n\n  Refused with a 400 when the update changes the test's name or its segment, and another test of the\n  resulting segment has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -70897,7 +72117,7 @@
       "post" : {
         "operationId" : "post-api-ee-segment-test-id-run",
         "summary" : "POST /api/ee/segment-test/{id}/run",
-        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the database of that definition, with no connection impersonation there. These are checked before any\n  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it\n  returns 403 for every user, admins included. A run of a test of a segment on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,\n  including the two 403s: the one for a user whose connection to the database is impersonated, and\n  `segment-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test\n  fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,\n  or names a table that no longer exists, is refused as one whose query cannot be compiled.",
+        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the database of that definition, with no connection impersonation there. These are checked before any\n  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it\n  returns 403 for every user, admins included. A run of a test of a segment on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the two 403s: the one for a user whose connection to the database\n  is impersonated, and `segment-test.unreadable-fixture`, for an input that names a test fixture when the user may not\n  read test fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,\n  or names a table that no longer exists, is refused as one whose query cannot be compiled.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -72394,7 +73614,7 @@
       "post" : {
         "operationId" : "post-api-ee-transform-test",
         "summary" : "POST /api/ee/transform-test",
-        "description" : "Create a transform test.\n\n  An input that gives rows must declare every column that the transform's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement\n  that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such\n  a statement names.",
+        "description" : "Create a transform test.\n\n  An input that gives rows must declare every column that the transform's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement\n  that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such\n  a statement names.\n\n  Refused with a 400 when another test of the transform has the same name as the new test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -72470,7 +73690,7 @@
       "put" : {
         "operationId" : "put-api-ee-transform-test-id",
         "summary" : "PUT /api/ee/transform-test/{id}",
-        "description" : "Update a transform test. `id` is a numeric id or an entity id.",
+        "description" : "Update a transform test. `id` is a numeric id or an entity id.\n\n  Refused with a 400 when the update changes the test's name or its transform, and another test of the\n  resulting transform has the same name.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -72561,7 +73781,7 @@
       "post" : {
         "operationId" : "post-api-ee-transform-test-id-run",
         "summary" : "POST /api/ee/transform-test/{id}/run",
-        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database, with no connection impersonation there: a test's inputs and expectations are SQL run on that\n  database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, as\n  [[refusing]] describes, including the 403 for a user whose connection to the database is impersonated; a missing\n  test (404), missing read or run permission (403) or missing feature (402) carries none.",
+        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database, with no connection impersonation there: a test's inputs and expectations are SQL run on that\n  database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, as [[refusing]] describes, including the 403 for a user whose connection\n  to the database is impersonated; a missing test (404), missing read or run permission (403) or missing feature\n  (402) carries none.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -76836,6 +78056,229 @@
           }
         },
         "tags" : [ "/api/exploration" ]
+      }
+    },
+    "/api/field/by-name" : {
+      "get" : {
+        "operationId" : "get-api-field-by-name",
+        "summary" : "GET /api/field/by-name",
+        "description" : "Get the Field named by `db`, its Database's name, `schema`, its Table's schema, left out or empty for none,\n  `table`, its Table's name, and `field`, its name, repeated for a nested Field to name each of its ancestors, root\n  first; as `GET /api/field/:id` does, taking its query params too. These are the names serialization and remote sync\n  name a Field by. A name names only a Field the user can read; when several share it, the one of the oldest Database\n  with the name.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          },
+          "description" : "value must be a valid boolean string ('true' or 'false')."
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "field",
+          "required" : true,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "description" : "value must be a non-blank string.",
+              "type" : "string",
+              "minLength" : 1
+            },
+            "maxItems" : 50
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/field" ]
+      },
+      "put" : {
+        "operationId" : "put-api-field-by-name",
+        "summary" : "PUT /api/field/by-name",
+        "description" : "Update the Field named by `db`, `schema`, `table` and `field`, as `PUT /api/field/:id` does. See\n  `GET /api/field/by-name`. A 409 refuses a name that several Fields the user can read share.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "field",
+          "required" : true,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "description" : "value must be a non-blank string.",
+              "type" : "string",
+              "minLength" : 1
+            },
+            "maxItems" : 50
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "points_of_interest" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "settings" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.visualization.visualization-settings"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "visibility_type" : {
+                    "type" : "string",
+                    "enum" : [ "retired", "sensitive", "normal", "hidden", "details-only" ]
+                  },
+                  "coercion_strategy" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.common.coercion-strategy"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "json_unfolding" : {
+                    "type" : "boolean"
+                  },
+                  "data_sensitivity" : {
+                    "anyOf" : [ {
+                      "type" : "string",
+                      "enum" : [ "SEC_KEY", "SYS_TELEMETRY", "PHI", "BIO_GEN", "PCI_FIN", "SENS_PERS", "PII", "CORP_IP", "BIZ_CONF", "PUBLIC" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "semantic_type" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.common.semantic-or-relation-type"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "has_field_values" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.has-field-values"
+                  },
+                  "display_name" : {
+                    "description" : "value must be a non-blank string.",
+                    "type" : "string",
+                    "minLength" : 1
+                  },
+                  "caveats" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "description" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "fk_target_field_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/field" ]
       }
     },
     "/api/field/table-ids" : {
@@ -81579,7 +83022,7 @@
       "get" : {
         "operationId" : "get-api-metric-id-dimension",
         "summary" : "GET /api/metric/{id}/dimension",
-        "description" : "List a metric's curated dimensions, and (when `with-addable=true`) the columns still available to\n  add, grouped by source table. Both can be filtered with a `query` name substring.",
+        "description" : "List a metric's dimensions: its curated list, or its default list when it has none. With\n  `with-addable=true`, also list the columns that can still be added, grouped by source table. Both lists leave out\n  what the current user may not see, and both can be filtered with a `query` name substring.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -81724,9 +83167,7 @@
                           "minLength" : 1
                         },
                         "id" : {
-                          "description" : "value must be a non-blank string.",
-                          "type" : "string",
-                          "minLength" : 1
+                          "$ref" : "#/components/schemas/metabase.lib-metric.schema.dimension-id"
                         },
                         "mapping_target" : {
                           "type" : "array",
@@ -89194,21 +90635,8 @@
       "get" : {
         "operationId" : "get-api-search",
         "summary" : "GET /api/search",
-        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search, default),\n    `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`\n    (index-backed iterative scans with inline filters); ignored by other engines\n  - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)\n  - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)\n  - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)\n  - `verified`: set to true to search for verified items only (requires Content Management or Official Collections premium feature)\n  - `ids`: search for items with those ids, works iff single value passed to `models`\n  - `display_type`: search for cards/models with specific display types\n\n  Note that not all item types support all filters, and the results will include only models that support the provided\n  filters. For example:\n\n  - The `created-by` filter supports dashboards, models, actions, and cards.\n  - The `verified` filter supports models and cards.\n\n  A search query that has both filters applied will only return models and cards.",
+        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `verified`: set to true to search for verified items only (requires the Content verification premium feature).\n    Matches no items while Git sync marks synced content as official.\n  - `curated`: set to true to search for Library content and the official content in effect. When Git sync marks\n    synced content as official, synced collections supply the official content. Otherwise, verified items and\n    Official collections do. Published tables qualify only at the `final` data layer. The in-place engine omits\n    Library cards and dashboards.\n\n  Supported item types vary by filter.",
         "parameters" : [ {
-          "in" : "query",
-          "name" : "vector_search_ef_search",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "integer",
-              "minimum" : 1,
-              "maximum" : 1000
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
           "in" : "query",
           "name" : "q",
           "required" : false,
@@ -89228,17 +90656,6 @@
               "description" : "value must be an integer greater than zero.",
               "type" : "integer",
               "minimum" : 1
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "vector_search_explain",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "boolean"
             }, {
               "type" : "null"
             } ]
@@ -89270,22 +90687,6 @@
               "type" : "null"
             } ],
             "default" : false
-          }
-        }, {
-          "in" : "query",
-          "name" : "ids",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "array",
-              "items" : {
-                "description" : "value must be an integer greater than zero.",
-                "type" : "integer",
-                "minimum" : 1
-              }
-            }, {
-              "type" : "null"
-            } ]
           }
         }, {
           "in" : "query",
@@ -89337,27 +90738,14 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_strategy",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "string",
-              "enum" : [ "hnsw", "brute-force", "hnsw-iterative-relaxed", "hnsw-iterative-strict" ]
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "model_ancestors",
+          "name" : "curated",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
             }, {
               "type" : "null"
-            } ],
-            "default" : false
+            } ]
           }
         }, {
           "in" : "query",
@@ -89366,22 +90754,6 @@
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "display_type",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "array",
-              "items" : {
-                "description" : "value must be a non-blank string.",
-                "type" : "string",
-                "minLength" : 1
-              }
             }, {
               "type" : "null"
             } ]
@@ -89465,19 +90837,6 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_max_scan_tuples",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "integer",
-              "minimum" : 1,
-              "maximum" : 2147483647
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
           "name" : "filter_items_in_personal_collection",
           "required" : false,
           "schema" : {
@@ -89518,21 +90877,8 @@
       "get" : {
         "operationId" : "get-api-search-debug",
         "summary" : "GET /api/search/debug",
-        "description" : "Superuser-only. Explain why `expected_result_id` / `expected_result_type` does not appear in the results of\n  the given search query. Accepts every `GET /api/search` parameter plus the two expected-result parameters, and\n  returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,\n  `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.\n\n  - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run\n    as that user, so a `not-permitted` result means *they* can't see the item.\n\n  Not supported for `indexed-entity` (its id is compound).",
+        "description" : "Superuser-only. Explain why `expected_result_id` / `expected_result_type` does not appear in the results of\n  the given search query. Accepts every `GET /api/search` parameter plus the two expected-result parameters, and\n  returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,\n  `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.\n\n  - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.\n  - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.\n  With `context=metabot`, this endpoint uses Metabot's configured vector settings to diagnose one query and one page.\n  On development and test instances with testing routes available, replay a full Metabot search tool call by passing\n  its arguments to `POST /api/testing/metabot/retrieve` with `debug` set to `true`.\n\n  - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run\n    as that user, so a `not-permitted` result means *they* can't see the item.\n\n  Not supported for `indexed-entity` (its id is compound).",
         "parameters" : [ {
-          "in" : "query",
-          "name" : "vector_search_ef_search",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "integer",
-              "minimum" : 1,
-              "maximum" : 1000
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
           "in" : "query",
           "name" : "expected_result_type",
           "required" : true,
@@ -89566,14 +90912,11 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_explain",
+          "name" : "vector_selection",
           "required" : false,
           "schema" : {
-            "anyOf" : [ {
-              "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
+            "type" : "string",
+            "enum" : [ "cutoff", "floor" ]
           }
         }, {
           "in" : "query",
@@ -89593,6 +90936,15 @@
           }
         }, {
           "in" : "query",
+          "name" : "vector_k",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        }, {
+          "in" : "query",
           "name" : "include_metadata",
           "required" : false,
           "schema" : {
@@ -89602,22 +90954,6 @@
               "type" : "null"
             } ],
             "default" : false
-          }
-        }, {
-          "in" : "query",
-          "name" : "ids",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "array",
-              "items" : {
-                "description" : "value must be an integer greater than zero.",
-                "type" : "integer",
-                "minimum" : 1
-              }
-            }, {
-              "type" : "null"
-            } ]
           }
         }, {
           "in" : "query",
@@ -89669,27 +91005,14 @@
           }
         }, {
           "in" : "query",
-          "name" : "vector_search_strategy",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "string",
-              "enum" : [ "hnsw", "brute-force", "hnsw-iterative-relaxed", "hnsw-iterative-strict" ]
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "model_ancestors",
+          "name" : "curated",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
             }, {
               "type" : "null"
-            } ],
-            "default" : false
+            } ]
           }
         }, {
           "in" : "query",
@@ -89698,22 +91021,6 @@
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "display_type",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "array",
-              "items" : {
-                "description" : "value must be a non-blank string.",
-                "type" : "string",
-                "minLength" : 1
-              }
             }, {
               "type" : "null"
             } ]
@@ -89816,19 +91123,6 @@
               "type" : "null"
             } ],
             "default" : false
-          }
-        }, {
-          "in" : "query",
-          "name" : "vector_search_max_scan_tuples",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "type" : "integer",
-              "minimum" : 1,
-              "maximum" : 2147483647
-            }, {
-              "type" : "null"
-            } ]
           }
         }, {
           "in" : "query",
@@ -91753,6 +93047,227 @@
                   }
                 },
                 "required" : [ "ids" ],
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/table" ]
+      }
+    },
+    "/api/table/by-name" : {
+      "get" : {
+        "operationId" : "get-api-table-by-name",
+        "summary" : "GET /api/table/by-name",
+        "description" : "Get the Table named by `db`, its Database's name, `schema`, its schema, left out or empty for none, and `table`, its\n  name, as `GET /api/table/:id` does, taking its query params too. These are the names serialization and remote sync\n  name a Table by. A name names only a Table the user can read; when several share it, the one of the oldest Database\n  with the name.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "include_editable_data_model",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "properties" : {
+                    "data_authority" : {
+                      "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-authority-read"
+                    }
+                  },
+                  "required" : [ "data_authority" ]
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/table" ]
+      },
+      "put" : {
+        "operationId" : "put-api-table-by-name",
+        "summary" : "PUT /api/table/by-name",
+        "description" : "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`.\n  A 409 refuses a name that several Tables the user can read share.",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "db",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        }, {
+          "in" : "query",
+          "name" : "schema",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "table",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "2XX" : {
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "points_of_interest" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "data_authority" : {
+                    "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-authority-write"
+                  },
+                  "data_layer" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
+                  },
+                  "show_in_getting_started" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "owner_email" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "owner_user_id" : {
+                    "anyOf" : [ {
+                      "type" : "integer"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "display_name" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "collection_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "data_source" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-source-write"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "caveats" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "entity_type" : {
+                    "anyOf" : [ {
+                      "description" : "value must be a valid entity type.",
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "field_order" : {
+                    "anyOf" : [ {
+                      "type" : "string",
+                      "enum" : [ "alphabetical", "custom", "database", "smart" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "description" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
                 "additionalProperties" : false
               }
             }
@@ -99698,7 +101213,7 @@
       "post" : {
         "operationId" : "post-api-warehouse-metadata-apply",
         "summary" : "POST /api/warehouse/metadata/apply",
-        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`, which has no Tables before the seed. It inserts the Tables the Database has no row\n  for, with their Fields, and fills FK targets, row counts and field values that are empty. Returns the cursor of the\n  next request, `next`, when there is one, and counts of what it did. Each inserted Table counts as synced at once,\n  and after the last answer the Database does too, also when that answer has no batches. Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer\n  applied again writes nothing.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many values (`values_dropped`), Tables\n  (`tables_skipped`), and batches, links and stats entries (`left_out`) it left out.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, or list of batches with\n    a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one.\n\n  And `metadata-sync-apply-failed` for a write that failed. No message holds a value of the answer.",
+        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:\n  it inserts the Tables it does not have, updates the ones it has in place, retires each Table in a covered range\n  that the answer does not hold, and replaces FK targets, row counts and the field values the sender sends. A copy\n  owns every Table of this Database, so a Table that no sender ever had is retired too. On a Table that is published\n  here, the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask\n  again, `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each\n  inserted Table counts as synced at once, and after the last answer the Database does too. After the last answer,\n  this Metabase also reads the values that depend on its own warehouse login, which no answer holds: the Database's\n  default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.\n  Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. After a lost\n  response, send a new request, not the same answer. Never apply an answer after a later one, which would undo what the\n  later one did.\n\n  `more` with no `progress` means that the answer had nothing new for the Database. Stop with an error then, except in\n  two cases: after a lost response of an earlier `apply`, which can still be running, and while another copy into this\n  Database runs. Until that `apply` or that copy ends, an answer can have no `progress`, or fail with\n  `metadata-sync-apply-failed`, although the copy can go on: send a new request.\n  No answer says when that `apply` or that copy ends, and a write can fail with the same error each time, so set a\n  limit, such as a number of rounds or a time, and stop with an error when it is reached.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many it left out:\n\n  - `values_dropped`: values.\n  - `tables_skipped`: Tables, with their Fields, that it takes no row for or cannot read.\n  - `left_out`: Fields that it takes no row for, with their nested Fields, and batches, links and stats entries.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, `receiver_database_id`,\n    `more`, or list of batches with a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one, or is the\n    answer to a request for another Database of this Metabase.\n\n  And `metadata-sync-apply-failed` for a write that failed. No 422 message holds a value of the answer other than its\n  format version.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -99744,7 +101259,7 @@
       "post" : {
         "operationId" : "post-api-warehouse-metadata-changes",
         "summary" : "POST /api/warehouse/metadata/changes",
-        "description" : "The next page of the warehouse metadata of the Database named `database`, with the engine `engine`, from the\n  cursor `after`, or from the start without one, in a format version that `format_versions` names (version 1 when it\n  names none). The first answer holds the database values, then the tables (each\n  Table with its Fields), the links (FK targets) and the stats (row counts and field values) follow, in that order, a\n  page at a time. Every answer names the `database` and `engine` of its request. Ask again with the answer's `next`\n  while it has one. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes.\n  - 400 `metadata-sync-bad-cursor`: `after` is not a cursor this Metabase writes, such as one of another version.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.",
+        "description" : "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the\n  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets\n  everything, over several answers. An answer holds the database values when they differ, and one kind of entry, up to a\n  soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a\n  links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in\n  full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and\n  `engine` of its request, and repeats its `receiver_database_id`. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, as\n    the `[1]` of a receiver of version 1 does not.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.\n\n  A request that names the version this Metabase writes and has no `receiver_database_id` gets a 400 with no error\n  code.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -99780,7 +101295,7 @@
       "post" : {
         "operationId" : "post-api-warehouse-metadata-request",
         "summary" : "POST /api/warehouse/metadata/request",
-        "description" : "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database\n  with `database_id`, from the cursor `after`. Needs a superuser. No sync of the Database may run until the seed\n  ends: the caller sees to that, for example with `disable-auto-sync` on.\n\n  Errors, each with an `error-code` in the body:\n\n  - 404 `metadata-sync-no-database`: there is no Database with this id.\n  - 400 `metadata-sync-database-not-loadable`: a stub Database, the audit Database, or a destination Database of\n    database routing.",
+        "description" : "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database\n  with `database_id`, with what this Metabase has of it, as blocks of hashes. Needs a superuser. No sync of the\n  Database may run until the copy ends: the caller sees to that, for example with `disable-auto-sync` on.\n\n  Errors, each with an `error-code` in the body:\n\n  - 404 `metadata-sync-no-database`: there is no Database with this id.\n  - 400 `metadata-sync-database-not-loadable`: a stub Database, the audit Database, or a destination Database of\n    database routing.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -99806,13 +101321,6 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
-                  "after" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.sync.metadata-sync.wire.cursor"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
                   "database_id" : {
                     "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
                   }

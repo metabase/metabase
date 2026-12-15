@@ -23,7 +23,9 @@ To add a tag to a transform:
 2. Visit the transform in **Data Studio > Data transformation**.
 3. On the **Settings** page for a transform, add transform tags.
 
-By default, Metabase comes with hourly, daily, weekly, and monthly tags and jobs that are run on the corresponding schedules, but you can remove or rename those tags, or create new tags. To create a new tag, just type the new tag's name in **Tags** field (either when viewing a transform or when viewing a job) and select **Create a tag**.
+By default, Metabase comes with hourly, daily, weekly, and monthly tags and jobs that run on the corresponding schedules, but you can remove or rename those tags, or create new tags. To create a new tag, just type the new tag's name in **Tags** field (either when viewing a transform or when viewing a job) and select **Create a tag**.
+
+On a new Metabase, the built-in jobs start disabled. If you upgraded from an older version, Metabase disabled the built-in jobs that no transform used at the time, and kept the others running. To run transforms on a built-in job's schedule, [re-enable the job](#re-enable-jobs). If a transform has tags but no enabled job runs them, the transform's **Run** tab says **No enabled job runs these tags**.
 
 Once you've tagged a transform, you can create a job that uses that tag to run the transform on the job's schedule.
 
@@ -53,6 +55,16 @@ To create a new job:
    ![Jobs schedule](https://cdn.metabase.com/docs/3684cd134209bf7bd19685bb4f82ed3758685e6500d069cd775b10d9925e4dbe/jobs-schedule.png)
 
    Job can use multiple tags, and will run all transforms that have _any_ of those tags. For example, you can have a job "Weekend job" that is scheduled run at noon on Saturdays and Sundays that picks up all transforms tagged either "Saturday", "Sunday", or "Weekend".
+
+### Run a job manually
+
+Admins and Data Analysts can run a job outside its schedule. The job needs at least one tag. See [Permissions for transforms](./transforms-overview.md#permissions-for-transforms).
+
+1. Go to **Data Studio > Data transformation > Jobs**.
+2. Click the job.
+3. Click **Run now**.
+
+When you run a job manually, Metabase checks your data permissions before it runs each query-based transform in the job. If you can't query a transform's source data, that transform fails, and so do the transforms that depend on it. For a scheduled job run, Metabase checks the permissions of the transform's **Owner** instead, or of its creator if the transform has no owner.
 
 ### Disable jobs
 

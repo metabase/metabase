@@ -119,7 +119,8 @@
                                               [:sequential :int]
                                               [:map {:closed true} [:major :int] [:minor :int]]]]
    [:cloud                  {:optional true} :boolean]
-   [:single-node            {:optional true} :boolean]])
+   [:single-node            {:optional true} :boolean]
+   [:chained-ctes           {:optional true} :boolean]])
 
 (mr/def ::task-details.empty
   [:map {:closed true}])
@@ -181,6 +182,14 @@
 
 (mr/def ::task-history.status
   [:enum {:decode/normalize keyword} :started :unknown :success :failed])
+
+(mr/def ::database-sync-summary
+  "The sync state of one Database from its TaskHistory rows: when its newest successful sync ended, and how many of its
+  rows failed in a time window and when the newest of those started. A time is nil when no row has it."
+  [:map {:closed true}
+   [:last_sync_ended_at [:maybe ms/TemporalInstant]]
+   [:failed_count       nat-int?]
+   [:newest_failed_at   [:maybe ms/TemporalInstant]]])
 
 (mr/def ::task-run.status
   [:enum {:decode/normalize keyword} :started :success :failed :abandoned])

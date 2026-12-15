@@ -1,194 +1,286 @@
-import { useEffect, useMemo, useState } from "react";
-import { match } from "ts-pattern";
+import { useEffect, useState } from "react";
 import _ from "underscore";
 
-import { NotFound } from "metabase/common/components/ErrorPages";
-import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import {
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from "metabase/router";
+  useLazyGetActionQuery,
+  useLazyGetCardQuery,
+  useLazyGetCollectionQuery,
+  useLazyGetDashboardQuery,
+  useLazyGetDocumentQuery,
+  useLazyGetMeasureQuery,
+  useLazyGetSegmentQuery,
+  useLazyGetSnippetQuery,
+  useLazyGetTimelineEventQuery,
+  useLazyGetTimelineQuery,
+  useLazyGetTransformQuery,
+} from "metabase/api";
+import { isAbortError } from "metabase/api/client";
+import { setPrefetchedDashboard } from "metabase/dashboard/actions/core";
+import { PLUGIN_DATA_TESTING } from "metabase/plugins";
+import type { RouteObject } from "metabase/router";
+import * as Urls from "metabase/urls";
 import { parseHashOptions, stringifyHashOptions } from "metabase/utils/browser";
+import type { CardType, Dashboard } from "metabase-types/api";
 import { isBaseEntityID } from "metabase-types/api/entity-id";
 
 import {
-  type TranslateEntityIdResponse,
-  useTranslateEntityIdQuery,
-} from "./api/entity-id";
-type ResourceType =
-  | "dashboard"
-  | "collection"
-  | "card"
-  | "dashboard-tab"
-  | "dashboard-card";
-type ParamType = "param" | "search" | "hash";
+  type EntityQueryResult,
+  type SearchAndHash,
+  createEntityRedirect,
+} from "./EntityRedirect";
 
-type ParamConfig = {
-  name: string;
-  type: ParamType;
-  resourceType: ResourceType;
-};
-
-type ParamWithValue = {
-  value: string | undefined;
-  name: string;
-  type: ParamType;
-  resourceType: ResourceType;
-};
-
-export type EntityIdRedirectProps = {
-  parametersToTranslate: ParamConfig[];
-};
-
-export const EntityIdRedirect = ({
-  parametersToTranslate = [],
-}: EntityIdRedirectProps) => {
-  const navigate = useNavigate();
-  const params = useParams();
-  const { pathname, search, hash } = useLocation();
-  const [searchParams] = useSearchParams();
-
-  const paramsWithValues: ParamWithValue[] = useMemo(() => {
-    // add the value from the params, the query or the hash
-    return parametersToTranslate.map((config) => {
-      const value = match(config.type)
-        .with("param", () => params[config.name])
-        .with("search", () => searchParams.get(config.name) ?? undefined)
-        .with("hash", () => {
-          const hashValue = parseHashOptions(hash)[config.name];
-          return typeof hashValue === "string" ? hashValue : undefined;
-        })
-        .exhaustive();
-      return {
-        ...config,
-        value,
-      };
-    });
-  }, [parametersToTranslate, params, searchParams, hash]);
-
-  const entityIdsToTranslate = useMemo(() => {
-    // formats the entity ids in the format {resourceType: [entityId1, entityId2]}
-    // as needed by the endpoint
-    const map: Record<string, string[]> = {};
-    paramsWithValues.forEach(({ value, resourceType }) => {
-      if (isBaseEntityID(value)) {
-        map[resourceType] = map[resourceType] || [];
-        map[resourceType].push(value);
-      }
-    });
-    return map;
-  }, [paramsWithValues]);
-
-  const [status, setStatus] = useState<"not-found" | "loading">("loading");
-
-  const {
-    data: entity_ids,
-    isError,
-    isLoading,
-    error,
-  } = useTranslateEntityIdQuery(entityIdsToTranslate);
-
-  useEffect(() => {
-    if (!isLoading) {
-      const { shouldRedirect, url, notFound } = handleResults({
-        pathname,
-        search,
-        hash,
-        paramsWithValues,
-        entity_ids,
-      });
-
-      if (notFound) {
-        setStatus("not-found");
-        return;
-      }
-
-      if (shouldRedirect) {
-        navigate(url.replace("/entity/", "/"));
-      }
-    }
-  }, [
-    pathname,
-    search,
-    hash,
-    entity_ids,
-    isError,
-    isLoading,
-    paramsWithValues,
-    navigate,
-  ]);
-
-  if (isError) {
-    throw error;
-  }
-
-  if (status === "loading") {
-    return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
-  }
-
-  if (status === "not-found" || !entity_ids) {
-    return <NotFound />;
-  }
-};
-
-function handleResults({
-  pathname,
-  search,
-  hash,
-  paramsWithValues,
-  entity_ids,
-}: {
-  pathname: string;
-  search: string;
-  hash: string;
-  paramsWithValues: ParamWithValue[];
-  entity_ids: TranslateEntityIdResponse | undefined;
-}) {
-  let shouldRedirect = false;
-  let notFound = false;
-  let nextPathname = pathname;
+/**
+ * Swaps a tab entity ID in `?tab=` and a dashcard entity ID in `#scrollTo=` for their numeric IDs.
+ * Returns undefined when the tab entity ID names no tab of the dashboard.
+ * Drops a dashcard entity ID that names no dashcard, since `scrollTo` only says where to scroll.
+ * Numeric IDs are kept, whether or not the dashboard has them.
+ */
+function getDashboardSearchAndHash(
+  dashboard: Dashboard,
+  { search, hash }: SearchAndHash,
+): SearchAndHash | undefined {
+  const searchParams = new URLSearchParams(search);
+  const tabEntityId = searchParams.get("tab");
+  const hashOptions = parseHashOptions(hash);
+  const { scrollTo: dashcardEntityId } = hashOptions;
   let nextSearch = search;
   let nextHash = hash;
 
-  for (const { name, type, value } of paramsWithValues) {
-    if (!isBaseEntityID(value)) {
-      continue;
+  if (isBaseEntityID(tabEntityId)) {
+    const tab = dashboard.tabs?.find(
+      ({ entity_id }) => entity_id === tabEntityId,
+    );
+    if (!tab) {
+      return undefined;
     }
-    const id = entity_ids?.[value]?.id;
-
-    if (type === "hash") {
-      // we don't show a 404 for missing hash params: the only one we have today
-      // is #scrollTo, the id of the dashcard to scroll to, and if it's missing we
-      // don't want to show an error but just drop it
-      const hashOptions = parseHashOptions(nextHash);
-      const hashString = stringifyHashOptions(
-        id ? { ...hashOptions, [name]: String(id) } : _.omit(hashOptions, name),
-      );
-      nextHash = hashString ? `#${hashString}` : "";
-    } else if (!id) {
-      notFound = true;
-    } else if (type === "param") {
-      shouldRedirect = true;
-      nextPathname = nextPathname.replace(value, String(id));
-    } else {
-      shouldRedirect = true;
-      nextSearch = nextSearch.replace(value, String(id));
-    }
+    searchParams.set("tab", String(tab.id));
+    nextSearch = `?${searchParams.toString()}`;
   }
 
-  return {
-    shouldRedirect,
-    url: nextPathname + nextSearch + nextHash,
-    notFound,
-  };
+  if (isBaseEntityID(dashcardEntityId)) {
+    const dashcard = dashboard.dashcards.find(
+      ({ entity_id }) => entity_id === dashcardEntityId,
+    );
+    const nextHashOptions = dashcard
+      ? { ...hashOptions, scrollTo: String(dashcard.id) }
+      : _.omit(hashOptions, "scrollTo");
+    const hashString = stringifyHashOptions(nextHashOptions);
+    nextHash = hashString ? `#${hashString}` : "";
+  }
+
+  return { search: nextSearch, hash: nextHash };
 }
 
-export function createEntityIdRedirect(config: {
-  parametersToTranslate: ParamConfig[];
-}) {
-  return (
-    <EntityIdRedirect parametersToTranslate={config.parametersToTranslate} />
-  );
+type EntityRequest = {
+  abort: () => void;
+};
+
+// What a lazy query hook returns: a function that requests the entity, and the state of that request.
+type LazyEntityQuery<Arg, Entity> = readonly [
+  (arg: Arg) => EntityRequest,
+  EntityQueryResult<Entity> & { isFetching: boolean },
+  ...unknown[],
+];
+
+/**
+ * Requests an entity by its entity ID, or joins a request for it already on its way, and returns nothing until that request is answered, never a copy that the cache kept from an earlier visit.
+ * Aborts the request on unmount, so that a late answer does not replace a newer copy in the cache.
+ */
+function useRequestedEntity<Arg, Entity>(
+  [requestEntity, { data, error, isFetching }]: LazyEntityQuery<Arg, Entity>,
+  arg: NoInfer<Arg>,
+): EntityQueryResult<Entity> {
+  // Callers pass a new object at each render, and each address gets a redirect of its own, so the first argument serves the redirect's whole life.
+  const [requestArg] = useState(arg);
+  const [requestNumber, setRequestNumber] = useState(1);
+  // Another redirect for the same entity can abort the request that this one joined; the hook then requests again.
+  const isAborted = !isFetching && isAbortError(error);
+
+  useEffect(() => {
+    const request = requestEntity(requestArg);
+    return () => request.abort();
+  }, [requestArg, requestEntity, requestNumber]);
+
+  useEffect(() => {
+    if (isAborted) {
+      setRequestNumber((number) => number + 1);
+    }
+  }, [isAborted]);
+
+  if (isFetching || isAborted) {
+    return {};
+  }
+
+  // After a request that failed, the data is the copy that the cache kept.
+  return error ? { error } : { data };
+}
+
+/** The app's `/<type>/entity/<entityId>` routes, one per kind of entity. */
+export function getEntityIdRoutes(): RouteObject[] {
+  // A card opens on the page for its own type, whether the model or the metric route was used.
+  // The sub-path belongs to the page for the route's type, so only a card of that type keeps it.
+  const createCardEntityRedirect = (routeCardType: CardType) =>
+    createEntityRedirect({
+      useEntityQuery: (entityId) =>
+        useRequestedEntity(useLazyGetCardQuery(), { id: entityId }),
+      getUrl: (card) =>
+        card.type === "metric" ? Urls.metric(card) : Urls.card(card),
+      keepsSubPath: (card) => card.type === routeCardType,
+    });
+
+  return [
+    {
+      path: "question/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetCardQuery(), { id: entityId }),
+        // This route has always landed on the bare address, and the query builder moves a model or a metric to its own page.
+        getUrl: (card) => `/question/${card.id}`,
+      }),
+    },
+    {
+      path: "model/entity/:entityId/*",
+      element: createCardEntityRedirect("model"),
+    },
+    {
+      path: "metric/entity/:entityId/*",
+      element: createCardEntityRedirect("metric"),
+    },
+    {
+      path: "dashboard/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetDashboardQuery(), { id: entityId }),
+        getUrl: (dashboard) => `/dashboard/${dashboard.id}`,
+        getSearchAndHash: getDashboardSearchAndHash,
+        handOver: (dashboard, dispatch) => {
+          dispatch(setPrefetchedDashboard(dashboard));
+        },
+      }),
+    },
+    {
+      path: "collection/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetCollectionQuery(), { id: entityId }),
+        getUrl: (collection) => `/collection/${collection.id}`,
+      }),
+    },
+    {
+      path: "document/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetDocumentQuery(), { id: entityId }),
+        getUrl: Urls.document,
+      }),
+    },
+    {
+      path: "timeline/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetTimelineQuery(), {
+            id: entityId,
+            include: "events",
+          }),
+        getUrl: Urls.timelineInCollection,
+      }),
+    },
+    {
+      path: "timeline-event/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetTimelineEventQuery(), entityId),
+        // An event has no page of its own: it opens in its edit form when the app offers one, and in its timeline otherwise.
+        getUrl: (event) => {
+          const { timeline } = event;
+          if (!timeline) {
+            return undefined;
+          }
+          const canEdit = timeline.collection?.can_write && !event.archived;
+          return canEdit
+            ? Urls.editEventInCollection(event, timeline)
+            : Urls.timelineInCollection(timeline);
+        },
+        // A sub-path would open another page of the timeline, such as its delete dialog.
+        keepsSubPath: () => false,
+      }),
+    },
+    {
+      path: "transform/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetTransformQuery(), entityId),
+        getUrl: (transform) => Urls.transform(transform.id),
+      }),
+    },
+    ...(PLUGIN_DATA_TESTING.isEnabled
+      ? [
+          {
+            path: "transform-test/entity/:entityId/*",
+            element: createEntityRedirect({
+              useEntityQuery: (entityId) =>
+                useRequestedEntity(
+                  PLUGIN_DATA_TESTING.useLazyGetTransformTestQuery(),
+                  entityId,
+                ),
+              getUrl: (test) => Urls.transformTest(test.transform_id, test.id),
+            }),
+          },
+        ]
+      : []),
+    {
+      path: "snippet/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetSnippetQuery(), entityId),
+        getUrl: (snippet) => Urls.dataStudioSnippet(snippet.id),
+      }),
+    },
+    {
+      path: "action/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetActionQuery(), { id: entityId }),
+        getUrl: (action) => Urls.dataStudioAction(action.id),
+      }),
+    },
+    {
+      path: "segment/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetSegmentQuery(), entityId),
+        // The address names the table, which the response includes.
+        getUrl: ({ id, table }) => {
+          if (!table) {
+            return undefined;
+          }
+          return Urls.dataStudioDataModelSegment({
+            databaseId: table.db_id,
+            schemaName: table.schema,
+            tableId: table.id,
+            segmentId: id,
+          });
+        },
+      }),
+    },
+    {
+      path: "measure/entity/:entityId/*",
+      element: createEntityRedirect({
+        useEntityQuery: (entityId) =>
+          useRequestedEntity(useLazyGetMeasureQuery(), entityId),
+        // The address names the table, which the response includes.
+        getUrl: ({ id, table }) => {
+          if (!table) {
+            return undefined;
+          }
+          return Urls.dataStudioDataModelMeasure({
+            databaseId: table.db_id,
+            schemaName: table.schema,
+            tableId: table.id,
+            measureId: id,
+          });
+        },
+      }),
+    },
+  ];
 }

@@ -40,20 +40,22 @@ export function getFieldTexts(wellId: SummaryWellId, hasItems: boolean) {
   if (wellId === "values") {
     return {
       label: t`Add a value by name`,
-      placeholder: hasItems ? t`Add a value…` : t`Type a metric or column`,
+      placeholder: hasItems
+        ? t`Type or drag…`
+        : t`Type or drag a metric or column`,
       noMatches: t`No matching metrics or columns`,
     };
   }
   if (wellId === "rows") {
     return {
       label: t`Add a row by name`,
-      placeholder: hasItems ? t`Add a column…` : t`Drag or type a column`,
+      placeholder: hasItems ? t`Type or drag…` : t`Type or drag a column`,
       noMatches: t`No matching columns`,
     };
   }
   return {
     label: t`Add a grouping by name`,
-    placeholder: hasItems ? t`Add a column…` : t`Type a column`,
+    placeholder: hasItems ? t`Type or drag…` : t`Type or drag a column`,
     noMatches: t`No matching columns`,
   };
 }

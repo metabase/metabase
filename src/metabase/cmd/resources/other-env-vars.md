@@ -399,6 +399,14 @@ Default: `null`
 
 Password for Java TrustStore file.
 
+### `MB_JETTY_STOP_TIMEOUT`
+
+Type: integer<br>
+Default: `5000`<br>
+Since: v67.0
+
+How long, in milliseconds, Jetty waits for open connections to close when Metabase shuts down. Jetty stops accepting new connections and closes any connections left at the end of this wait.
+
 ### `MB_LOAD_SAMPLE_CONTENT`
 
 Type: Boolean<br>

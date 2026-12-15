@@ -82,7 +82,7 @@ In chart settings, click the **Data** tab to configure the chart's groupings and
 
 - **Grouping:** The dimension that determines the parent categories. To set a custom color for a parent category, click the color swatch next to the category's name. To rename a parent category, click the **...** next to the category's name.
 - **Sub-grouping:** The dimension that nests inside each parent category as leaves. Requires a query with at least two dimensions.
-- **Value:** The metric that determines the size of each leaf. To format the value, click the **...** to open the formatting menu. You can set the number style, separator style, number of decimal places, a multiplier, and a prefix or suffix.
+- **Value:** The metric that determines the size of each leaf. To format the value, click the **...** to open the formatting menu. You can set the number style, separator style, number of decimal places, a multiplier, and a prefix or suffix. See [Formatting values on a chart](./visualization-settings/formatting.md#number-formatting-options).
 
 ### Display
 

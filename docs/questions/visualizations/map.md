@@ -99,6 +99,8 @@ Metabase comes with two built-in regions: [world map](#world-map) with countries
 
 ![Three types of region maps](https://cdn.metabase.com/docs/d624b38125c99e2583655a1d9f524481dd716e5b88e7047c6e70571eec29817c/region-maps.png)
 
+The legend on a region map shows the range of values for each color. See [Region map legends](./visualization-settings/legend.md#region-map-legends).
+
 You can disable the default regions by setting the environment variable [`MB_DEFAULT_MAPS_ENABLED`](../../configuring-metabase/environment-variables.md#mb_default_maps_enabled).
 
 ### Region map data shape

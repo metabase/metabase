@@ -231,10 +231,10 @@
   (and (nil? model-id) (nil? collection-id)))
 
 (defn- collection-writable-fn
-  "A function from one of `actions` to whether the current user can write the Collection it goes in: its own or its
-  model's, the default root for an Action of a model outside one, and otherwise the data actions root, whose Actions
-  remote sync keeps read-only where synced content is read-only, with the models and Collections of `actions` read
-  once, when first asked, and a missing one answered with a 404."
+  "A function from one of `actions` to whether the current user can write the Collection the Action goes in: its own
+  Collection or its model's; the root of the default namespace for an Action whose model is in no Collection; and
+  otherwise the root of the data actions namespace, which is read-only where synced content is read-only. Reads the
+  models and Collections of `actions` once, when first asked, and throws a 404 for a missing one."
   [actions]
   (let [loaded       (delay
                        (let [model-ids   (into [] (comp (keep :model_id) (distinct)) actions)
@@ -250,8 +250,7 @@
                           :writable    (into #{} (comp (filter mi/can-write?) (map :id))
                                              (t2/hydrate (vec (vals collections)) :can_write))}))
         default-root (delay (collection/can-write-collection-or-root? nil {:root-namespace nil}))
-        actions-root (delay (and (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns})
-                                 (not (remote-sync/current-worktree-read-only?))))]
+        actions-root (delay (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns}))]
     (fn [{model-id :model_id, own-collection-id :collection_id}]
       (let [{:keys [models collections writable]} @loaded
             collection-id (if model-id
@@ -304,10 +303,9 @@
                         (collection/content-writable-collection-ids (map :collection_id (remove model-less-root? rows))
                                                                     {:root-namespace nil, :audit-rules? false})
                         #{})
-        root-writable (delay (and (not (remote-sync/current-worktree-read-only?))
-                                  (contains? (collection/content-writable-collection-ids
-                                              [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
-                                             nil)))]
+        root-writable (delay (contains? (collection/content-writable-collection-ids
+                                         [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
+                                        nil))]
     (for [action actions]
       (when action
         (assoc action :can_write (boolean (and superuser?
