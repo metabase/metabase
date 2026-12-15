@@ -8,7 +8,10 @@ import {
   BulkActionButton,
 } from "metabase/common/components/BulkActionBar";
 import { DebouncedSearchInput } from "metabase/common/components/DebouncedSearchInput";
-import { SIDEBAR_WIDTH } from "metabase/common/components/DetailSidebar";
+import {
+  SIDEBAR_WIDTH,
+  useDetailSidebarRouting,
+} from "metabase/common/components/DetailSidebar";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useAbortableQuery } from "metabase/common/hooks/use-abortable-query";
 import { usePageInRange } from "metabase/common/hooks/use-page-in-range";
@@ -18,11 +21,11 @@ import { MonitorHeaderTitle } from "metabase/monitor/components/MonitorHeaderTit
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
 import { Sidebar } from "metabase/monitor/components/MonitorLayout/Sidebar";
 import { PAGE_SIZE } from "metabase/monitor/constants";
-import { useLocation, useNavigate, useParams } from "metabase/router";
+import { useLocation, useParams } from "metabase/router";
 import { Button, Flex, Group } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useLazyListSessionsQuery } from "metabase-enterprise/api";
-import type { RevokeSessionsRequest, SessionId } from "metabase-types/api";
+import type { RevokeSessionsRequest, Session } from "metabase-types/api";
 
 import { SessionDetailSidebar, useShownSession } from "../SessionDetailSidebar";
 import { SessionsFilters } from "../SessionsFilters";
@@ -44,11 +47,12 @@ import {
   urlStateConfig,
 } from "./utils";
 
+const getSessionId = (session: Session) => session.id;
+
 export const SessionsPage = () => {
   usePageTitle(t`Session management`);
 
   const location = useLocation();
-  const navigate = useNavigate();
   const { sessionId } = useParams<RouteParams>();
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [urlState, { patchUrlState, searchString }] = useUrlState(
@@ -146,44 +150,20 @@ export const SessionsPage = () => {
     [patchUrlState],
   );
 
-  // Keep page, search and sort in the URL while the sidebar opens, closes, and steps between sessions
-  const navigateToSession = useCallback(
-    (id: SessionId | undefined) => {
-      navigate({
-        pathname:
-          id === undefined
-            ? Urls.monitorSessions()
-            : Urls.monitorSessionDetail(id),
-        search: searchString,
-      });
-    },
-    [navigate, searchString],
-  );
-
-  const handleSidebarClose = useCallback(
-    () => navigateToSession(undefined),
-    [navigateToSession],
-  );
-
-  const { prevSessionId, nextSessionId, sessionFromPage } = useMemo(() => {
-    const index =
-      sessionId === undefined || sessions === undefined
-        ? -1
-        : sessions.findIndex((session) => session.id === sessionId);
-    if (sessions === undefined || index === -1) {
-      return {
-        prevSessionId: undefined,
-        nextSessionId: undefined,
-        sessionFromPage: undefined,
-      };
-    }
-    return {
-      prevSessionId: index > 0 ? sessions[index - 1].id : undefined,
-      nextSessionId:
-        index < sessions.length - 1 ? sessions[index + 1].id : undefined,
-      sessionFromPage: sessions[index],
-    };
-  }, [sessionId, sessions]);
+  const {
+    navigateToItem: navigateToSession,
+    closeSidebar,
+    prevId: prevSessionId,
+    nextId: nextSessionId,
+    selectedItem: sessionFromPage,
+  } = useDetailSidebarRouting({
+    items: sessions,
+    getItemId: getSessionId,
+    selectedId: sessionId,
+    search: searchString,
+    listPath: Urls.monitorSessions(),
+    getDetailPath: Urls.monitorSessionDetail,
+  });
 
   const { session: shownSession } = useShownSession(sessionId, sessionFromPage);
 
@@ -290,7 +270,7 @@ export const SessionsPage = () => {
               onNavigate={navigateToSession}
               onRevokeSession={revokeSession}
               onRevokeUserSessions={revokeUserSessions}
-              onClose={handleSidebarClose}
+              onClose={closeSidebar}
             />
           </Sidebar>
         )}
