@@ -9,6 +9,7 @@
    [metabase.audit-app.core :as audit]
    [metabase.change-log.core :as change-log]
    [metabase.config.core :as config]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.impl :as driver.impl]
@@ -1146,6 +1147,9 @@
 (defmethod app-db-copy/spec :model/Database [_model]
   {:skip?     false
    :transform warehouses.app-db-copy/transform-database})
+
+(defmethod dependencies/spec :model/Database [_model]
+  {:default-schema-columns #{:default_schema}})
 
 (defmethod change-log/spec :model/Database [_model]
   {:track [:name :description :details :engine :is_sample :is_full_sync :points_of_interest :caveats
