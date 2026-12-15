@@ -185,6 +185,17 @@
       (is (some #(= "\t... 90 more causes cut" %) lines))
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
+  (testing "it keeps at most 10000 characters of lines: the first and the last lines, so the innermost cause stays"
+    (let [long-message (fn [i] (str/join "\n" (repeat 10 (str "cause " i " " (apply str (repeat 490 "x"))))))
+          chain        (reduce (fn [cause i] (ex-info (long-message i) {} cause))
+                               (ex-info (long-message 0) {})
+                               (range 1 20))
+          lines        (logger/exception-lines chain)]
+      (is (<= (reduce + (map count lines)) (+ 10000 30)))
+      (is (str/includes? (first lines) "cause 19 "))
+      (is (some #(str/includes? % "cause 0 ") lines))
+      (testing "it cuts the lines between them"
+        (is (not-any? #(str/includes? % "cause 5 ") lines)))))
   (testing "an exception without causes keeps 20 frames"
     (let [lines (logger/exception-lines (caught "no cause"))]
       (is (= (+ 1 20 1) (count lines)))))
