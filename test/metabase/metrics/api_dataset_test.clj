@@ -1342,14 +1342,14 @@
                    :model/Card curated {:name          "Curated"
                                         :type          :metric
                                         :dataset_query (venues-metric-query #(lib/sum %))}
-                   :model/Card earlier {:name          "List in the earlier format"
+                   :model/Card earlier {:name          "List converted from the earlier format"
                                         :type          :metric
                                         :dataset_query (venues-metric-query #(lib/max %))}]
       (metrics.tu/store-default-dimensions! (:id curated))
       (metrics.tu/store-every-reachable-dimension! (:id earlier))
       (doseq [[label metric expected] [["a metric with no curated dimensions" blank 100]
                                        ["a metric with curated dimensions" curated 203]
-                                       ["a metric that stores a list in the earlier format" earlier 4]]]
+                                       ["a metric with a list converted from the earlier format" earlier 4]]]
         (testing label
           (let [[response calls] (counting-dimension-pairs
                                   #(dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]}))]

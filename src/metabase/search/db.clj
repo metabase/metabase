@@ -533,11 +533,9 @@
   "A map of Card id to result metadata for the Cards with `card-ids`.
 
   SELECTs `report_card` directly instead of `:model/Card`, so the `:card_schema` read-time upgrade stays out of it.
-  Naming a schema-governed column on the model arms the whole upgrade chain, and the upgrade to 24 recomputes a
-  legacy metric's entire dimension set from its query — several app-db round trips per row, to produce columns
-  search never looks at. What search wants is the stored result metadata, so all that is needed from the model is
-  its `:out` transform, applied here. (The upgrade to 22 also strips `:ident` keys left by an abandoned experiment;
-  a stale one reaching a search payload is harmless.)"
+  What search wants is the stored result metadata, so all that is needed from the model is its `:out` transform,
+  applied here. (The upgrade to 22 strips `:ident` keys left by an abandoned experiment; a stale one reaching a
+  search payload is harmless.)"
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [result-metadata-out (:out mi/transform-result-metadata)]
     (into {}

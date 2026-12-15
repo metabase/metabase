@@ -7,6 +7,7 @@
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.metrics.core :as metrics]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (defn count-metric-query
@@ -75,16 +76,41 @@
     {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
      :dimension-mappings dimension-mappings}))
 
+(defn every-reachable-dimension-list-of-card
+  "[[every-reachable-dimension-list]] of the query of the metric Card with `card-id`, with its `:entity_id` seeding
+  the dimension ids."
+  [card-id]
+  (let [{entity-id :entity_id, query :dataset_query} (t2/select-one [:model/Card :entity_id :dataset_query]
+                                                                    :id card-id)]
+    (every-reachable-dimension-list entity-id query)))
+
+(defn store-earlier-format-list!
+  "Store `dimensions` and `mappings` in `report_card.dimensions` and `report_card.dimension_mappings` of the Card with
+  `card-id`, by table name, as the code before `curated_dimensions` wrote them, with `curated_dimensions` NULL and the
+  values of `more-columns`, a map from column to value."
+  ([card-id dimensions mappings]
+   (store-earlier-format-list! card-id dimensions mappings {}))
+  ([card-id dimensions mappings more-columns]
+   (t2/query-one {:update (t2/table-name :model/Card)
+                  :set    (merge {:dimensions         (json/encode dimensions)
+                                  :dimension_mappings (json/encode mappings)
+                                  :curated_dimensions nil}
+                                 more-columns)
+                  :where  [:= :id card-id]})))
+
 (defn store-every-reachable-dimension!
-  "Store [[every-reachable-dimension-list]] as the dimension list of the metric Card with `card-id` in the earlier
-  format, in its `dimensions` and `dimension_mappings` columns, and return it as
-  `{:dimensions … :dimension_mappings …}`. A metric created before v64 stored this list, in this format."
+  "Store [[every-reachable-dimension-list]] as the curated dimension list of the metric Card with `card-id`, converted
+  the way an import of an older export or the migration of a stored list converts it, and return the list in the
+  earlier format as `{:dimensions … :dimension_mappings …}`. A metric created before v64 stored this list."
   [card-id]
   (let [{entity-id :entity_id, dataset-query :dataset_query} (t2/select-one :model/Card :id card-id)
         {:keys [dimensions dimension-mappings]} (every-reachable-dimension-list entity-id dataset-query)
         dimension-list {:dimensions         dimensions
-                        :dimension_mappings dimension-mappings}]
-    (t2/update! :model/Card :id card-id dimension-list)
+                        :dimension_mappings dimension-mappings}
+        [curated]      (metrics/stored-lists->curated-dimensions [(assoc dimension-list
+                                                                         :entity_id     entity-id
+                                                                         :dataset_query dataset-query)])]
+    (store-curated-dimensions! card-id curated)
     dimension-list))
 
 (defn metric-with-dimensions
