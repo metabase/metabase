@@ -40,6 +40,11 @@
   "The longest line of an exception that the buffer keeps."
   500)
 
+(def ^:private ^:const max-exception-chars
+  "How many characters the lines of one exception, its causes included, hold at most. So a task-history row of 100 log
+  entries holds at most about 1M characters of exception lines."
+  10000)
+
 (def ^:private ^:const max-exception-message-lines
   "How many lines of the message of one exception in a cause chain the buffer keeps at most."
   10)
@@ -151,13 +156,33 @@
             (when (pos? cut) [(str "\t... " cut " more lines cut")])
             kept-suppressed)))
 
+(defn- count-within
+  "How many of the first `lines` together hold at most `max-chars` characters."
+  [lines max-chars]
+  (count (take-while #(<= % max-chars) (reductions + (map count lines)))))
+
+(defn- cut-to-max-chars
+  "The vector `lines` when it holds at most [[max-exception-chars]] characters. Else its first lines and its last lines,
+  each part with at most half of that, and between them a line that tells how many lines it cut. The last lines are
+  the innermost cause."
+  [lines]
+  (if (<= (transduce (map count) + lines) max-exception-chars)
+    lines
+    (let [half   (quot max-exception-chars 2)
+          n-head (count-within lines half)
+          n-tail (count-within (rseq lines) half)]
+      (-> (subvec lines 0 n-head)
+          (conj (str "\t... " (- (count lines) n-head n-tail) " more lines cut"))
+          (into (subvec lines (- (count lines) n-tail)))))))
+
 (defn exception-lines
   "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
   It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. A cause
   chain with a cycle ends before the cycle. The outer exception keeps [[max-outer-frames]] frames, each cause between
   [[max-middle-frames]] and the innermost cause [[max-innermost-frames]]. [[throwable-lines]] tells what each
   exception keeps. When it cuts causes, a line after the outer exception tells how many. It cuts each line to
-  [[max-exception-line-length]] characters."
+  [[max-exception-line-length]] characters, and all the lines to [[max-exception-chars]] characters with
+  [[cut-to-max-chars]]."
   [^Throwable throwable]
   (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
         lines   (fn [i max-frames]
@@ -167,14 +192,15 @@
         last-i  (dec (count chain))
         middles (range (max 1 (- last-i max-middle-causes)) last-i)
         cut     (- last-i 1 (count middles))]
-    (into []
-          (map #(elide-string % max-exception-line-length))
-          (if (zero? last-i)
-            (lines 0 max-innermost-frames)
-            (concat (lines 0 max-outer-frames)
-                    (when (pos? cut) [(str "\t... " cut " more causes cut")])
-                    (mapcat #(lines % max-middle-frames) middles)
-                    (lines last-i max-innermost-frames))))))
+    (cut-to-max-chars
+     (into []
+           (map #(elide-string % max-exception-line-length))
+           (if (zero? last-i)
+             (lines 0 max-innermost-frames)
+             (concat (lines 0 max-outer-frames)
+                     (when (pos? cut) [(str "\t... " cut " more causes cut")])
+                     (mapcat #(lines % max-middle-frames) middles)
+                     (lines last-i max-innermost-frames)))))))
 
 (defn message-text
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
