@@ -1,7 +1,7 @@
 (ns metabase.security-center.schema
   "Malli schemas for the Security Center module."
   (:require
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -86,7 +86,7 @@
 
 (mr/def ::security-advisory
   "A SecurityAdvisory as selected from the app DB: every column of `:security_advisory`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:advisory_id :severity :title :description :advisory_url :remediation :affected_versions
@@ -95,7 +95,7 @@
 
 (mr/def ::security-advisory.update
   "What an update (or insert) of a SecurityAdvisory accepts: every column of `:security_advisory` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:advisory_id :severity :title :description :advisory_url :remediation :affected_versions
                :matching_query :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by

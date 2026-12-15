@@ -2,7 +2,7 @@
   "Malli schemas for the login-history module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -20,22 +20,22 @@
 (mr/def ::login-history
   "A LoginHistory as selected from the app DB: every column of `:login_history`, plus `:active` when selected by
   [[metabase.login-history.db/login-history-for-user]]: whether the login's session is still live."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:timestamp :user_id :session_id :device_id :device_description :ip_address]
-    :non-nil  [:active]}))
+   {:required         [:id]
+    :optional         [:timestamp :user_id :session_id :device_id :device_description :ip_address]
+    :optional-not-nil [:active]}))
 
 (mr/def ::login-history.update
   "What an update of a LoginHistory takes: its `:id` and every other column of `:login_history`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:timestamp :user_id :session_id :device_id :device_description :ip_address]}))
 
 (mr/def ::login-history.create
   "What recording a LoginHistory takes: the User who logged in, the Session the login created, and the device."
-  (models.schema/map-of
+  (mu/map-of
    (assoc properties
           :session_id         ms/NonBlankString
           :device_id          ms/NonBlankString

@@ -1,7 +1,7 @@
 (ns metabase.permissions.schema
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -62,7 +62,7 @@
 
 (mr/def ::application-permissions-revision
   "A ApplicationPermissionsRevision as selected from the app DB: every column of `:application_permissions_revision`."
-  (models.schema/map-of
+  (mu/map-of
    application-permissions-revision-properties
    {:required [:id]
     :optional [:before :after :user_id :created_at :remark]}))
@@ -70,7 +70,7 @@
 (mr/def ::application-permissions-revision.create
   "What creating an ApplicationPermissionsRevision takes: the revision number, the groups before the change, the change
   and the user who made it."
-  (models.schema/map-of
+  (mu/map-of
    application-permissions-revision-properties
    {:required [:id :user_id]
     :optional [:before :after]}))
@@ -103,14 +103,14 @@
 
 (mr/def ::collection-permission-graph-revision
   "A CollectionPermissionGraphRevision as selected from the app DB: every column of `:collection_permission_graph_revision`."
-  (models.schema/map-of
+  (mu/map-of
    collection-permission-graph-revision-properties
    {:required [:id]
     :optional [:before :after :user_id :created_at :remark]}))
 
 (mr/def ::collection-permission-graph-revision.update
   "What an update of a CollectionPermissionGraphRevision takes: its `:id` and the columns to set."
-  (models.schema/map-of
+  (mu/map-of
    collection-permission-graph-revision-properties
    {:required [:id]
     :optional [:before :after :user_id :created_at :remark]}))
@@ -118,7 +118,7 @@
 (mr/def ::collection-permission-graph-revision.create
   "What creating a CollectionPermissionGraphRevision takes: the columns of an update but the creation time, with the
   revision number as its `:id`, and the user who made it."
-  (models.schema/map-of
+  (mu/map-of
    collection-permission-graph-revision-properties
    {:required [:id :user_id]
     :optional [:before :after :remark]}))
@@ -136,7 +136,7 @@
 
 (mr/def ::data-permissions
   "A DataPermissions as selected from the app DB: every column of `:data_permissions`."
-  (models.schema/map-of
+  (mu/map-of
    data-permissions-properties
    {:required [:id]
     :optional [:group_id :perm_type :db_id :schema_name :table_id :perm_value :unique_perms_helper]}))
@@ -144,7 +144,7 @@
 (mr/def ::data-permissions.create
   "What creating a DataPermissions takes: the group, the Database, the type and value of the permission, and the schema
   and Table it is limited to, if any."
-  (models.schema/map-of
+  (mu/map-of
    data-permissions-properties
    {:required [:group_id :perm_type :db_id :perm_value]
     :optional [:schema_name :table_id]}))
@@ -160,14 +160,14 @@
 
 (mr/def ::permissions
   "A Permissions as selected from the app DB: every column of `:permissions`."
-  (models.schema/map-of
+  (mu/map-of
    permissions-properties
    {:required [:id]
     :optional [:object :group_id :perm_value :perm_type :collection_id]}))
 
 (mr/def ::permissions.create
   "What creating a Permissions takes: the group it is granted to and the permissions path it grants."
-  (models.schema/map-of
+  (mu/map-of
    permissions-properties
    {:required [:object :group_id]}))
 
@@ -192,11 +192,11 @@
 (mr/def ::permissions-group
   "A PermissionsGroup as selected from the app DB: every column of `:permissions_group`, plus `:members` some
   callers hydrate onto it."
-  (models.schema/map-of
+  (mu/map-of
    permissions-group-properties
-   {:required [:id]
-    :optional [:name :entity_id :magic_group_type :is_tenant_group]
-    :non-nil  [:members]}))
+   {:required         [:id]
+    :optional         [:name :entity_id :magic_group_type :is_tenant_group]
+    :optional-not-nil [:members]}))
 
 (mr/def ::permissions-group.member
   "A member of a PermissionsGroup as `metabase.permissions.db/group-members` selects it: the User columns the group
@@ -216,17 +216,17 @@
 
 (mr/def ::permissions-group.update
   "What an update of a PermissionsGroup takes: its `:id` and the columns to set."
-  (models.schema/map-of
+  (mu/map-of
    permissions-group-properties
    {:required [:id]
     :optional [:name :entity_id :magic_group_type :is_tenant_group]}))
 
 (mr/def ::permissions-group.create
   "What creating a PermissionsGroup takes: its name, and whether it is a tenant group."
-  (models.schema/map-of
+  (mu/map-of
    permissions-group-properties
-   {:required [:name]
-    :non-nil  [:is_tenant_group]}))
+   {:required         [:name]
+    :optional-not-nil [:is_tenant_group]}))
 
 (def ^:private permissions-group-membership-properties
   "The schema of each property of a PermissionsGroupMembership."
@@ -237,14 +237,14 @@
 
 (mr/def ::permissions-group-membership
   "A PermissionsGroupMembership as selected from the app DB: every column of `:permissions_group_membership`."
-  (models.schema/map-of
+  (mu/map-of
    permissions-group-membership-properties
    {:required [:id]
     :optional [:user_id :group_id :is_group_manager]}))
 
 (mr/def ::permissions-group-membership.update
   "What an update of a PermissionsGroupMembership takes: its `:id` and the columns to set."
-  (models.schema/map-of
+  (mu/map-of
    permissions-group-membership-properties
    {:required [:id]
     :optional [:user_id :group_id :is_group_manager]}))
@@ -297,7 +297,7 @@
 
 (mr/def ::permissions-revision
   "A PermissionsRevision as selected from the app DB: every column of `:permissions_revision`."
-  (models.schema/map-of
+  (mu/map-of
    permissions-revision-properties
    {:required [:id]
     :optional [:before :after :user_id :created_at :remark]}))
@@ -305,7 +305,7 @@
 (mr/def ::permissions-revision.create
   "What creating a PermissionsRevision takes: the revision number, the groups before the change, the change and the
   user who made it."
-  (models.schema/map-of
+  (mu/map-of
    permissions-revision-properties
    {:required [:id :user_id]
     :optional [:before :after]}))

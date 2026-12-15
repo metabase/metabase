@@ -3,7 +3,7 @@
   (:require
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -34,7 +34,7 @@
 
 (mr/def ::model-index.update
   "A ModelIndex by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    model-index-properties
    {:required [:id]
     :optional [:model_id :pk_ref :value_ref :schedule :state :indexed_at :error :created_at :creator_id]}))
@@ -45,7 +45,7 @@
 
 (mr/def ::model-index.create
   "What a caller gives to create a ModelIndex: its model, the refs of its primary key and value, and its creator."
-  (models.schema/map-of
+  (mu/map-of
    model-index-properties
    {:required [:model-id :pk-ref :value-ref :creator-id]}))
 
@@ -57,12 +57,12 @@
 
 (mr/def ::model-index-value
   "A ModelIndexValue as selected from the app DB: every column of `:model_index_value`."
-  (models.schema/map-of
+  (mu/map-of
    model-index-value-properties
    {:optional [:model_index_id :model_pk :name]}))
 
 (mr/def ::model-index-value.update
   "What an update (or insert) of a ModelIndexValue accepts: every column of `:model_index_value` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    model-index-value-properties
    {:optional [:model_index_id :model_pk :name]}))

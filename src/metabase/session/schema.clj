@@ -1,7 +1,7 @@
 (ns metabase.session.schema
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -60,18 +60,18 @@
 
 (mr/def ::session
   "A Session as selected from the app DB: every column of `:core_session`."
-  (models.schema/map-of
+  (mu/map-of
    session-properties
-   {:required [:id]
-    :optional [:mfa_auth_identity_id :user_id :created_at :anti_csrf_token :key_hashed :auth_identity_id
-               :expires_at :last_active_at :saml_session_index :saml_name_id :saml_name_id_format :ended_at
-               :end_reason :ended_by_user_id]
-    :non-nil  [:key :type]}))
+   {:required         [:id]
+    :optional         [:mfa_auth_identity_id :user_id :created_at :anti_csrf_token :key_hashed :auth_identity_id
+                       :expires_at :last_active_at :saml_session_index :saml_name_id :saml_name_id_format :ended_at
+                       :end_reason :ended_by_user_id]
+    :optional-not-nil [:key :type]}))
 
 (mr/def ::session.create
   "What [[metabase.session.models.session/create-session!]] takes: the columns of a new Session a caller gives. The
   hooks store the hash of `session_key`, never the key itself."
-  (models.schema/map-of
+  (mu/map-of
    session-properties
    {:required [:id :user_id :session_key]
     :optional [:mfa_auth_identity_id :auth_identity_id :expires_at :saml_session_index :saml_name_id
@@ -97,13 +97,13 @@
 
 (mr/def ::permission-preview-session
   "A PermissionPreviewSession as selected from the app DB: every column of `:permission_preview_session`."
-  (models.schema/map-of
+  (mu/map-of
    permission-preview-session-properties
-   {:required [:id :user_id :token_hash :admin_user_id :admin_session_id :expires_at]
-    :non-nil  [:created_at]}))
+   {:required         [:id :user_id :token_hash :admin_user_id :admin_session_id :expires_at]
+    :optional-not-nil [:created_at]}))
 
 (mr/def ::permission-preview-session.create
   "One row of what [[metabase.session.models.permission-preview-session/create-permission-preview-sessions!]] takes."
-  (models.schema/map-of
+  (mu/map-of
    permission-preview-session-properties
    {:required [:user_id :token_hash :admin_user_id :admin_session_id :expires_at]}))

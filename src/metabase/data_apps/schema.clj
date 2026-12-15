@@ -9,6 +9,7 @@
    [metabase.models.schema :as models.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -106,11 +107,11 @@
 
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:entity_id :bundle :bundle_hash :enabled :created_at :updated_at :resource_collection_id]
-    :non-nil  [:slug :name :allowed_hosts :bundle_path :description :version]}))
+   {:required         [:id]
+    :optional         [:entity_id :bundle :bundle_hash :enabled :created_at :updated_at :resource_collection_id]
+    :optional-not-nil [:slug :name :allowed_hosts :bundle_path :description :version]}))
 
 (mr/def ::data-app-preview
   "A data app's dev preview: the slug its manifest declares, whether or not the app exists on the instance."
@@ -136,16 +137,16 @@
 
 (mr/def ::data-app.update
   "What an update of a data app takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    unnormalized-properties
-   {:required [:id]
-    :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
-               :resource_collection_id]
-    :non-nil  [:slug :name :bundle_path]}))
+   {:required         [:id]
+    :optional         [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
+                       :resource_collection_id]
+    :optional-not-nil [:slug :name :bundle_path]}))
 
 (mr/def ::data-app.create
   "What creating a data app takes: its slug, name and bundle path, and the other columns, each optional."
-  (models.schema/map-of
+  (mu/map-of
    unnormalized-properties
    {:required [:slug :name :bundle_path]
     :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
@@ -175,8 +176,8 @@
   "A DataApp as serialization writes it, with portable references in place of ids, its bundle path under the key of its
   manifest, and its bundle as a resource file."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
-    {:required [:entity_id :slug :name :path :version :allowed_hosts]
-     :optional [:serdes/meta :collection]
-     :non-nil  [:description :serdes/resources]})])
+    {:required         [:entity_id :slug :name :path :version :allowed_hosts]
+     :optional         [:serdes/meta :collection]
+     :optional-not-nil [:description :serdes/resources]})])

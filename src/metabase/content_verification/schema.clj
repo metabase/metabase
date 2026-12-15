@@ -1,8 +1,8 @@
 (ns metabase.content-verification.schema
   "Malli schemas for the content-verification module."
   (:require
-   [metabase.models.schema :as models.schema]
    [metabase.users.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -27,25 +27,25 @@
 
 (mr/def ::moderation-review.update
   "A ModerationReview by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:updated_at :created_at :text :moderated_item_id :moderator_id :most_recent]
-    :non-nil  [:status :moderated_item_type]}))
+   {:required         [:id]
+    :optional         [:updated_at :created_at :text :moderated_item_id :moderator_id :most_recent]
+    :optional-not-nil [:status :moderated_item_type]}))
 
 (mr/def ::moderation-review.create
   "What creating a ModerationReview takes: the columns of an update without the `:id` and the columns the product sets,
   and the item it moderates and its moderator."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:moderated_item_id :moderated_item_type :moderator_id]
-    :optional [:text]
-    :non-nil  [:status]}))
+   {:required         [:moderated_item_id :moderated_item_type :moderator_id]
+    :optional         [:text]
+    :optional-not-nil [:status]}))
 
 (mr/def ::moderation-review
   "A ModerationReview as selected from the app DB: every column of `:moderation_review`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:updated_at :created_at :text :moderated_item_id :moderator_id :most_recent :user]
-    :non-nil  [:status :moderated_item_type]}))
+   {:required         [:id]
+    :optional         [:updated_at :created_at :text :moderated_item_id :moderator_id :most_recent :user]
+    :optional-not-nil [:status :moderated_item_type]}))

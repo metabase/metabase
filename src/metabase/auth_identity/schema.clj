@@ -2,7 +2,7 @@
   "Malli schemas for the auth-identity module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -72,7 +72,7 @@
 
 (mr/def ::auth-identity
   "A AuthIdentity as selected from the app DB: every column of `:auth_identity`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:user_id :provider :credentials :metadata :provider_id :last_used_at :expires_at :created_at
@@ -80,7 +80,7 @@
 
 (mr/def ::auth-identity.update
   "What an update of an AuthIdentity takes: its `:id` and every other column of `:auth_identity`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:user_id :provider :credentials :metadata :provider_id :last_used_at :expires_at :created_at
@@ -89,7 +89,7 @@
 (mr/def ::auth-identity.create
   "What [[metabase.auth-identity.models.auth-identity/create-auth-identity!]] takes: the columns of an update a caller
   gives, without the `:id` and the timestamps the database sets, and the user and provider."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:user_id :provider]
     :optional [:credentials :metadata :provider_id :expires_at :confirmed_at]}))

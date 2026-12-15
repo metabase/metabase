@@ -2,7 +2,7 @@
   "Malli schemas for the bookmarks module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -19,14 +19,14 @@
 
 (mr/def ::bookmark-ordering
   "A BookmarkOrdering as selected from the app DB: every column of `:bookmark_ordering`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :non-nil  [:user_id :type :item_id :ordering]}))
+   {:required         [:id]
+    :optional-not-nil [:user_id :type :item_id :ordering]}))
 
 (mr/def ::bookmark-ordering.create
   "What a caller gives to create a BookmarkOrdering."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:user_id :type :item_id :ordering]}))
 

@@ -2,8 +2,8 @@
   "Malli schemas for the metabot module."
   (:require
    [metabase.metabot.scope :as scope]
-   [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -19,18 +19,18 @@
 
 (mr/def ::metabot-group-limit
   "A MetabotGroupLimit as selected from the app DB: every column of `:metabot_group_limit`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-group-limit-properties
-   {:required [:id]
-    :optional [:group_id]
-    :non-nil  [:max_usage]}))
+   {:required         [:id]
+    :optional         [:group_id]
+    :optional-not-nil [:max_usage]}))
 
 (mr/def ::metabot-group-limit.update
   "What an update (or insert) of a MetabotGroupLimit accepts: every column of `:metabot_group_limit` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-group-limit-properties
-   {:optional [:group_id]
-    :non-nil  [:max_usage]}))
+   {:optional         [:group_id]
+    :optional-not-nil [:max_usage]}))
 
 (def ^:private metabot-instance-limit-properties
   "The schema of each property of a MetabotInstanceLimit."
@@ -40,18 +40,18 @@
 
 (mr/def ::metabot-instance-limit
   "A MetabotInstanceLimit as selected from the app DB: every column of `:metabot_instance_limit`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-instance-limit-properties
-   {:required [:id]
-    :optional [:tenant_id]
-    :non-nil  [:max_usage]}))
+   {:required         [:id]
+    :optional         [:tenant_id]
+    :optional-not-nil [:max_usage]}))
 
 (mr/def ::metabot-instance-limit.update
   "What an update (or insert) of a MetabotInstanceLimit accepts: every column of `:metabot_instance_limit` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-instance-limit-properties
-   {:optional [:tenant_id]
-    :non-nil  [:max_usage]}))
+   {:optional         [:tenant_id]
+    :optional-not-nil [:max_usage]}))
 
 (mr/def ::metabot-permissions.perm-type
   "The `:perm_type` of a MetabotPermissions: one of the Metabot permission types."
@@ -85,18 +85,18 @@
   "A MetabotPermissions as selected from the app DB: every column of `:metabot_permissions`."
   [:merge
    [:map {:closed true, :decode/normalize {:leave check-perm-value-fits-type}}]
-   (models.schema/map-of
+   (mu/map-of
     metabot-permissions-properties
-    {:required [:id]
-     :optional [:group_id]
-     :non-nil  [:perm_type :perm_value]})])
+    {:required         [:id]
+     :optional         [:group_id]
+     :optional-not-nil [:perm_type :perm_value]})])
 
 (mr/def ::metabot-permissions.update
   "What an update (or insert) of a MetabotPermissions accepts: every column of `:metabot_permissions` except `id`, all
   optional, whose `:perm_value` is one of the values of its `:perm_type`."
   [:merge
    [:map {:closed true, :decode/normalize {:leave check-perm-value-fits-type}}]
-   (models.schema/map-of
+   (mu/map-of
     metabot-permissions-properties
-    {:optional [:group_id]
-     :non-nil  [:perm_type :perm_value]})])
+    {:optional         [:group_id]
+     :optional-not-nil [:perm_type :perm_value]})])

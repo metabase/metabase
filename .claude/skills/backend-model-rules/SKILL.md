@@ -247,7 +247,7 @@ the Document's function calls `create-cards!` / `update-cards!`.
 
 `<module>/schema.clj` holds one private map of properties per model, from each property to its schema: the columns, the
 keys callers hydrate and the keys serialization adds. Each schema of the model picks its properties from that map with
-`models.schema/map-of`, which returns a closed `:map` (see `metabase.segments.schema`):
+`mu/map-of`, which returns a closed `:map` (see `metabase.segments.schema`):
 
 ```clojure
 (def ^:private properties
@@ -260,7 +260,7 @@ keys callers hydrate and the keys serialization adds. Each schema of the model p
 
 (mr/def ::segment.update
   "What an update of a segment takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:name :description :archived ...]}))
@@ -276,8 +276,9 @@ The file holds, per model, only these and schemas shared between files:
 | `::segment.revision` | a snapshot as a Revision stores it; a parent's nests its children's (`::dashboard.revision`) |
 | `::external-segment` | the entity as SerDes writes it, its `map-of` inside `[:schema {:registry ...}]`, which makes ids references |
 
-- `map-of` takes three lists of keys: `:required` (not nil), `:optional` (missing or nil) and `:non-nil` (missing, but
-  not nil). The schema of a property has no `:maybe`, since the list a key is in says whether it can be nil.
+- `map-of` takes three lists of keys: `:required` (not nil), `:optional` (missing or nil) and
+  `:optional-not-nil` (missing, but not nil). The schema of a property has no `:maybe`, since the list a key is in says
+  whether it can be nil.
 - List the keys of each schema in full. Never derive one schema of a model from another with `malli.util` or `:merge`.
 - A property whose schema differs in one variant is replaced there: `(assoc properties :format [:enum :rows "rows"])`.
 - A boolean column with a default in the database has it in its property, `[:boolean {:default false}]`. It must equal

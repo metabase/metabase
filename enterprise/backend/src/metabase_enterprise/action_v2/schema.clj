@@ -2,7 +2,7 @@
   "Malli schemas for the action-v2 module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -35,7 +35,7 @@
 
 (mr/def ::undo
   "A Undo as selected from the app DB: every column of `:data_edit_undo_chain`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:batch_num :table_id :row_pk :user_id :scope :undoable :raw_before :raw_after :undone :created_at
@@ -62,7 +62,7 @@
 
 (mr/def ::undo.update
   "What an update (or insert) of a Undo accepts: every column of `:data_edit_undo_chain` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:batch_num :table_id :row_pk :user_id :scope :undoable :raw_before :raw_after :undone :created_at
                :updated_at]}))

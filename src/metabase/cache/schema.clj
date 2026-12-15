@@ -3,9 +3,9 @@
   (:require
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
-   [metabase.models.schema :as models.schema]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -150,7 +150,7 @@
   `model` and its strategy columns forming a valid strategy when it holds them."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-row}}]
-   (models.schema/map-of
+   (mu/map-of
     cache-config-properties
     {:required [:id]
      :optional [:model :model_id :created_at :updated_at :strategy :config :state :invalidated_at :next_run_at
@@ -165,13 +165,13 @@
 
 (mr/def ::query-cache
   "A QueryCache as selected from the app DB: every column of `:query_cache`."
-  (models.schema/map-of
+  (mu/map-of
    query-cache-properties
    {:optional [:query_hash :updated_at :results :refresh_started_at]}))
 
 (mr/def ::query-cache.update
   "What an update (or insert) of a QueryCache accepts: every column of `:query_cache` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    query-cache-properties
    {:optional [:query_hash :updated_at :results :refresh_started_at]}))
 

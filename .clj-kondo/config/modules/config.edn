@@ -512,7 +512,6 @@
            app-db
            collections
            lib.schema
-           models
            permissions
            queries
            util}
@@ -802,10 +801,7 @@
   content-translation
   {:team "UX West"
    :api  #{metabase.content-translation.init metabase.content-translation.models}
-   :uses #{app-db
-           models
-           premium-features
-           util}}
+   :uses #{app-db premium-features util}}
 
   content-verification
   {:team "UX West"
@@ -1291,7 +1287,6 @@
    :uses #{interestingness
            lib.schema
            metrics
-           models
            query-permissions
            util}}
 
@@ -1860,7 +1855,6 @@
               lib.schema
               metabot
               metabot.llm
-              models
               queries
               query-permissions
               query-processor
@@ -2265,7 +2259,6 @@
            app-db
            events
            global-system
-           models
            settings
            task
            tracing
@@ -2768,7 +2761,7 @@
   revisions.schema
   {:team "UX West"
    :api  #{metabase.revisions.schema}
-   :uses #{lib.schema models util}}
+   :uses #{lib.schema util}}
 
   run-tracking
   {:team "Gadget"
@@ -2881,7 +2874,7 @@
   security-center
   {:team "Gadget"
    :api  #{metabase.security-center.schema}
-   :uses #{models util}}
+   :uses #{util}}
 
   segments
   {:team "UX West"
@@ -3026,7 +3019,6 @@
            events
            funnysql
            lib.schema
-           models
            premium-features
            request
            settings
@@ -3052,7 +3044,6 @@
            app-db
            channel
            lib.schema
-           models
            request
            session
            settings
@@ -3624,7 +3615,6 @@
            api-scope
            app-db
            lib.schema
-           models
            util
            util.config}}
 
@@ -3703,7 +3693,7 @@
   users.schema
   {:team "UX West"
    :api  #{metabase.users.schema}
-   :uses #{lib.schema models util}}
+   :uses #{lib.schema util}}
 
   users.tenants
   {:team "Embedding"
@@ -5111,7 +5101,6 @@
            app-db
            appearance
            embedding
-           models
            premium-features
            request
            server
