@@ -211,20 +211,6 @@ for (const key of NAVIGATOR_BLOCKED_GETTERS) {
 }
 block(method(Navigator.prototype, "share"), "Navigator.share");
 
-// With the `clipboard` getter blocked above, a script can't reach these.
-// They're blocked for a sandbox that allows the getter so that its script can
-// copy, as a data app's does: the data-app iframe is same-origin with
-// Metabase, so without these blocks its script could read the clipboard
-// whenever Metabase's page can, or learn when the clipboard changes.
-if (window.Clipboard) {
-  block(method(window.Clipboard.prototype, "read"), "Clipboard.read");
-  block(method(window.Clipboard.prototype, "readText"), "Clipboard.readText");
-  block(
-    setter(window.Clipboard.prototype, "onclipboardchange"),
-    "Clipboard.set onclipboardchange",
-  );
-}
-
 // History
 block(method(History.prototype, "pushState"), "History.pushState");
 block(method(History.prototype, "replaceState"), "History.replaceState");

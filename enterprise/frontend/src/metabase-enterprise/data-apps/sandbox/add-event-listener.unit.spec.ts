@@ -159,22 +159,6 @@ describe("data-app addEventListener distortion", () => {
     frame.remove();
   });
 
-  it("blocks a clipboardchange listener on any target", () => {
-    const { addEventListener, onBlocked } = setup();
-    const clipboard = new EventTarget();
-    const listener = jest.fn<void, [Event]>();
-    const message =
-      "[data-app sales] blocked addEventListener for event type: clipboardchange";
-
-    expect(() =>
-      addEventListener.call(clipboard, "clipboardchange", listener),
-    ).toThrow(message);
-    expect(onBlocked).toHaveBeenCalledWith({ type: "api", message });
-
-    clipboard.dispatchEvent(new Event("clipboardchange"));
-    expect(listener).not.toHaveBeenCalled();
-  });
-
   it("keeps allowing a blocklisted event type on the app's elements", () => {
     const { addEventListener } = setup();
     const element = document.createElement("div");

@@ -37,8 +37,6 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "websocket",
       "sendbeacon",
       "link-click",
-      "clipboard-read",
-      "clipboardchange-listener",
     ];
 
     // Listeners that overlay libraries add to the app's own document and
@@ -49,7 +47,6 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "click",
       "request-submit",
       "adopted-stylesheets",
-      "clipboard-getter",
     ];
 
     it("blocks dangerous globals, strips innerHTML, gates XHR, and blocks cross-origin fetch but permits allowed_hosts", () => {

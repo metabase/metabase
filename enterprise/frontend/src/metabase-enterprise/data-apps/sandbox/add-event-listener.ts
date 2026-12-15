@@ -21,10 +21,6 @@ export const APP_DOCUMENT_EVENT_TYPES = new Set([
   "compositionend",
 ]);
 
-// `navigator.clipboard` fires it when anything is copied, including in
-// Metabase's page, so a listener would learn when someone copies there.
-const CLIPBOARD_CHANGE_EVENT_TYPE = "clipboardchange";
-
 const NODE_TYPE_GETTER = getter(Node.prototype, "nodeType");
 
 /**
@@ -77,8 +73,7 @@ type AddEventListenerDistortionOpts = {
  * `addEventListener`. On the app's own `document` and `window`, it lets a
  * guest listen for [[APP_DOCUMENT_EVENT_TYPES]]. On any other document or
  * window, such as Metabase's page around the app, it blocks every type in the
- * shared blocklist. It blocks `clipboardchange` listeners on every target.
- * Everything else goes to the shared distortion.
+ * shared blocklist. Everything else goes to the shared distortion.
  */
 export function makeAddEventListenerDistortion(
   value: object,
@@ -101,14 +96,6 @@ export function makeAddEventListenerDistortion(
   ) {
     // Read once, so the check and the registration see the same type.
     const eventType = coerceToString(type);
-
-    if (eventType === CLIPBOARD_CHANGE_EVENT_TYPE) {
-      const message = `[${errorPrefix}] blocked addEventListener for event type: ${eventType}`;
-
-      reportBlocked(message);
-      throw new Error(message);
-    }
-
     const isAppDocumentOrWindow = this === appDocument || this === realm;
 
     if (isAppDocumentOrWindow && APP_DOCUMENT_EVENT_TYPES.has(eventType)) {

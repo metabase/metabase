@@ -12,10 +12,6 @@ import {
  *   - Constructed stylesheets load nothing a `<style>` element can't, and a
  *     data app may already create `<style>`. React Resizable Panels sets its
  *     resize cursor with a constructed stylesheet.
- *   - The `navigator.clipboard` getter lets an app copy text, which its iframe
- *     already allows with `clipboard-write`. Reading the clipboard and
- *     `onclipboardchange` stay blocked by the shared blocklist, and
- *     `clipboardchange` listeners by `makeAddEventListenerDistortion`.
  */
 const UNBLOCKED_NATIVE_REFS = new Set<unknown>(
   [
@@ -26,7 +22,6 @@ const UNBLOCKED_NATIVE_REFS = new Set<unknown>(
     setter(ShadowRoot.prototype, "adoptedStyleSheets"),
     CSSStyleSheet.prototype.replace,
     CSSStyleSheet.prototype.replaceSync,
-    getter(Navigator.prototype, "clipboard"),
   ].filter(Boolean),
 );
 

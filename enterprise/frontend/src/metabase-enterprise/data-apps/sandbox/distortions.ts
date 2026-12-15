@@ -28,9 +28,9 @@ const REALM_CREATING_CTOR_NAMES = [
  * data app is a full-page route owned by one bundle, with no sibling DOM. For the
  * same reason, a data app may listen for key and composition events on its own
  * `document` and `window` (`makeAddEventListenerDistortion`). It may also call
- * some APIs that the shared callback blocks, such as `click()` and the
- * `navigator.clipboard` getter (`makeUnblockedApiDistortion`, which gives the
- * reason for each).
+ * some APIs that the shared callback blocks, such as `click()` and
+ * `requestSubmit()` (`makeUnblockedApiDistortion`, which gives the reason for
+ * each).
  */
 export function makeDistortionCallback(
   label: string,

@@ -29,16 +29,10 @@ const BLOCKED_PROBES: Probe[] = [
       link.click();
     },
   },
-  { id: "clipboard-read", run: () => navigator.clipboard.readText() },
-  {
-    id: "clipboardchange-listener",
-    run: () =>
-      navigator.clipboard.addEventListener("clipboardchange", () => {}),
-  },
 ];
 
 // Overlay libraries listen for keys on the app's own document and window, and
-// their key handlers click, submit forms, copy and use constructed stylesheets.
+// their key handlers click, submit forms and use constructed stylesheets.
 const ALLOWED_PROBES: Probe[] = [
   {
     id: "keydown-listener",
@@ -62,14 +56,6 @@ const ALLOWED_PROBES: Probe[] = [
       const sheets = document.adoptedStyleSheets;
       document.adoptedStyleSheets = [...sheets, sheet];
       document.adoptedStyleSheets = sheets;
-    },
-  },
-  {
-    id: "clipboard-getter",
-    run: () => {
-      if (!navigator.clipboard) {
-        throw new Error("navigator.clipboard is missing");
-      }
     },
   },
 ];
