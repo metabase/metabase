@@ -25,6 +25,7 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self :as self]
+   [metabase.metabot.self.core :as self.core]
    [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tools :as tools]
@@ -289,13 +290,14 @@
 
 (defn- failure-streak
   "Return the failed calls and consecutive step count, or nil if any call succeeded or lacks a result.
-  Only the tool names, arguments and number of calls matter across steps."
+  Compare the arguments the tool receives, ignoring call IDs and parallel execution order."
   [previous parts]
   (let [{inputs :tool-input, outputs :tool-output} (group-by :type parts)]
     (when (and (seq inputs)
                (every? #(get-in % [:result :error]) outputs)
                (= (set (map :id inputs)) (set (map :id outputs))))
-      (let [calls (frequencies (map (juxt :function :arguments) inputs))]
+      (let [calls (frequencies (for [{:keys [function arguments]} inputs]
+                                 [function (self.core/tool-call-arguments arguments)]))]
         {:calls calls
          :count (if (= calls (:calls previous)) (inc (:count previous)) 1)}))))
 
