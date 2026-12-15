@@ -42,7 +42,12 @@
     (throw (ex-info "provider must be a string" {:provider provider})))
   (t2/exists? :model/AuthIdentity :user_id (long user-id) :provider provider))
 
-(mu/defn auth-identities-of-users :- [:sequential :map]
+(mu/defn auth-identity-times-of-users :- [:sequential [:map {:closed true}
+                                                       [:user_id      ::lib.schema.id/user]
+                                                       [:provider     :string]
+                                                       [:created_at   ms/TemporalInstant]
+                                                       [:last_used_at [:maybe ms/TemporalInstant]]
+                                                       [:confirmed_at [:maybe ms/TemporalInstant]]]]
   "The user id, provider and times of each AuthIdentity of the Users with `user-ids`, without the credentials and the
   metadata."
   [user-ids :- [:set ::lib.schema.id/user]]
