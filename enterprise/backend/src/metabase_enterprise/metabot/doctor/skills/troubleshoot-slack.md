@@ -23,7 +23,8 @@ The token is revoked or invalid (error type `slack/invalid-token`, or "Slack ref
 - Someone removed the Metabase app from the Slack workspace, or its token was revoked or rotated. Metabase does not retry these sends. The admin reconnects Slack in Admin > Settings > Slack with a new Bot User OAuth Token.
 
 The Slack channel is not found (error type `slack/channel-not-found`)
-- The channel was renamed, archived or deleted, or it is private and the Metabase app is not a member. The admin invites the app to the private channel, or changes the channel of the alert or subscription.
+- The channel was archived or deleted, or it is private and the Metabase app is not a member. The admin invites the app to the private channel, or changes the channel of the alert or subscription.
+- A rename breaks only a Slack channel that `alerts_and_subscriptions` shows with no channel id: the send uses the channel id when it is set, and the saved name otherwise.
 
 It is turned off, archived or deleted
 - `alerts_and_subscriptions` shows it. Its output says when Metabase turns off, archives or deletes one by itself, and whom it emails about it, so ask whether someone got such an email.

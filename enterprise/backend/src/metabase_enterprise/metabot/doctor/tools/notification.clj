@@ -151,13 +151,16 @@
 ;;; --------------------------------------------- alerts_and_subscriptions ---------------------------------------------
 
 (defn- channel-label
-  "A channel by its type, and for a webhook by its name and id."
-  [channel-type channel-id channel-name]
+  "A channel by its type, and for a webhook by its name, its id and whether it is inactive. `webhooks` maps the id of
+  each webhook channel to the channel, also an inactive one."
+  [webhooks channel-type channel-id]
   (case channel-type
     :channel/email "email"
     :channel/slack "Slack"
     :channel/http  (if channel-id
-                     (str "webhook " (quoted-name (or channel-name "unknown")) " (channel id " channel-id ")")
+                     (let [{webhook-name :name :keys [active]} (get webhooks channel-id)]
+                       (str "webhook " (quoted-name (or webhook-name "unknown")) " (channel id " channel-id
+                            (when (false? active) ", inactive") ")"))
                      "webhook with no channel id recorded")
     (u/qualified-name channel-type)))
 
@@ -189,25 +192,35 @@
       "schedule: an unknown schedule")))
 
 (defn- recipients-text
-  "The email addresses of a channel, at most [[max-recipients]], and the names of its groups."
+  "The email addresses of a channel, at most [[max-recipients]], and the names of its groups. Users other than admins
+  write the addresses of an alert, so each is quoted as [[quoted-name]] quotes a name."
   [emails groups]
   (let [emails (distinct emails)
         n      (count emails)]
     (str n " " (u/format-plural n "email address" "email addresses")
          (when (pos? n)
-           (str ": " (str/join ", " (take max-recipients emails))))
+           (str ": " (str/join ", " (map quoted-name (take max-recipients emails)))))
          (when (> n max-recipients)
            (str " and " (- n max-recipients) " more"))
          (when (seq groups)
            (str "; groups: " (str/join ", " (map quoted-name groups)))))))
 
-(defn- slack-text [channel-names]
-  (str "Slack channel " (if (seq channel-names) (str/join ", " (map quoted-name channel-names)) "not set")))
+(defn- slack-text
+  "The Slack channels of `targets`, each a map of the saved `:value`, the name, and the `:channel_id`. The send uses
+  the channel id when it is set, so a channel that was renamed still gets the message."
+  [targets]
+  (str "Slack channel "
+       (if (seq targets)
+         (str/join ", " (for [{channel-name :value, channel-id :channel_id} targets]
+                          (str (quoted-name channel-name)
+                               (when channel-id
+                                 (str " (channel id " (quoted-name channel-id) ", which the send uses)")))))
+         "not set")))
 
 (defn- channel-line
-  "One channel of an alert or a subscription: its `label`, whether it is on, and the `parts` that are not nil."
-  [label on? & parts]
-  (str/join ", " (list* (str "  - " label) (on-off on?) (remove nil? parts))))
+  "One channel of an alert or a subscription: its `label`, and the `parts` that are not nil."
+  [label & parts]
+  (str/join ", " (list* (str "  - " label) (remove nil? parts))))
 
 (defn- channel-lines
   "The lines of `channels`, by id, with `->line`."
@@ -216,25 +229,28 @@
       ["  - no channels"]))
 
 (defn- subscription-channel-line
-  "One channel of a dashboard subscription. `webhook-names` maps the id of each webhook channel to its name."
-  [webhook-names {:keys [channel_type channel_id enabled details recipients] :as channel}]
-  (case channel_type
-    :slack (channel-line "Slack" enabled (subscription-cron-text channel) (slack-text (some-> (:channel details) vector)))
-    :http  (channel-line (channel-label :channel/http channel_id (get webhook-names channel_id)) enabled
+  "One channel of a dashboard subscription. `webhooks` maps the id of each webhook channel to the channel."
+  [webhooks {channel-type :channel_type, channel-id :channel_id :keys [enabled details recipients] :as channel}]
+  (case channel-type
+    :slack (channel-line "Slack" (on-off enabled) (subscription-cron-text channel)
+                         (slack-text (when (:channel details)
+                                       [{:value (:channel details) :channel_id (:channel_id details)}])))
+    :http  (channel-line (channel-label webhooks :channel/http channel-id) (on-off enabled)
                          (subscription-cron-text channel))
-    (channel-line (name channel_type) enabled (subscription-cron-text channel)
+    (channel-line (name channel-type) (on-off enabled) (subscription-cron-text channel)
                   (recipients-text (keep :email recipients) nil))))
 
 (defn- subscription-lines
-  "A dashboard subscription and its channels. `webhook-names` maps the id of each webhook channel to its name."
-  [webhook-names {subscription-name :name :keys [id dashboard_id archived skip_if_empty channels]}]
+  "A dashboard subscription and its channels. `webhooks` maps the id of each webhook channel to the channel."
+  [webhooks {subscription-name :name, dashboard-id :dashboard_id, skip-if-empty? :skip_if_empty
+             :keys [id archived channels]}]
   (cons (str "- " (quoted-name subscription-name) " (subscription id " id ")"
-             (if dashboard_id (str " on dashboard id " dashboard_id) ", with no dashboard")
+             (if dashboard-id (str " on dashboard id " dashboard-id) ", with no dashboard")
              (when archived ", archived")
-             (when skip_if_empty
+             (when skip-if-empty?
                (str ", skips empty results: it leaves out the questions with no results, and sends nothing when "
                     "all of them have none")))
-        (channel-lines (partial subscription-channel-line webhook-names) channels)))
+        (channel-lines (partial subscription-channel-line webhooks) channels)))
 
 (def ^:private send-condition-text
   {:has_result "when the question has results"
@@ -242,35 +258,38 @@
    :goal_below "when the result goes below the goal"})
 
 (defn- alert-channel-line
-  "One channel (handler) of an alert. A user recipient that is deactivated has no `:user`, and gets nothing."
-  [{:keys [channel_type active channel recipients]}]
+  "One channel (handler) of an alert. It has no on or off state, as the send does not read the `active` flag of a
+  handler. A user recipient that is deactivated has no `:user`, and gets nothing. `webhooks` maps the id of each
+  webhook channel to the channel, as the `:channel` of a handler is only an active one."
+  [webhooks {channel-type :channel_type, channel-id :channel_id :keys [recipients]}]
   (let [by-type     (group-by :type recipients)
         users       (:notification-recipient/user by-type)
-        raw-values  (keep (comp :value :details) (:notification-recipient/raw-value by-type))
+        raw-details (keep :details (:notification-recipient/raw-value by-type))
         groups      (keep (comp :name :permissions_group) (:notification-recipient/group by-type))
         deactivated (count (remove :user users))]
-    (channel-line (channel-label channel_type (:id channel) (:name channel))
-                  active
-                  (case channel_type
-                    :channel/email (str (recipients-text (concat (keep (comp :email :user) users) raw-values) groups)
+    (channel-line (channel-label webhooks channel-type channel-id)
+                  (case channel-type
+                    :channel/email (str (recipients-text (concat (keep (comp :email :user) users)
+                                                                 (keep :value raw-details))
+                                                         groups)
                                         (when (pos? deactivated)
-                                          (str "; " deactivated " " (u/format-plural deactivated "deactivated user") ", who "
-                                               (u/format-plural deactivated "gets" "get") " nothing")))
-                    :channel/slack (slack-text raw-values)
+                                          (str "; " deactivated " " (u/format-plural deactivated "deactivated user")
+                                               ", who " (u/format-plural deactivated "gets" "get") " nothing")))
+                    :channel/slack (slack-text raw-details)
                     nil))))
 
 (defn- alert-lines
-  "An alert on a question and its channels."
-  [{:keys [id active payload subscriptions handlers]}]
-  (let [{:keys [card send_condition send_once]} payload
+  "An alert on a question and its channels. `webhooks` maps the id of each webhook channel to the channel."
+  [webhooks {:keys [id active payload subscriptions handlers]}]
+  (let [{send-condition :send_condition, send-once? :send_once :keys [card]} payload
         crons (keep :cron_schedule subscriptions)]
     (cons (str "- alert id " id " on question "
                (if card (str (quoted-name (:name card)) " (id " (:id card) ")") "that no longer exists")
                ", " (on-off active)
-               ", sends " (get send-condition-text send_condition "on a condition")
-               (when send_once ", only once")
+               ", sends " (get send-condition-text send-condition "on a condition")
+               (when send-once? ", only once")
                ", " (if (seq crons) (str/join "; " (map cron-text crons)) "with no schedule"))
-          (channel-lines alert-channel-line handlers))))
+          (channel-lines (partial alert-channel-line webhooks) handlers))))
 
 (defn- matches?
   "Whether `query` is one of the `ids`, or a part of one of the `names`, ignoring case."
@@ -290,10 +309,28 @@
    (when (> (count items) max-listed)
      [(str "(" (- (count items) max-listed) " more are not listed. Call again with a name or an id in `query`.)")])))
 
+(def ^:private alerts-and-subscriptions-notes
+  "The lines at the end of the `alerts_and_subscriptions` output: what turns off, archives or deletes an alert or a
+  subscription, and where its sends are."
+  [(str "A subscription, a channel of a subscription, or an alert that is turned off sends nothing. An alert that "
+        "sends only once turns itself off after it sends.")
+   (str "Deleting a webhook in Admin > Settings > Webhooks removes it from each alert and subscription. Metabase "
+        "turns off each alert, and archives each subscription, that it leaves with nothing to send to, and it "
+        "emails nobody about it. Such an alert shows no channels.")
+   (str "An archived subscription sends nothing. Metabase archives a subscription when a change to its dashboard "
+        "removes a filter that the subscription uses, and it emails the creators of the subscription and of the "
+        "dashboard. A subscription of a dashboard in the trash is not listed.")
+   (str "Metabase deletes the alerts of a question when the question goes to the trash, or when a change to its "
+        "display or goal no longer fits the alert, and it emails their recipients. A deleted alert is not listed.")
+   (str "Call notification_task_history with the notification_id of one, and run_type alert or subscription, "
+        "for its sends.")])
+
 (defn- alerts-and-subscriptions
   "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
   [query]
   (let [query         (u/trimmed-string query)
+        webhooks      (into {} (comp (filter #(= :channel/http (:type %))) (map (juxt :id identity)))
+                            (models.channel/channels))
         subscriptions (cond->> (concat (models.pulse/retrieve-pulses {:archived? false})
                                        (models.pulse/retrieve-pulses {:archived? true}))
                         query (filter #(matches? query [(:id %) (:dashboard_id %)] [(:name %)])))
@@ -305,24 +342,10 @@
     (str/join
      "\n"
      (concat
-      (section "Dashboard subscriptions, the archived ones last" subscriptions
-               (partial subscription-lines (into {}
-                                                 (comp (filter #(= :channel/http (:type %))) (map (juxt :id :name)))
-                                                 (models.channel/channels)))
+      (section "Dashboard subscriptions, the archived ones last" subscriptions (partial subscription-lines webhooks)
                query)
-      (section "Alerts on questions" alerts alert-lines query)
-      [(str "A subscription, an alert or a channel that is turned off sends nothing. An alert that sends only once "
-            "turns itself off after it sends.")
-       (str "Deleting a webhook in Admin > Settings > Webhooks removes it from each alert and subscription. Metabase "
-            "turns off each alert, and archives each subscription, that it leaves with nothing to send to, and it "
-            "emails nobody about it. Such an alert shows no channels.")
-       (str "An archived subscription sends nothing. Metabase archives a subscription when a change to its dashboard "
-            "removes a filter that the subscription uses, and it emails the creators of the subscription and of the "
-            "dashboard. A subscription of a dashboard in the trash is not listed.")
-       (str "Metabase deletes the alerts of a question when the question goes to the trash, or when a change to its "
-            "display or goal no longer fits the alert, and it emails their recipients. A deleted alert is not listed.")
-       (str "Call notification_task_history with the notification_id of one, and run_type alert or subscription, "
-            "for its sends.")]))))
+      (section "Alerts on questions" alerts (partial alert-lines webhooks) query)
+      alerts-and-subscriptions-notes))))
 
 (defrecord AlertsAndSubscriptionsTool []
   tools/Tool
@@ -337,8 +360,9 @@
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:query {:optional true}
-                    [:maybe [:string {:description (str "The name or the id of a subscription, an alert, a dashboard "
-                                                        "or a question. Only those that match are listed.")}]]]]})
+                    [:maybe [:string {:description (str "The name or the id of a subscription, the id of an alert, "
+                                                        "the name or the id of the question of an alert, or the id "
+                                                        "of a dashboard. Only those that match are listed.")}]]]]})
   (handle [_ {:keys [query]} _ctx]
     (doctor.common/tool-output (alerts-and-subscriptions query))))
 
