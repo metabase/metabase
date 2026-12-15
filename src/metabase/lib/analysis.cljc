@@ -188,7 +188,9 @@
   `fields`. A CTE that `joined-query` declares moves to `query`, where other joins can read it too."
   [query joined-query join-alias strategy conditions fields]
   (lib/join (with-ctes-of query joined-query)
-            (-> (lib/join-clause (dissoc joined-query :ctes) conditions strategy)
+            ;; The CTEs leave the clause, not the joined query: on its own, a query has to declare the CTEs it reads.
+            (-> (lib/join-clause joined-query conditions strategy)
+                (dissoc :ctes)
                 ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
                 lib/fresh-uuids
                 (lib/with-join-alias join-alias)

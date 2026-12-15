@@ -3026,7 +3026,7 @@
 
 (defmethod serialization/spec :model/Card [_]
   {:schema              ::queries.schema/external-card
-   :copy                [:archived :archived_directly :collection_position :description :display :product_analysis
+   :copy                [:archived :archived_directly :collection_position :description :display
                          :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
                          :card_schema]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
@@ -3044,7 +3044,8 @@
                          :visualization_settings serialization/visualization-settings-transform
                          :result_metadata        queries.serialization/result-metadata-transform
                          :dimensions             queries.serialization/dimensions-transform
-                         :dimension_mappings     queries.serialization/dimension-mappings-transform}
+                         :dimension_mappings     queries.serialization/dimension-mappings-transform
+                         :product_analysis       queries.serialization/product-analysis-transform}
    :defaults            {:archived          false
                          :archived_directly false
                          :enable_embedding  false}

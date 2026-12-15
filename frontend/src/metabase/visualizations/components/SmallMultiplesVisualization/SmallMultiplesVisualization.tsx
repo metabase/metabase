@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { t } from "ttag";
 import _ from "underscore";
 
 import CS from "metabase/css/core/index.css";
@@ -21,15 +20,16 @@ import { LegendLayout } from "metabase/visualizations/components/legend/LegendLa
 import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-browser-rendering-context";
 import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import type { ClickObject } from "metabase/visualizations/types";
-import { type SmallMultiple, getCardKey } from "metabase/viz-core";
+import {
+  type SmallMultiple,
+  getCardKey,
+  getSharedLegendItems,
+  getSmallMultiplesNote,
+} from "metabase/viz-core";
 import type { DatasetColumn, SeriesCard } from "metabase-types/api";
 
 import S from "./SmallMultiplesVisualization.module.css";
-import {
-  type SmallMultiplesCharts,
-  getSharedLegendItems,
-  withGroupDimension,
-} from "./utils";
+import { type SmallMultiplesCharts, withGroupDimension } from "./utils";
 
 type VisualizationProps = ComponentProps<typeof Visualization>;
 
@@ -174,7 +174,7 @@ export const SmallMultiplesVisualization = ({
               ))}
               {groupCount > charts.length && (
                 <Text className={S.note} c="text-secondary" ta="center" pb="sm">
-                  {t`Showing the first ${charts.length} of ${groupCount} groups`}
+                  {getSmallMultiplesNote(charts.length, groupCount)}
                 </Text>
               )}
             </Stack>

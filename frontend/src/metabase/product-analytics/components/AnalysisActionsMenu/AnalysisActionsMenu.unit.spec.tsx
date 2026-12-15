@@ -103,6 +103,7 @@ const LoadedCardMenu = ({ id }: { id: CardId }) => {
       rawSeries={null}
       dataset={undefined}
       baseQuery={BASE_QUERY}
+      canRevert
       onReverted={jest.fn()}
     />
   ) : null;
@@ -173,6 +174,7 @@ const setup = ({
               rawSeries={result?.rawSeries ?? null}
               dataset={result?.dataset}
               baseQuery={baseQuery}
+              canRevert
               onReverted={jest.fn()}
             />
           )
