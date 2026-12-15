@@ -104,7 +104,8 @@
                (read-output "questions/filters.md#nope"))))
       (testing "no page"
         (is (= (doc-element "questions/nope.md"
-                            "No doc page at \"questions/nope.md\". Use a path that search_docs returned.")
+                            (str "No doc page at \"questions/nope.md\". Use a path that search_docs, a skill or a link "
+                                 "in a page that you read gave."))
                (read-output "questions/nope.md")))))))
 
 (deftest ^:parallel read-doc-several-paths-test

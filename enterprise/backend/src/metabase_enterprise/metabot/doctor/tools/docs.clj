@@ -125,7 +125,8 @@
                 length  (max 0 (- max-length (count header) (count listed)
                                   (count (cut-note anchor max-length shared?))))]
             (str header (subs text 0 length) (cut-note anchor length shared?) listed)))))
-    (str "No doc page at \"" path "\". Use a path that search_docs returned.")))
+    (str "No doc page at \"" path "\". Use a path that search_docs, a skill or a link in a page that you read "
+         "gave.")))
 
 (defn- doc-element [path body]
   (str "<doc path=\"" path "\">\n" body "\n</doc>"))
@@ -202,8 +203,9 @@
   (declaration [_]
     {:name        "read_doc"
      :description (str "Read a page of the Metabase docs of this instance's version, or one section of it. Pass a "
-                       "path that search_docs returned: with #anchor for one section (faster, and usually enough), "
-                       "without it for the whole page. Returns the text and the URL to cite.")
+                       "docs path as search_docs, a skill or a link in a page that you read gives it, or a "
+                       "metabase.com docs URL: with #anchor for one section (faster, and usually enough), without it "
+                       "for the whole page. Returns the text and the URL to cite.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true} [:path path-arg]]})
 
@@ -219,9 +221,10 @@
   (batched-declaration [_ declared]
     (assoc declared
            :description (str "Read pages of the Metabase docs of this instance's version, or sections of them. Pass "
-                             "up to " max-read-paths " paths that search_docs returned: with #anchor for one section "
-                             "(faster, and usually enough), without it for the whole page. Put all the reads that you "
-                             "need now in one call. Returns the text of each path and the URL to cite. The paths of "
+                             "up to " max-read-paths " docs paths as search_docs, a skill or a link in a page that you "
+                             "read gives them, or metabase.com docs URLs: with #anchor for one section (faster, and "
+                             "usually enough), without it for the whole page. Put all the reads that you need now in "
+                             "one call. Returns the text of each path and the URL to cite. The paths of "
                              "one call share a limit of " max-read-length " characters.")
            :args        [:map {:closed true}
                          [:paths [:sequential {:min 1, :max max-read-paths} path-arg]]]))
