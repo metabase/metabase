@@ -30,6 +30,13 @@ summary: Breaking changes to the Metabase API, listed by release.
   with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled". This change is
   backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
 
+- The Agent API is removed. Every endpoint under `/api/agent`, `/api/agent/v1/*` and `/api/agent/v2/*`, returns
+  `404 Not Found`. Use the MCP server at `/api/metabase-mcp` instead. The settings `deprecated-agent-api-enabled?` and
+  `agent-api-enabled?` are removed: `GET /api/session/properties` no longer returns `deprecated-agent-api-enabled?`,
+  `GET` and `PUT /api/setting/:key` treat both keys as unknown settings, and the env vars
+  `MB_DEPRECATED_AGENT_API_ENABLED` and `MB_AGENT_API_ENABLED` have no effect. The OAuth server no longer advertises the
+  scopes of the Agent API endpoints, for example `agent:search` and `agent:question:create`, in `scopes_supported`.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
