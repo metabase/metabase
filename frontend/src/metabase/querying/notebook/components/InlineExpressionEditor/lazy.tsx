@@ -1,9 +1,6 @@
 import { Suspense, lazy } from "react";
 
-import { Box } from "metabase/ui";
-
-import { EditorFrame } from "../../../components/expressions/FormulaDraftEditor/EditorFrame";
-import S from "../../../components/expressions/FormulaDraftEditor/FormulaDraftEditor.module.css";
+import { EmptyEditorFrame } from "metabase/querying/components/expressions/FormulaDraftEditor/EmptyEditorFrame";
 
 import type { InlineExpressionEditorProps } from "./InlineExpressionEditor";
 
@@ -14,15 +11,6 @@ const LazyInlineExpressionEditor = lazy(() =>
     "./InlineExpressionEditor"
   ).then(({ InlineExpressionEditor }) => ({ default: InlineExpressionEditor })),
 );
-
-/** An empty frame of the editor's size, so the step doesn't jump when the editor loads. */
-function EmptyEditorFrame() {
-  return (
-    <EditorFrame>
-      <Box className={S.code} />
-    </EditorFrame>
-  );
-}
 
 export const InlineExpressionEditor = (props: InlineExpressionEditorProps) => (
   <Suspense fallback={<EmptyEditorFrame />}>
