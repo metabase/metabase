@@ -891,11 +891,11 @@
                                             "a composite one"       composite-pk-id
                                             "only a sensitive one"  sensitive-pk-id}]
               (testing description
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Bad needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :post 400 "action"
                                              {:name "Bad" :type "implicit" :kind "row/create"
                                               :table_id table-id})))
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Good needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :put 400 (str "action/" action-id)
                                              {:table_id table-id})))))))))))
 

@@ -384,9 +384,17 @@
           (is (=? {:specific-errors {:queries [{:name [(str "must be a JavaScript identifier, received: "
                                                             (pr-str export-name))]}]}}
                   (generate :crowberto 400 [(assoc question :name export-name)])))))
-      (testing "a name that is a reserved word is refused"
-        (is (=? {:specific-errors {:queries [{:name ["must not be a reserved word, received: \"default\""]}]}}
-                (generate :crowberto 400 [(assoc question :name "default")]))))
+      (testing "a reserved word and the name of the function the file imports are refused"
+        (doseq [export-name ["default" "defineQuery"]]
+          (is (=? {:specific-errors {:queries [{:name [(str "must not be a reserved name, received: " (pr-str export-name))]}]}}
+                  (generate :crowberto 400 [(assoc question :name export-name)])))))
+      (testing "two result columns with one name are declared under the names the results give them"
+        (let [counts (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                         (lib/aggregate (lib/count))
+                         (lib/aggregate (lib/count)))]
+          (is (= ["    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },"
+                  "    \"count_2\": { type: \"column\", name: \"count_2\", displayName: \"Count\", jsType: \"number\" },"]
+                 (subvec (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query counts)]))) 6 8)))))
       (testing "a name that two questions share is refused"
         (is (=? {:specific-errors {:queries [#"(?s)must have distinct names, received: .*"]}}
                 (generate :crowberto 400 [question question]))))
@@ -396,7 +404,10 @@
 (deftest generate-actions-test
   (mt/with-premium-features #{:data-apps}
     (let [action   (fn [export-name kind]
-                     {:name export-name, :entity_id "CategoryAction1234567", :kind kind, :table_id (mt/id :categories)})
+                     {:name      export-name
+                      :entity_id (subs (str export-name "Action000000000000000") 0 21)
+                      :kind      kind
+                      :table_id  (mt/id :categories)})
           generate (fn [user status actions]
                      (mt/user-http-request user :post status "ee/apps/generate/actions" {:actions actions}))]
       (testing "an action is declared under its name, with its entity ID, its kind and typed parameters"
@@ -405,7 +416,7 @@
                                "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
                                "\n"
                                "export const updateCategory = defineAction({\n"
-                               "  entityId: \"CategoryAction1234567\",\n"
+                               "  entityId: \"updateCategoryAction0\",\n"
                                "  kind: \"row/update\",\n"
                                "  parameters: {\n"
                                "    \"id\": { jsType: \"number\", required: true },\n"
@@ -414,7 +425,7 @@
                                "});\n"
                                "\n"
                                "export const createCategory = defineAction({\n"
-                               "  entityId: \"CategoryAction1234567\",\n"
+                               "  entityId: \"createCategoryAction0\",\n"
                                "  kind: \"row/create\",\n"
                                "  parameters: {\n"
                                "    \"name\": { jsType: \"string\", required: true },\n"
@@ -422,7 +433,7 @@
                                "});\n"
                                "\n"
                                "export const deleteCategory = defineAction({\n"
-                               "  entityId: \"CategoryAction1234567\",\n"
+                               "  entityId: \"deleteCategoryAction0\",\n"
                                "  kind: \"row/delete\",\n"
                                "  parameters: {\n"
                                "    \"id\": { jsType: \"number\", required: true },\n"
@@ -434,9 +445,24 @@
       (testing "an unknown kind is refused"
         (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
                 (generate :crowberto 400 [(action "upsertCategory" "row/upsert")]))))
-      (testing "an action on a table that does not exist is refused"
-        (is (= "The action updateCategory needs a table with exactly one primary key."
-               (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id Integer/MAX_VALUE)]))))
+      (mt/with-temp [:model/Table {two-pks-id :id} {:db_id (mt/id) :name "TWO_PKS"}
+                     :model/Field _                 {:table_id two-pks-id :name "a" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Field _                 {:table_id two-pks-id :name "b" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Table {clash-id :id}    {:db_id (mt/id) :name "CLASH"}
+                     :model/Field _                 {:table_id clash-id :name "id" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Field _                 {:table_id clash-id :name "Name" :base_type :type/Text}
+                     :model/Field _                 {:table_id clash-id :name "name" :base_type :type/Text}]
+        (testing "an action on a table without exactly one primary key is refused"
+          (doseq [table-id [two-pks-id Integer/MAX_VALUE]]
+            (is (= "The action updateCategory needs a table with exactly one primary key."
+                   (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id table-id)])))))
+        (testing "an action on a table whose column names clash once slugified is refused"
+          (is (= (str "The action updateCategory has no parameters: its table has no column it can write, or two "
+                      "columns whose names differ only in case or punctuation.")
+                 (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id clash-id)])))))
       (testing "only superusers can generate files"
         (generate :rasta 403 [(action "updateCategory" "row/update")])))))
 

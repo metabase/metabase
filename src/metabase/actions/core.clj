@@ -61,12 +61,12 @@
   adhoc-action
   adhoc-actions
   check-action-databases-enabled
-  check-implicit-action-table-pk
+  check-implicit-actions-table-pk
   check-implicit-actions-supported
   dashcard->action
+  row-key-parameter?
   select-action
   select-actions
-  table-row-key-parameter-ids
   select-actions-for-ids]
  [metabase.actions.events
   publish-action-success!]

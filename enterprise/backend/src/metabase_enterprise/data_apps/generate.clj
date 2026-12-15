@@ -1,9 +1,7 @@
 (ns metabase-enterprise.data-apps.generate
-  "The TypeScript files of a data app that declare the questions and actions its YAML files hold: what each one's
-  `entity_id` is, and the types of the columns or parameters it has."
+  "The TypeScript files of a data app, generated from the questions and implicit actions of its YAML files."
   (:require
    [clojure.string :as str]
-   [medley.core :as m]
    [metabase.actions.core :as actions]
    [metabase.lib-be.core :as lib-be]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -73,24 +71,27 @@
                 questions))))
 
 (defn actions
-  "The `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with its parameters, or a
-  400 when the Table of one lacks exactly one primary key. An action that updates a row requires only the parameter
-  that identifies the row, since it leaves alone the columns it is not given."
+  "The `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with its parameters. An
+  action that updates a row requires only its row key, since it leaves alone the columns it is not given."
   [implicit-actions]
-  (let [row-keys (actions/table-row-key-parameter-ids (into [] (comp (map :table_id) (distinct)) implicit-actions))]
-    (when-let [{:keys [name]} (m/find-first #(not (contains? row-keys (:table_id %))) implicit-actions)]
-      (throw (ex-info (tru "The action {0} needs a table with exactly one primary key." name) {:status-code 400})))
+  (let [adhoc (for [{:keys [name kind table_id]} implicit-actions]
+                {:name name, :type :implicit, :kind kind, :table_id table_id})]
+    (actions/check-implicit-actions-table-pk adhoc)
     (file "src/metabase.actions.ts"
           "defineAction"
-          (mapv (fn [{export-name :name, :keys [entity_id kind table_id]} {:keys [parameters]}]
+          (mapv (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters]}]
+                  (when (empty? parameters)
+                    (throw (ex-info (tru (str "The action {0} has no parameters: its table has no column it can write, or "
+                                              "two columns whose names differ only in case or punctuation.")
+                                         export-name)
+                                    {:status-code 400})))
                   (definition "defineAction" export-name
                     [["entityId" entity_id] ["kind" (u/qualified-name kind)]]
                     "parameters"
-                    (for [{:keys [id required], param-type :type} parameters]
+                    (for [{:keys [id required], param-type :type, :as parameter} parameters]
                       (entry id [["jsType" (parameter-js-types param-type "unknown")]
                                  ["required" (if (= :row/update kind)
-                                               (= id (row-keys table_id))
+                                               (actions/row-key-parameter? parameter)
                                                (boolean required))]]))))
                 implicit-actions
-                (actions/adhoc-actions (for [{:keys [name kind table_id]} implicit-actions]
-                                         {:name name, :type :implicit, :kind kind, :table_id table_id}))))))
+                (actions/adhoc-actions adhoc)))))

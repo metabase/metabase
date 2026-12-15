@@ -95,21 +95,22 @@
    [:path     ms/NonBlankString]
    [:contents :string]])
 
-(def ^:private reserved-words
-  "The words that JavaScript and TypeScript keep from being the name of a constant."
-  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "delete" "do" "else"
-    "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if" "implements" "import" "in" "instanceof"
-    "interface" "let" "new" "null" "package" "private" "protected" "public" "return" "static" "super" "switch" "this"
-    "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
+(def ^:private reserved-names
+  "The names a generated file cannot export: the reserved words of JavaScript, and the functions the file imports. The
+  CLI keeps a copy of this list."
+  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "defineAction"
+    "defineQuery" "delete" "do" "else" "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if"
+    "implements" "import" "in" "instanceof" "interface" "let" "new" "null" "package" "private" "protected" "public"
+    "return" "static" "super" "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
 
 (def ^:private ExportName
   "A name that a TypeScript file can export."
   [:and
-   [:re {:error/message "must be a JavaScript identifier"} #"^[A-Za-z_$][A-Za-z0-9_$]*(?![\s\S])"]
-   [:fn {:error/message "must not be a reserved word"} (complement reserved-words)]])
+   [:re {:error/message "must be a JavaScript identifier"} #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"]
+   [:fn {:error/message "must not be a reserved name"} (complement reserved-names)]])
 
 (defn- exports-schema
-  "Request schema for a list of `export-schema`, each with its own `:name`."
+  "A list of `export-schema` with distinct `:name`s."
   [export-schema]
   [:and
    [:sequential export-schema]

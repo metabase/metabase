@@ -340,14 +340,18 @@
   [table]
   (remove #(#{:sensitive :retired} (keyword (:visibility_type %))) (:fields table)))
 
-(defn check-implicit-action-table-pk
-  "Throws a 400 when `action` is an implicit action without a model whose Table lacks exactly one usable primary key,
-  which the API checks rather than a hook as a load can bring the table's fields after the action."
-  [{model-id :model_id, table-id :table_id, :as action}]
-  (when (and (implicit? action) (nil? model-id) table-id)
-    (let [fields (table-action-fields (first (actions.db/tables-with-fields [table-id])))]
-      (when-not (= 1 (count (filter #(isa? (:semantic_type %) :type/PK) fields)))
-        (throw (ex-info (tru "An implicit action needs a table with exactly one primary key.") {:status-code 400}))))))
+(defn check-implicit-actions-table-pk
+  "Throws a 400 naming the first of `actions` that is an implicit action without a model whose Table lacks exactly one
+  usable primary key, which the API checks rather than a hook as a load can bring the table's fields after the action."
+  [actions]
+  (let [table-actions (filter #(and (implicit? %) (nil? (:model_id %)) (:table_id %)) actions)
+        table-ids     (into [] (comp (map :table_id) (distinct)) table-actions)
+        pk-counts     (into {}
+                            (for [table (when (seq table-ids) (actions.db/tables-with-fields table-ids))]
+                              [(:id table) (count (filter #(isa? (:semantic_type %) :type/PK) (table-action-fields table)))]))]
+    (when-let [{action-name :name} (m/find-first #(not= 1 (pk-counts (:table_id %))) table-actions)]
+      (throw (ex-info (tru "The action {0} needs a table with exactly one primary key." action-name)
+                      {:status-code 400})))))
 
 (defn- action-database-ids
   "The ids of the Databases `action` runs against: its query's, or for an implicit action its model's or its table's."
@@ -479,15 +483,10 @@
                 (remove unwritable-field?)
                 (map field-implicit-parameter))])))
 
-(mu/defn table-row-key-parameter-ids :- [:map-of ::lib.schema.id/table :string]
-  "Returns a map of Table id -> the id of the parameter that identifies a row for an implicit action without a model,
-  for each of `table-ids` whose Table has exactly one usable primary key."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (into {}
-        (for [table (when (seq table-ids) (actions.db/tables-with-fields (vec table-ids)))
-              :let  [row-keys (filter ::pk? (map field-implicit-parameter (table-action-fields table)))]
-              :when (= 1 (count row-keys))]
-          [(:id table) (:id (first row-keys))])))
+(defn row-key-parameter?
+  "Whether the implicit action parameter `parameter` writes its Table's primary key, which identifies the row."
+  [parameter]
+  (boolean (::pk? parameter)))
 
 (defn- select-actions-implicit-params [action implicit-parameters]
   (let [saved-params (m/index-by :id (:parameters action))
