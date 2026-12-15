@@ -80,7 +80,7 @@
   "The id, type, namespace and `is_remote_synced` of the Collections with `collection-ids`, which tell whether remote
   sync syncs each."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (app-db/select-batched #(t2/select [:model/Collection :id :type :namespace :location :is_remote_synced] :id [:in %]) collection-ids))
+  (app-db/select-batched #(t2/select [:model/Collection :id :type :namespace :is_remote_synced] :id [:in %]) collection-ids))
 
 (mu/defn collection-locations :- [:map-of ::lib.schema.id/collection :string]
   "The map from id to location of the Collections with `collection-ids`."
@@ -666,9 +666,7 @@
 (mu/defn synced-collection-items :- [:sequential ::collections.schema/collection]
   "The Collections with `ids`, with their ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
-  (-> (app-db/select-batched #(t2/select [:model/Collection :id :name :type :namespace :location :is_remote_synced]
-                                         :id [:in %])
-                             ids)
+  (-> (app-db/select-batched #(t2/select [:model/Collection :id :name :type :location] :id [:in %]) ids)
       (t2/hydrate :effective_ancestors)))
 
 (mu/defn personal-root-collection-ids :- [:sequential ::lib.schema.id/collection]

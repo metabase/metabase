@@ -226,7 +226,7 @@
 (deftest remove-fields-with-too-long-names-test
   (testing "Fields whose name is too long to store in the app DB are dropped, so they don't abort the whole batch"
     (let [remove-too-long @#'sync-instances/remove-fields-with-too-long-names
-          table           (t2/instance :model/Table {:id 1, :db_id 1, :name "t", :schema "s"})
+          table           (t2/instance :model/Table {:id 1, :name "t", :schema "s"})
           field           (fn [nm] {:name nm, :database-type "TEXT", :base-type :type/Text, :database-position 0})
           ok              (field "short_name")
           too-long        (field (apply str (repeat 300 "a")))]

@@ -682,9 +682,9 @@
   []
   (contains? t2.pipeline/*parsed-args* :changes))
 
-(mu/defn- upgrade-card-schema-to-latest :- ::queries.schema/card.partial
+(mu/defn- upgrade-card-schema-to-latest :- ::queries.schema/card
   "Run the schema upgrades over a Card row and normalize it."
-  [card :- ::queries.schema/card.partial]
+  [card :- ::queries.schema/card]
   (->> (cond
          ;; Nothing an upgrade could rewrite was SELECTed, so there is nothing to do and nothing to demand.
          ;; `after-select` checks this too, to keep odd `report_card` queries out of here entirely.
@@ -708,7 +708,7 @@
              (let [new-version (inc (:card_schema card))]
                (recur (assoc (upgrade-card-schema-to card new-version)
                              :card_schema new-version))))))
-       (lib/normalize ::queries.schema/card.partial)))
+       (lib/normalize ::queries.schema/card)))
 
 (defn- add-schema-governed-columns
   "`updates` of Cards, `before` the Cards read through after-select and so upgraded to the current schema, by id, each

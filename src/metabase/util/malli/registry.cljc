@@ -191,58 +191,86 @@
            (mc/-into-schema (mc/-ref-schema) properties children options))))
      #?@(:cljs [IPrintWithWriter (-pr-writer [this writer opts] (mc/pr-writer-into-schema this writer opts))]))))
 
-(defn- transform-properties
-  "The map `schema` with only the keys `required`, which it must have, required, and the value schema of each entry
-  replaced with that `f` returns for its key and value schema."
+(defn- check-keys
+  "Throw unless the map `schema` has each of the keys `ks`."
+  [schema ks]
+  (when-let [missing (seq (remove (set (mut/keys (mc/deref-all schema))) ks))]
+    (throw (ex-info (str "No such keys in the schema: " (str/join ", " (sort missing)))
+                    {:keys (set missing)}))))
+
+(defn- transform-map-entries
+  "The map `schema` with only the keys `required`, which it must have, required, and each entry `[k properties value]`
+  given the properties and the value schema that `f` returns for it as `[properties value]`."
   [schema required options f]
-  (let [required (set required)
-        missing  (reduce disj required (mut/keys (mc/deref-all schema)))]
-    (when (seq missing)
-      (throw (ex-info (str "No such keys in the schema: " (str/join ", " (sort missing)))
-                      {:keys missing})))
+  (check-keys schema required)
+  (let [required (set required)]
     (mut/transform-entries schema
                            (fn [entries]
-                             (for [[k entry-options value] entries]
+                             (for [[k properties value] entries
+                                   :let [[properties value] (f k properties value)]]
                                [k
                                 (if (contains? required k)
-                                  (not-empty (dissoc entry-options :optional))
-                                  (assoc entry-options :optional true))
-                                (f k value)]))
+                                  (not-empty (dissoc properties :optional))
+                                  (assoc properties :optional true))
+                                value]))
                            options)))
 
 (defn- require-only
   "The map `schema` with only the keys `required` required."
   [schema required options]
-  (transform-properties schema required options (fn [_k value] value)))
+  (transform-map-entries schema required options (fn [_k properties value] [properties value])))
 
 (defn- without-default
-  "The value `schema` without its `:default`."
-  [schema options]
-  (let [properties (mc/properties schema)]
-    (if-not (contains? properties :default)
-      schema
-      (let [properties (not-empty (dissoc properties :default))
-            children   (mc/children schema)]
-        (if (and (= :and (mc/type schema)) (nil? properties) (= 1 (count children)))
-          (first children)
-          (mc/into-schema (mc/type schema) properties children options))))))
+  "The value `schema` without the `:default` in its own properties, a `[:and {:default x} child]` left without
+  properties being its child. A default that sits deeper, in a child or behind a ref, can't be dropped, so `k`, the key
+  of `schema`, is refused when it has one behind a ref."
+  [k schema options]
+  (let [properties (mc/properties schema)
+        children   (mc/children schema)
+        schema     (cond
+                     (not (contains? properties :default))
+                     schema
+
+                     (and (= :and (mc/type schema)) (= [:default] (keys properties)) (= 1 (count children)))
+                     (first children)
+
+                     :else
+                     (mc/into-schema (mc/type schema) (not-empty (dissoc properties :default)) children options))]
+    (when (contains? (mc/properties (mc/deref-all schema)) :default)
+      (throw (ex-info (str "The default of " k " is behind a ref, where :partial can't drop it") {:key k})))
+    schema))
+
+(defn- non-nil
+  "The value `schema` of the key `k` without its top-level `:maybe`, whose remaining properties move to a `:schema`
+  around its child. Throws when `schema` takes nil in another way, as a ref to a nilable schema does."
+  [k schema options]
+  (let [schema (if (= :maybe (mc/type schema))
+                 (let [child (first (mc/children schema))]
+                   (if-let [properties (not-empty (mc/properties schema))]
+                     (mc/schema [:schema properties child] options)
+                     child))
+                 schema)]
+    (when ((mc/-validator schema) nil)
+      (throw (ex-info (str k " can't be made non-nil: its schema takes nil without a top-level :maybe") {:key k})))
+    schema))
 
 (defn- partial-map
-  "The map `schema` as a write takes it: the keys `required` are required and not nil, the keys `non-nil` can be missing
-  but not nil, each of the others can be missing or nil, and none has a default."
+  "The map `schema` as a write takes it: the keys `required` are required and not nil, the keys `non-nil-keys`, which
+  it must have, can be missing but not nil, each of the others can be missing or nil, and no key keeps the `:default`
+  of its entry or of its value schema (see [[without-default]])."
   ([schema required options]
    (partial-map schema required [] options))
-  ([schema required non-nil options]
-   (let [non-nil (into (set required) non-nil)]
-     (transform-properties schema required options
-                           (fn [k value]
-                             (let [value     (without-default value options)
-                                   nullable? (= :maybe (mc/type value))
-                                   nil-ok?   (not (contains? non-nil k))]
-                               (cond
-                                 (and nullable? (not nil-ok?)) (first (mc/children value))
-                                 (and nil-ok? (not nullable?)) (mc/schema [:maybe value] options)
-                                 :else                      value)))))))
+  ([schema required non-nil-keys options]
+   (check-keys schema non-nil-keys)
+   (let [non-nil-keys (into (set required) non-nil-keys)]
+     (transform-map-entries schema required options
+                            (fn [k properties value]
+                              (let [value (without-default k value options)]
+                                [(dissoc properties :default)
+                                 (cond
+                                   (contains? non-nil-keys k) (non-nil k value options)
+                                   (= :maybe (mc/type value)) value
+                                   :else                      (mc/schema [:maybe value] options))]))))))
 
 (defn- map-transform-schema
   "The schema type `type` of `[type schema & args]`, the map `schema` transformed by `f` with `args`, at most
@@ -347,7 +375,8 @@
 (defn resolve-schema
   "For REPL/test/documentation generation usage: get the definition of a registered schema from the registry.
   Recursively resolves the top-level schema (e.g. a `:ref` to another `:ref`), but does not recursively resolve
-  children of the schema e.g. the value schemas for a `:map`.
+  children of the schema e.g. the value schemas for a `:map`. A child that is not a schema, like the keys of a
+  `:select-keys`, stays as it is.
 
   I was going to use [[mc/deref-recursive]] here but it tosses out properties attached to `:ref`s or `:schemas` which
   are sorta important when they contain stuff like `:description` -- so this version uses the
@@ -360,7 +389,6 @@
                      schema
 
                      (mc/-ref-schema? schema)
-                     ;; a walk visits only the children that are schemas, not e.g. the keys of a `:select-keys`
                      (deref-all-preserving-properties
                       (mc/-set-children schema (into (vec children) (drop (count children)) (mc/children schema))))
 

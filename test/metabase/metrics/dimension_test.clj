@@ -95,9 +95,7 @@
 (defn- metric
   "A metric Card with one dimension per `[dim-id field-id]` pair."
   [& dim-id+field-id]
-  {:id                 1
-   :collection_id      nil
-   :dimensions         (for [[dim-id _] dim-id+field-id]
+  {:dimensions         (for [[dim-id _] dim-id+field-id]
                          {:id dim-id})
    :dimension_mappings (for [[dim-id field-id] dim-id+field-id]
                          {:type         :table
@@ -140,7 +138,7 @@
   (testing "a dimension whose field-id can't be resolved still gets the columns, as nil"
     (let [[m] (metrics.dimension/annotate-dimensions-with-field-data
                [:description]
-               [{:id 1 :collection_id nil :dimensions [{:id (dim-id 1)}] :dimension_mappings []}])]
+               [{:dimensions [{:id (dim-id 1)}] :dimension_mappings []}])]
       (is (= [nil] (map :description (:dimensions m))))
       (is (contains? (first (:dimensions m)) :description)
           "the column key is present even when unresolvable"))))
@@ -151,13 +149,14 @@
                  [msgs [metabase.metrics.dimension :debug]]
                  (metrics.dimension/annotate-dimensions-with-field-data
                   [:description]
-                  [{:id 1 :collection_id nil :dimensions [{:id (dim-id 1)}] :dimension_mappings []}])
+                  [{:dimensions [{:id (dim-id 1)}] :dimension_mappings []}])
                  (msgs))]
       (is (some #(str/includes? (str (:message %)) (dim-id 1)) msgs)
           "the failing dimension id should appear in the log"))))
 
 (deftest annotate-dimensions-passes-through-metrics-without-dimensions-test
   (testing "metrics with no dimensions are returned untouched"
-    (let [metrics [{:id 1 :collection_id nil :name "no dims"}
-                   {:id 2 :collection_id nil :name "empty dims" :dimensions []}]]
-      (is (= metrics (metrics.dimension/annotate-dimensions-with-field-data [:description] metrics))))))
+    (is (= [{:name "no dims"} {:name "empty dims" :dimensions []}]
+           (metrics.dimension/annotate-dimensions-with-field-data
+            [:description]
+            [{:name "no dims"} {:name "empty dims" :dimensions []}])))))

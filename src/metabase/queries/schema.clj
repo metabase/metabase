@@ -107,15 +107,16 @@
    [:dimension_mappings                        [:maybe [:sequential ::card.dimension-mapping]]]
    [:curated_dimensions                        [:maybe [:sequential ::card.curated-dimension]]]
    [:metabot_conversation_id                   [:maybe :string]]
-   [:metabot_chart_id                          [:maybe :string]]
-   [:verified-result-metadata?                 :boolean]])
+   [:metabot_chart_id                          [:maybe :string]]])
 
 (mr/def ::card
-  "Schema for an instance of a `:model/Card`: every column of `:report_card`, the `:persisted/*` columns some queries join in from `persisted_info`, and the keys some callers hydrate onto a
-  Card before passing it here."
+  "Schema for an instance of a `:model/Card`: every column of `:report_card`, the `:persisted/*` columns some queries
+  join in from `persisted_info`, and the keys some callers hydrate onto a Card before passing it here."
   [:merge
-   [:require-only ::card.row [:id :collection_id]]
+   [:require-only ::card.row []]
    [:map {:closed true}
+    [:id                          {:optional true} [:maybe ::lib.schema.id/card]]
+    [:dataset_query               {:optional true} [:maybe ::card.dataset-query]]
     [:persisted/active            {:optional true} [:maybe :boolean]]
     [:persisted/definition        {:optional true} [:maybe :string]]
     [:persisted/query_hash        {:optional true} [:maybe :string]]
@@ -124,7 +125,7 @@
     [:dashboardcard_id            {:optional true} [:maybe ::lib.schema.id/dashcard]]
     [:collection                  {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
     [:creator                     {:optional true} [:maybe :metabase.users.schema/user]]
-    [:dashboard                   {:optional true} [:maybe [:require-only [:ref :metabase.dashboards.schema/dashboard] [:id]]]]
+    [:dashboard                   {:optional true} [:maybe [:ref :metabase.dashboards.schema/dashboard]]]
     [:document                    {:optional true} [:maybe ::documents.schema/document]]
     [:last-edit-info              {:optional true} [:maybe
                                                     [:map {:closed true}
@@ -170,14 +171,6 @@
                                                              [:description       [:maybe :string]]
                                                              [:archived          :boolean]
                                                              [:enable_embedding  :boolean]]]]]]])
-
-(mr/def ::card.partial
-  "Any of the keys of a Card: one that is not saved yet, its pending changes, or a narrow select of it. Its query can be nil,
-  as a public Dashboard has it for a dashcard without a Card."
-  [:merge
-   [:require-only ::card []]
-   [:map {:closed true}
-    [:dataset_query {:optional true} [:maybe ::card.dataset-query]]]])
 
 (mr/def ::param-field.name-field
   "A Field trimmed to the columns a parameter widget needs, as the `:name_field` hydration attaches it."
@@ -243,34 +236,43 @@
 (mr/def ::card.name
   ms/NonBlankString)
 
+(mr/def ::card.write-options
+  "The keys a write of a Card takes that are not its columns: `:verified-result-metadata?`, which the hooks of the model
+  consume."
+  [:map {:closed true}
+   [:verified-result-metadata? {:optional true} :boolean]])
+
 (mr/def ::card.update
   "What an update of a Card takes: its `:id` and the columns to change, each optional, plus `:verified-result-metadata?`
   consumed by the model's hooks."
-  [:partial
-   [:select-keys ::card.row
-    [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings :creator_id
-     :database_id :table_id :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding
-     :embedding_params :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
-     :metabase_version :type :initially_published_at :cache_invalidated_at :last_used_at :view_count
-     :archived_directly :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema
-     :document_id :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-     :curated_dimensions :metabot_conversation_id :metabot_chart_id :verified-result-metadata?]]
-   [:id]
-   [:verified-result-metadata?]])
+  [:merge
+   [:partial
+    [:select-keys ::card.row
+     [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings :creator_id
+      :database_id :table_id :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding
+      :embedding_params :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
+      :metabase_version :type :initially_published_at :cache_invalidated_at :last_used_at :view_count
+      :archived_directly :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema
+      :document_id :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
+      :curated_dimensions :metabot_conversation_id :metabot_chart_id]]
+    [:id]]
+   ::card.write-options])
 
 (mr/def ::card.create
   "What a caller gives to create Cards: the columns of `::card.update`, and the `:id` of a Card a caller assigns."
-  [:partial
-   [:select-keys ::card.row
-    [:created_at :updated_at :name :description :display :dataset_query :visualization_settings :creator_id
-     :database_id :table_id :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding
-     :embedding_params :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
-     :metabase_version :type :initially_published_at :cache_invalidated_at :last_used_at :view_count
-     :archived_directly :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema
-     :document_id :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-     :curated_dimensions :metabot_conversation_id :metabot_chart_id :verified-result-metadata? :id]]
-   []
-   [:verified-result-metadata? :id]])
+  [:merge
+   [:partial
+    [:select-keys ::card.row
+     [:created_at :updated_at :name :description :display :dataset_query :visualization_settings :creator_id
+      :database_id :table_id :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding
+      :embedding_params :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
+      :metabase_version :type :initially_published_at :cache_invalidated_at :last_used_at :view_count
+      :archived_directly :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema
+      :document_id :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
+      :curated_dimensions :metabot_conversation_id :metabot_chart_id :id]]
+    []
+    [:id]]
+   ::card.write-options])
 
 (mr/def ::card.revision
   "A Card as a Revision stores it: its tracked columns. A snapshot recorded before Metabase 50 holds `:dataset` in place of

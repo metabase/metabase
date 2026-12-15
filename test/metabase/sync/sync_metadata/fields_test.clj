@@ -487,7 +487,7 @@
           (is (nil? (:fk_target_field_id flocks-example-bird-name-field)))
           (is (not= :type/FK (:semantic_type flocks-example-bird-name-field))))
         (field-user-settings/upsert-field-user-settings!
-         (t2/select-one :model/Field :id (u/the-id flocks-example-bird-name-field))
+         {:id (u/the-id flocks-example-bird-name-field)}
          {:semantic_type :type/FK
           :fk_target_field_id (u/the-id birds-example-name-field)})
         (testing "after sync, user-set FK is preserved"
@@ -503,7 +503,7 @@
                    :model/Table    {fk-table :id} {:db_id db-id :name "fk_table" :schema "s"}
                    :model/Field    {pk-id :id}    {:table_id pk-table :name "id"}
                    :model/Field    {fk-id :id :as fk-field} {:table_id fk-table :name "pk_id" :has_field_values :auto-list}]
-      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id pk-id) {:semantic_type :type/PK})
+      (field-user-settings/upsert-field-user-settings! {:id pk-id} {:semantic_type :type/PK})
       (field-user-settings/upsert-field-user-settings! fk-field {:has_field_values :auto-list})
       (is (= 1 (#'sync-fks/mark-fks! (driver.u/lib-database db-id) [{:fk-table-schema "s" :fk-table-name "fk_table" :fk-column-name "pk_id"
                                                                      :pk-table-schema "s" :pk-table-name "pk_table" :pk-column-name "id"}])))

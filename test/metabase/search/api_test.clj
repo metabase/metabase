@@ -1614,7 +1614,7 @@
                 :id           id
                 :user-id      user-id
                 :is-creation? true
-                :object       (merge {:id id, :collection_id nil}
+                :object       (merge {:id id}
                                      (when (= model :model/Card)
                                        {:type :question}))}))
             (testing "Able to filter by last editor"
@@ -1848,7 +1848,7 @@
                   :id           id
                   :user-id      (mt/user->id :rasta)
                   :is-creation? true
-                  :object       (merge {:id id, :collection_id nil}
+                  :object       (merge {:id id}
                                        (when (= model :model/Card)
                                          {:type :question}))}))
               (testing "returns only applicable models"
@@ -1874,7 +1874,7 @@
                     :id           id
                     :user-id      (mt/user->id :rasta)
                     :is-creation? true
-                    :object       (merge {:id id, :collection_id nil}
+                    :object       (merge {:id id}
                                          (when (= model :model/Card)
                                            {:type :question}))}))
                 (is (= #{"dashboard" "dataset" "metric" "card"}

@@ -1066,7 +1066,7 @@
   (mdb/select-batched-map #(t2/select-pk->fn identity [:model/User :id :email :first_name :last_name] :id [:in %])
                           user-ids))
 
-(mu/defn synced-transform-items :- [:sequential ::transforms.schema/transform.synced-item]
+(mu/defn synced-transform-items :- [:sequential ::transforms.schema/transform]
   "The Transforms with `ids`, with their Collection and its ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
   (let [root (collection.root/hydrated-root-collection :transforms)]

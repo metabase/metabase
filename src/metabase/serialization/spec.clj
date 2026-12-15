@@ -11,8 +11,9 @@
     once, in a schema like `::card.row`. The external schema selects from it and lists the keys it requires with
     `:require-only`, since only a required key gets its default when it is missing, and the create and update schemas
     select from it with `:partial`, which drops the defaults and lets a key that is not required be nil, unless it is
-    listed as one that can't be. A default goes on a value schema that `:merge` keeps as it is, like
-    `[:boolean {:default false}]` or `[:and {:default {}} ...]`, as it drops the properties of a `:schema`.
+    listed as one that can't be. A default goes in the properties of the value schema itself, like
+    `[:boolean {:default false}]`, and a bare reference gets an `:and` to hold it, like
+    `[:and {:default 1} ::version]`, as `:merge` drops the properties of a `:schema`.
   - `:copy`, the columns exported and imported as they are.
   - `:skip`, the columns that are not serialized (`:id`, `:created_at` and `:updated_at` never are).
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
@@ -149,27 +150,33 @@
   [model]
   (:transform (spec-of model)))
 
-(defn- schema-entries
-  "The `[k schema]` entries of the compiled map `schema`, across every branch of a `:multi`."
+(defn- map-entries
+  "The `[k properties schema]` entries of the compiled map `schema`, across every branch of a `:multi`."
   [schema]
   (let [schema (mc/deref-all schema)]
     (case (mc/type schema)
-      :multi (mapcat (comp schema-entries peek) (mc/children schema))
-      :map   (map (juxt first peek) (mc/children schema))
+      :multi (mapcat (comp map-entries peek) (mc/children schema))
+      :map   (mc/children schema)
       nil)))
+
+(defn schema-entries
+  "The `[k properties schema]` entries of the `:schema` of the spec of `model`, the keys of its entities, a key once for
+  each branch of a `:multi` that holds it."
+  [model]
+  (let [schema (schema model)]
+    (mr/cached ::schema-entries schema #(vec (map-entries (mr/resolve-schema schema))))))
 
 (defn boolean-defaults
   "The map from each boolean key of the entities of `model` that has a default in the `:schema` of its spec to that
   default."
   [model]
-  (let [schema (schema model)]
-    (mr/cached ::boolean-defaults schema
-               (fn []
-                 (into {}
-                       (keep (fn [[k schema]]
-                               (let [default (:default (mc/properties schema))]
-                                 (when (boolean? default) [k default]))))
-                       (schema-entries (mr/resolve-schema schema)))))))
+  (mr/cached ::boolean-defaults (schema model)
+             (fn []
+               (into {}
+                     (keep (fn [[k _properties schema]]
+                             (let [default (:default (mc/properties schema))]
+                               (when (boolean? default) [k default]))))
+                     (schema-entries model)))))
 
 (defn- call
   "What the fn under `k` in the spec of `model` returns for `args`, or `default` returns for them when the spec has none."

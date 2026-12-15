@@ -58,7 +58,7 @@
    [:name                    ::dashboard.name]
    [:description             [:maybe :string]]
    [:creator_id              ::lib.schema.id/user]
-   [:parameters              [:and {:default []} [:sequential ::dashboard.parameter]]]
+   [:parameters              [:sequential {:default []} ::dashboard.parameter]]
    [:points_of_interest      [:maybe :string]]
    [:caveats                 [:maybe :string]]
    [:show_in_getting_started [:boolean {:default false}]]
@@ -82,10 +82,10 @@
    [:public_uuid_prefix      [:maybe :string]]])
 
 (mr/def ::dashboard
-  "A Dashboard as selected from the app DB: every column of `:report_dashboard`, plus the keys
-  some callers hydrate onto it."
+  "A Dashboard as selected from the app DB: every column of `:report_dashboard`, plus the keys some callers hydrate
+  onto it."
   [:merge
-   [:require-only ::dashboard.row [:id :collection_id]]
+   [:require-only ::dashboard.row [:id]]
    [:map {:closed true}
     [:moderation_status          {:optional true} [:maybe [:or :keyword :string]]]
     [:resolved-params            {:optional true} [:maybe [:map-of ms/NonBlankString ::parameters.schema/resolved-parameter]]]
@@ -153,7 +153,7 @@
    [:col                    ::dashboard-card.position]
    [:card_id                [:maybe ::lib.schema.id/card]]
    [:dashboard_id           [:maybe ::lib.schema.id/dashboard]]
-   [:parameter_mappings     [:and {:default []} [:sequential ::dashboard-card.parameter-mapping]]]
+   [:parameter_mappings     [:sequential {:default []} ::dashboard-card.parameter-mapping]]
    [:visualization_settings [:and {:default {}} ::dashboard-card.visualization-settings]]
    [:entity_id              [:maybe ms/NanoIdString]]
    [:action_id              [:maybe ::lib.schema.id/action]]
@@ -162,17 +162,17 @@
 
 (mr/def ::dashboard-card
   "A DashboardCard as selected from the app DB: every column of `:report_dashboardcard`, plus the keys some callers
-  hydrate onto it. Endpoints trim the Cards they hydrate, e.g. to the `:id` of one the user can't read."
+  hydrate onto it."
   [:merge
-   [:require-only ::dashboard-card.row [:id :card_id]]
+   [:require-only ::dashboard-card.row [:id]]
    [:map {:closed true}
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
-    [:card                       {:optional true} [:maybe [:ref ::queries.schema/card.partial]]]
-    [:series                     {:optional true} [:maybe [:sequential [:ref ::queries.schema/card.partial]]]]
+    [:card                       {:optional true} [:maybe [:ref ::queries.schema/card]]]
+    [:series                     {:optional true} [:maybe [:sequential [:ref ::queries.schema/card]]]]
     ;; hydrated onto public and embedded dashcards only
     [:timeline_events            {:optional true} [:maybe [:sequential [:ref :metabase.timeline.schema/timeline-event]]]]
     [:action                     {:optional true} [:maybe [:merge
-                                                           [:require-only :metabase.actions.schema/action [:id]]
+                                                           :metabase.actions.schema/action
                                                            [:map {:closed true}
                                                             [:database_enabled_actions {:optional true} :boolean]]]]]]])
 
@@ -227,7 +227,7 @@
 
 (mr/def ::dashboard-tab
   "A DashboardTab as selected from the app DB: every column of `:dashboard_tab`."
-  [:require-only ::dashboard-tab.row [:id :dashboard_id]])
+  [:require-only ::dashboard-tab.row [:id]])
 
 (mr/def ::dashboard-tab.update
   "What an update of a DashboardTab takes: its `:id` and every other column of `:dashboard_tab`, all optional."

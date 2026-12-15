@@ -158,3 +158,136 @@
                      (mc/form (mr/resolve-schema schema)))
       ::location
       [:ref ::location])))
+
+(mr/def ::icon
+  [:enum "star" "bell"])
+
+(mr/def ::nilable-note
+  [:maybe :string])
+
+(mr/def ::defaulted-count
+  [:int {:default 0}])
+
+(mr/def ::row
+  [:map {:closed true}
+   [:id   :int]
+   [:name [:string {:default "x"}]]
+   [:icon [:and {:default "star"} ::icon]]
+   [:tags [:maybe {:default []} [:sequential :string]]]
+   [:size {:default 1} :int]
+   [:note [:maybe :string]]])
+
+(defn- derived-form
+  "The form of the map that the lazy map schema `schema` stands for."
+  [schema]
+  (mc/form (mc/deref (mc/schema schema))))
+
+(deftest ^:parallel require-only-test
+  (testing "only the listed keys are required, and each key keeps its value schema and its default"
+    (is (= [:map {:closed true}
+            [:id :int]
+            [:name {:optional true} [:string {:default "x"}]]
+            [:icon {:optional true} [:and {:default "star"} ::icon]]
+            [:tags {:optional true} [:maybe {:default []} [:sequential :string]]]
+            [:size {:default 1, :optional true} :int]
+            [:note {:optional true} [:maybe :string]]]
+           (derived-form [:require-only ::row [:id]]))))
+  (testing "a key that was optional becomes required when listed"
+    (is (= [:map [:a :int] [:b {:optional true} :int]]
+           (derived-form [:require-only [:map [:a {:optional true} :int] [:b :int]] [:a]]))))
+  (testing "validation"
+    (are [value valid?] (= valid? (mr/validate [:require-only ::row [:id]] value))
+      {:id 1}            true
+      {:id 1, :name "a"} true
+      {}                 false
+      {:id 1, :name nil} false
+      {:id 1, :other 1}  false)))
+
+(deftest ^:parallel partial-test
+  (testing "the required keys can't be nil, the others can be missing or nil, and no key keeps a default"
+    (is (= [:map {:closed true}
+            [:id :int]
+            [:name {:optional true} [:maybe :string]]
+            [:icon {:optional true} [:maybe ::icon]]
+            [:tags {:optional true} [:maybe [:sequential :string]]]
+            [:size {:optional true} [:maybe :int]]
+            [:note {:optional true} [:maybe :string]]]
+           (derived-form [:partial ::row [:id]]))))
+  (testing "a key listed as non-nil can be missing but not nil"
+    (is (= [:map {:closed true}
+            [:id :int]
+            [:name {:optional true} :string]
+            [:icon {:optional true} ::icon]
+            [:tags [:sequential :string]]
+            [:size {:optional true} [:maybe :int]]
+            [:note {:optional true} :string]]
+           (derived-form [:partial ::row [:id :tags] [:name :icon :note]]))))
+  (testing "a `:maybe` that a non-nil key loses leaves its other properties on a `:schema`"
+    (is (= [:map [:a [:schema {:description "d"} :int]]]
+           (derived-form [:partial [:map [:a [:maybe {:default 1, :description "d"} :int]]] [:a]]))))
+  (testing "an `:and` keeps its other properties and children when it loses its default"
+    (is (= [:map [:a {:optional true} [:maybe [:and {:description "d"} :int]]]
+            [:b {:optional true} [:maybe [:and :int [:fn pos?]]]]]
+           (derived-form [:partial
+                          [:map
+                           [:a [:and {:default 1, :description "d"} :int]]
+                           [:b [:and {:default 1} :int [:fn pos?]]]]
+                          []]))))
+  (testing "validation"
+    (are [value valid?] (= valid? (mr/validate [:partial ::row [:id] [:name]] value))
+      {:id 1}            true
+      {:id 1, :icon nil} true
+      {:id 1, :name "a"} true
+      {}                 false
+      {:id nil}          false
+      {:id 1, :name nil} false
+      {:id 1, :icon "x"} false
+      {:id 1, :other 1}  false)))
+
+(deftest ^:parallel derived-map-schemas-check-their-keys-test
+  (are [schema message] (thrown-with-msg? #?(:clj Exception :cljs js/Error) message (derived-form schema))
+    [:require-only ::row [:id :nope]]
+    #"No such keys in the schema: :nope"
+
+    [:partial ::row [:nope]]
+    #"No such keys in the schema: :nope"
+
+    [:partial ::row [:id] [:name :nope]]
+    #"No such keys in the schema: :nope"
+
+    [:partial [:map [:note ::nilable-note]] [:note]]
+    #":note can't be made non-nil"
+
+    [:partial [:map [:note ::nilable-note]] [] [:note]]
+    #":note can't be made non-nil"
+
+    [:partial [:map [:count ::defaulted-count]] []]
+    #"The default of :count is behind a ref"))
+
+(mr/def ::swappable-id
+  :int)
+
+(mr/def ::row-with-swappable-id
+  [:map {:closed true}
+   [:id   ::swappable-id]
+   [:name :string]])
+
+(deftest ^:parallel derived-map-schemas-resolve-in-local-registry-test
+  (let [local (fn [schema] [:schema {:registry {::swappable-id :string}} schema])]
+    (are [schema value valid?] (= valid? (mr/validate schema value))
+      [:require-only ::row-with-swappable-id [:id]]                          {:id 1}   true
+      (local [:require-only ::row-with-swappable-id [:id]])                  {:id "a"} true
+      (local [:require-only ::row-with-swappable-id [:id]])                  {:id 1}   false
+      (local [:partial [:select-keys ::row-with-swappable-id [:id]] [:id]]) {:id "a"} true
+      (local [:partial [:select-keys ::row-with-swappable-id [:id]] [:id]]) {:id 1}   false
+      (local [:partial ::row-with-swappable-id []])                          {:id nil} true)))
+
+(deftest ^:parallel resolve-derived-map-schemas-test
+  (testing "resolving a schema that takes children other than schemas, like a list of keys, keeps them"
+    (are [schema form] (= form (mc/form (mr/resolve-schema schema)))
+      [:select-keys [:map [:a :int] [:b :string]] [:a]]  [:map [:a :int]]
+      [:require-only [:map [:a :int] [:b :string]] [:a]] [:map [:a :int] [:b {:optional true} :string]]
+      [:partial [:map [:a :int] [:b :string]] [:a]]      [:map [:a :int] [:b {:optional true} [:maybe :string]]]
+      [:require-only ::row-with-swappable-id [:id]]      [:map {:closed true}
+                                                          [:id :int]
+                                                          [:name {:optional true} :string]])))

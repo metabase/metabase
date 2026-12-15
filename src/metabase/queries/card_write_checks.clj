@@ -3,7 +3,6 @@
    from the REST card endpoints so the REST API and the MCP `question_write` tool run the exact
    same checks and can't drift apart."
   (:require
-   [malli.util :as mut]
    [metabase.api.common :as api]
    [metabase.embedding.validation :as embedding.validation]
    [metabase.events.core :as events]
@@ -21,10 +20,9 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::card-updates
-  "The changes a request makes to a Card: what an update takes without its `:id`, and the tab of the Dashboard the Card
-  moves to."
+  "The changes a request makes to a Card: the columns a write takes, and the tab of the Dashboard the Card moves to."
   [:merge
-   (mut/dissoc ::queries.schema/card.update :id)
+   ::queries.schema/card.create
    [:map {:closed true}
     [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]]])
 

@@ -545,9 +545,9 @@
   (app-db/select-batched #(t2/select :model/Pulse :id [:in %]) pulse-ids))
 
 (mu/defn dashboard-parameters
-  "The id, collection and parameters of the Dashboard with `dashboard-id`, or nil."
+  "The id and parameters of the Dashboard with `dashboard-id`, or nil."
   [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one [:model/Dashboard :id :collection_id :parameters] :id dashboard-id))
+  (t2/select-one [:model/Dashboard :id :parameters] :id dashboard-id))
 
 (mu/defn dashboard-name-description-creator
   "The name, description, and creator id of the Dashboard with `dashboard-id`, or nil."

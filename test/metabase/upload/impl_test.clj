@@ -2579,7 +2579,7 @@
                      (column-display-names-for-table table))))
             (testing "But we can configure it"
               (field-user-settings/upsert-field-user-settings!
-               (t2/select-one :model/Field :name "a" :table_id (:id table))
+               {:id (t2/select-one-pk :model/Field :name "a" :table_id (:id table))}
                {:display_name bespoke-name})
               (is (= (header-with-auto-pk [bespoke-name])
                      (column-display-names-for-table table))))

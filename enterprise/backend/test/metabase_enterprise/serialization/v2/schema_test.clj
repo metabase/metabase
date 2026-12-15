@@ -60,15 +60,6 @@
               :when (and schema (mr/validate schema (lib/normalize schema (json/decode+kw (json/encode doc)))))]
         (testing path
           (is (nil? (json-error (validators model-name) doc))))))
-    (testing "the JSON Schema requires the keys without a default, and only those"
-      (let [doc {"entity_id"     "cardWithDefaultsAAAAA"
-                 "name"          "Orders"
-                 "creator_id"    "user@example.com"
-                 "dataset_query" {"lib/type" "mbql/query"
-                                  "database" "my-db"
-                                  "stages"   [{"lib/type" "mbql.stage/mbql", "source-table" ["my-db" nil "orders"]}]}}]
-        (is (nil? (json-error (validators "Card") doc)))
-        (is (some? (json-error (validators "Card") (dissoc doc "creator_id"))))))
     (testing "the JSON Schema rejects a key the malli schema does not declare"
       (let [[_ _ doc] (first (filter #(= "Collection" (second %)) (baseline-docs)))]
         (is (nil? (json-error (validators "Collection") doc)))

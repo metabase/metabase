@@ -115,7 +115,7 @@
 (mr/def ::field
   "A Field as selected from the app DB: every column of `:metabase_field`."
   [:merge
-   [:require-only ::field.row [:id :table_id]]
+   [:require-only ::field.row [:id]]
    [:map {:closed true}
     [:unique_field_helper {:optional true} [:maybe :int]]
     [:dimensions          {:optional true} [:maybe [:sequential [:ref ::dimension]]]]
@@ -242,7 +242,7 @@
 
 (mr/def ::field-values
   "A FieldValues as selected from the app DB: every column of `:metabase_fieldvalues`."
-  [:require-only ::field-values.row [:id :field_id]])
+  [:require-only ::field-values.row [:id]])
 
 (defn- value-pairs-agree?
   "Whether either every pair of `value-pairs` has a human-readable value or none does."
@@ -368,7 +368,7 @@
 (mr/def ::table
   "A Table as selected from the app DB: every column of `:metabase_table`."
   [:merge
-   [:require-only ::table.row [:id :db_id]]
+   [:require-only ::table.row [:id]]
    [:map {:closed true}
     [:unique_table_helper {:optional true} [:maybe :string]]
     [:db                  {:optional true} [:maybe [:ref :metabase.warehouses.schema/database]]]

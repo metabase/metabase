@@ -53,7 +53,7 @@
 
 (deftest ^:parallel render-error-test
   (testing "gives us a proper error if we have erroring card"
-    (let [rendered-card (channel.render/render-pulse-card-for-display nil {:id 1 :collection_id nil} {:error "some error"})]
+    (let [rendered-card (channel.render/render-pulse-card-for-display nil {:id 1} {:error "some error"})]
       (is (= "There was a problem with this question."
              (-> (render.tu/nodes-with-text rendered-card "There was a problem with this question.")
                  first
@@ -603,7 +603,6 @@
       (testing display
         (let [captured (atom nil)
               card     {:id                     1
-                        :collection_id          nil
                         :name                   "chart with dynamic goal"
                         :display                display
                         :visualization_settings {:graph.dimensions ["x"]
@@ -691,7 +690,6 @@
   (testing "a progress.goal entity ref is substituted before the settings reach the JS renderer"
     (let [captured (atom nil)
           card     {:id                     1
-                    :collection_id          nil
                     :name                   "progress with dynamic goal"
                     :display                :progress
                     :visualization_settings {:progress.goal goal-ref}}
@@ -776,7 +774,6 @@
   (testing "gauge segment entity refs are substituted before the card reaches the JS renderer"
     (let [captured (atom nil)
           card     {:id                     1
-                    :collection_id          nil
                     :name                   "gauge with dynamic segment"
                     :display                :gauge
                     :visualization_settings {:gauge.segments [{:min 0 :max goal-ref :color "#84BB4C"}]}}
@@ -791,7 +788,6 @@
 (deftest ^:parallel render-resolves-dynamic-scalar-segments-test
   (testing "scalar segment entity refs are substituted in the query result's viz settings, which the scalar renderer reads"
     (let [card      {:id                     1
-                     :collection_id          nil
                      :name                   "scalar with dynamic segment"
                      :display                :scalar
                      :visualization_settings {:scalar.segments [{:min 0 :max goal-ref :color "#84BB4C"}]}}
@@ -811,7 +807,6 @@
   (testing "a gauge bound naming a column of the same query is left for the JS renderer to resolve"
     (let [captured (atom nil)
           card     {:id                     1
-                    :collection_id          nil
                     :name                   "gauge with self-column bound"
                     :display                :gauge
                     :visualization_settings {:gauge.segments [{:min 0 :max "target" :color "#84BB4C"}]}}
@@ -834,7 +829,6 @@
   [show-goal]
   (let [captured (atom nil)
         card     {:id                     1
-                  :collection_id          nil
                   :name                   "bar with broken goal"
                   :display                :bar
                   :visualization_settings {:graph.dimensions ["x"]
@@ -876,7 +870,6 @@
       (testing "on a gauge, which reads only the card's settings"
         (let [captured (atom nil)
               card     {:id                     1
-                        :collection_id          nil
                         :display                :gauge
                         :visualization_settings {:gauge.segments [{:min 0 :max card-goal :color "#84BB4C"}]}}
               dashcard {:id                     7
@@ -896,7 +889,6 @@
       (testing "on a line chart"
         (let [captured (atom nil)
               card     {:id                     1
-                        :collection_id          nil
                         :display                :line
                         :visualization_settings {:graph.show_goal true :graph.goal_value card-goal}}
               dashcard {:id                     7
@@ -927,7 +919,6 @@
   (testing "a scalar segment bound naming a missing column of the same query still renders, and warns"
     (let [segments [{:min 0 :max "nope" :color "#84BB4C"}]
           card     {:id                     1
-                    :collection_id          nil
                     :name                   "scalar with a broken self-column bound"
                     :display                :scalar
                     :visualization_settings {:scalar.segments segments}}
@@ -948,7 +939,7 @@
                     :graph.metrics    ["y"]
                     :graph.show_goal  true
                     :graph.goal_value goal-ref}
-          card     {:id 1 :collection_id nil :name "line with broken goal" :display :line :visualization_settings viz}
+          card     {:id 1 :name "line with broken goal" :display :line :visualization_settings viz}
           warnings (fn [data]
                      (mt/with-log-messages-for-level [messages [metabase.channel.render :warn]]
                        (binding [js.svg/*javascript-visualization* (fn [_cards-with-data _viz]

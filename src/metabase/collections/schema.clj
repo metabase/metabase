@@ -3,7 +3,6 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
-   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -126,13 +125,13 @@
 (mr/def ::collection
   "A Collection as selected from the app DB: every column of `:collection`."
   [:merge
-   [:require-only ::collection.row [:id :type :namespace :location :is_remote_synced]]
+   [:require-only ::collection.row [:id]]
    [:map {:closed true}
     [:can_write           {:optional true} :boolean]
     [:is_personal         {:optional true} [:maybe :boolean]]
     [:is_library_root     {:optional true} :boolean]
     [:effective_location  {:optional true} [:maybe :string]]
-    [:effective_ancestors {:optional true} [:sequential [:ref ::effective-ancestor]]]]])
+    [:effective_ancestors {:optional true} [:sequential [:ref ::collection-or-root]]]]])
 
 (mr/def ::root-collection
   "The placeholder for the Root Collection, which has no row, as `metabase.collections.models.collection.root` builds it."
@@ -147,22 +146,21 @@
    [:can_write           {:optional true} :boolean]
    [:parent_id           {:optional true} :nil]
    [:effective_location  {:optional true} [:maybe :string]]
-   [:effective_ancestors {:optional true} [:sequential [:ref ::effective-ancestor]]]
+   [:effective_ancestors {:optional true} [:sequential [:ref ::collection]]]
    [:can_restore         {:optional true} :boolean]
    [:can_delete          {:optional true} :boolean]])
 
 (mr/def ::effective-ancestor
-  "A collection that `:effective_ancestors` lists: the Root Collection placeholder, or a Collection with the columns the
-  path to another shows."
-  [:multi {:dispatch (fn [x] (if (:metabase.collections.models.collection.root/is-root? x) :root :row))}
-   [:root [:ref ::root-collection]]
-   [:row  [:merge
-           [:require-only
-            [:select-keys ::collection.row [:id :name :type :personal_owner_id :authority_level :is_remote_synced]]
-            [:id :name :type :personal_owner_id]]
-           [:map {:closed true}
-            [:can_write       {:optional true} :boolean]
-            [:is_library_root {:optional true} :boolean]]]]])
+  "A collection that `:effective_ancestors` lists, other than the Root Collection placeholder."
+  [:map {:closed true}
+   [:id                ::lib.schema.id/collection]
+   [:name              :string]
+   [:type              [:maybe :string]]
+   [:personal_owner_id [:maybe ms/PositiveInt]]
+   [:can_write         {:optional true} :boolean]
+   [:authority_level   {:optional true} [:maybe [:or :keyword :string]]]
+   [:is_remote_synced  {:optional true} [:maybe :boolean]]
+   [:is_library_root   {:optional true} :boolean]])
 
 (mr/def ::collection-or-root
   "A Collection row, or the Root Collection placeholder."
@@ -196,24 +194,9 @@
      :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]]
    [:name]])
 
-(def ^:private collection-slug-max-length
-  "Maximum number of characters allowed in a Collection `slug`."
-  510)
-
-(defn name->slug
-  "The slug of a Collection named `collection-name`."
-  [collection-name]
-  (u/slugify collection-name {:max-length collection-slug-max-length}))
-
-(defn- add-slug
-  "The external `collection` with the slug of its name when it has none."
-  [{:keys [slug], collection-name :name, :as collection}]
-  (cond-> collection
-    (and (nil? slug) (string? collection-name)) (assoc :slug (name->slug collection-name))))
-
 (mr/def ::external-collection
   "A Collection as serialization writes it, with portable references in place of ids."
-  [:schema {:registry lib.schema.id/external-registry, :decode/normalize add-slug}
+  [:schema {:registry lib.schema.id/external-registry}
    [:merge
     [:require-only
      [:select-keys ::collection.row

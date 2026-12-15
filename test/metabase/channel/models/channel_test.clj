@@ -270,17 +270,12 @@
       (is (mr/validate ::channel.schema/channel row)))
     (testing "unregistered type is invalid"
       (is (not (mr/validate ::channel.schema/channel (assoc row :type :channel/nonexistent)))))
-    (testing "a narrow select without details is valid"
-      (is (mr/validate ::channel.schema/channel (dissoc row :details))))))
-
-(deftest external-channel-schema-checks-details-fit-type-test
-  (let [entity (assoc http-channel :active true)]
-    (testing "details of the type's shape are valid"
-      (is (mr/validate ::channel.schema/external-channel entity)))
     (testing "details of another type's shape are invalid"
-      (is (not (mr/validate ::channel.schema/external-channel (assoc entity :details {:channel "#general"})))))
-    (testing "an HTTP channel without details is invalid"
-      (is (not (mr/validate ::channel.schema/external-channel (dissoc entity :details)))))))
+      (is (not (mr/validate ::channel.schema/channel (assoc row :details {:channel "#general"})))))
+    (testing "HTTP channel without details is invalid"
+      (is (not (mr/validate ::channel.schema/channel (dissoc row :details)))))
+    (testing "email channel needs no details"
+      (is (mr/validate ::channel.schema/channel (-> row (assoc :type :channel/email) (dissoc :details)))))))
 
 (deftest channel-type-and-details-are-checked-on-update-test
   (mt/with-temp [:model/Channel {id :id} http-channel]

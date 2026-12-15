@@ -1757,11 +1757,13 @@
           (is (=? {:parameter_mappings [], :visualization_settings {}, :inline_parameters []}
                   (select-loaded :model/DashboardCard (first (:dashcards dashboard))))))
         (testing "and the error for a key without a default names the key"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to load Card"
-                                (load! [(dissoc card :creator_id)])))
-          (is (re-find #"creator_id \"missing required key"
-                       (try (load! [(dissoc card :creator_id)]) ""
-                            (catch Exception e (ex-message (ex-cause e)))))))))))
+          (let [e (try
+                    (load! [(dissoc card :creator_id)])
+                    nil
+                    (catch clojure.lang.ExceptionInfo e
+                      e))]
+            (is (=? #"(?s).*Failed to load Card.*" (some-> e ex-message)))
+            (is (=? #"(?s).*creator_id \"missing required key.*" (some-> e ex-cause ex-message)))))))))
 
 (deftest bare-import-test
   ;; If the dependencies of an entity exist in the receiving database, they don't need to be in the export.

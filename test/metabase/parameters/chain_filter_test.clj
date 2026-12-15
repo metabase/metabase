@@ -626,7 +626,7 @@
       (testing "sanity check: with the sync FK cleared, there's no remapping"
         (is (nil? (#'chain-filter/remapped-field-id (mt/id :orders :user_id)))))
       (try
-        (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id (mt/id :orders :user_id))
+        (field-user-settings/upsert-field-user-settings! {:id (mt/id :orders :user_id)}
                                                          {:semantic_type      :type/FK
                                                           :fk_target_field_id (mt/id :people :id)})
         (is (= (mt/id :people :name)

@@ -39,7 +39,7 @@
 (mr/def ::timeline
   "A Timeline as selected from the app DB: every column of `:timeline`."
   [:merge
-   [:require-only ::timeline.row [:id :collection_id]]
+   [:require-only ::timeline.row [:id]]
    [:map {:closed true}
     [:collection {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]]])
 
@@ -80,7 +80,7 @@
 
 (mr/def ::timeline-event
   "A TimelineEvent as selected from the app DB: every column of `:timeline_event`."
-  [:require-only ::timeline-event.row [:id :timeline_id]])
+  [:require-only ::timeline-event.row [:id]])
 
 (mr/def ::timeline-event.update
   "A TimelineEvent by its `id` with the columns to change, each optional."

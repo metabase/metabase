@@ -251,7 +251,7 @@ the Document's function calls `create-cards!` / `update-cards!`.
 | Schema | Holds |
 |---|---|
 | `::segment.row` | every column, with its value schema and its `:default`; no `:optional`, no hydrated key |
-| `::segment` | what `db.clj` reads return: the id and the columns `mi/can-read?` and `mi/can-write?` use required, every other column and the hydrated keys optional |
+| `::segment` | what `db.clj` reads return: primary key required, other columns and hydrated keys optional |
 | `::segment.update` | one row of what `update-segments!` takes: required `:id`, every other column it may change optional |
 | `::segment.revision` | a snapshot as a Revision stores it; a parent's nests its children's (`::dashboard.revision`) |
 | `::segment.create` | one row of what `create-segments!` takes: the columns a caller may give, those it must give required |
@@ -270,7 +270,7 @@ A column is defined once, in `.row`. Every other schema selects its columns from
 
 (mr/def ::segment
   [:merge
-   [:require-only ::segment.row [:id :table_id]]
+   [:require-only ::segment.row [:id]]
    [:map {:closed true}
     [:table {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])
 
@@ -291,15 +291,16 @@ A column is defined once, in `.row`. Every other schema selects its columns from
 - `[:require-only schema ks]` requires `ks` and makes the other keys optional, keeping value schemas and defaults.
   `[:partial schema required non-nil]` is for writes: it drops the defaults, and a key that is not required may be
   nil unless it is in the optional `non-nil` list. Both take maps, not a `:multi`.
+- A `:default` goes in the properties of the value schema itself (`[:boolean {:default false}]`,
+  `[:maybe {:default []} [:sequential :string]]`). Only a bare reference gets a wrapper to hold it:
+  `[:and {:default "star"} ::icon]`.
+- `.row` holds only columns. A key that a write takes and that is not a column (`:verified-result-metadata?` of a
+  Card) goes in a closed map merged into `.create` and `.update`.
 - List the keys of `.create` and `.update` in full. A new column reaches a write only when someone adds it there.
 - Write each schema out in full, so that its definition shows every key it holds.
-- When columns depend on a type (a Channel's `:details`, an Action's kind), `.row` and the main schema stay flat. The
-  schemas that check input merge an explicit `:multi` on the type, with one closed map per type
-  (`::channel.details-by-type`, `::actions.schema/action.create-request`).
-- Do not give a query column again in a map merged over a schema that has it: merging two MBQL query schemas can
-  overflow the stack. `mut/dissoc` the column first.
-- A `db.clj` read that selects some columns selects the required ones too. Code that works on rows without them takes
-  a schema of its own, above its function; do not loosen the main schema for it. Tests pass the required keys as well.
+- When columns depend on a type (a Channel's `:details`, an Action's kind), `.row` stays flat. The other schemas merge
+  a `:multi` on the type, with one closed map per type (`::channel.details-by-type`,
+  `::actions.schema/action.details-by-type`).
 - A write-function variant with non-column keys, or a `db.clj` function whose input fits neither, has its schema
   right above it in its own file. A request schema sits above its endpoint in the API file.
 - An endpoint uses `.create` / `.update` when they fit. The API may be stricter than other entry points: Card's

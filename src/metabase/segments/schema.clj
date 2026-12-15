@@ -55,7 +55,7 @@
   "A Segment as selected from the app DB: every column of `:segment`, plus `:creator` and `:table` some callers
   hydrate onto it."
   [:merge
-   [:require-only ::segment.row [:id :table_id]]
+   [:require-only ::segment.row [:id]]
    [:map {:closed true}
     [:creator {:optional true} [:maybe :metabase.users.schema/user]]
     [:table   {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])

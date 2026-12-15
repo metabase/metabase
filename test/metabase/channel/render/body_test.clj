@@ -81,13 +81,9 @@
   [{:row [(number "ID" "ID") (number "Latitude" "Latitude") "Last Login" "Name" "Description Column"]}
    #{5}])
 
-(def ^:private saved-card
-  "A saved Card without settings of its own."
-  {:id 1 :collection_id nil})
-
 (defn- prep-for-html-rendering'
   [cols rows]
-  (let [results (#'body/prep-for-html-rendering pacific-tz saved-card {:cols cols :rows rows})]
+  (let [results (#'body/prep-for-html-rendering pacific-tz {} {:cols cols :rows rows})]
     [(first results)
      (col-counts results)]))
 
@@ -134,9 +130,7 @@
 
 (deftest prefers-col-visualization-settings-for-header
   (testing "Users can give columns custom names. Use those if they exist."
-    (let [card    {:id            1
-                   :collection_id nil
-                   :visualization_settings
+    (let [card    {:visualization_settings
                    {:column_settings {"[\"ref\",[\"field\",321,null]]" {:column_title "Custom Last Login"}
                                       "[\"name\",\"name\"]"            {:column_title "Custom Name"}}}}
           cols    [{:name            "last_login"
@@ -158,7 +152,7 @@
       (testing "card does not contain custom column names"
         (is (= {:row       ["Last Login" "Name"]}
                (first (#'body/prep-for-html-rendering pacific-tz
-                                                      saved-card
+                                                      {}
                                                       {:cols cols :rows []}))))))))
 
 ;; When there are too many columns, #'body/prep-for-html-rendering show narrow it
@@ -174,7 +168,7 @@
           {:row [(number "3" 3) "34.04740000° N" "August 1, 2014, 12:45 PM" (textwrap "The Gorbals") (textwrap "Desc 3")]}
           {:row [(number "4" 4)  "0.00000000° N" "September 1, 2018, 7:32 PM" (textwrap "The Tipsy Tardigrade") (textwrap "Desc 4")]}
           {:row [(number "5" 5) "" "October 12, 2022, 5:55 AM" (textwrap "The Bungalow") (textwrap "Desc 5")]}]
-         (rest (#'body/prep-for-html-rendering pacific-tz saved-card {:cols test-columns :rows example-test-data})))))
+         (rest (#'body/prep-for-html-rendering pacific-tz {} {:cols test-columns :rows example-test-data})))))
 
 (defn- add-rating
   "Injects `RATING-OR-COL` and `DESCRIPTION-OR-COL` into `COLUMNS-OR-ROW`"
@@ -216,7 +210,7 @@
           [(number "2" 2) "34.04060000° N" "Ok" "December 5, 2014, 3:15 PM" (textwrap "The Apple Pan") (textwrap "Desc 2")]
           [(number "3" 3) "34.04740000° N" "Good" "August 1, 2014, 12:45 PM" (textwrap "The Gorbals") (textwrap "Desc 3")]]
          (map :row (rest (#'body/prep-for-html-rendering pacific-tz
-                                                         saved-card
+                                                         {}
                                                          {:cols test-columns-with-remapping :rows test-data-with-remapping}))))))
 
 (def ^:private header-alignment-cols
@@ -253,15 +247,15 @@
   ([viz-settings] (rendered-table-headers viz-settings header-alignment-cols))
   ([viz-settings cols]
    (let [data {:cols cols :rows header-alignment-rows :viz-settings viz-settings}
-         part (body/render :table :inline pacific-tz (assoc saved-card :visualization_settings {}) nil data)]
+         part (body/render :table :inline pacific-tz {:visualization_settings {}} nil data)]
      (map last (render.tu/nodes-with-tag (:content part) :th)))))
 
 (deftest ^:parallel remapped-column-header-alignment-test
   (testing "the header row itself drops the remapped source column and takes its name from the target"
     (is (= [(number "ID" "ID") "Rating Desc" "Title"]
            (:row (first (#'body/prep-for-html-rendering
-                         pacific-tz saved-card {:cols header-alignment-cols
-                                                :rows header-alignment-rows}))))))
+                         pacific-tz {} {:cols header-alignment-cols
+                                        :rows header-alignment-rows}))))))
   (testing "rendered <th> titles line up with that header row (#71069)"
     (is (= ["ID" "Rating Desc" "Title"]
            (rendered-table-headers {}))))
@@ -314,7 +308,7 @@
           {:row [(number "4" 4) "0.00000000° N" "September 1, 2018, 7:32 PM" (textwrap "The Tipsy Tardigrade") (textwrap "Desc 4")]}
           {:row [(number "5" 5) "" "October 12, 2022, 5:55 AM" (textwrap "The Bungalow") (textwrap "Desc 5")]}]
          (rest (#'body/prep-for-html-rendering pacific-tz
-                                               saved-card
+                                               {}
                                                {:cols test-columns-with-date-semantic-type :rows example-test-data})))))
 
 (deftest error-test
@@ -636,9 +630,9 @@
 
 (deftest render-funnel-visualizer
   (testing "Visualizer funnel charts render"
-    (let [test-card-1 {:id 192 :collection_id nil :entity_id "abc" :name "SCALAR 3"}
-          test-card-2 {:id 191 :collection_id nil :entity_id "def" :name "SCALAR 2"}
-          test-card-3 {:id 190 :collection_id nil :entity_id "ghi" :name "SCALAR 1"}
+    (let [test-card-1 {:id 192 :entity_id "abc" :name "SCALAR 3"}
+          test-card-2 {:id 191 :entity_id "def" :name "SCALAR 2"}
+          test-card-3 {:id 190 :entity_id "ghi" :name "SCALAR 1"}
           test-dashcard {:series-results
                          [{:result {:data {:rows [[420]] :cols [{:name "count"}]}}
                            :card test-card-2}

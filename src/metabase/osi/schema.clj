@@ -23,7 +23,7 @@
   (if (string? ai-context) {:instructions ai-context} ai-context))
 
 (mr/def ::osi-ai-context.ai-context
-  "The `:ai_context` column of a OsiAiContext, decoded."
+  "The `:ai_context` column of an OsiAiContext, decoded."
   [:map {:closed true :decode/normalize normalize-ai-context}
    [:instructions {:optional true} [:maybe [:string {:max entity-retrieval/max-instructions-len}]]]
    [:synonyms     {:optional true} [:sequential {:max max-list-len} [:string {:max max-item-len}]]]
@@ -46,11 +46,11 @@
    [:updated_at      [:maybe ms/TemporalInstant]]])
 
 (mr/def ::osi-ai-context
-  "A OsiAiContext as selected from the app DB: every column of `:osi_ai_context`."
+  "An OsiAiContext as selected from the app DB: every column of `:osi_ai_context`."
   [:require-only ::osi-ai-context.row [:id]])
 
 (mr/def ::osi-ai-context.update
-  "What an update (or insert) of a OsiAiContext accepts: every column of `:osi_ai_context` except `id`, all optional."
+  "What an update (or insert) of an OsiAiContext accepts: every column of `:osi_ai_context` except `id`, all optional."
   [:partial
    [:select-keys ::osi-ai-context.row
     [:entity_type :entity_local_id :entity_id :ai_context :created_at :updated_at]]

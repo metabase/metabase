@@ -1524,13 +1524,13 @@
                                                                   [:semantic_type :visibility_type])
         (testing "a user-set semantic_type replaces the sync value"
           (try
-            (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:semantic_type :type/Currency})
+            (field-user-settings/upsert-field-user-settings! {:id field-id} {:semantic_type :type/Currency})
             (is (= ["PRICE" (str "VENUES " base-type " :type/Currency")] (venues-row)))
             (finally
               (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id])))))
         (testing "a user-set sensitive visibility_type hides the Field"
           (try
-            (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:visibility_type :sensitive})
+            (field-user-settings/upsert-field-user-settings! {:id field-id} {:visibility_type :sensitive})
             (is (nil? (venues-row)))
             (finally
               (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id])))))))))
