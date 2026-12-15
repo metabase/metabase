@@ -652,6 +652,28 @@
         (testing "no x-metabase-client header: result email has links"
           (is (true? (has-link? nil))))))))
 
+(deftest send-unsaved-dashboard-notification-emails-user-recipients-test
+  (testing "POST /api/notification/send emails the user recipients of an unsaved dashboard notification, not only the raw-email ones (GDGT-3644)"
+    (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
+                   :model/Card          {card-id :id}      {:dataset_query (mt/mbql-query products {:aggregation [[:count]]})}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}]
+      (notification.tu/with-channel-fixtures [:channel/email]
+        (let [messages (notification.tu/with-captured-channel-send!
+                         (mt/user-http-request :crowberto :post 200 "notification/send"
+                                               {:payload_type  :notification/dashboard
+                                                :payload       {:dashboard_id dashboard-id
+                                                                :dashboard_subscription_dashcards
+                                                                [{:card_id card-id :dashboard_card_id dashcard-id}]}
+                                                :handlers      [{:channel_type :channel/email
+                                                                 :recipients   [{:type    :notification-recipient/user
+                                                                                 :user_id (mt/user->id :rasta)}
+                                                                                {:type    :notification-recipient/raw-value
+                                                                                 :details {:value "outsider@example.com"}}]}]
+                                                :subscriptions [{:type          :notification-subscription/cron
+                                                                 :cron_schedule "0 0 8 * * ? *"}]}))]
+          (is (= #{"rasta@metabase.com" "outsider@example.com"}
+                 (into #{} (mapcat :recipients) (:channel/email messages)))))))))
+
 (deftest send-unsaved-notification-ignores-body-ids-test
   (testing "POST /api/notification/send leaves a saved notification named by the body's id/payload_id untouched"
     (notification.tu/with-card-notification
