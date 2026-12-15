@@ -14,14 +14,12 @@
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.channel.core :as channel]
-   [metabase.channel.models.channel :as models.channel]
    [metabase.channel.settings :as channel.settings]
    [metabase.metabot.tools.core :as tools]
-   [metabase.notification.api :as notification.api]
+   [metabase.notification.core :as notification]
    [metabase.premium-features.core :as premium-features]
-   [metabase.pulse.models.pulse :as models.pulse]
+   [metabase.pulse.core :as pulse]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
    [metabase.util.quoting :as quoting]
    [metabase.util.string :as u.str])
   (:import
@@ -58,7 +56,7 @@
       (str "- SMTP user set: " (yes-no (user)) ", SMTP password set: " (yes-no (password)))])))
 
 (defn- slack-lines
-  "The Slack setup. The refused state is given only with a token: a Disconnect also stores it as refused."
+  "The Slack setup, with the refused state only when a token is set."
   []
   (cons
    "Slack:"
@@ -96,16 +94,14 @@
   (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
 
 (def ^:private form-auth-method-names
-  "The name of each auth method of the webhook form, by its `fe-form-type` and the `auth-method` that the form stores
-  with it: Basic and Bearer go in a header, and an API Key in a header or a query param."
+  "The name of each auth method of the webhook form, by its `fe-form-type` and `auth-method`."
   {["basic" "header"]        "Basic"
    ["bearer" "header"]       "Bearer"
    ["api-key" "header"]      "API Key in a header"
    ["api-key" "query-param"] "API Key in a query param"})
 
 (defn- auth-method-name
-  "The auth method of a webhook, by its name in the webhook form. The send reads only `auth-method`, so that value
-  shows when the form did not set up the webhook, or when it does not agree with `fe-form-type`."
+  "The auth method of a webhook, by its name in the webhook form, else its `auth-method`, else `none`."
   [{:keys [auth-method fe-form-type]}]
   (or (form-auth-method-names [fe-form-type auth-method])
       auth-method
@@ -117,7 +113,7 @@
        ", auth method " (auth-method-name details)))
 
 (defn- webhook-lines []
-  (let [webhooks (sort-by :id (filter #(= :channel/http (:type %)) (models.channel/channels)))]
+  (let [webhooks (sort-by :id (filter #(= :channel/http (:type %)) (channel/channels)))]
     (concat
      [(str "Webhook channels (" (count webhooks) "):")]
      (or (seq (map webhook-line webhooks)) ["- none"])
@@ -195,8 +191,7 @@
   "The schedule of a subscription channel, from its schedule map, as [[cron-text]] gives it."
   [channel]
   (try
-    (cron-text (u.cron/schedule-map->cron-string
-                (update-vals (select-keys channel u.cron/schedule-keys) #(cond-> % (keyword? %) name))))
+    (cron-text (pulse/pulse-channel-cron-string channel))
     (catch Exception _
       "schedule: an unknown schedule")))
 
@@ -341,14 +336,14 @@
   [query]
   (let [query           (u/trimmed-string query)
         webhooks        (into {} (comp (filter #(= :channel/http (:type %))) (map (juxt :id identity)))
-                              (models.channel/channels))
-        subscriptions   (cond->> (concat (models.pulse/retrieve-pulses {:archived? false :dashboard-name? true})
-                                         (models.pulse/retrieve-pulses {:archived? true :dashboard-name? true}))
+                              (channel/channels))
+        subscriptions   (cond->> (concat (pulse/retrieve-pulses {:archived? false :dashboard-name? true})
+                                         (pulse/retrieve-pulses {:archived? true :dashboard-name? true}))
                           query (filter #(matches? query [(:id %) (:dashboard_id %)]
                                                    [(:name %) (:dashboard_name %)])))
-        alerts          (cond->> (sort-by :id (notification.api/list-notifications
-                                               {:payload_type     :notification/card
-                                                :include_inactive true}))
+        alerts          (cond->> (sort-by :id (notification/readable-notifications
+                                               {:payload-type      :notification/card
+                                                :include-inactive? true}))
                           query (filter #(matches? query [(:id %) (-> % :payload :card :id)]
                                                    [(-> % :payload :card :name)])))]
     (str/join

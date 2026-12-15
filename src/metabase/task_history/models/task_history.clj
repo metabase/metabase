@@ -108,10 +108,9 @@
         (task-history.db/database-sync-summaries db-ids sync-task failed-since)))
 
 (mu/defn matching-rows :- [:map [:total nat-int?] [:rows [:sequential :map]]]
-  "The count of the TaskHistory rows that match `filters`, and up to `limit` of them, newest first. Each row also has
-  its `run_id`, and the `run_type`, `entity_type` (a keyword), `entity_id`, `notification_id` and `entity_name` of its
-  TaskRun. These are nil when it has no run or the entity is gone. It does not check the current user: the caller makes
-  sure that the user may read task history."
+  "The count of the TaskHistory rows that match `filters`, and the rows of
+  [[task-history.db/task-histories-matching]], each with the `entity_name` of its TaskRun and `entity_type` as a
+  keyword. It does not check the current user: the caller makes sure that the user may read task history."
   [filters :- ::task-history.schema/task-history.filters
    limit   :- ms/PositiveInt]
   ;; `mu/defn` does not check its arguments in prod, and a `:notification-id` with no `:run-type` mixes alert and
