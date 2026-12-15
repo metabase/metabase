@@ -116,6 +116,45 @@
           (testing "an SSO sign-in replaces SCIM as the source, so the output says once that SCIM is on"
             (is (= 1 (count (re-seq #"SCIM is on, " out))))))))))
 
+(deftest user-status-tenant-test
+  (mt/with-premium-features #{:tenants}
+    (mt/with-temporary-setting-values [use-tenants true]
+      (mt/with-temp [:model/Tenant {open-id :id}   {:name "Osprey Open"}
+                     :model/Tenant {closed-id :id} {:name "Osprey Closed" :is_active false}
+                     :model/User _ {:first_name "Osprey" :last_name "Open" :email "osprey.open@example.com"
+                                    :tenant_id  open-id}
+                     :model/User _ {:first_name "Osprey" :last_name "With" :email "osprey.with@example.com"
+                                    :tenant_id  closed-id :is_active false :deactivated_with_tenant true}
+                     :model/User _ {:first_name "Osprey" :last_name "Before" :email "osprey.before@example.com"
+                                    :tenant_id  closed-id :is_active false}
+                     :model/User _ {:first_name "Osprey" :last_name "Staff" :email "osprey.staff@example.com"}]
+        (let [out (user-status "osprey")]
+          (testing "the tenant of an account in an active tenant"
+            (is (str/includes? (account-block out "osprey.open@example.com")
+                               (str "  - Tenant: \"Osprey Open\" (tenant id " open-id "), active\n"))))
+          (testing "an account deactivated with its tenant comes back when the tenant is reactivated"
+            (let [with (account-block out "osprey.with@example.com")]
+              (is (str/includes? with (str "  - Tenant: \"Osprey Closed\" (tenant id " closed-id "), deactivated, so "
+                                           "no account of it can sign in, and an admin cannot reactivate one.")))
+              (is (str/includes? with "deactivated with it, this one too\n"))))
+          (testing "an account deactivated before its tenant does not come back with it"
+            (is (str/includes? (account-block out "osprey.before@example.com")
+                               "deactivated with it, but not this one: it was deactivated before the tenant")))
+          (testing "an account outside any tenant has no tenant line"
+            (is (not (str/includes? (account-block out "osprey.staff@example.com") "Tenant:"))))
+          (testing "while tenants are on, the output does not say that they are off"
+            (is (not (str/includes? out "Tenants are off")))))
+        (testing "while tenants are off, no tenant account can sign in"
+          ;; The raw value skips the setter, which deactivates every tenant.
+          (mt/with-temporary-raw-setting-values [use-tenants "false"]
+            (is (str/includes? (account-block (user-status "osprey.open") "osprey.open@example.com")
+                               "active. Tenants are off (`use-tenants`), so no tenant account can sign in."))))
+        (testing "without the tenants feature, the tool cannot read the tenant"
+          (mt/with-premium-features #{}
+            (is (str/includes? (user-status "osprey.open")
+                               (str "  - Tenant: tenant id " open-id ", but the license has no `tenants` feature, so "
+                                    "this account cannot sign in, and an admin cannot reactivate it")))))))))
+
 (deftest sign-in-providers-test
   (testing (str "Each AuthIdentity provider is a sign-in method in `sign-in-providers`, or is in `other-providers`. Add "
                 "the new provider to one of them.")
