@@ -1600,7 +1600,11 @@
       (if-not show-chart?
         {:output            (notebook-query-output
                              (llm-shape/query->xml (structured->query-data structured))
-                             (hidden-chart-instructions (:chart-id chart) (:query-id structured))
+                             (if (:notebook-rewrite? structured)
+                               (str "Your query has been created. Follow the safe rewrite below first and "
+                                    "keep its chart hidden by passing `show_chart: false`. "
+                                    "Then use the rebuilt query to read or show the results.")
+                               (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
                              (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
