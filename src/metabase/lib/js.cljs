@@ -2556,10 +2556,9 @@
   (lib.core/stage-count a-query))
 
 (defn ^:export notebook-allows-step
-  "Whether Lib's notebook rule allows the `clause-type` step at `stage-number`, which may be negative.
-  The step types are those of `step-restriction`: \"data\", \"fields\", \"aggregation\", \"breakout\",
-  \"filters\", \"order-by\" and \"limit\"; any other is allowed.
-  The editor also checks database features and whether the stage has data, which this does not."
+  "Whether [[lib.core/step-restriction]] permits the notebook step for `clause-type`.
+  Negative stage numbers count from the last stage.
+  Callers check database features and whether the query has data."
   [a-query stage-number clause-type]
   (nil? (lib.core/step-restriction a-query stage-number (keyword clause-type))))
 

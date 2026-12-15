@@ -11,7 +11,7 @@
    [metabase.util.performance :refer [empty? some]]))
 
 (mr/def ::query
-  "An MBQL 5 query whose stages may still lack `:lib/uuid`s, as an agent's query does before it is resolved."
+  "An MBQL 5 query whose stages may omit clause UUIDs."
   [:merge
    [:ref ::lib.util/mbql5-query]
    [:map [:stages [:sequential :map]]]])
@@ -32,15 +32,13 @@
         (rseq (subvec (vec stages) 0 index))))
 
 (mu/defn step-restriction :- [:maybe ::step-restriction]
-  "Why the notebook hides the `clause` step of a stage, or nil when it shows it.
-  `stage-number` follows the Lib convention, so -1 is the last stage.
-  The clauses are `:data` and `:fields` (the Data step), `:aggregation`, `:breakout`, `:filters`, `:order-by` and
-  `:limit`; any other clause gives nil.
+  "Return the reason this rule hides the step for `clause`, or nil if the rule permits it.
+  The editor separately checks database features and whether the query has data.
+  Negative stage numbers count from the end, and an out-of-range stage number throws.
 
-  - `:later-stage-fields`: the Data step, and its column selection, after the first stage.
-  - `:after-ungrouped-summary`: a filter, summary or grouping after a summary with no grouping columns. The summary is
-    the nearest earlier stage with clauses, since the notebook does not show empty stages.
-  - `:ungrouped-summary`: a sort or limit on a summary with no grouping columns."
+  - `:later-stage-fields` hides the Data step and its column selection after the first stage.
+  - `:after-ungrouped-summary` hides filters and summaries when the previous nonempty stage is an ungrouped summary.
+  - `:ungrouped-summary` hides sorting and limits on an ungrouped summary."
   [{:keys [stages] :as query} :- ::query
    stage-number               :- :int
    clause                     :- :keyword]
@@ -92,7 +90,7 @@
   "Return a vector of diagnostics for operations the notebook hides.
   Each diagnostic has a `:path` into the supplied query and a `:reason` keyword identifying the restriction.
   A `:rewrite` of `:remove-clause` means the clause can be removed without changing the result.
-  A saved question used as a source has its own notebook, and this does not look inside it."
+  The diagnostics cover inline join sources and stop at references to saved questions."
   [{:keys [stages] :as query} :- ::query]
   (into []
         (mapcat (fn [[i stage]]
