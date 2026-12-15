@@ -2093,18 +2093,21 @@
 
 (deftest ^:parallel datetime-diff-works-for-all-units
   (mt/test-driver :postgres
-    (let [mp (mt/metadata-provider)]
-      (doseq [[field units] [[:birth_date [:year :quarter :month :week :day]]
-                             [:created_at [:year :quarter :month :week :day :hour :minute :second]]]
-              unit units]
-        (testing (str "field " (name field) " can be datetime-diffed for " (name unit))
-          (let [field-md (lib.metadata/field mp (mt/id :people field))
-                query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
-                          (lib/expression "DIFF" (lib/expression-clause :datetime-diff
-                                                                        [field-md field-md unit]
-                                                                        nil))
-                          (lib/limit 1))]
-            (is (->> query qp/process-query mt/rows))))))))
+    (let [mp     (mt/metadata-provider)
+          cases  (for [[field units] [[:birth_date [:year :quarter :month :week :day]]
+                                      [:created_at [:year :quarter :month :week :day :hour :minute :second]]]
+                       :let          [field-md (lib.metadata/field mp (mt/id :people field))]
+                       unit          units]
+                   [(str (name field) "_" (name unit))
+                    (lib/expression-clause :datetime-diff [field-md field-md unit] nil)])
+          query  (reduce (fn [q [alias expr]] (lib/expression q alias expr))
+                         (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                         cases)
+          result (-> query (lib/limit 1) qp/process-query)
+          row    (zipmap (map :name (mt/cols result)) (first (mt/rows result)))]
+      (doseq [[alias] cases]
+        (is (contains? row alias))
+        (is (or (nil? (get row alias)) (zero? (get row alias))) alias)))))
 
 (deftest have-select-privelege?-timeout-test
   (mt/test-driver :postgres

@@ -527,11 +527,11 @@ describe("scenarios > dashboard > subscriptions", () => {
 
         // eslint-disable-next-line metabase/no-unsafe-element-filtering
         cy.findAllByText("Corbin Mertz").last().click();
-        H.popover().within(() => {
+        cy.findByTestId("parameter-value-dropdown").within(() => {
           H.fieldValuesCombobox().type("Bob");
           cy.findByText("Bobby Kessler").click();
+          cy.button("Update filter").click();
         });
-        H.popover().contains("Update filter").click();
 
         // eslint-disable-next-line metabase/no-unsafe-element-filtering
         cy.findAllByText("Text 1").last().click();

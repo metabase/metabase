@@ -56,6 +56,8 @@
           (testing "a worktree finds each Field by the FK target it reads, stored or user-set, once"
             (is (= (sort [stored moved-in added reset])
                    (sort (map :id (warehouse-schema.db/fields-targeting [target]))))))
+          (testing "the ids of the targeting Fields are one SELECT: MySQL runs an IN over a UNION once for each row read"
+            (is (nil? (:union-all (warehouse-schema.db/targeting-field-ids-query [target])))))
           (testing "a worktree's Fields keep fk_target_field_id and drop the view's stored and user-set FK targets"
             (is (= #{:fk_target_field_id}
                    (into #{}

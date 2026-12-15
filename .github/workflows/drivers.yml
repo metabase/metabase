@@ -35,7 +35,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all
+      filters: backend_all driver_all_versions
 
   # This job determines which driver tests should run based on PR context.
   # All decision logic is consolidated in mage driver-decisions.
@@ -426,7 +426,7 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-mysql-mariadb:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
@@ -478,6 +478,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-mysql-mariadb')
+          && fromJSON('[{"version":{"name":"MariaDB 10.6"}},{"version":{"name":"MySQL 8"}}]')
+          || fromJSON('[]') }}
 
     services:
       mysql:
@@ -553,7 +562,7 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 40
@@ -576,6 +585,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-mongo')
+          && fromJSON('[{"version":{"name":"MongoDB 6.0"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: mongo
@@ -776,7 +794,7 @@ jobs:
         logs-artifact-suffix: motherduck-transforms-python
 
   be-tests-oracle:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.oracle-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-oracle'] }}
     timeout-minutes: 40
@@ -800,6 +818,15 @@ jobs:
               user: ''
               password: ''
               enable-ssl-tests: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-oracle')
+          && fromJSON('[{"version":{"name":"Oracle 18.4"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: oracle
@@ -843,7 +870,7 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-postgres:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 50
@@ -883,6 +910,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-postgres')
+          && fromJSON('[{"version":{"name":"Postgres 14.x"}}]')
+          || fromJSON('[]') }}
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}
@@ -914,7 +950,9 @@ jobs:
       # partition of the driver tests needs more than the default of 100 connections.
       - name: Start Postgres
         run: |
+          # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
           docker run -d --name postgres -p 5432:5432 \
+            --tmpfs /tmp/pgdata:rw -e PGDATA=/tmp/pgdata \
             -e POSTGRES_USER=mb_test -e POSTGRES_DB=mb_test -e POSTGRES_HOST_AUTH_METHOD=trust \
             ${{ matrix.version.docker-image }} -c max_connections=200
           for _ in $(seq 120); do
@@ -968,9 +1006,12 @@ jobs:
     services:
       postgres:
         image: postgres:latest
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust

@@ -2,7 +2,8 @@ import {
   isLibraryRootOrSubCollection,
   isSyncedCollection,
 } from "metabase/common/collections/utils";
-import type { NavbarCollection } from "metabase/nav/types";
+
+import type { NavbarCollection } from "../types";
 
 type GetOfficialCollectionsOpts = {
   rootCollections: NavbarCollection[];
