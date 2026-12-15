@@ -58,6 +58,13 @@ export const getInputRange = (draft: DraftPos) => {
 
 export const hasParts = (draft: DraftNode) => draft.childCount > 1;
 
+// A draft with only the input of an edited part isn't empty: e.g. the column
+// of a new filter, edited after ← from the operator
+export const isEmptyDraft = (draft: DraftNode) =>
+  !hasParts(draft) &&
+  draft.textContent === "" &&
+  getDraftPart(draft.child(0)) === null;
+
 const getAllowedSteps = ({
   column,
   operator,

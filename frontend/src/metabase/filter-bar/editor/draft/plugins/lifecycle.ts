@@ -21,12 +21,6 @@ export const abandonDraft = (transaction: Transaction, draft: DraftPos) => {
   );
 };
 
-// A draft with only the input of an edited part isn't empty: e.g. the column
-// of a new filter, edited after ← from the operator
-const isEmptyDraft = (draft: DraftNode) =>
-  !hasParts(draft) &&
-  draft.textContent === "" &&
-  getDraftPart(draft.child(0)) === null;
 
 const getAllDrafts = (doc: PmNode): DraftPos[] =>
   findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
