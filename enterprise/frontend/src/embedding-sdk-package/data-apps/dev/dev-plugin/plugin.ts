@@ -5,6 +5,7 @@ import { type Plugin, loadEnv } from "vite";
 
 import { dropInstanceOrigin } from "../config/dev-instance-relay";
 import { toInstanceQuery } from "../config/instance-query";
+import { readManifest } from "../config/read-manifest";
 import { validateDataAppManifest } from "../config/validate-manifest";
 import { DATA_APP_REBUILT_EVENT } from "../constants/bundle";
 import { DATA_APP_DIAGNOSTICS_CHANGED_EVENT } from "../constants/diagnostics-channel";
@@ -85,6 +86,7 @@ export function dataAppSandboxDevPlugin(
       server.middlewares.use(
         getResourceMiddleware({
           collectionsPath,
+          getAppCollection: () => readManifest(root)?.manifest.collection,
           toInstanceQuery: (query) =>
             toInstanceQuery({ instanceUrl, apiKey, query }),
         }),

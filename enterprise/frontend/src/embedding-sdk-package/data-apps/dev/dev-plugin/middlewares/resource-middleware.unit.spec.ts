@@ -7,11 +7,13 @@ import type { Connect } from "vite";
 import { getResourceMiddleware } from "./resource-middleware";
 
 const ENTITY_ID = "teamListQuestion00001";
-const RESOURCE_URL = `/__metabase-data-app/resource?model=card&entity_id=${ENTITY_ID}`;
+const RESOURCE_URL = `/__data-app/resource?model=card&entity_id=${ENTITY_ID}`;
+const APP_FOLDER = ["collections", "data_apps", "data_app__teams"];
 const INSTANCE_QUERY = { database: 2, stages: [{ "source-table": 15 }] };
 
 const QUESTION_YAML = `
 entity_id: ${ENTITY_ID}
+collection_id: teamsAppCollection001
 dataset_query:
   database: Warehouse
   stages:
@@ -35,6 +37,7 @@ const setup = async ({
   const next = jest.fn();
   const middleware = getResourceMiddleware({
     collectionsPath: path.join(repositoryPath, "collections"),
+    getAppCollection: () => "teamsAppCollection001",
     toInstanceQuery,
   });
 
@@ -54,9 +57,9 @@ describe("getResourceMiddleware", () => {
     repositoryPath = fs.mkdtempSync(
       path.join(os.tmpdir(), "data-app-repository-"),
     );
-    fs.mkdirSync(path.join(repositoryPath, "collections"));
+    fs.mkdirSync(path.join(repositoryPath, ...APP_FOLDER), { recursive: true });
     fs.writeFileSync(
-      path.join(repositoryPath, "collections", "team_list.yaml"),
+      path.join(repositoryPath, ...APP_FOLDER, "team_list.yaml"),
       QUESTION_YAML,
     );
   });
@@ -98,12 +101,15 @@ describe("getResourceMiddleware", () => {
     expect(res.end).not.toHaveBeenCalled();
   });
 
-  it("leaves a request from another page for the next middleware", async () => {
-    const { res, next } = await setup({
-      headers: { "sec-fetch-site": "cross-site" },
-    });
+  it.each(["cross-site", "same-site"])(
+    "leaves a %s request, from another page, for the next middleware",
+    async (fetchSite) => {
+      const { res, next } = await setup({
+        headers: { "sec-fetch-site": fetchSite },
+      });
 
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res.end).not.toHaveBeenCalled();
-  });
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(res.end).not.toHaveBeenCalled();
+    },
+  );
 });

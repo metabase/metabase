@@ -14,6 +14,10 @@ type ReadResource = (
 
 const ENTITY_FILE_EXTENSION = ".yaml";
 
+const DATA_APPS_DIRECTORY = "data_apps";
+
+const DATA_ACTIONS_DIRECTORY = "data_actions";
+
 const isEntity = (value: unknown): value is Entity =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -21,12 +25,12 @@ export const isEntityFile = (collectionsPath: string, file: string) =>
   file.startsWith(collectionsPath + path.sep) &&
   path.extname(file) === ENTITY_FILE_EXTENSION;
 
-const listEntityFiles = (collectionsPath: string): string[] =>
-  fs.existsSync(collectionsPath)
+const listEntityFiles = (folder: string): string[] =>
+  fs.existsSync(folder)
     ? fs
-        .readdirSync(collectionsPath, { recursive: true, encoding: "utf8" })
-        .map((file) => path.join(collectionsPath, file))
-        .filter((file) => isEntityFile(collectionsPath, file))
+        .readdirSync(folder, { recursive: true, encoding: "utf8" })
+        .filter((file) => path.extname(file) === ENTITY_FILE_EXTENSION)
+        .map((file) => path.join(folder, file))
     : [];
 
 const parseEntityFile = (file: string, contents: string): unknown => {
@@ -39,23 +43,23 @@ const parseEntityFile = (file: string, contents: string): unknown => {
   }
 };
 
-const findEntity = (collectionsPath: string, entityId: string): Entity => {
-  const entity = listEntityFiles(collectionsPath)
-    .map((file) => ({ file, contents: fs.readFileSync(file, "utf8") }))
-    .filter(({ contents }) => contents.includes(entityId))
-    .map(({ file, contents }) => parseEntityFile(file, contents))
-    .find(
-      (parsed): parsed is Entity =>
-        isEntity(parsed) && parsed.entity_id === entityId,
-    );
+const findEntity = (
+  files: string[],
+  entityId: string,
+): { file: string; entity: Entity } | undefined => {
+  for (const file of files) {
+    const contents = fs.readFileSync(file, "utf8");
 
-  if (!entity) {
-    throw new Error(
-      `No YAML file in ${collectionsPath} has the entity_id ${entityId}.`,
-    );
+    if (contents.includes(entityId)) {
+      const entity = parseEntityFile(file, contents);
+
+      if (isEntity(entity) && entity.entity_id === entityId) {
+        return { file, entity };
+      }
+    }
   }
 
-  return entity;
+  return undefined;
 };
 
 const readQuestion: ReadResource = async (entity, toInstanceQuery) => {
@@ -94,31 +98,60 @@ const readAction: ReadResource = async (entity, toInstanceQuery) => {
   };
 };
 
-const RESOURCE_READERS: Partial<Record<string, ReadResource>> = {
-  card: readQuestion,
-  action: readAction,
-};
-
 type ReadRepositoryResourceOptions = {
   collectionsPath: string;
+  /** The entity ID of the app's collection, the `collection` of its `data_app.yaml`. */
+  appCollection: string | undefined;
   model: string | null;
   entityId: string | null;
   toInstanceQuery: ToInstanceQuery;
 };
 
+/**
+ * The question or implicit action with `entityId` that the published app may run: a question of the app's
+ * collection, or an action there or in the data actions collections.
+ */
 export async function readRepositoryResource({
   collectionsPath,
+  appCollection,
   model,
   entityId,
   toInstanceQuery,
 }: ReadRepositoryResourceOptions): Promise<Entity> {
-  const readResource = RESOURCE_READERS[model ?? ""];
-
-  if (!readResource || !entityId) {
+  if ((model !== "card" && model !== "action") || !entityId) {
     throw new Error(
       "The request needs a model, card or action, and an entity_id.",
     );
   }
 
-  return readResource(findEntity(collectionsPath, entityId), toInstanceQuery);
+  const dataAppsPath = path.join(collectionsPath, DATA_APPS_DIRECTORY);
+  const dataActionsPath = path.join(collectionsPath, DATA_ACTIONS_DIRECTORY);
+  const found = findEntity(
+    [...listEntityFiles(dataAppsPath), ...listEntityFiles(dataActionsPath)],
+    entityId,
+  );
+
+  if (!found) {
+    throw new Error(
+      `No YAML file in ${dataAppsPath} or ${dataActionsPath} has the entity_id ${entityId}.`,
+    );
+  }
+
+  const { file, entity } = found;
+  const isInAppCollection =
+    appCollection !== undefined && entity.collection_id === appCollection;
+  const isDataAction =
+    model === "action" && file.startsWith(dataActionsPath + path.sep);
+
+  if (!isInAppCollection && !isDataAction) {
+    throw new Error(
+      model === "card"
+        ? `${entityId} is not in the app's collection, so the published app can't run it.`
+        : `${entityId} is not in the app's collection or the data actions, so the published app can't run it.`,
+    );
+  }
+
+  return model === "card"
+    ? readQuestion(entity, toInstanceQuery)
+    : readAction(entity, toInstanceQuery);
 }

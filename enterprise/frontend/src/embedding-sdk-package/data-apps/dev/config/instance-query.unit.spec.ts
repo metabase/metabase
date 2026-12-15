@@ -16,10 +16,6 @@ const setup = ({ instanceUrl = INSTANCE_URL, apiKey }: SetupOpts = {}) =>
   toInstanceQuery({ instanceUrl, apiKey, query: EXTERNAL_QUERY });
 
 describe("toInstanceQuery", () => {
-  afterEach(() => {
-    fetchMock.removeRoutes().clearHistory();
-  });
-
   it("returns the query the instance converts, asked with the API key", async () => {
     fetchMock.post(ENDPOINT, { query: INSTANCE_QUERY });
 
@@ -34,7 +30,7 @@ describe("toInstanceQuery", () => {
     expect(call.options.headers).toMatchObject({ "x-api-key": "mb_test_key" });
   });
 
-  it("asks without a key when there is none", async () => {
+  it("sends no x-api-key header without a key", async () => {
     fetchMock.post(ENDPOINT, { query: INSTANCE_QUERY });
 
     await setup();
@@ -66,7 +62,7 @@ describe("toInstanceQuery", () => {
   });
 
   it.each([null, "localhost:3000"])(
-    "explains that %s is no instance to ask",
+    "refuses a missing or non-http instance URL %s",
     async (instanceUrl) => {
       await expect(setup({ instanceUrl })).rejects.toThrow(
         "Set DATA_APP_MB_URL to the URL of an instance to run the questions and actions of the repository.",

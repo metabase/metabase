@@ -1,4 +1,4 @@
-export const DATA_APP_DEV_RESOURCE_PATH = "/__metabase-data-app/resource";
+export const DATA_APP_DEV_RESOURCE_PATH = "/__data-app/resource";
 
 export const DATA_APP_DEV_RESOURCE_MODEL_PARAM = "model";
 

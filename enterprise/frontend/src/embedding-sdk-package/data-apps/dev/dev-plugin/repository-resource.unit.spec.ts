@@ -8,9 +8,13 @@ const QUESTION_ENTITY_ID = "teamListQuestion00001";
 const ACTION_ENTITY_ID = "addTeamAction00000001";
 const TABLE_REFERENCE = ["Warehouse", "public", "teams"];
 
+const APP_COLLECTION = "teamListCollection001";
+const APP_FOLDER = "data_apps/data_app__team_list";
+
 const QUESTION_YAML = `
 name: Team list
 entity_id: ${QUESTION_ENTITY_ID}
+collection_id: ${APP_COLLECTION}
 dataset_query:
   database: Warehouse
   stages:
@@ -28,6 +32,11 @@ implicit:
   table_id: [Warehouse, public, teams]
 `;
 
+const APP_ACTION_YAML = `collection_id: ${APP_COLLECTION}\n${ACTION_YAML}`;
+
+const inOtherCollection = (yaml: string) =>
+  yaml.replace(APP_COLLECTION, "otherAppCollection001");
+
 const EXTERNAL_QUESTION_QUERY = {
   database: "Warehouse",
   stages: [{ "source-table": TABLE_REFERENCE, "lib/type": "mbql.stage/mbql" }],
@@ -42,13 +51,19 @@ const INSTANCE_QUERY = {
 
 type SetupOpts = {
   files?: Record<string, string>;
+  appCollection?: string | null;
   model: string | null;
   entityId: string | null;
 };
 
 let collectionsPath: string;
 
-const setup = ({ files = {}, model, entityId }: SetupOpts) => {
+const setup = ({
+  files = {},
+  appCollection = APP_COLLECTION,
+  model,
+  entityId,
+}: SetupOpts) => {
   Object.entries(files).forEach(([file, contents]) => {
     const filePath = path.join(collectionsPath, file);
 
@@ -59,6 +74,7 @@ const setup = ({ files = {}, model, entityId }: SetupOpts) => {
   const toInstanceQuery = jest.fn(async (_query: unknown) => INSTANCE_QUERY);
   const resource = readRepositoryResource({
     collectionsPath,
+    appCollection: appCollection ?? undefined,
     model,
     entityId,
     toInstanceQuery,
@@ -79,68 +95,133 @@ describe("readRepositoryResource", () => {
     fs.rmSync(path.dirname(collectionsPath), { recursive: true });
   });
 
-  it("returns the query of a question's file as the instance converts it", async () => {
-    const { resource, toInstanceQuery } = setup({
+  it.each([`${APP_FOLDER}/team_list.yaml`, "data_apps/sales/team_list.yaml"])(
+    "returns the query of a question of the app's collection, in %s, as the instance converts it",
+    async (file) => {
+      const { resource, toInstanceQuery } = setup({
+        files: {
+          [`${APP_FOLDER}/add_team.yaml`]: APP_ACTION_YAML,
+          [file]: QUESTION_YAML,
+        },
+        model: "card",
+        entityId: QUESTION_ENTITY_ID,
+      });
+
+      await expect(resource).resolves.toEqual({ query: INSTANCE_QUERY });
+      expect(toInstanceQuery.mock.calls).toEqual([[EXTERNAL_QUESTION_QUERY]]);
+    },
+  );
+
+  it.each([
+    {
+      where: "the app's collection",
+      file: `${APP_FOLDER}/add_team.yaml`,
+      yaml: APP_ACTION_YAML,
+    },
+    {
+      where: "the data actions",
+      file: "data_actions/teams/add_team.yaml",
+      yaml: ACTION_YAML,
+    },
+  ])(
+    "returns the kind and table id of an action in $where",
+    async ({ file, yaml }) => {
+      const { resource, toInstanceQuery } = setup({
+        files: { [file]: yaml },
+        model: "action",
+        entityId: ACTION_ENTITY_ID,
+      });
+
+      await expect(resource).resolves.toEqual({
+        kind: "row/create",
+        table_id: 15,
+      });
+      expect(toInstanceQuery.mock.calls).toEqual([
+        [
+          {
+            "lib/type": "mbql/query",
+            database: "Warehouse",
+            stages: [
+              {
+                "lib/type": "mbql.stage/mbql",
+                "source-table": TABLE_REFERENCE,
+              },
+            ],
+          },
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      where: "another app's collection",
+      file: "data_apps/data_app__other/team_list.yaml",
+      yaml: inOtherCollection(QUESTION_YAML),
+      appCollection: APP_COLLECTION,
+    },
+    {
+      where: "an app whose data_app.yaml names no collection",
+      file: `${APP_FOLDER}/team_list.yaml`,
+      yaml: QUESTION_YAML,
+      appCollection: null,
+    },
+  ])(
+    "refuses a question of $where, which the published app can't run",
+    async ({ file, yaml, appCollection }) => {
+      const { resource } = setup({
+        files: { [file]: yaml },
+        appCollection,
+        model: "card",
+        entityId: QUESTION_ENTITY_ID,
+      });
+
+      await expect(resource).rejects.toThrow(
+        `${QUESTION_ENTITY_ID} is not in the app's collection, so the published app can't run it.`,
+      );
+    },
+  );
+
+  it("refuses an action in another app's collection, which the published app can't run", async () => {
+    const { resource } = setup({
       files: {
-        "data_apps/teams/add_team.yaml": ACTION_YAML,
-        "data_apps/teams/team_list.yaml": QUESTION_YAML,
+        "data_apps/data_app__other/add_team.yaml":
+          inOtherCollection(APP_ACTION_YAML),
       },
-      model: "card",
-      entityId: QUESTION_ENTITY_ID,
-    });
-
-    await expect(resource).resolves.toEqual({ query: INSTANCE_QUERY });
-    expect(toInstanceQuery.mock.calls).toEqual([[EXTERNAL_QUESTION_QUERY]]);
-  });
-
-  it("returns the kind of an action's file and the id the instance has for its table", async () => {
-    const { resource, toInstanceQuery } = setup({
-      files: { "data_apps/teams/add_team.yaml": ACTION_YAML },
       model: "action",
       entityId: ACTION_ENTITY_ID,
     });
 
-    await expect(resource).resolves.toEqual({
-      kind: "row/create",
-      table_id: 15,
-    });
-    expect(toInstanceQuery.mock.calls).toEqual([
-      [
-        {
-          "lib/type": "mbql/query",
-          database: "Warehouse",
-          stages: [
-            { "lib/type": "mbql.stage/mbql", "source-table": TABLE_REFERENCE },
-          ],
-        },
-      ],
-    ]);
+    await expect(resource).rejects.toThrow(
+      `${ACTION_ENTITY_ID} is not in the app's collection or the data actions, so the published app can't run it.`,
+    );
   });
 
-  it("refuses an entity ID that only a file other than YAML has", async () => {
+  it.each([
+    { where: "a collection outside the apps", file: "main/team_list.yaml" },
+    { where: "a file that is not YAML", file: `${APP_FOLDER}/team_list.txt` },
+  ])("does not look for a question in $where", async ({ file }) => {
     const { resource } = setup({
-      files: { "data_apps/teams/team_list.txt": QUESTION_YAML },
+      files: { [file]: QUESTION_YAML },
       model: "card",
       entityId: QUESTION_ENTITY_ID,
     });
 
     await expect(resource).rejects.toThrow(
-      `No YAML file in ${collectionsPath} has the entity_id ${QUESTION_ENTITY_ID}.`,
+      `No YAML file in ${path.join(collectionsPath, "data_apps")} or ${path.join(collectionsPath, "data_actions")} has the entity_id ${QUESTION_ENTITY_ID}.`,
     );
   });
 
   it("refuses an entity ID when the repository has no collections", async () => {
     const { resource } = setup({ model: "card", entityId: QUESTION_ENTITY_ID });
 
-    await expect(resource).rejects.toThrow(
-      `No YAML file in ${collectionsPath} has the entity_id ${QUESTION_ENTITY_ID}.`,
-    );
+    await expect(resource).rejects.toThrow("No YAML file in");
   });
 
   it("refuses a file that only mentions the entity ID", async () => {
     const { resource } = setup({
       files: {
-        "data_apps/teams/dashboard.yaml": `entity_id: teamsDashboard0000001\ncard_id: ${QUESTION_ENTITY_ID}\n`,
+        [`${APP_FOLDER}/dashboard.yaml`]: `entity_id: teamsDashboard0000001\ncard_id: ${QUESTION_ENTITY_ID}\n`,
       },
       model: "card",
       entityId: QUESTION_ENTITY_ID,
@@ -150,7 +231,7 @@ describe("readRepositoryResource", () => {
   });
 
   it("explains a file with the entity ID that is not valid YAML", async () => {
-    const file = "data_apps/teams/team_list.yaml";
+    const file = `${APP_FOLDER}/team_list.yaml`;
     const { resource } = setup({
       files: { [file]: `entity_id: ${QUESTION_ENTITY_ID}\ndataset_query: [\n` },
       model: "card",
@@ -164,7 +245,7 @@ describe("readRepositoryResource", () => {
 
   it("refuses an action asked for as a question", async () => {
     const { resource } = setup({
-      files: { "data_apps/teams/add_team.yaml": ACTION_YAML },
+      files: { [`${APP_FOLDER}/add_team.yaml`]: APP_ACTION_YAML },
       model: "card",
       entityId: ACTION_ENTITY_ID,
     });
@@ -176,7 +257,7 @@ describe("readRepositoryResource", () => {
 
   it("refuses a question asked for as an action", async () => {
     const { resource } = setup({
-      files: { "data_apps/teams/team_list.yaml": QUESTION_YAML },
+      files: { [`${APP_FOLDER}/team_list.yaml`]: QUESTION_YAML },
       model: "action",
       entityId: QUESTION_ENTITY_ID,
     });
@@ -188,6 +269,7 @@ describe("readRepositoryResource", () => {
 
   it.each([
     { model: "dashboard", entityId: QUESTION_ENTITY_ID },
+    { model: "constructor", entityId: QUESTION_ENTITY_ID },
     { model: null, entityId: QUESTION_ENTITY_ID },
     { model: "card", entityId: null },
   ])(

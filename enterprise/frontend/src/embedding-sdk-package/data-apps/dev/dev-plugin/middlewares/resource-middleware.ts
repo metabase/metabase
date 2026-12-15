@@ -14,16 +14,18 @@ import {
 
 export interface ResourceMiddlewareOptions {
   collectionsPath: string;
+  getAppCollection: () => string | undefined;
   toInstanceQuery: ToInstanceQuery;
 }
 
 /**
- * Serves the questions and actions of the repository's YAML files to the preview, with the ids of the instance in
- * place of their references. The instance converts them for the API key, so only the preview page may ask.
+ * Serves a question's query, with the instance's ids, or an implicit action's kind and table id, read from the
+ * repository's YAML files. It calls the instance with the API key, so it answers only the requests `mayRelay` takes.
  */
 export const getResourceMiddleware =
   ({
     collectionsPath,
+    getAppCollection,
     toInstanceQuery,
   }: ResourceMiddlewareOptions): Connect.NextHandleFunction =>
   async (req, res, next) => {
@@ -40,6 +42,7 @@ export const getResourceMiddleware =
     try {
       const resource = await readRepositoryResource({
         collectionsPath,
+        appCollection: getAppCollection(),
         model: params.get(DATA_APP_DEV_RESOURCE_MODEL_PARAM),
         entityId: params.get(DATA_APP_DEV_RESOURCE_ENTITY_ID_PARAM),
         toInstanceQuery,
