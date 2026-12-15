@@ -201,6 +201,25 @@
                                                                               [:in :nc.card_id %]]}]})
                       card-ids))
 
+(mu/defn active-dashboard-notifications-for-dashboards
+  "The active dashboard Notifications attached to the Dashboards with `dashboard-ids`, in id order."
+  [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
+  (sort-by :id
+           (mdb/select-batched #(t2/select :model/Notification
+                                           :active true
+                                           :payload_type :notification/dashboard
+                                           {:where [:exists ^:allow-subquery {:select [1]
+                                                                              :from   [[(t2/table-name :model/NotificationDashboard) :nd]]
+                                                                              :where  [:and
+                                                                                       [:= :nd.id (u/qualified-key (t2/table-name :model/Notification) :payload_id)]
+                                                                                       [:in :nd.dashboard_id %]]}]})
+                               dashboard-ids)))
+
+(mu/defn dashboard-for-broken-subscriptions
+  "The id, name, creator id and parameters of the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one [:model/Dashboard :id :name :description :creator_id :parameters] :id dashboard-id))
+
 (mu/defn active-system-event-notifications
   "The active Notifications subscribed to the system event named `event-name`."
   [event-name :- :string]
