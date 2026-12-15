@@ -3761,7 +3761,8 @@
               (if (zero? limit)
                 (do
                   (is (str/includes? output (str "call `create_chart` with `query_id` `" query-id "`")))
-                  (is (str/includes? output "Don't build the query again.")))
+                  (is (str/includes? output "Don't build the query again."))
+                  (is (not (str/includes? output "keep its chart hidden"))))
                 (do
                   (is (not (str/includes? output "`create_chart`")))
                   (is (str/includes? output "keep its chart hidden")))))))))))
