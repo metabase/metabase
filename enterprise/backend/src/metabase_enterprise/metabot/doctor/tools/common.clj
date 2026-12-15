@@ -90,8 +90,8 @@
   "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles the patterns
   once, so a tool that redacts many texts with the same values calls it once. It trims each value and skips nil and
   blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
-  It replaces all values in one pass, the longest first at each place, so a host does not break up the URL that holds
-  it and no value matches inside an earlier `[redacted]`.
+  It replaces all values in one pass, the longest first at each place, so a user name does not break up the URL that
+  holds it and no value matches inside an earlier `[redacted]`.
 
   When a text ends with `...`, as a text that [[u.str/elide]] cut does, it also replaces the start of a value at that
   end, from [[min-cut-length]] characters on."

@@ -3,9 +3,9 @@
   the email, Slack and webhook setup, and `alerts_and_subscriptions` for the alerts and subscriptions that are set up.
   `notification_task_history` reads their sends.
 
-  Of the settings, an output holds whether the SMTP host, user and password and the Slack app token are set (never
-  their values), the SMTP port and security, whether Metabase Cloud's custom SMTP server is in use, whether Slack
-  refused the token, and the network policy of webhooks. Of a webhook channel, it holds the name, the scheme, host and
+  Of the settings, an output holds the SMTP host, port and security, whether the SMTP user and password and the Slack
+  app token are set (never their values), whether Metabase Cloud's custom SMTP server is in use, whether Slack refused
+  the token, and the network policy of webhooks. Of a webhook channel, it holds the name, the scheme, host and
   port of its URL (never the path or query, which can hold a token) and the name of its auth method (never the auth
   info). Of an alert or a subscription, it holds the name of its question or dashboard, its schedule, and for each
   channel the email addresses and group names of its recipients, its Slack channel or its webhook channel.
@@ -40,24 +40,25 @@
 (defn- email-lines
   "The SMTP setup: the Metabase Cloud custom server when it is in use, else the standard settings."
   []
-  (let [override? (channel.settings/smtp-override-active?)]
+  (let [override? (channel.settings/smtp-override-active?)
+        [host port security user password]
+        (if override?
+          [channel.settings/email-smtp-host-override channel.settings/email-smtp-port-override
+           channel.settings/email-smtp-security-override channel.settings/email-smtp-username-override
+           channel.settings/email-smtp-password-override]
+          [channel.settings/email-smtp-host channel.settings/email-smtp-port channel.settings/email-smtp-security
+           channel.settings/email-smtp-username channel.settings/email-smtp-password])]
     (concat
      ["Email:"
-      (if (channel.settings/email-configured?)
-        "- SMTP host set: yes"
+      (if-let [smtp-host (host)]
+        (str "- SMTP host set: yes, " (quoting/quoted smtp-host))
         (str "- SMTP host set: no. Metabase sends no email, but its task history still shows each email of an "
              "alert or a dashboard subscription as a successful channel-send."))]
      (when (premium-features/is-hosted?)
        [(str "- Custom SMTP server of Metabase Cloud in use: " (yes-no override?))])
-     (let [[port security user password]
-           (if override?
-             [channel.settings/email-smtp-port-override channel.settings/email-smtp-security-override
-              channel.settings/email-smtp-username-override channel.settings/email-smtp-password-override]
-             [channel.settings/email-smtp-port channel.settings/email-smtp-security
-              channel.settings/email-smtp-username channel.settings/email-smtp-password])]
-       [(str "- SMTP port: " (or (port) "not set"))
-        (str "- SMTP security: " (name (security)))
-        (str "- SMTP user set: " (yes-no (user)) ", SMTP password set: " (yes-no (password)))]))))
+     [(str "- SMTP port: " (or (port) "not set"))
+      (str "- SMTP security: " (name (security)))
+      (str "- SMTP user set: " (yes-no (user)) ", SMTP password set: " (yes-no (password)))])))
 
 (defn- slack-lines
   "The Slack setup. The refused state is given only with a token: a Disconnect also stores it as refused."
@@ -144,10 +145,10 @@
   (declaration [_]
     {:name        "notification_channels"
      :description (str "Read how this instance sends alerts and dashboard subscriptions: whether email (SMTP) is set "
-                       "up, with its port and security and whether the custom SMTP server of Metabase Cloud is in use; "
-                       "whether Slack is connected and refused its token; the webhook channels with their host, auth "
-                       "method and whether they are active; and the webhook network policy. Call this when an alert "
-                       "or a subscription does not arrive.")
+                       "up, with its host, port and security and whether the custom SMTP server of Metabase Cloud is "
+                       "in use; whether Slack is connected and refused its token; the webhook channels with their "
+                       "host, auth method and whether they are active; and the webhook network policy. Call this when "
+                       "an alert or a subscription does not arrive.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}]})
   (handle [_ _args _ctx]
@@ -175,16 +176,17 @@
     (str value)))
 
 (mu/defn secret-values :- [:vector :string]
-  "The configured values that error texts can quote and that the doctor does not show: the SMTP host, user and
-  password, also those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and
-  the [[auth-info-values]] of each webhook of `channels`. It keeps only strings."
+  "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
+  those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and the
+  [[auth-info-values]] of each webhook of `channels`. It keeps only strings. The SMTP host is not one of them, as
+  `notification_channels` shows it."
   [channels :- [:sequential :map]]
   (filterv
    string?
    (concat
-    [(channel.settings/email-smtp-host) (channel.settings/email-smtp-username) (channel.settings/email-smtp-password)
-     (channel.settings/email-smtp-host-override) (channel.settings/email-smtp-username-override)
-     (channel.settings/email-smtp-password-override) (channel.settings/unobfuscated-slack-app-token)]
+    [(channel.settings/email-smtp-username) (channel.settings/email-smtp-password)
+     (channel.settings/email-smtp-username-override) (channel.settings/email-smtp-password-override)
+     (channel.settings/unobfuscated-slack-app-token)]
     (for [{channel-type :type :keys [details]} channels
           :when (= :channel/http channel-type)
           value (concat (url-secrets (:url details))
