@@ -51,11 +51,14 @@
                                               :is_superuser true}
                  :model/PermissionsGroupMembership _ {:group_id group-id :user_id active-id}
                  :model/User _ {:first_name "Heron" :last_name "Night" :email "heron.night@example.com"
+                                :is_active  false :deactivated_at #t "2026-03-01T10:00:00Z"}
+                 :model/User _ {:first_name "Heron" :last_name "Old" :email "heron.old@example.com"
                                 :is_active  false}]
     (auth-identity/set-password! active-id "p4ssw0rd-heron")
     (let [out    (user-status "heron")
           active (account-block out "heron.grey@example.com")
-          gone   (account-block out "heron.night@example.com")]
+          gone   (account-block out "heron.night@example.com")
+          old    (account-block out "heron.old@example.com")]
       (testing "an active admin, with its groups and its password sign-in"
         (is (str/includes? active "  - Active: yes"))
         (is (str/includes? active "  - Admin: yes"))
@@ -64,9 +67,12 @@
         (is (str/includes? active "  - Made or managed by: an admin or an invite, not by SSO"))
         (is (str/includes? active "  - Two-factor authentication (authenticator app): not set up"))
         (is (not (str/includes? active "Password reset forced"))))
-      (testing "a deactivated account says that no method signs it in"
-        (is (str/includes? gone "  - Active: no, deactivated "))
-        (is (str/includes? gone "A deactivated account cannot sign in with any method")))
+      (testing "a deactivated account says which sign-ins are refused, and which reactivate it"
+        (is (re-find #"  - Active: no, deactivated 2026-03-01T\S+\. Password, Google, LDAP and Slack sign-ins" gone))
+        (is (str/includes? gone (str "A JWT, SAML or OIDC sign-in reactivates the account, without its admin rights, "
+                                     "when user provisioning of that method is on\n"))))
+      (testing "a deactivated account with no time of deactivation says that the time is not known"
+        (is (str/includes? old "  - Active: no, deactivated at a time that is not known. Password, Google")))
       (testing "it never shows the password"
         (is (not (str/includes? out "p4ssw0rd-heron")))))))
 
