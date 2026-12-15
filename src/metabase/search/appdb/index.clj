@@ -68,12 +68,11 @@
   []
   ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
   (mc/with-slot-lock indexes-component
-    (let [indexes (into {}
-                        (for [[status table-name] (search-index-metadata/indexes :appdb (search.spec/index-version-hash))]
-                          (if (exists? table-name)
-                            [status (keyword table-name)]
-                            ;; For debugging, make it clear why we are not tracking the given metadata.
-                            [(keyword (name status) "not-found") (keyword table-name)])))]
+    (let [indexes (u/for-map [[status table-name] (search-index-metadata/indexes :appdb (search.spec/index-version-hash))]
+                    (if (exists? table-name)
+                      [status (keyword table-name)]
+                      ;; For debugging, make it clear why we are not tracking the given metadata.
+                      [(keyword (name status) "not-found") (keyword table-name)]))]
       (log/debugf "Sync tracked index tables: %s" indexes)
       (track-tables! indexes))))
 
