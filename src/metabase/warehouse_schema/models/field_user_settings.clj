@@ -388,9 +388,6 @@
                    :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position
                    :description_set :semantic_type_set :fk_target_field_id_set]
    :skip          [:nfc_path]
-   :defaults      {:description_set        false
-                   :semantic_type_set      false
-                   :fk_target_field_id_set false}
    :transform     {:fk_target_field_id serialization/field-transform
                    :field_id           serialization/field-transform}
    :storage-paths warehouse-schema.serialization/field-user-settings-storage-paths

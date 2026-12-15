@@ -1175,12 +1175,6 @@
                    :creator_id                  serialization/user-transform
                    :router_database_id          serialization/database-transform
                    :settings                    warehouses.serialization/settings-transform}
-   :defaults      {:auto_run_queries true
-                   :is_attached_dwh  false
-                   :is_audit         false
-                   :is_full_sync     true
-                   :is_on_demand     false
-                   :uploads_enabled  false}
    :storage-paths warehouses.serialization/storage-paths
    :before-load   warehouses.serialization/before-load
    :insert!       #(create-databases! % {:writer :import})
