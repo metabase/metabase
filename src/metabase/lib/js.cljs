@@ -2999,10 +2999,12 @@
 
 (defn ^:export analysis-update
   "Merge fields into the analysis state and validate the result."
-  [analysis update-fields]
-  (doto (lib.normalize/normalize :metabase.lib.analysis/analysis-state
-                                 (merge analysis (js->clj update-fields)))
-    (lib.analysis/validate!)))
+  [{:keys [base-query] :as analysis} {new-filters :filters :as update-fields}]
+  (let [update-fields (dissoc (js->clj update-fields :keywordize-keys true) :filters)
+        base-query (reduce lib.core/filter base-query new-filters)]
+    (doto (lib.normalize/normalize :metabase.lib.analysis/analysis-state
+                                   (merge analysis update-fields {:base-query base-query}))
+      (lib.analysis/validate!))))
 
 ;; for the time being these just return the base query; may change in the future
 (defn ^:export analysis-filter-query
