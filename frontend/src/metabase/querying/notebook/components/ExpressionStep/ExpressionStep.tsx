@@ -7,13 +7,13 @@ import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { ClauseStepDndContext, ClauseStepDndItem } from "../ClauseStep";
+import { InlineExpressionEditor } from "../InlineExpressionEditor";
 import { NotebookCell } from "../NotebookCell";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
 import { ExpressionAddButton } from "./ExpressionAddButton";
 import { ExpressionPill, type ExpressionPillRename } from "./ExpressionPill";
 import S from "./ExpressionStep.module.css";
-import { InlineExpressionEditor } from "./InlineExpressionEditor";
 import { renameExpression } from "./rename-expression";
 import { useFocusAfterClose } from "./use-focus-after-close";
 

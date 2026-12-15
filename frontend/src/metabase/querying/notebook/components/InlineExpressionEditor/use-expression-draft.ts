@@ -10,11 +10,11 @@ import {
 import * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
-import { isDefaultFormulaName } from "../../../../components/FormulaEditor";
-import type { NotebookStepDraftPreview } from "../../../types";
-import { isSameQuery } from "../../../utils/queries";
-import type { NotebookEditorTarget } from "../../NotebookEditorProvider";
-import { getExpressionDraftQuery } from "../utils";
+import { isDefaultFormulaName } from "../../../components/FormulaEditor";
+import type { NotebookStepDraftPreview } from "../../types";
+import { isSameQuery } from "../../utils/queries";
+import { getExpressionDraftQuery } from "../ExpressionStep/utils";
+import type { NotebookEditorTarget } from "../NotebookEditorProvider";
 
 /** The editor shows the formula on lines of this width, as the base editor does. */
 const DISPLAY_PRINT_WIDTH = 55;

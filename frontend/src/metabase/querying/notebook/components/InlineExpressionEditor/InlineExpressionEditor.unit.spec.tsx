@@ -37,12 +37,12 @@ import {
   type AiFormulaGenerator,
   type AiFormulaGeneratorAccess,
   AiFormulaGeneratorProvider,
-} from "../../AiFormulaGeneratorProvider";
+} from "../AiFormulaGeneratorProvider";
 import {
   NotebookEditorProvider,
   type NotebookEditorTarget,
   useNotebookEditor,
-} from "../../NotebookEditorProvider";
+} from "../NotebookEditorProvider";
 
 import { InlineExpressionEditor } from "./InlineExpressionEditor";
 

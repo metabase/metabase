@@ -2,8 +2,8 @@ import { Suspense, lazy } from "react";
 
 import { Box } from "metabase/ui";
 
-import { EditorFrame } from "../../../../components/expressions/FormulaDraftEditor/EditorFrame";
-import S from "../../../../components/expressions/FormulaDraftEditor/FormulaDraftEditor.module.css";
+import { EditorFrame } from "../../../components/expressions/FormulaDraftEditor/EditorFrame";
+import S from "../../../components/expressions/FormulaDraftEditor/FormulaDraftEditor.module.css";
 
 import type { InlineExpressionEditorProps } from "./InlineExpressionEditor";
 
