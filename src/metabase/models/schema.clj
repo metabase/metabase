@@ -1,8 +1,23 @@
 (ns metabase.models.schema
-  "Malli schemas shared by the serialized forms of models."
+  "What the Malli schemas of models share."
   (:require
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
+
+(mu/defn map-of
+  "A closed `:map` schema of the entries of `properties`, the map from each property of a model to its schema. The
+  `required` ones can't be nil, and the `optional` ones can be missing or nil."
+  [properties                  :- :map
+   {:keys [required optional]} :- [:map
+                                   [:required {:optional true} [:sequential :keyword]]
+                                   [:optional {:optional true} [:sequential :keyword]]]]
+  (let [schema (fn [k]
+                 (or (get properties k)
+                     (throw (ex-info (str "No such property: " k) {:key k}))))]
+    (-> [:map {:closed true}]
+        (into (for [k required] [k (schema k)]))
+        (into (for [k optional] [k {:optional true} [:maybe (schema k)]])))))
 
 (defn- normalize-external-meta
   "The `:serdes/meta` of a serialized entity, from the full path of an older export: its containers, outermost first,
