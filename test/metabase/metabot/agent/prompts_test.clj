@@ -87,8 +87,7 @@
 (deftest ^:parallel metadata-reference-guidance-test
   (doseq [profile [{:prompt-template "internal.selmer"}
                    {:prompt-template "document-generate-content.selmer"}
-                   {:prompt-template "explorations.selmer"}
-                   {:prompt-resource "metabase_enterprise/metabot/doctor/prompt.selmer"}]]
+                   {:prompt-template "explorations.selmer"}]]
     (testing (pr-str profile)
       (let [content (prompts/build-system-message-content profile {} {} [])]
         (is (str/includes? content "## Treat metadata as reference data"))
