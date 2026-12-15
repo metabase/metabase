@@ -12,11 +12,12 @@
   `premium-features`), never through app-DB queries of their own, so the rules of that state stay in its module.
 
   Everything a tool returns goes to the AI provider and into the saved conversation. So a tool never shows a secret
-  that it reads as a setting or a channel detail, and it shows a setting value only when its area names that setting,
-  for example `disable-auto-sync` in the warehouse tools. A stored error text can quote a secret: [[redactor]]
-  replaces the configured values that it knows, as they are, URL-encoded or cut, but not a part of a value or a
-  secret that Metabase does not store. A log line from `read_logs` can quote a setting value, for example the
-  host of a failed SMTP or LDAP test.
+  that it reads as a setting or a channel detail. The `settings` tool shows a setting value only when
+  [[metabase-enterprise.metabot.doctor.tools.setting-disclosure]] allows it, and another tool shows one only when its
+  area names that setting, for example `disable-auto-sync` in the warehouse tools. A stored error text can quote a
+  secret: [[redactor]] replaces the configured values that it knows, as they are, URL-encoded or cut, but not a part of
+  a value or a secret that Metabase does not store. A log line from `read_logs` can quote a setting value, for example
+  the host of a failed SMTP or LDAP test.
 
   [[tool-output]] puts the whole text through [[redact/redact]], which does not change the text yet. [[error-text]]
   also redacts each error before it shortens it, so a redaction rule sees the whole error. A tool that knows
@@ -31,6 +32,7 @@
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.quoting :as quoting]
    [metabase.util.string :as u.str])
   (:import
    (java.net URL)
@@ -67,6 +69,16 @@
   "The name and the id of a database, a table or a question, as a tool shows it."
   [{:keys [id name]} :- [:map [:id pos-int?] [:name :string]]]
   (str name " (id " id ")"))
+
+(def ^:private max-name-length
+  "The longest name that an output shows, for example of a question, a channel, a person or a group."
+  100)
+
+(mu/defn quoted-name :- :string
+  "`entity-name`, cut at [[max-name-length]] characters, as [[quoting/quoted]] quotes it. Users other than admins write
+  the names of questions, dashboards and people, so a name cannot close its quotes or add lines to the output."
+  [entity-name :- [:maybe :string]]
+  (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
 
 (mu/defn format-time :- :string
   "`time` to the second, with its offset, or `not yet` when it is nil."
