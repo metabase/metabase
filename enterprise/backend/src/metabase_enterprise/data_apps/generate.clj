@@ -44,11 +44,12 @@
         :else                    (str "{ " (str/join ", " entries) " }")))))
 
 (defn- file
-  "The generated file at `path` with an export for each of `definitions`, pairs of an export name and the map that
-  `define` takes."
-  [path define definitions]
+  "The generated file at `path`, which `mb data-app <command>` writes from the app's `source` files, with an export for
+  each of `definitions`, pairs of an export name and the map that `define` takes."
+  [path command source define definitions]
   {:path     path
-   :contents (str "// Generated from the app's YAML files. Do not edit: change those and generate this file again.\n"
+   :contents (str "// Generated from the app's " source " files by `mb data-app " command " <slug>`. "
+                  "Do not edit: change those files and run the command again.\n"
                   "import { " define " } from \"@metabase/embedding-sdk-react/data-app\";\n"
                   (str/join (for [[export-name definition] definitions]
                               (str "\nexport const " export-name " = " define "(" (literal "" definition) ");\n"))))})
@@ -59,6 +60,8 @@
   [questions]
   (lib-be/with-metadata-provider-cache
     (file "src/metabase.queries.ts"
+          "generate-queries"
+          "question"
           "defineQuery"
           (for [{export-name :name, :keys [entity_id query]} questions]
             [export-name
@@ -78,6 +81,8 @@
                 {:name name, :type :implicit, :kind kind, :table_id table_id})]
     (actions/check-implicit-actions-table-pk adhoc)
     (file "src/metabase.actions.ts"
+          "generate-actions"
+          "action"
           "defineAction"
           (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters]}]
                  (when (empty? parameters)

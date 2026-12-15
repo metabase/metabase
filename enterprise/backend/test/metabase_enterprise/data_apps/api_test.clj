@@ -362,7 +362,8 @@
                      (mt/user-http-request user :post status "ee/apps/generate/queries" {:queries questions}))]
       (testing "a question is declared under its name, with its entity ID and typed result columns"
         (is (= {:path     "src/metabase.queries.ts"
-                :contents (str "// Generated from the app's YAML files. Do not edit: change those and generate this file again.\n"
+                :contents (str "// Generated from the app's question files by `mb data-app generate-queries <slug>`. "
+                               "Do not edit: change those files and run the command again.\n"
                                "import { defineQuery } from \"@metabase/embedding-sdk-react/data-app\";\n"
                                "\n"
                                "export const venuesByName = defineQuery({\n"
@@ -379,7 +380,7 @@
           (is (= (str "    \"a \\\"naïve\\\"\\nname\": { type: \"column\", name: \"a \\\"naïve\\\"\\nname\","
                       " displayName: \"a \\\"naïve\\\"\\nname\", jsType: \"number\" },")
                  (nth (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query named)]))) 6)))))
-      (testing "a name that is no identifier is refused"
+      (testing "a name that is not a JavaScript identifier is refused"
         (doseq [export-name ["x = 1; evil" "venuesByName\n"]]
           (is (=? {:specific-errors {:queries [{:name [(str "must be a JavaScript identifier, received: "
                                                             (pr-str export-name))]}]}}
@@ -412,7 +413,8 @@
                      (mt/user-http-request user :post status "ee/apps/generate/actions" {:actions actions}))]
       (testing "an action is declared under its name, with its entity ID, its kind and typed parameters"
         (is (= {:path     "src/metabase.actions.ts"
-                :contents (str "// Generated from the app's YAML files. Do not edit: change those and generate this file again.\n"
+                :contents (str "// Generated from the app's action files by `mb data-app generate-actions <slug>`. "
+                               "Do not edit: change those files and run the command again.\n"
                                "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
                                "\n"
                                "export const updateCategory = defineAction({\n"
