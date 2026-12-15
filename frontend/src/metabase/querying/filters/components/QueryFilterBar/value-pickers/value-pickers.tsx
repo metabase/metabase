@@ -74,19 +74,18 @@ export const renderValuePicker = (
   query: Lib.Query,
   stageIndex: number,
   props: ValuePickerProps<Lib.FilterClause>,
-) =>
-  match(getValuePickerType(query, props))
+) => {
+  const baseQuery = props.otherFilters
+    ? replaceStageFilters(query, stageIndex, props.otherFilters)
+    : query;
+  return match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
       ({ fieldId, canListValues, canSearchValues }) => (
         <Box miw="20rem">
           <FieldValuesList
             {...props}
-            baseQuery={
-              props.otherFilters
-                ? replaceStageFilters(query, stageIndex, props.otherFilters)
-                : query
-            }
+            baseQuery={baseQuery}
             stageIndex={stageIndex}
             fieldId={fieldId}
             canListValues={canListValues}
@@ -110,3 +109,4 @@ export const renderValuePicker = (
     ))
     .with(null, () => null)
     .exhaustive();
+};
