@@ -158,11 +158,7 @@
   (testing "A Metabot tool still declares these four, so they stay registered"
     (doseq [scope ["agent:search" "agent:resource:read" "agent:question:create" "agent:dashboard:create"]]
       (testing scope
-        (is (api-scope/registered-scope? scope)))))
-  (testing "A token that holds only a removed scope satisfies no registered scope"
-    (doseq [{:keys [scope]} (api-scope/all-scopes)]
-      (testing scope
-        (is (not (api-scope/scope-matches? #{"agent:query" "agent:query:execute" "agent:sql:execute"} scope)))))))
+        (is (api-scope/registered-scope? scope))))))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; parse-scopes

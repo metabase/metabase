@@ -698,11 +698,29 @@
           (assoc :resource (:resource target))))
       body)))
 
+(defn- without-scopes-outside-client-ceiling
+  "The authorization request `query-params` with every scope the client may not request removed from its `scope`, as
+   RFC 6749 section 3.3 allows. The client's ceiling is the `:scopes` its store returns.
+
+   oidc-provider refuses a whole request when one of its scopes is outside that ceiling, and the refusal reaches the
+   user as an error in a browser tab, not the client program. A client can name such a scope in good faith, for
+   example one that `scopes_supported` listed when the client last read it and that Metabase has since removed.
+   [[with-refresh-scope-to-grant]] treats a scope the refresh token does not hold the same way.
+
+   Returns `query-params` unchanged when the client is unknown or when it may request none of the scopes, so the
+   provider gives its own answer: `invalid_scope` for a request with no scope inside the ceiling."
+  [provider {:keys [client_id scope] :as query-params}]
+  (let [ceiling (some->> (not-empty client_id) (proto/get-client (:client-store provider)) :scopes set)
+        kept    (when ceiling (filter ceiling (scope-tokens scope)))]
+    (cond-> query-params
+      (seq kept) (assoc :scope (str/join " " kept)))))
+
 (defn- authorization-consent-response
   "Validate the authorization request `query-params` and return the consent page response, which sets the CSRF
    cookie. Throws `ex-info` when the request is invalid; its data may carry `:oauth-error` and `:error-description`."
   [provider query-params request]
   (let [_            (check-resource-indicators! (:resource query-params))
+        query-params (without-scopes-outside-client-ceiling provider query-params)
         ;; A blank scope is dropped so the provider validates the rest of the request first; the missing scope is
         ;; then reported as `invalid_scope` by [[scope-to-grant]].
         parsed       (oidc/parse-authorization-request provider

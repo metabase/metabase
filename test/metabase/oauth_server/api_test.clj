@@ -81,17 +81,14 @@
                    (set (:scopes_supported response))))))))))
 
 (deftest authorization-server-metadata-stays-wide-test
-  (testing "GHY-4543: the RFC 8414 document keeps advertising every v2 scope, alongside the rest of the default grant.
-            Codex requests exactly this list on every login and never steps up, so narrowing it would strand Codex
-            at the baseline."
+  (testing "GHY-4543: the RFC 8414 document keeps advertising every v2 scope. Codex requests exactly this list on every
+            login and never steps up, so narrowing it would strand Codex at the baseline. BOT-2656: it advertises no
+            scope of the Agent API removed in 0.67."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (let [advertised (set (:scopes_supported (mt/user-http-request :crowberto :get 200
                                                                      ".well-known/oauth-authorization-server")))]
-        (doseq [scope ["agent:content:read" "agent:content:write" "agent:query:run"
-                       "agent:sql:run" "agent:delivery:write"]]
-          (testing scope
-            (is (contains? advertised scope))))
-        (is (= (set (oauth-server/supported-scopes)) advertised))))))
+        (is (= #{"agent:content:read" "agent:content:write" "agent:query:run" "agent:sql:run" "agent:delivery:write"}
+               advertised))))))
 
 (deftest protected-resource-metadata-bare-path-test
   (testing "GET /.well-known/oauth-protected-resource (no resource suffix) serves JSON advertising the canonical resource (BOT-1617)"
@@ -1772,9 +1769,9 @@
             (consent! (authorize! dynamic-id 200))))))))
 
 (defn- first-non-mcp-default-scope
-  "A registered scope that the MCP surface does not accept."
+  "A registered scope that REST endpoints declare and the MCP surface does not accept."
   []
-  "agent:question:create")
+  "data-apps:base")
 
 (defn- do-with-non-mcp-scope-in-ceiling
   "Call `thunk` with [[first-non-mcp-default-scope]] added to the default grant ceiling. The ceiling holds only the MCP
@@ -2412,6 +2409,67 @@
                                scope)]
                  (is (= 400 (:status response)))
                  (is (= "invalid_scope" (get-in response [:body :error]))))))))))))
+
+(def ^:private removed-agent-api-scopes
+  "The scopes the endpoints of the Agent API declared. The API was removed in 0.67."
+  ["agent:collection:create" "agent:dashboard:create" "agent:dashboard:update" "agent:metric:create"
+   "agent:metric:update" "agent:query" "agent:query:construct" "agent:query:execute" "agent:question:create"
+   "agent:question:execute" "agent:question:update" "agent:resource:read" "agent:search" "agent:sql:construct"
+   "agent:sql:execute"])
+
+(deftest authorize-drops-scopes-outside-the-client-ceiling-test
+  (testing (str "BOT-2656: a scope the client may not request is dropped from an authorization request, and the rest "
+                "of the request goes on (RFC 6749 section 3.3). Before 0.67 `scopes_supported` listed the Agent API "
+                "scopes and a dynamic client could request them whatever it registered with. A client that "
+                "registered a narrow scope and still names them, for example from a cached copy of that list, must "
+                "reach consent for the rest of its request.")
+    (doseq [registration-enabled? [true false]]
+      (testing (str "dynamic registration enabled? " registration-enabled?)
+        (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                           oauth-server-dynamic-registration-enabled registration-enabled?]
+          (t2/with-transaction [_conn nil {:rollback-only true}]
+            (let [narrow-client! #(:client_id (create-test-client! {:scopes            ["agent:content:read"]
+                                                                    :registration_type "dynamic"}))]
+              (testing "with the MCP resource, the MCP scopes are offered"
+                (doseq [[label scopes expected]
+                        [["a scope that is no longer registered"
+                          ["agent:content:read" "agent:query:execute"] ["agent:content:read"]]
+                         ["a scope a Metabot tool still declares"
+                          ["agent:content:read" "agent:question:create"] ["agent:content:read"]]
+                         ["a scope that was never registered"
+                          ["agent:content:read" "bogus:nonsense"] ["agent:content:read"]]
+                         ["every scope that 0.66 advertised"
+                          (concat (sort v2-scope-set) removed-agent-api-scopes) (sort v2-scope-set)]]]
+                  (testing label
+                    (let [response (get-mcp-consent-page! (narrow-client!) (str/join " " scopes))]
+                      (when (is (= 200 (:status response)) (pr-str (:body response)))
+                        (is (= (set expected) (set (offered-scopes response)))))))))
+              (testing "with no resource, a dropped scope does not make it a REST request"
+                (doseq [dropped ["agent:query:execute" "agent:question:create"]]
+                  (testing dropped
+                    (let [response (mt/user-http-request-full-response
+                                    :crowberto :get "oauth/authorize"
+                                    :client_id     (narrow-client!)
+                                    :redirect_uri  "https://example.com/callback"
+                                    :response_type "code"
+                                    :scope         (str "agent:content:read " dropped)
+                                    :state         "test-state")]
+                      (when (is (= 200 (:status response)) (pr-str (:body response)))
+                        (is (= ["agent:content:read"] (offered-scopes response)))
+                        (is (= (mcp-resource-uri) (oauth-server.tu/hidden-field (:body response) "resource"))))))))
+              (testing "a request with no scope inside the ceiling is refused"
+                (doseq [scope ["agent:query:execute agent:sql:execute" "mb:full" "* agent:*"]]
+                  (testing scope
+                    (let [response (get-mcp-consent-page! (narrow-client!) scope)]
+                      (is (= 400 (:status response)))
+                      (is (= "invalid_scope" (get-in response [:body :error])))))))))))
+      (testing "a static client is not widened: an MCP scope it did not register is dropped too"
+        (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+          (t2/with-transaction [_conn nil {:rollback-only true}]
+            (let [client-id (:client_id (create-test-client! {:scopes ["agent:content:read"]}))
+                  response  (get-mcp-consent-page! client-id "agent:content:read agent:content:write mb:full")]
+              (when (is (= 200 (:status response)) (pr-str (:body response)))
+                (is (= ["agent:content:read"] (offered-scopes response)))))))))))
 
 (deftest dynamic-client-registered-with-extra-scope-keeps-it-test
   (testing (str "GHY-4543: the ceiling is the registration `scope` *plus* the default, so a first-party client that "

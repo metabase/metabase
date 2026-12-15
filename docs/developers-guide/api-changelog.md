@@ -38,12 +38,25 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - The OAuth server no longer advertises the scopes of the Agent API endpoints, for example `agent:search` and
   `agent:question:create`, in `scopes_supported`. No endpoint accepts these scopes. A client registration or token
-  from before 0.67 that holds one stays valid, and the scope gives no access. Eleven of them are no longer registered
-  scopes: `agent:query`, `agent:query:construct`, `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`,
-  `agent:question:update`, `agent:question:execute`, `agent:metric:create`, `agent:metric:update`,
-  `agent:dashboard:update` and `agent:collection:create`. `POST /oauth/register` refuses a `scope` that names one with
-  `invalid_client_metadata`. `GET /oauth/authorize` and a refresh that names a `scope` drop them from the grant, and
-  return `invalid_scope` when no other scope is requested.
+  from before 0.67 that holds one stays valid, and the scope gives no access.
+
+  `GET /oauth/authorize` now drops a requested scope that the client may not request, and continues with the other
+  scopes. Before, it returned `invalid_scope` for the whole request. So a client that still names an Agent API scope
+  next to an MCP scope reaches the consent page for the MCP scope. A request in which the client may request none of
+  the scopes still gets `invalid_scope`.
+
+  Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
+  `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
+  `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
+  `agent:collection:create`.
+  `POST /oauth/register` refuses a `scope` that names one with `invalid_client_metadata`. `GET /oauth/authorize` and a
+  refresh that names a `scope` drop them from the grant, and return `invalid_scope` when no other scope is requested.
+
+  The other four stay registered, because Metabot tools use them: `agent:search`, `agent:resource:read`,
+  `agent:question:create` and `agent:dashboard:create`. A client whose registration holds one of them can still be
+  granted it, and it gives no access. As before, when such a client sends no `resource` parameter and names one of them
+  together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope. Request only
+  the scopes in `scopes_supported`.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
