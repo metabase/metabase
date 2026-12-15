@@ -5,7 +5,6 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
-   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
@@ -286,7 +285,7 @@
                {:pinned   (run-transform-test! native {:now now} inputs (constantly (selects [1])))
                 :unpinned (run-transform-test! native {} inputs (constantly (selects [1])))}))))))
 
-(deftest ^:parallel validate-test-refuses-now-on-native-sql-test
+(deftest validate-test-refuses-now-on-native-sql-test
   (mt/test-drivers #{:postgres}
     (let [mp     (mt/metadata-provider)
           {:keys [schema], table-name :name} (lib.metadata/table mp (mt/id :orders))
@@ -298,7 +297,7 @@
               refusal (fn [definition]
                         (binding [api/*current-user-id* (mt/user->id :crowberto)]
                           (data-testing.test-util/refusal-type
-                           #(data-testing.runner/validate-test :card card definition))))]
+                           #(data-testing.test-util/validate-test! :card card definition))))]
           (testing "a test is refused as it is saved, not only when it runs"
             (is (= ::data-testing.errors/now-on-native-sql (refusal (assoc definition :now (t/offset-date-time now))))))
           (testing "control: without `now` the same test is accepted"

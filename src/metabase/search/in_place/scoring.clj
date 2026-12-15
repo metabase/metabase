@@ -289,7 +289,7 @@
 
 (defn- bookmarked-score
   [{:keys [model bookmark]}]
-  (if (and (#{"card" "collection" "dashboard"} model)
+  (if (and (#{"card" "collection" "dashboard" "document" "exploration"} model)
            bookmark)
     1
     0))
