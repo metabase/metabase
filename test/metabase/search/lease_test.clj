@@ -263,6 +263,36 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest takeover-writes-nothing-once-another-worker-took-the-row-test
+  ;; Two workers find the same lease expired. The one that writes second must not replace the first's new lease.
+  (let [coordinate (coordinate)
+        status     (mt/original-fn #'search.db/lease-status)
+        read       (promise)
+        resume     (promise)]
+    (try
+      (lease/try-acquire! coordinate)
+      (t2/update! :search_index_lease
+                  :engine (:engine coordinate) :version (:version coordinate) :lang_code (:lang_code coordinate)
+                  {:expires_at [:current-timestamp-plus-ms -60000 :utc]})
+      (let [late   (future
+                     (mt/with-dynamic-fn-redefs [search.db/lease-status (fn [& args]
+                                                                          (u/prog1 (apply status args)
+                                                                            (deliver read true)
+                                                                            (deref resume 5000 nil)))]
+                       (lease/try-acquire! coordinate)))
+            _      (is (true? (deref read 5000 false)))
+            winner (lease/try-acquire! coordinate)]
+        (deliver resume true)
+        (is (some? winner))
+        (is (nil? @late))
+        (is (= (:owner winner)
+               (t2/select-one-fn :owner :search_index_lease
+                                 :engine (:engine coordinate) :version (:version coordinate)
+                                 :lang_code (:lang_code coordinate)))))
+      (finally
+        (deliver resume true)
+        (delete-coordinate! coordinate)))))
+
 (deftest acquisition-collects-unrelated-expired-leases-test
   (let [expired-coordinate (coordinate)
         new-coordinate     (coordinate)]
