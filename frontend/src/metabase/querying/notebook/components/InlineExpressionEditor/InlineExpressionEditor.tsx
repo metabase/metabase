@@ -103,6 +103,7 @@ export function InlineExpressionEditor({
   const aiGeneration = useAiFormulaGeneration({
     query,
     stageIndex,
+    expressionMode,
     availableColumns,
   });
 

@@ -98,6 +98,7 @@ export function CustomAggregationEditor({
       reportTimezone={reportTimezone}
       draftPreview={draftPreview}
       previewClauseType="aggregation"
+      hasAskAi
       hasUnappliedName={draftName !== undefined}
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}

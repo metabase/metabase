@@ -67,6 +67,7 @@ export function CustomFilterEditor({
       reportTimezone={reportTimezone}
       draftPreview={draftPreview}
       previewClauseType="filters"
+      hasAskAi
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}
     />

@@ -21,18 +21,20 @@ export type AiFormulaRequestResult =
 type AiFormulaRequestOptions = {
   query: Lib.Query;
   stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
   columns: Lib.ColumnMetadata[];
   prompt: string;
   source: string;
 };
 
 /**
- * Columns are named the way the formula references them. Returns an error for the user
- * when the endpoint would reject the request.
+ * Columns, metrics and measures are named the way the formula references them. Returns an
+ * error for the user when the endpoint would reject the request.
  */
 export function getAiFormulaRequest({
   query,
   stageIndex,
+  expressionMode,
   columns,
   prompt,
   source,
@@ -51,6 +53,22 @@ export function getAiFormulaRequest({
         ]
       : [];
   });
+  const isAggregation = expressionMode === "aggregation";
+  const metrics = isAggregation
+    ? getNamedReferences(
+        Lib.availableMetrics(query, stageIndex).map(
+          (metric) => Lib.displayInfo(query, stageIndex, metric).displayName,
+        ),
+      )
+    : [];
+  const measures = isAggregation
+    ? getNamedReferences(
+        Lib.availableMeasures(query, stageIndex).map(
+          (measure) => Lib.displayInfo(query, stageIndex, measure).displayName,
+        ),
+      )
+    : [];
+  const allReferences = [...references, ...metrics, ...measures];
   const tableName = getTableName(query, stageIndex);
 
   if (trimmedPrompt.length > MAX_PROMPT_LENGTH) {
@@ -65,7 +83,7 @@ export function getAiFormulaRequest({
       message: t`AI can't change an expression longer than ${MAX_SOURCE_LENGTH} characters.`,
     };
   }
-  if (databaseId === null || references.length === 0) {
+  if (databaseId === null || allReferences.length === 0) {
     return {
       status: "error",
       message: t`There are no columns a formula could use.`,
@@ -77,7 +95,7 @@ export function getAiFormulaRequest({
       message: t`AI generation isn't available because there are more than ${MAX_COLUMNS} columns.`,
     };
   }
-  if (references.some(({ name }) => name.length > MAX_NAME_LENGTH)) {
+  if (allReferences.some(({ name }) => name.length > MAX_NAME_LENGTH)) {
     return {
       status: "error",
       message: t`AI generation isn't available because a column name is longer than ${MAX_NAME_LENGTH} characters.`,
@@ -93,9 +111,11 @@ export function getAiFormulaRequest({
   return {
     status: "ok",
     request: {
-      mode: "expression",
+      mode: expressionMode,
       prompt: trimmedPrompt,
       columns: references,
+      metrics: metrics.length > 0 ? metrics : undefined,
+      measures: measures.length > 0 ? measures : undefined,
       table_name: tableName,
       source: trimmedSource !== "" ? trimmedSource : undefined,
       database_id: databaseId,
@@ -124,6 +144,14 @@ function getColumnType(column: Lib.ColumnMetadata): ColumnType | null {
     return "string";
   }
   return null;
+}
+
+function getNamedReferences(
+  displayNames: string[],
+): GenerateCustomExpressionReference[] {
+  return displayNames
+    .filter((displayName) => displayName.trim() !== "")
+    .map((displayName) => ({ name: formatIdentifier(displayName) }));
 }
 
 function getTableName(query: Lib.Query, stageIndex: number): string | null {

@@ -5,6 +5,7 @@ import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 
 import {
+  askAi,
   createQuery,
   getClauseNames,
   getSummarizeStep,
@@ -232,5 +233,39 @@ describe("Notebook > custom summary pills from the keyboard", () => {
       await screen.findByTestId("custom-expression-query-editor"),
     ).toHaveValue("Sum([Total]) / Count()");
     expect(summaryPill).toHaveAttribute("aria-current", "true");
+  });
+});
+
+describe("Notebook > custom summary editor > Ask AI", () => {
+  it("should ask AI for a summary, and add it with the groupings on Done", async () => {
+    const { query, aiRequests, answerAi, getUpdatedQuery } = setup({
+      hasAi: true,
+    });
+
+    await userEvent.click(
+      within(getSummarizeStep()).getAllByLabelText("add icon")[0],
+    );
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    await askAi("average order total");
+    expect(aiRequests).toEqual([
+      expect.objectContaining({
+        mode: "aggregation",
+        prompt: "average order total",
+      }),
+    ]);
+    await answerAi({
+      status: "generated",
+      expression: "Sum([Total]) / Count()",
+      name: "Average total",
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    const originalNames = getClauseNames(query);
+    const updatedNames = getClauseNames(getUpdatedQuery());
+    expect(updatedNames.aggregations).toHaveLength(
+      originalNames.aggregations.length + 1,
+    );
+    expect(updatedNames.breakouts).toEqual(originalNames.breakouts);
   });
 });

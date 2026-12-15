@@ -6,6 +6,7 @@ import * as Lib from "metabase-lib";
 
 import {
   CLOSE_MODAL_TITLE,
+  askAi,
   getClauseNames,
   getFilterStep,
   openClause,
@@ -320,5 +321,79 @@ describe("Notebook > custom filter pills from the keyboard", () => {
       "Quantity is greater than 2",
     ]);
     expect(queryEditor()).not.toBeInTheDocument();
+  });
+});
+
+describe("Notebook > custom filter editor > Ask AI", () => {
+  async function openNewFilter() {
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+  }
+
+  it("should ask AI for a filter, and add the generated filter on Done", async () => {
+    const { query, aiRequests, answerAi, getUpdatedQuery } = setup({
+      hasAi: true,
+    });
+
+    await openNewFilter();
+    await askAi("orders with a discount");
+    expect(aiRequests).toEqual([
+      expect.objectContaining({
+        mode: "filter",
+        prompt: "orders with a discount",
+        metrics: undefined,
+        measures: undefined,
+      }),
+    ]);
+    await answerAi({
+      status: "generated",
+      expression: "[Discount] > 0",
+      name: "Discounted orders",
+    });
+    expect(
+      await screen.findByTestId("custom-expression-query-editor"),
+    ).toHaveValue("[Discount] > 0");
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    const originalNames = getClauseNames(query);
+    expect(getClauseNames(getUpdatedQuery())).toEqual({
+      ...originalNames,
+      filters: [...originalNames.filters, "Discount is greater than 0"],
+    });
+  });
+
+  it("should keep the prompt when AI answers with an expression that isn't a filter", async () => {
+    const { answerAi, onUpdateQuestion } = setup({ hasAi: true });
+
+    await openNewFilter();
+    await askAi("the discount");
+    await answerAi({
+      status: "generated",
+      expression: "[Discount]",
+      name: "Discount",
+    });
+
+    expect(
+      await screen.findByText(/The generated expression doesn't work here/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Prompt for AI" })).toHaveValue(
+      "the discount",
+    );
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should open an existing custom filter in code mode", async () => {
+    setup({ hasAi: true });
+
+    const input = await openClause(
+      getFilterStep(),
+      "Subtotal + Tax is greater than 100",
+    );
+
+    expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
+    expect(
+      screen.queryByRole("textbox", { name: "Prompt for AI" }),
+    ).not.toBeInTheDocument();
   });
 });

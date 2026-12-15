@@ -15,6 +15,7 @@ import {
 type UseAiFormulaGenerationOptions = {
   query: Lib.Query;
   stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
   availableColumns: Lib.ColumnMetadata[];
 };
 
@@ -25,6 +26,7 @@ type UseAiFormulaGenerationOptions = {
 export function useAiFormulaGeneration({
   query,
   stageIndex,
+  expressionMode,
   availableColumns,
 }: UseAiFormulaGenerationOptions) {
   const generator = useAiFormulaGenerator();
@@ -47,6 +49,7 @@ export function useAiFormulaGeneration({
       const result = getAiFormulaRequest({
         query,
         stageIndex,
+        expressionMode,
         columns: availableColumns,
         prompt,
         source,
@@ -72,7 +75,7 @@ export function useAiFormulaGeneration({
         ? { status: "error", message: truncateErrorMessage(response.message) }
         : response;
     },
-    [generator, query, stageIndex, availableColumns],
+    [generator, query, stageIndex, expressionMode, availableColumns],
   );
 
   return {

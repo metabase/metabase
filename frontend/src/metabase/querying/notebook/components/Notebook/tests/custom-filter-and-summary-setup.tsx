@@ -13,6 +13,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -23,6 +24,12 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import {
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+  type AiFormulaRequest,
+  type AiFormulaResult,
+} from "../../AiFormulaGeneratorProvider";
 import { Notebook } from "../Notebook";
 
 export const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
@@ -126,8 +133,28 @@ export function getClauseNames(query: Lib.Query) {
   };
 }
 
-export function setup() {
+/** Answers requests to AI only when the test calls `answer`. */
+function createAiGenerator() {
+  const requests: AiFormulaRequest[] = [];
+  const respond: ((result: AiFormulaResult) => void)[] = [];
+  const generator: AiFormulaGenerator = {
+    access: "available",
+    generate: (request) => {
+      requests.push(request);
+      const response = defer<AiFormulaResult>();
+      respond.push(response.resolve);
+      return response.promise;
+    },
+  };
+  async function answer(result: AiFormulaResult) {
+    await act(async () => checkNotNull(respond.at(-1))(result));
+  }
+  return { generator, requests, answer };
+}
+
+export function setup({ hasAi = false }: { hasAi?: boolean } = {}) {
   const query = createQuery();
+  const ai = createAiGenerator();
   const onUpdateQuestion = jest.fn<void, [Question]>();
   let setHostQuestion: (
     update: (question: Question) => Question,
@@ -158,7 +185,15 @@ export function setup() {
     );
   }
 
-  renderWithProviders(<StatefulNotebook />);
+  renderWithProviders(
+    hasAi ? (
+      <AiFormulaGeneratorProvider generator={ai.generator}>
+        <StatefulNotebook />
+      </AiFormulaGeneratorProvider>
+    ) : (
+      <StatefulNotebook />
+    ),
+  );
 
   function getUpdatedQuery() {
     const [question] = checkNotNull(onUpdateQuestion.mock.lastCall);
@@ -174,7 +209,14 @@ export function setup() {
     );
   }
 
-  return { query, onUpdateQuestion, getUpdatedQuery, changeHostQuery };
+  return {
+    query,
+    onUpdateQuestion,
+    getUpdatedQuery,
+    changeHostQuery,
+    aiRequests: ai.requests,
+    answerAi: ai.answer,
+  };
 }
 
 export function getFilterStep() {
@@ -205,4 +247,10 @@ export async function typeFormula(input: HTMLElement, formula: string) {
 export async function run() {
   await userEvent.click(screen.getByRole("button", { name: "Run" }));
   return screen.findByRole("button", { name: "Done" });
+}
+
+export async function askAi(prompt: string) {
+  const input = await screen.findByRole("textbox", { name: "Prompt for AI" });
+  await userEvent.type(input, prompt);
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
 }
