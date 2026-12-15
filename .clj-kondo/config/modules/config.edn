@@ -2124,6 +2124,7 @@
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardTab
+                    :model/Pulse
                     :model/TaskHistory
                     :model/TaskRun
                     :model/User}}
