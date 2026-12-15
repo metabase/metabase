@@ -327,7 +327,8 @@
 
 (defn- parse-page
   "The page at `path` as `{:title :lines :refs :h1-anchor :sections}`. `files` are all the doc files, for the
-  `include_file` tags. `:refs` holds the reference definitions of the page ([[reference-definitions]]), and
+  `include_file` tags. The title is `title` when given, else the frontmatter title, else the level-1 heading, else
+  `path`. `:refs` holds the reference definitions of the page ([[reference-definitions]]), and
   `:h1-anchor` the anchor of its level-1 heading, which names the top of the page.
 
   Each section has these keys:
@@ -338,12 +339,13 @@
     number (`##` for a `###` section), or the end of the page.
   - `:freqs`: the counts of its tokens.
   - `:title-tokens`, `:path-tokens` and `:heading-tokens`: the token sets that [[section-score]] reads."
-  [files path text]
+  [files path text title]
   (let [[frontmatter body] (yaml/split-frontmatter text)
         lines (str/split-lines (root-links path (compact-table-rows (render-liquid files path body))))
         heads (headings lines)
         h1    (m/find-first #(= 1 (:level %)) heads)
-        title (or (frontmatter-title path frontmatter)
+        title (or title
+                  (frontmatter-title path frontmatter)
                   (:heading h1)
                   path)]
     {:title     title
@@ -372,10 +374,9 @@
   (into {}
         (keep (fn [[path text]]
                 (if-let [[type-path type-name] (sdk-type-page path)]
-                  [type-path (assoc (parse-page files type-path (str "---\ntitle: " type-name "\n---\n" text))
-                                    :link-only? true)]
+                  [type-path (assoc (parse-page files type-path text type-name) :link-only? true)]
                   (when-not (snippet-path? path)
-                    [path (parse-page files path text)]))))
+                    [path (parse-page files path text nil)]))))
         files))
 
 (defn- load-index []
@@ -441,11 +442,12 @@
 (defn- snippet
   "The first line of `section` that holds one of the stems `terms`, in at most [[max-snippet-length]] characters, or
   nil. A long line starts up to 60 characters before its first match, with `…` in front, so that the match is in it."
-  [{:keys [lines]} {:keys [start end]} terms]
-  (let [terms (set terms)]
+  [{:keys [lines]} {:keys [start end freqs]} terms]
+  (when-let [terms (some->> (filter freqs terms) seq set)]
     (some (fn [line]
             (let [line (str/trim line)]
               (when-let [index (and (not (re-find #"^(#|```)" line))
+                                    (some terms (tokens line))
                                     (first-match-index line terms))]
                 (if (or (<= (count line) max-snippet-length) (< index 60))
                   (u/truncate line max-snippet-length)
@@ -514,7 +516,8 @@
   nil for a reference with only an anchor, such as `#filters`, because it does not name its page."
   [reference :- :string]
   ;; Each step removes one optional part, so a reference with any mix of the parts gives the same path.
-  (let [[path anchor] (str/split (str/trim (str reference)) #"#" 2)
+  (let [reference     (str/trim reference)
+        [path anchor] (str/split reference #"#" 2)
         anchor        (some-> anchor not-empty decode-anchor)
         path          (-> path
                           (str/replace #"\?.*\z" "")
@@ -525,10 +528,10 @@
                           (str/replace #"^(latest|v\d+\.\d+)(/|\z)" "")
                           (str/replace #"\.html$" ".md"))]
     [(cond
-       (and (str/blank? path) anchor (str/starts-with? (str/trim (str reference)) "#")) nil
-       (or (str/blank? path) (str/ends-with? path "/"))                                (str path "README.md")
-       (str/ends-with? path ".md")                                                     path
-       :else                                                                           (str path ".md"))
+       (and anchor (str/starts-with? reference "#"))   nil
+       (or (str/blank? path) (str/ends-with? path "/")) (str path "README.md")
+       (str/ends-with? path ".md")                      path
+       :else                                            (str path ".md"))
      anchor]))
 
 (defn- used-definitions
@@ -566,7 +569,7 @@
   tables have, or nil."
   [{:keys [lines sections]} anchor]
   (let [anchor-re (re-pattern (str "<a\\s+(?:id|name)=\"" (Pattern/quote anchor) "\""))]
-    (when-let [index (first (keep-indexed (fn [i line] (when (re-find anchor-re line) i)) lines))]
+    (when-let [index (u/index-of #(re-find anchor-re %) lines)]
       (m/find-first #(and (:anchor %) (<= (:start %) index) (< index (:end %))) sections))))
 
 (mr/def ::doc

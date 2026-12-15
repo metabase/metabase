@@ -80,15 +80,14 @@
   [sections max-length]
   (let [header "Sections of this page (read one with path#anchor):"
         lines  (mapv (fn [[anchor heading]] (str "\n- " anchor ": " heading)) sections)
-        all?   (<= (reduce + (count header) (map count lines)) max-length)
-        ;; Room for the line that counts the sections that the list leaves out.
-        room   (if all? max-length (- max-length (count header) 80))
-        shown  (if all?
+        shown  (if (<= (reduce + (count header) (map count lines)) max-length)
                  lines
-                 (loop [[line & more] lines, length 0, shown []]
-                   (if (and line (<= (+ length (count line)) room))
-                     (recur more (+ length (count line)) (conj shown line))
-                     shown)))
+                 ;; Room for the line that counts the sections that the list leaves out.
+                 (let [room (- max-length (count header) 80)]
+                   (loop [[line & more] lines, length 0, shown []]
+                     (if (and line (<= (+ length (count line)) room))
+                       (recur more (+ length (count line)) (conj shown line))
+                       shown))))
         hidden (- (count lines) (count shown))]
     (str header (str/join shown)
          (when (pos? hidden)
@@ -149,14 +148,19 @@
   [entries]
   (let [paths    (mapv (comp :path :item) entries)
         docs     (mapv :structured-output entries)
-        alone    (mapv #(- max-read-length (count (doc-element % ""))) paths)
-        overhead (+ (reduce + (map #(count (doc-element % "")) paths))
-                    (* (count "\n\n") (dec (count entries))))
+        wrappers (mapv #(count (doc-element % "")) paths)
+        alone    (mapv #(- max-read-length %) wrappers)
+        overhead (+ (reduce + wrappers) (* (count "\n\n") (dec (count entries))))
         lengths  (mapv #(count (doc-text %1 %2 Long/MAX_VALUE %3)) paths docs alone)
         shares   (fair-shares lengths (- max-read-length overhead))]
     (str/join "\n\n" (map (fn [path doc share alone-length]
                             (doc-element path (doc-text path doc share alone-length)))
                           paths docs shares alone))))
+
+(defn- distinct-trimmed-items
+  "The batched items of `xs`, the queries or paths of one call: `{k x}` for each `x` trimmed, without repeats, in order."
+  [k xs]
+  (into [] (comp (map str/trim) (distinct) (map (fn [x] {k x}))) xs))
 
 (defrecord SearchDocsTool []
   tools/Tool
@@ -188,7 +192,7 @@
                          [:queries [:sequential {:min 1, :max max-queries} query-arg]]]))
 
   (batched-args [_ {:keys [queries]}]
-    (into [] (comp (map str/trim) (distinct) (map (fn [query] {:query query}))) queries))
+    (distinct-trimmed-items :query queries))
 
   (compose [_ entries _ctx]
     ;; The availability is the same for each query, so the call says once that the docs are not available.
@@ -230,7 +234,7 @@
                          [:paths [:sequential {:min 1, :max max-read-paths} path-arg]]]))
 
   (batched-args [_ {:keys [paths]}]
-    (into [] (comp (map str/trim) (distinct) (map (fn [path] {:path path}))) paths))
+    (distinct-trimmed-items :path paths))
 
   (compose [_ entries _ctx]
     ;; The availability is the same for each path, so the call says once that the docs are not available.

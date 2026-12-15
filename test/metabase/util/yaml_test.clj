@@ -20,7 +20,9 @@
   (testing "a leading block between two `---` lines is the frontmatter"
     (is (= ["title: A\nsummary: B" "# A\n\nText."]
            (yaml/split-frontmatter "---\ntitle: A\nsummary: B\n---\n# A\n\nText.")))
-    (is (= ["title: A" ""] (yaml/split-frontmatter "---\ntitle: A\n---"))))
+    (is (= ["title: A" ""] (yaml/split-frontmatter "---\ntitle: A\n---")))
+    (is (= ["title: A\r\nsummary: B" "# A\r\n"] (yaml/split-frontmatter "---\r\ntitle: A\r\nsummary: B\r\n---\r\n# A\r\n"))
+        "CRLF line ends"))
   (testing "the frontmatter ends at the first line that is only `---`"
     (is (= ["a: 1\n---x: 2" "body\n---\nmore"]
            (yaml/split-frontmatter "---\na: 1\n---x: 2\n---\nbody\n---\nmore"))))
