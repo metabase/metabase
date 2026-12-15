@@ -1,6 +1,6 @@
 (ns metabase.lib.notebook
   "Diagnostics for operations the notebook cannot expose for editing."
-  (:refer-clojure :exclude [empty? some])
+  (:refer-clojure :exclude [empty? every? some])
   (:require
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.stage.util :as lib.stage.util]
@@ -8,7 +8,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [empty? some]]))
+   [metabase.util.performance :refer [empty? every? some]]))
 
 (mr/def ::query
   "An MBQL 5 query whose stages may omit clause UUIDs."
@@ -116,13 +116,21 @@
   (and (ungrouped-summary? stage)
        (not (some window-or-saved-aggregation? (concat (:aggregation stage) (:expressions stage))))))
 
+(defn- sorts-by-own-aggregations?
+  "Whether every sort in `stage` is by one of the stage's aggregations.
+  A sort by any other expression can bring in a column, and with it an implicit join that changes what is summarized."
+  [stage]
+  (every? (fn [[_direction _opts expression]]
+            (and (vector? expression) (= :aggregation (first expression))))
+          (:order-by stage)))
+
 (defn- redundant-clause? [stage clause reason]
   (case reason
     ;; The query processor drops field selections in summarizing stages.
     :later-stage-fields (or (seq (:aggregation stage)) (seq (:breakout stage)))
     :ungrouped-summary  (and (single-row-summary? stage)
                              (case clause
-                               :order-by true
+                               :order-by (sorts-by-own-aggregations? stage)
                                :limit    (pos-int? (:limit stage))
                                false))
     false))
