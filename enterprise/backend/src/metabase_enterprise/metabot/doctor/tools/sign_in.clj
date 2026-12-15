@@ -74,13 +74,23 @@
    "google"   "Google"
    "saml"     "SAML"
    "jwt"      "JWT"
-   "oidc"     "OIDC"})
+   "oidc"     "OIDC"
+   ;; the name of an AuthIdentity provider, then of an SSO source
+   "slack-connect" "Slack"
+   "slack"         "Slack"})
+
+(defn- slack-links-only?
+  "Whether Slack only links the Slack accounts of people who are signed in, and signs nobody in."
+  []
+  (= sso.settings/slack-connect-auth-mode-link-only (setting/read-setting :slack-connect-authentication-mode)))
 
 (defn- sign-in-method-line
-  "The sign-in methods of an account, from its `identities`: each with the time it was last used."
+  "The sign-in methods of an account, from its `identities`: each with the time it was last used. A Slack account that
+  is only linked is not a sign-in method."
   [identities]
   (let [methods (keep (fn [{:keys [provider created_at last_used_at]}]
-                        (when-let [method (provider-names provider)]
+                        (when-let [method (when-not (and (= "slack-connect" provider) (slack-links-only?))
+                                            (provider-names provider))]
                           (str method " (added " (doctor.common/format-time created_at)
                                ", last used " (if last_used_at (doctor.common/format-time last_used_at) "never") ")")))
                       identities)]
@@ -197,7 +207,8 @@
     :group-mappings :saml-group-mappings}
    {:title "JWT" :enabled :jwt-enabled :configured :jwt-configured :query "jwt"
     :group-mappings :jwt-group-mappings}
-   {:title "OIDC" :enabled :oidc-enabled :configured :oidc-configured :query "oidc"}])
+   {:title "OIDC" :enabled :oidc-enabled :configured :oidc-configured :query "oidc"}
+   {:title "Slack" :enabled :slack-connect-enabled :configured :slack-connect-configured :query "slack-connect"}])
 
 (defn- method-lines []
   (concat
@@ -205,6 +216,8 @@
     (str "- Password: " (on-off :enable-password-login))]
    (for [{:keys [title enabled configured query]} sso-methods]
      (str "- " title ": " (on-off enabled)
+          (when (and (= :slack-connect-enabled enabled) (setting/read-setting enabled) (slack-links-only?))
+            ", but it only links the Slack accounts of people who are signed in, so nobody signs in with it")
           (if (setting/read-setting configured)
             (str ", set up. `settings` with query " (pr-str query) " reads its settings")
             ", not set up")))
