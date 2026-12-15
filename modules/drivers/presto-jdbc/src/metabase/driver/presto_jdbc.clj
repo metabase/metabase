@@ -30,11 +30,10 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
-   [metabase.util.performance :as perf :refer [select-keys]])
+   [metabase.util.performance :refer [select-keys]])
   (:import
    (com.facebook.presto.jdbc PrestoConnection)
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
-   (java.io IOException)
    (java.sql
     Connection
     PreparedStatement
@@ -42,7 +41,6 @@
     ResultSetMetaData
     SQLException
     SQLTimeoutException
-    SQLTransientConnectionException
     Types)
    (java.time
     LocalDateTime
@@ -647,9 +645,9 @@
       (contains? #{user-canceled-error-code exceeded-time-limit-error-code} (.getErrorCode e))))
 
 (defn- into-from-statement
-  "Run `sql` on `conn` and pour its rows, as maps with lower-case keyword keys, through `xform` into `to`."
+  "Run `sql` as a plain statement and pour its rows through `xform` into `to`."
   [driver ^Connection conn ^String sql to xform]
-  ;; A plain statement is one round trip; the Presto client runs a prepared one as PREPARE, EXECUTE and DEALLOCATE.
+  ;; The Presto client runs a prepared statement as PREPARE, EXECUTE and DEALLOCATE; a plain one is one query.
   (with-open [stmt (sql-jdbc.execute/statement driver conn)
               rs   (sql-jdbc.execute/execute-statement! driver stmt sql)]
     (into to xform (jdbc/reducible-result-set rs {}))))
@@ -671,78 +669,23 @@
                        []
                        (comp (map :schema) (remove excluded-schemas))))
 
-(def ^:private unreadable-error-codes
-  "Presto error codes that show a table cannot be read: `SYNTAX_ERROR`, which Presto also returns for a view whose
-  source table was dropped, and `PERMISSION_DENIED`."
-  #{1 4})
-
-(def ^:private permission-denied-error-code
-  "Presto's `PERMISSION_DENIED` error code."
-  4)
-
-(defn- transport-error?
-  [^Throwable e]
-  ;; JDBC's isValid is local. Its client also wraps HTTP failures in SQLExceptions without an IOException.
-  (perf/some (fn [error]
-               (or (instance? IOException error)
-                   (and (instance? SQLException error)
-                        (instance? RuntimeException (ex-cause error))
-                        (contains? #{"Error executing query" "Error fetching results"} (ex-message error)))))
-             (u/full-exception-chain e)))
-
-(defn- probe-table
-  "Run a SELECT probe on `table` over `conn`. Returns `{:verdict v}`, where `v` is `:readable`, `:unreadable` or
-  `:unknown`, with the error's `:code` and `:message` for the last two. Throws a `SQLTransientConnectionException`
-  when Presto cannot be reached."
-  [driver ^Connection conn {table-schema :schema, table-name :name}]
-  (let [[sql] (sql-jdbc.describe-database/simple-select-probe-query driver table-schema table-name)]
+(defn- have-select-privilege?
+  "Whether to keep `table-name` in `schema`. Drops it only when Presto says the table can't be read."
+  [driver ^Connection conn schema table-name]
+  (let [[sql] (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
     (try
       (with-open [stmt (sql-jdbc.execute/statement driver conn)]
         (u.connection/set-query-timeout! stmt sql-jdbc.describe-database/*select-probe-query-timeout-seconds*)
-        ;; Drain the empty result so closing it does not cancel the query.
-        (when (.execute stmt sql)
-          (with-open [rs (.getResultSet stmt)]
-            (.next rs))))
-      {:verdict :readable}
-      (catch Throwable e
-        (try (when-not (.getAutoCommit conn)
-               (.rollback conn))
-             (catch Throwable _))
-        (when (transport-error? e)
-          (throw (SQLTransientConnectionException. ^String (ex-message e) "08006" e)))
-        ;; Keep only the code and message: an exception per table adds up on a large catalog.
-        (let [code (when (instance? SQLException e) (.getErrorCode ^SQLException e))]
-          {:verdict (if (contains? unreadable-error-codes code)
-                      :unreadable
-                      ;; Timeouts, cancellations, internal errors, a full queue or a connector outage don't show
-                      ;; that the table is unreadable, so keep it rather than retire it.
-                      :unknown)
-           :code    code
-           :message (ex-message e)})))))
-
-(defn- readable-tables
-  "Probe each of `tables` and return those to keep."
-  [driver conn tables]
-  (let [probed      (perf/mapv #(assoc % ::probe (probe-table driver conn %)) tables)
-        ;; When every probe is denied, the denial is likely about the session, such as a session property the user
-        ;; may not set, rather than the tables.
-        all-denied? (and (next probed)
-                         (perf/every? #(= permission-denied-error-code (perf/get-in % [::probe :code])) probed))]
-    (when all-denied?
-      (log/warnf "Every SELECT probe was denied; keeping all %d tables" (count probed)))
-    (into #{}
-          (keep (fn [{{:keys [verdict message]} ::probe, table-schema :schema, table-name :name, :as table}]
-                  (case verdict
-                    :readable   (dissoc table ::probe)
-                    :unknown    (do (log/warnf "Keeping %s.%s: its SELECT probe failed with %s"
-                                               table-schema table-name message)
-                                    (dissoc table ::probe))
-                    :unreadable (if all-denied?
-                                  (dissoc table ::probe)
-                                  (do (log/infof "Leaving out %s.%s: its SELECT probe failed with %s"
-                                                 table-schema table-name message)
-                                      nil)))))
-          probed)))
+        (with-open [rs (.executeQuery stmt sql)]
+          (.next rs)))
+      true
+      (catch Exception e
+        ;; SYNTAX_ERROR (also a view whose source table was dropped) or PERMISSION_DENIED.
+        (if (contains? #{1 4} (when (instance? SQLException e) (.getErrorCode ^SQLException e)))
+          (do (log/infof "Leaving out %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))
+              false)
+          (do (log/warnf "Keeping %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))
+              true))))))
 
 (defmethod driver/describe-database* :presto-jdbc
   [driver database]
@@ -752,9 +695,13 @@
      database
      nil
      (fn [^Connection conn]
+       ;; Close the listings before probing so sync can reuse this checkout even with a one-connection pool.
        (let [schemas (if schema [schema] (catalog-schemas driver conn catalog))
              tables  (into [] (mapcat #(schema-tables driver conn catalog %)) schemas)]
-         {:tables (readable-tables driver conn tables)})))))
+         {:tables (into #{}
+                        (filter (fn [{:keys [name schema]}]
+                                  (have-select-privilege? driver conn schema name)))
+                        tables)})))))
 
 (defn- column->field
   [database-pos {:keys [column type comment]}]

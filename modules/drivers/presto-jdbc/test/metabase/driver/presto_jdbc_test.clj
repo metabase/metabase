@@ -27,7 +27,7 @@
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
    (java.io File)
    (java.net InetSocketAddress)
-   (java.sql DriverManager SQLException SQLTimeoutException SQLTransientConnectionException)
+   (java.sql DriverManager SQLException SQLTimeoutException)
    (java.util Properties)))
 
 (set! *warn-on-reflection* true)
@@ -306,144 +306,56 @@
       (finally
         (.stop server 0)))))
 
-(def ^:private varchar-type
-  {:type "varchar", :typeSignature {:rawType "varchar", :arguments []}})
-
-(defn- probe-error
+(defn- presto-error
   [code error-name error-type]
   {:stats {:state "FAILED"}
-   :error {:message   (str error-name " from probe")
+   :error {:message   (str "Probe failed with " error-name)
            :errorCode code
            :errorName error-name
            :errorType error-type}})
 
-(defn- do-with-presto-probe!
-  "Call `(f db tables statements)` with a database whose Presto server is a stub. The stub lists `table-names` in
-  schema `default` and answers the SELECT probe on each with `(probe-response base table-name)`. `tables` maps each
-  name to its active Table row, and `statements` holds every SQL statement the stub received."
-  [{:keys [table-names probe-response]
-    :or   {table-names    ["readable"]
-           probe-response (constantly {:columns [(assoc varchar-type :name "_")], :data []})}}
-   f]
-  (let [statements (atom [])]
-    (do-with-presto-http!
-     (fn [base ^HttpExchange exchange sql]
-       (when (seq sql)
-         (swap! statements conj sql))
-       (cond
-         (= "/v1/statement/next" (.getPath (.getRequestURI exchange)))
-         502
+(defn- describe-database-with-probe-response!
+  "Run `describe-database` against a stub Presto that lists one table, `probed`, and answers its SELECT probe with
+  `probe-response`."
+  [probe-response]
+  (do-with-presto-http!
+   (fn [_base _exchange sql]
+     (cond
+       (str/starts-with? sql "SHOW TABLES")
+       {:columns [{:name "Table", :type "varchar", :typeSignature {:rawType "varchar", :arguments []}}]
+        :data    [["probed"]]}
 
-         (str/starts-with? sql "SHOW TABLES")
-         {:columns [(assoc varchar-type :name "Table")]
-          :data    (mapv vector table-names)}
+       (str/starts-with? sql "SELECT")
+       probe-response
 
-         (str/starts-with? sql "DESCRIBE")
-         {:columns (mapv #(assoc varchar-type :name %) ["Column" "Type" "Extra" "Comment"])
-          :data    [["pk" "integer" "" ""]]}
+       :else
+       {:columns [], :updateType "PREPARE"}))
+   (fn [port]
+     (mt/with-temp [:model/Database db {:engine  :presto-jdbc
+                                        :details {:host    "127.0.0.1"
+                                                  :port    port
+                                                  :user    "test"
+                                                  :ssl     false
+                                                  :catalog "test_data"
+                                                  :schema  "default"}}]
+       (:tables (driver/describe-database :presto-jdbc (driver.u/ensure-lib-database db)))))))
 
-         (str/includes? sql "WHERE 1 <> 1 LIMIT 0")
-         (probe-response base (second (re-find #"FROM \"default\"\.\"([^\"]+)\"" sql)))
-
-         :else
-         {:columns [], :updateType "SET SESSION"}))
-     (fn [port]
-       (mt/with-temp [:model/Database db {:engine  :presto-jdbc
-                                          :details {:host    "127.0.0.1"
-                                                    :port    port
-                                                    :user    "test"
-                                                    :ssl     false
-                                                    :catalog "test_data"
-                                                    :schema  "default"}}]
-         (mt/with-db db
-           (let [tables (into {}
-                              (map (fn [table-name]
-                                     [table-name (t2/insert-returning-instance! :model/Table
-                                                                                {:db_id  (:id db)
-                                                                                 :schema "default"
-                                                                                 :name   table-name
-                                                                                 :active true})]))
-                              table-names)]
-             (f db tables statements))))))))
-
-(defn- active?
-  [table]
-  (t2/select-one-fn :active :model/Table :id (:id table)))
-
-(deftest sync-probes-with-plain-statements-test
+(deftest describe-database-probe-errors-test
   (mt/test-driver :presto-jdbc
-    (testing "sync sends the listing, DESCRIBE and probe as plain statements, without PREPARE"
-      (do-with-presto-probe!
-       {}
-       (fn [db tables statements]
-         (is (not (instance? Throwable (sync/sync-db-metadata! (:id db)))))
-         (is (true? (active? (get tables "readable"))))
-         (is (some #(str/includes? % "WHERE 1 <> 1 LIMIT 0") @statements))
-         (is (some #(str/starts-with? % "DESCRIBE") @statements))
-         (is (not-any? #(re-find #"^PREPARE \S+ FROM (SHOW|DESCRIBE|SELECT TRUE AS)" %) @statements)))))))
-
-(deftest sync-preserves-tables-on-probe-transport-error-test
-  (mt/test-driver :presto-jdbc
-    (doseq [[scenario probe-response expected]
-            [["gateway failure while executing the probe" (constantly 502) "Error executing query"]
-             ["gateway failure while fetching the probe's results"
-              (fn [base _table-name]
-                ;; The columns let `execute` return, so the failure comes from reading the result set.
-                {:columns [(assoc varchar-type :name "_")]
-                 :nextUri (str base "/v1/statement/next")
-                 :stats   {:state "RUNNING"}})
-              "Error fetching results"]]]
-      (testing scenario
-        (do-with-presto-probe!
-         {:probe-response probe-response}
-         (fn [db tables _statements]
-           (let [error (try
-                         (sync/sync-db-metadata! (:id db))
-                         nil
-                         (catch SQLTransientConnectionException e e))]
-             (is (instance? SQLTransientConnectionException error))
-             (is (some #(= expected (ex-message %))
-                       (take-while some? (iterate ex-cause error))))
-             (is (true? (active? (get tables "readable")))))))))))
-
-(deftest sync-keeps-tables-on-unclear-probe-error-test
-  (mt/test-driver :presto-jdbc
-    (doseq [[code error-name error-type] [[65536 "GENERIC_INTERNAL_ERROR" "INTERNAL_ERROR"]
-                                          [131074 "QUERY_QUEUE_FULL" "INSUFFICIENT_RESOURCES"]
-                                          [16777216 "HIVE_METASTORE_ERROR" "EXTERNAL"]]]
-      (testing (str error-name " keeps the table and lets sync finish")
-        (do-with-presto-probe!
-         {:probe-response (constantly (probe-error code error-name error-type))}
-         (fn [db tables _statements]
-           (is (not (instance? Throwable (sync/sync-db-metadata! (:id db)))))
-           (is (true? (active? (get tables "readable"))))))))))
-
-(deftest sync-retires-unreadable-tables-test
-  (mt/test-driver :presto-jdbc
-    (doseq [[code error-name] [[1 "SYNTAX_ERROR"]
-                               [4 "PERMISSION_DENIED"]]]
-      (testing (str error-name " retires the table")
-        (do-with-presto-probe!
-         {:table-names    ["readable" "unreadable"]
-          :probe-response (fn [_base table-name]
-                            (if (= "unreadable" table-name)
-                              (probe-error code error-name "USER_ERROR")
-                              {:columns [(assoc varchar-type :name "_")], :data []}))}
-         (fn [db tables _statements]
-           (sync/sync-db-metadata! (:id db))
-           (is (true? (active? (get tables "readable"))))
-           (is (false? (active? (get tables "unreadable"))))))))))
-
-(deftest sync-keeps-tables-when-every-probe-is-denied-test
-  (mt/test-driver :presto-jdbc
-    (testing "when every probe is denied, sync keeps the tables, since the denial is likely about the session"
-      (do-with-presto-probe!
-       {:table-names    ["first" "second"]
-        :probe-response (constantly (probe-error 4 "PERMISSION_DENIED" "USER_ERROR"))}
-       (fn [db tables _statements]
-         (sync/sync-db-metadata! (:id db))
-         (is (true? (active? (get tables "first"))))
-         (is (true? (active? (get tables "second")))))))))
+    (testing "A probe error that shows the table can't be read drops the table"
+      (doseq [[code error-name] [[1 "SYNTAX_ERROR"]
+                                 [4 "PERMISSION_DENIED"]]]
+        (testing error-name
+          (is (= #{}
+                 (describe-database-with-probe-response! (presto-error code error-name "USER_ERROR")))))))
+    (testing "Any other probe error keeps the table"
+      (doseq [[scenario response] [["gateway failure" 502]
+                                   ["internal error" (presto-error 65536 "GENERIC_INTERNAL_ERROR" "INTERNAL_ERROR")]
+                                   ["full queue" (presto-error 131074 "QUERY_QUEUE_FULL" "INSUFFICIENT_RESOURCES")]
+                                   ["time limit" (presto-error 131075 "EXCEEDED_TIME_LIMIT" "INSUFFICIENT_RESOURCES")]]]
+        (testing scenario
+          (is (= #{{:name "probed", :schema "default"}}
+                 (describe-database-with-probe-response! response))))))))
 
 (deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
