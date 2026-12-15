@@ -1976,6 +1976,15 @@
         (let [set-at (user-table-fn :required_filter_set_at table-id)]
           (put! {:required_filter_set_at "2020-01-01T00:00:00Z"})
           (is (= set-at (user-table-fn :required_filter_set_at table-id)))))
+      (testing "an archived default segment is left out of the responses and kept in the settings"
+        (t2/update! :model/Segment :id segment-id {:archived true})
+        (doseq [path [path (str path "/query_metadata")]]
+          (is (=? {:default_segment_id nil}
+                  (mt/user-http-request :crowberto :get 200 path))))
+        (is (= segment-id (t2/select-one-fn :default_segment_id :model/TableUserSettings :table_id table-id)))
+        (t2/update! :model/Segment :id segment-id {:archived false})
+        (is (=? {:default_segment_id segment-id}
+                (mt/user-http-request :crowberto :get 200 path))))
       (testing "null clears the default segment"
         (is (=? {:default_segment_id nil} (put! {:default_segment_id nil}))))
       (testing "null clears the required field, its default and the time"
@@ -2000,7 +2009,8 @@
                  :model/Field   {retired-id :id}   {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime
                                                     :visibility_type :retired}
                  :model/Field   {foreign-id :id}   {:table_id other-table :base_type :type/DateTime :effective_type :type/DateTime}
-                 :model/Segment {foreign-seg :id}  {:definition (segment-definition (mt/id) other-table)}]
+                 :model/Segment {foreign-seg :id}  {:definition (segment-definition (mt/id) other-table)}
+                 :model/Segment {archived-seg :id} {:definition (segment-definition (mt/id) table-id) :archived true}]
     (let [path (str "table/" table-id)]
       (doseq [[desc body] [["an inactive field"          {:required_filter_field_id inactive-id}]
                            ["a sensitive field"          {:required_filter_field_id sensitive-id}]
@@ -2008,6 +2018,7 @@
                            ["a field of another table"   {:required_filter_field_id foreign-id}]
                            ["a field that does not exist" {:required_filter_field_id Integer/MAX_VALUE}]
                            ["a segment of another table" {:default_segment_id foreign-seg}]
+                           ["an archived segment"        {:default_segment_id archived-seg}]
                            ["a default of an unknown type"
                             {:required_filter_field_id date-id :required_filter_default {:type "user-attribute" :value "org"}}]
                            ["a default without a unit"
