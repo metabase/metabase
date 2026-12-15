@@ -275,11 +275,7 @@
           dashcard-id->series (when (seq dashcard-ids)
                                 (as-> (dashboards.db/series-cards-for-dashcards dashcard-ids) series
                                   (group-by :dashboardcard_id series)
-                                  ;; :result_metadata is selected only so the Card schema upgrade can run; it is not
-                                  ;; part of the series payload.
-                                  (update-vals series #(map (fn [card]
-                                                              (dissoc card :dashboardcard_id :result_metadata))
-                                                            %))))]
+                                  (update-vals series #(map (fn [card] (dissoc card :dashboardcard_id)) %))))]
       (map (fn [dashcard]
              (assoc dashcard :series (get dashcard-id->series (:id dashcard) [])))
            dashcards))))

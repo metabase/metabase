@@ -94,7 +94,6 @@
    :dataset_query_metrics_v2_migration_backup :string
    :source_card_id                            ::lib.schema.id/card
    :dashboard_id                              ::lib.schema.id/dashboard
-   :card_schema                               :int
    :document_id                               ::lib.schema.id/document
    :legacy_query                              :string
    :embedding_type                            [:string {:decode/normalize lib.schema.common/normalize-string-key}]
@@ -171,7 +170,7 @@
                :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
                :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
                :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
-               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
+               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
                :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
                :curated_dimensions :metabot_conversation_id :metabot_chart_id :persisted/active
                :persisted/definition :persisted/query_hash :persisted/state :persisted/table_name
@@ -234,11 +233,12 @@
   ::parameters.schema/parameter-mapping)
 
 (mr/def ::card.dimension
-  "One entry of the `:dimensions` column of a Card, decoded."
+  "One entry of the `:dimensions` of a metric Card. That key holds the dimension list computed for a reader of the
+  metric, or the list in an export made before `:curated_dimensions` existed."
   ::lib-metric.schema/dimension)
 
 (mr/def ::card.dimension-mapping
-  "One entry of the `:dimension_mappings` column of a Card, decoded."
+  "One entry of the `:dimension_mappings` of a metric Card, the other half of its `:dimensions`."
   ::lib-metric.schema/dimension-mapping)
 
 (mr/def ::card.curated-dimension
@@ -259,9 +259,9 @@
                :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
                :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
                :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
-               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
-               :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-               :curated_dimensions :metabot_conversation_id :metabot_chart_id]
+               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
+               :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
+               :metabot_conversation_id :metabot_chart_id]
     :non-nil  [:verified-result-metadata?]}))
 
 (mr/def ::card.create
@@ -273,9 +273,9 @@
                :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
                :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
                :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
-               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
-               :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-               :curated_dimensions :metabot_conversation_id :metabot_chart_id]
+               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
+               :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
+               :metabot_conversation_id :metabot_chart_id]
     :non-nil  [:id :verified-result-metadata?]}))
 
 (mr/def ::card.revision
@@ -289,7 +289,7 @@
                               (assoc :type (if (:dataset snapshot) :model :question)))))}
    ::card.update
    [:name :description :display :type :dataset_query :visualization_settings :parameters :parameter_mappings :cache_ttl
-    :result_metadata :card_schema :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
+    :result_metadata :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
     :archived :archived_directly :dataset_query_metrics_v2_migration_backup]])
 
 (def ^:private parameter-card-properties
@@ -532,5 +532,5 @@
     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
-                :result_metadata :collection_position :dashboard_id :card_schema :document_id :embedding_type
+                :result_metadata :collection_position :dashboard_id :document_id :embedding_type
                 :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])
