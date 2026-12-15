@@ -37,22 +37,19 @@ databaseChangeLog:
                     nullable: false
               - column:
                   name: acquired_at
-                  type: ${timestamp_type}
+                  type: ${utc_timestamp_type}
                   remarks: App database time when the current owner acquired the lease.
-                  # An explicit default keeps MariaDB before 10.10 from adding ON UPDATE CURRENT_TIMESTAMP to the
-                  # table's first TIMESTAMP column, which would reset it on every renewal.
-                  defaultValueComputed: current_timestamp
                   constraints:
                     nullable: false
               - column:
                   name: last_renewed_at
-                  type: ${timestamp_type}
+                  type: ${utc_timestamp_type}
                   remarks: App database time of the current owner's latest successful renewal.
                   constraints:
                     nullable: false
               - column:
                   name: expires_at
-                  type: ${timestamp_type}
+                  type: ${utc_timestamp_type}
                   remarks: Time after which another process may reclaim the lease.
                   constraints:
                     nullable: false

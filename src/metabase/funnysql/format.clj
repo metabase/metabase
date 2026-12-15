@@ -662,21 +662,37 @@
   (cond-> "current_timestamp"
     precision (str "(" precision ")")))
 
-(defn- clock-timestamp-sql [context]
+(defn- utc-option?
+  "Whether `options`, the arguments after a clock form's required ones, ask for UTC, and throw unless they are empty or
+  just `:utc`."
+  [op options]
+  (when-not (#{[] [:utc]} (vec options))
+    (throw (ex-info (str "`" op "` takes only `:utc` after its required arguments") {:options options})))
+  (= [:utc] (vec options)))
+
+(defn- clock-timestamp-sql [context utc?]
   (case (engine context)
     :postgres "statement_timestamp()"
     ;; H2 freezes CURRENT_TIMESTAMP at transaction start. Its own session reports the current statement's start.
     :h2       "(select executing_statement_start from information_schema.sessions where session_id = session_id())"
-    :mysql    (current-timestamp-sql 6)))
+    ;; A MySQL TIMESTAMP converts from the session time zone, so it stores the wrong instant in a repeated
+    ;; daylight-saving hour. A `${utc_timestamp_type}` column is a DATETIME, which holds UTC as it is written.
+    :mysql    (if utc? "utc_timestamp(6)" (current-timestamp-sql 6))))
+
+(defn- call-clock-timestamp!
+  "Compile `[:clock-timestamp]` or `[:clock-timestamp :utc]`."
+  [[_ & options] context]
+  (append-sql! context (clock-timestamp-sql context (utc-option? :clock-timestamp options))))
 
 (defn- call-current-timestamp-plus-ms!
   "The database's current timestamp, to the microsecond, plus a whole number of milliseconds:
-  `[:current-timestamp-plus-ms 5000]`. Reads the database clock, unlike a timestamp the app server computes and binds
-  as a parameter. Compare it with `[:clock-timestamp]`, which has the same base."
-  [[_ & [millis :as args]] context]
-  (when-not (and (= 1 (count args)) (int? millis))
+  `[:current-timestamp-plus-ms 5000]`, or `[:current-timestamp-plus-ms 5000 :utc]` for a `${utc_timestamp_type}`
+  column. Reads the database clock, unlike a timestamp the app server computes and binds as a parameter. Compare it
+  with `[:clock-timestamp]`, which has the same base."
+  [[_ & [millis & options :as args]] context]
+  (when-not (int? millis)
     (throw (ex-info "`:current-timestamp-plus-ms` takes one integer number of milliseconds" {:args args})))
-  (let [now (clock-timestamp-sql context)]
+  (let [now (clock-timestamp-sql context (utc-option? :current-timestamp-plus-ms options))]
     ;; Spliced, never bound, so it can sit inside the Postgres interval literal.
     (case (engine context)
       :postgres (do (append-sql! context (str "(" now " + interval '"))
@@ -939,7 +955,7 @@
     :cast              (call-cast! form context)
     :composite         (call-composite! form context)
     :current-timestamp (call-current-timestamp! form context)
-    :clock-timestamp (append-sql! context (clock-timestamp-sql context))
+    :clock-timestamp   (call-clock-timestamp! form context)
     :current-timestamp-plus-ms (call-current-timestamp-plus-ms! form context)
     :date-add          (call-date-add! form context)
     :exists            (call-exists! form context)

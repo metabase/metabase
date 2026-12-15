@@ -74,10 +74,10 @@
                     ;; Compare on the server, where both sides of the comparison are one temporal type.
                     lasts-a-minute? #(t2/exists? :search_index_lease
                                                  {:where [:and where
-                                                          [:> :expires_at [:current-timestamp-plus-ms 60000]]]})]
+                                                          [:> :expires_at [:current-timestamp-plus-ms 60000 :utc]]]})]
                 ;; Leave the lease live but short, so only the DDL's renewal can make it last another minute.
                 (t2/query {:update :search_index_lease
-                           :set    {:expires_at [:current-timestamp-plus-ms 30000]}
+                           :set    {:expires_at [:current-timestamp-plus-ms 30000 :utc]}
                            :where  where})
                 (is (not (lasts-a-minute?)))
                 (lease/do-with-ddl-connection
@@ -253,7 +253,7 @@
                     {:engine    (:engine first-claim)
                      :version   (:version first-claim)
                      :lang_code (:lang_code first-claim)}
-                    {:expires_at (t/minus (t/offset-date-time) (t/minutes 1))})
+                    {:expires_at [:current-timestamp-plus-ms -60000 :utc]})
         (let [replacement (lease/try-acquire! coordinate)]
           (is (some? replacement))
           (is (not= (:owner first-claim) (:owner replacement)))
@@ -272,7 +272,7 @@
                     {:engine    (:engine expired-claim)
                      :version   (:version expired-claim)
                      :lang_code (:lang_code expired-claim)}
-                    {:expires_at (t/minus (t/offset-date-time) (t/minutes 1))})
+                    {:expires_at [:current-timestamp-plus-ms -60000 :utc]})
         (is (:acquired? (lease/do-with-lease new-coordinate (constantly :done))))
         (is (nil? (t2/select-one :search_index_lease
                                  :engine (:engine expired-coordinate)

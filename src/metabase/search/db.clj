@@ -568,7 +568,7 @@
                                                                       [:= :search_index_lease.engine engine]
                                                                       [:= :search_index_lease.version unused-version]
                                                                       [:= :search_index_lease.lang_code unused-locale]
-                                                                      [:> :search_index_lease.expires_at [:clock-timestamp]]]}]]]})))))
+                                                                      [:> :search_index_lease.expires_at [:clock-timestamp :utc]]]}]]]})))))
 
 (mu/defn delete-retired-index-metadata!
   "Delete the retired SearchIndexMetadata rows of `engine`, `version`, and `lang-code`, on `conn`."
@@ -615,8 +615,8 @@
   converting JDBC time types."
   [conn            :- (ms/InstanceOfClass java.sql.Connection)
    duration-millis :- :int]
-  (t2/query-one conn {:select [[[:clock-timestamp] :now]
-                               [[:current-timestamp-plus-ms duration-millis] :expires_at]]}))
+  (t2/query-one conn {:select [[[:clock-timestamp :utc] :now]
+                               [[:current-timestamp-plus-ms duration-millis :utc] :expires_at]]}))
 
 (defn postgres-fence-timeouts-ms
   "Read the PostgreSQL idle transaction and lock timeouts on `conn`. Zero means unlimited."
@@ -704,7 +704,7 @@
    owner :- :string]
   (t2/exists? :conn conn :search_index_lease
               :engine engine :lang_code lang_code :version version :owner owner
-              :expires_at [:> [:clock-timestamp]]))
+              :expires_at [:> [:clock-timestamp :utc]]))
 
 (mu/defn lock-lease-owner!
   "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
@@ -722,9 +722,9 @@
    owner           :- :string
    duration-millis :- :int]
   (t2/update! :conn conn :search_index_lease
-              (assoc coordinate :owner owner :expires_at [:> [:clock-timestamp]])
-              {:last_renewed_at [:clock-timestamp]
-               :expires_at      [:current-timestamp-plus-ms duration-millis]}))
+              (assoc coordinate :owner owner :expires_at [:> [:clock-timestamp :utc]])
+              {:last_renewed_at [:clock-timestamp :utc]
+               :expires_at      [:current-timestamp-plus-ms duration-millis :utc]}))
 
 (mu/defn delete-lease!
   "Delete the lease of `engine`, `version`, and `lang-code` on `conn`, if `owner` still holds it.
@@ -741,7 +741,7 @@
   "Collect at most eight expired leases other than `coordinate`.
   The scan has a one-second query timeout. Servers that reject the JDBC timeout get MySQL's native limits instead."
   [conn {engine :engine, version :version, lang-code :lang_code}]
-  (let [now     [:clock-timestamp]
+  (let [now     [:clock-timestamp :utc]
         expired (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
                   (t2/query conn {:select [:engine :version :lang_code :owner]
                                   :from   [:search_index_lease]

@@ -7,6 +7,16 @@ databaseChangeLog:
       name: timestamp_type
       value: timestamp(6)
       dbms: mysql,mariadb
+  # A MySQL TIMESTAMP converts from the session time zone, which is ambiguous in a repeated daylight-saving hour.
+  # Write these columns with `[:clock-timestamp :utc]` and `[:current-timestamp-plus-ms millis :utc]`.
+  - property:
+      name: utc_timestamp_type
+      value: timestamp with time zone
+      dbms: postgresql,h2
+  - property:
+      name: utc_timestamp_type
+      value: datetime(6)
+      dbms: mysql,mariadb
   - property:
       name: blob.type
       value: blob

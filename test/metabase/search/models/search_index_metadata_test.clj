@@ -141,8 +141,9 @@
                                                   :version         leased
                                                   :lang_code       "en"
                                                   :owner           "node"
-                                                  :last_renewed_at [:current-timestamp]
-                                                  :expires_at      [:current-timestamp-plus-ms 60000]})
+                                                  :acquired_at     [:clock-timestamp :utc]
+                                                  :last_renewed_at [:clock-timestamp :utc]
+                                                  :expires_at      [:current-timestamp-plus-ms 60000 :utc]})
       ;; A coordinate one of whose rows is recent is in use.
       (insert-index-row! conn engine half "en" "active" (* 8 day))
       (insert-index-row! conn engine half "en" "pending" day)

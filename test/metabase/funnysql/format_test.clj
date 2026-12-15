@@ -1180,7 +1180,7 @@
   (testing "the offset is spliced, so it has to be one integer"
     (are [args] (thrown-with-msg?
                  clojure.lang.ExceptionInfo
-                 #"takes one integer number of milliseconds"
+                 #"takes one integer number of milliseconds|takes only `:utc`"
                  (mu/disable-enforcement
                    (funnysql.format/format (into [:current-timestamp-plus-ms] args) :postgres)))
       []
@@ -1188,7 +1188,20 @@
       ["1500"]
       ["1' millisecond') OR 1 = 1; --"]
       [:col_a]
-      [1500 1500])))
+      [1500 1500]
+      [1500 :local])))
+
+(deftest ^:parallel clock-timestamp-utc-test
+  (testing "`:utc` reads UTC on MySQL, for a DATETIME column, and changes nothing where the column keeps its zone"
+    (are [form engine expected] (= [expected] (funnysql.format/format form engine))
+      [:clock-timestamp :utc]                 :mysql    "utc_timestamp(6)"
+      [:clock-timestamp]                      :mysql    "current_timestamp(6)"
+      [:current-timestamp-plus-ms 1500 :utc]  :mysql    "timestampadd(microsecond, 1500000, utc_timestamp(6))"
+      [:clock-timestamp :utc]                 :postgres "statement_timestamp()"
+      [:current-timestamp-plus-ms 1500 :utc]  :postgres "(statement_timestamp() + interval '1500 millisecond')"))
+  (testing "nothing but `:utc` follows the clock form"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes only `:utc`"
+                          (mu/disable-enforcement (funnysql.format/format [:clock-timestamp :local] :mysql))))))
 
 (deftest ^:parallel date-part-test
   (is (= ["date_part(?, \"started_at\")" "year"]

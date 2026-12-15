@@ -237,12 +237,14 @@
   (call-schema [:= :current-timestamp] [:? [:int {:min 0, :max 6}]]))
 
 (mr/def ::call.clock-timestamp
-  "The current database time at the app DB's microsecond precision."
-  (call-schema [:= :clock-timestamp]))
+  "`[:clock-timestamp]`, the current database time at the app DB's microsecond precision.
+  `[:clock-timestamp :utc]` is the same time for a `${utc_timestamp_type}` column."
+  (call-schema [:= :clock-timestamp] [:? [:= :utc]]))
 
 (mr/def ::call.current-timestamp-plus-ms
-  "`[:current-timestamp-plus-ms millis]`, the database clock plus an integer number of milliseconds."
-  (call-schema [:= :current-timestamp-plus-ms] int?))
+  "`[:current-timestamp-plus-ms millis]`, the database clock plus an integer number of milliseconds.
+  `[:current-timestamp-plus-ms millis :utc]` is the same time for a `${utc_timestamp_type}` column."
+  (call-schema [:= :current-timestamp-plus-ms] int? [:? [:= :utc]]))
 
 (mr/def ::call.date-add
   "`[:date-add x amount unit]`, `x` plus `amount` `unit`s."
