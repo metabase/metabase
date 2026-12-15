@@ -241,8 +241,8 @@
 
 (mu/defn plain-type? :- :boolean
   "Whether `setting` has a type whose values cannot hold a secret, so it needs no decision in [[text-settings]]."
-  [{:keys [type]} :- [:map [:type :keyword]]]
-  (contains? plain-types type))
+  [{setting-type :type} :- [:map [:type :keyword]]]
+  (contains? plain-types setting-type))
 
 (mu/defn disclosure :- (into [:enum] disclosures)
   "What the `settings` tool shows of the value of `setting`, one of [[disclosures]]. A text setting with no decision in

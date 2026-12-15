@@ -14,6 +14,7 @@
   getter of the setting, and a getter can save a value."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase-enterprise.metabot.doctor.tools.setting-disclosure :as disclosure]
    [metabase.metabot.tools.core :as tools]
@@ -57,8 +58,8 @@
                     "not Admin settings")
    "read-only" (str "Admin settings cannot change it, as Metabase computes it or only its environment variable sets "
                     "it")
-   "internal"  (str "a setting for the people who run the server, or one that Metabase keeps for itself. Metabase shows "
-                    "it nowhere else, so do not send an admin to Admin settings for it. At most its environment "
+   "internal"  (str "a setting for the people who run the server, or one that Metabase keeps for itself. Metabase "
+                    "shows it nowhere else, so do not send an admin to Admin settings for it. At most its environment "
                     "variable changes it, which on Metabase Cloud only Metabase support can set")})
 
 (defn- without-url-credentials
@@ -160,11 +161,12 @@
       :database (str "saved in Metabase" (when overridden (override-text a-reading kind)))
       (cond
         ;; Metabase does not compute a credential, so another setting holds it, for example `llm-providers`.
-        (and overridden (= :secret kind))                        "set through another setting"
-        (and overridden (= :show kind) (= :default source))      (str "computed, the default is " (value-text source-value))
-        overridden                                               "computed"
-        (= :default source)                                      "the default"
-        :else                                                    "no value"))))
+        (and overridden (= :secret kind))                   "set through another setting"
+        (and overridden (= :show kind) (= :default source)) (str "computed, the default is "
+                                                                 (value-text source-value))
+        overridden                                          "computed"
+        (= :default source)                                 "the default"
+        :else                                               "no value"))))
 
 (mu/defn origin-note :- [:maybe :string]
   "Where the value of `setting`, a setting definition, comes from, when an environment variable sets it or when its
@@ -239,8 +241,8 @@
 (defn- haystack
   "The text that a query matches for `setting`: its name, its environment variable, its namespace and its English
   description, in lower case."
-  [{setting-name :name :keys [namespace] :as setting}]
-  (u/lower-case-en (str/join " " [(name setting-name) (setting/env-var-name setting-name) namespace
+  [{setting-name :name setting-ns :namespace :as setting}]
+  (u/lower-case-en (str/join " " [(name setting-name) (setting/env-var-name setting-name) setting-ns
                                   (description-text setting)])))
 
 (defn- matches?
@@ -255,11 +257,11 @@
   [settings k]
   (let [k (u/lower-case-en (str/trim k))]
     (if (str/starts-with? k "mb_")
-      (some (fn [[setting-name {:keys [deprecated-name] :as setting}]]
-              (when (some #(= k (u/lower-case-en (setting/env-var-name %)))
-                          (remove nil? [setting-name deprecated-name]))
-                setting))
-            settings)
+      (some-> (m/find-first (fn [[setting-name {:keys [deprecated-name]}]]
+                              (some #(= k (u/lower-case-en (setting/env-var-name %)))
+                                    (remove nil? [setting-name deprecated-name])))
+                            settings)
+              val)
       (get settings (keyword (str/replace k #"^:" ""))))))
 
 (defn- near-names
@@ -307,19 +309,19 @@
 (defn- found-settings
   "The title of the result, the [[reading]] of each setting that it has, and the names in `ks` that are not settings
   that the tool reads."
-  [settings {ks :keys :keys [query only_set]}]
+  [settings {ks :keys only-set? :only_set :keys [query]}]
   (if (seq ks)
     (let [pairs (map (juxt identity (partial by-key settings)) (distinct ks))]
       ["The settings that you named" (map reading (distinct (keep second pairs))) (map first (remove second pairs))])
     (let [query (u/trimmed-string query)]
-      [(str (if only_set
+      [(str (if only-set?
               "The settings that do not have their default"
               "The settings of this instance")
             (when query
               (str " that match " (doctor.common/quoted-name query))))
        (ordered (cond->> (map reading (cond->> (vals settings)
                                         query (filter (partial matches? query))))
-                  only_set (filter not-default?)))
+                  only-set? (filter not-default?)))
        nil])))
 
 (defn- settings-text
@@ -348,8 +350,9 @@
   (declaration [_]
     {:name        "settings"
      :description (str "Read settings of this instance: the value in effect of each, and whether an environment "
-                       "variable, a value saved in Metabase, the default or other settings give it. Give `keys` to read settings "
-                       "by name, such as `site-url`, or by environment variable, such as `MB_SITE_URL`, or give "
+                       "variable, a value saved in Metabase, the default or other settings give it. Give `keys` to "
+                       "read settings by name, such as `site-url`, or by environment variable, such as `MB_SITE_URL`, "
+                       "or give "
                        "`query` to find settings: each word must be in the name, the environment variable, the "
                        "module or the description, such as `saml` or `smtp host`. With neither, it reads all "
                        "settings, about 600 lines. `only_set` leaves out the settings that have their default, so "
