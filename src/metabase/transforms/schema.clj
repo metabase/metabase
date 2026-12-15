@@ -173,15 +173,13 @@
    [:target_db_id          [:maybe ::lib.schema.id/database]]
    [:last_checkpoint_value [:maybe :string]]
    [:target_table_id       [:maybe ::lib.schema.id/table]]
-   [:table_dependencies    [:maybe [:sequential ::transform.table-dependency]]]
-   [:run_trigger           [:maybe ::run-trigger]]
-   [:tag_ids               [:maybe [:sequential ::lib.schema.id/transform-tag]]]])
+   [:table_dependencies    [:maybe [:sequential ::transform.table-dependency]]]])
 
 (mr/def ::transform
   "A Transform as selected from the app DB: every column of `:transform`, plus what callers hydrate onto it or add for
   an API response."
   [:merge
-   [:require-only ::transform.row [:id :source]]
+   [:require-only ::transform.row [:id]]
    [:map {:closed true}
     [:creator             {:optional true} [:maybe :metabase.users.schema/user]]
     [:table               {:optional true} [:maybe [:ref :metabase.warehouse-schema.schema/table]]]
@@ -192,12 +190,9 @@
     [:can_write           {:optional true} :boolean]
     [:can_query           {:optional true} :boolean]
     [:can_run             {:optional true} :boolean]
+    [:tag_ids             {:optional true} [:maybe [:sequential ::lib.schema.id/transform-tag]]]
     [:source_readable     {:optional true} :boolean]
     [:requestable_indexes {:optional true} [:maybe ::requestable-indexes]]]])
-
-(mr/def ::transform.synced-item
-  "A Transform as remote sync lists it: its name and its Collection."
-  [:select-keys ::transform [:id :name :collection_id :collection]])
 
 (mr/def ::run-trigger
   "What starts a Transform run: nothing, or the global schedule."
@@ -205,12 +200,15 @@
 
 (mr/def ::transform.update
   "What an update of a Transform takes: its `:id` and the columns to change, every column of `:transform` and `:run_trigger`, which the model's hooks consume."
-  [:partial
-   [:select-keys ::transform.row
-    [:id :name :description :source :target :entity_id :created_at :updated_at :source_type :creator_id
-     :source_database_id :collection_id :owner_user_id :owner_email :target_db_id :last_checkpoint_value
-     :target_table_id :table_dependencies :run_trigger]]
-   [:id]])
+  [:merge
+   [:partial
+    [:select-keys ::transform.row
+     [:id :name :description :source :target :entity_id :created_at :updated_at :source_type :creator_id
+      :source_database_id :collection_id :owner_user_id :owner_email :target_db_id :last_checkpoint_value
+      :target_table_id :table_dependencies]]
+    [:id]]
+   [:map {:closed true}
+    [:run_trigger {:optional true} [:maybe ::run-trigger]]]])
 
 (mr/def ::transform.update-with-tags
   "What the update of one Transform takes: the columns to change and the `:tag_ids` it has afterwards."
@@ -473,11 +471,15 @@
 (mr/def ::transform.create
   "What creating a Transform takes: its name, source and target, and optionally its owner, creator, Collection and run
   trigger, and for an import its entity id and the Database of a source that names none."
-  [:partial
-   [:select-keys ::transform.row
-    [:name :source :target :tag_ids :description :entity_id :created_at :updated_at :creator_id
-     :source_database_id :collection_id :owner_user_id :owner_email :run_trigger]]
-   [:name :source :target]])
+  [:merge
+   [:partial
+    [:select-keys ::transform.row
+     [:name :source :target :description :entity_id :created_at :updated_at :creator_id :source_database_id
+      :collection_id :owner_user_id :owner_email]]
+    [:name :source :target]]
+   [:map {:closed true}
+    [:tag_ids     {:optional true} [:maybe [:sequential ::lib.schema.id/transform-tag]]]
+    [:run_trigger {:optional true} [:maybe ::run-trigger]]]])
 
 (mr/def ::transform-run.presented
   "A TransformRun prepared for an API response: its timestamps are ISO strings in UTC."
@@ -519,8 +521,8 @@
    [:merge
     [:require-only
      [:select-keys ::transform.row
-      [:name :description :entity_id :owner_email :creator_id :owner_user_id :collection_id :source_database_id
-       :source :target]]
+      [:name :description :entity_id :owner_email :owner_user_id :collection_id :source_database_id :source
+       :target]]
      [:entity_id :name :source :target]]
     [:map {:closed true}
      [:creator_id [:and {:default config/internal-mb-user-email} ::lib.schema.id/user]]

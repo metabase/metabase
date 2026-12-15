@@ -30,7 +30,7 @@
   "A NativeQuerySnippet as selected from the app DB: every column of `:native_query_snippet`, plus `:creator` and
   `:collection` some callers hydrate onto it."
   [:merge
-   [:require-only ::native-query-snippet.row [:id :collection_id]]
+   [:require-only ::native-query-snippet.row [:id]]
    [:map {:closed true}
     [:creator    {:optional true} [:maybe :metabase.users.schema/user]]
     [:can_write  {:optional true} [:maybe :boolean]]

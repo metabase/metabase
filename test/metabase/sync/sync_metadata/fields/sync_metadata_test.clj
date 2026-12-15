@@ -194,7 +194,7 @@
               (t2/select-one :model/Field :id field-id)))))
   (testing "a json-unfolding the user set stays"
     (mt/with-temp [:model/Field {field-id :id} {:base_type :type/Text :json_unfolding false}]
-      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:json_unfolding false})
+      (field-user-settings/upsert-field-user-settings! {:id field-id} {:json_unfolding false})
       (perform-updates! json-metadata (text-metadata field-id))
       (is (=? {:base_type :type/JSON :json_unfolding false}
               (t2/select-one :model/Field :id field-id)))))
@@ -376,7 +376,7 @@
   (testing "A base type of a field changes only when the field is dropped then a new field with the name is created (#37047).
            In this case, we should make sure effective type is set to base type"
     (mt/with-temp [:model/Field {field-id :id} {:base_type :type/Integer :effective_type :type/Integer}]
-      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:semantic_type :type/Category})
+      (field-user-settings/upsert-field-user-settings! {:id field-id} {:semantic_type :type/Category})
       (perform-updates!
        (merge default-metadata
               {:base-type      :type/Text
@@ -432,7 +432,7 @@
 (deftest untyped-field-getting-its-base-type-keeps-user-settings-test
   (testing "A Field that never had a real base type, like one serdes synthesized for a stub database, keeps its user settings"
     (mt/with-temp [:model/Field {field-id :id} {:base_type :type/* :active false}]
-      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:semantic_type :type/Category})
+      (field-user-settings/upsert-field-user-settings! {:id field-id} {:semantic_type :type/Category})
       (perform-updates!
        (merge default-metadata
               {:base-type      :type/Text
@@ -585,7 +585,7 @@
 (deftest base-type-change-leaves-data-sensitivity-test
   (testing "the override write on a base type change does not include data_sensitivity"
     (mt/with-temp [:model/Field {field-id :id} {:data_sensitivity :PII}]
-      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:semantic_type :type/Category})
+      (field-user-settings/upsert-field-user-settings! {:id field-id} {:semantic_type :type/Category})
       (let [updates (updates-that-will-be-performed!
                      (merge default-metadata
                             {:base-type      :type/Text

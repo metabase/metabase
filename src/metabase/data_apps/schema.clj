@@ -119,21 +119,30 @@
 
 (mr/def ::data-app.update
   "What an update of a data app takes: its `:id` and the columns to change, each optional."
-  [:partial
-   [:select-keys ::data-app.row
-    [:id :entity_id :slug :name :allowed_hosts :bundle_path :bundle :enabled :created_at :updated_at :description
-     :version :resource_collection_id]]
-   [:id]
-   [:slug :name :bundle_path]])
+  [:map {:closed true}
+   [:id ms/PositiveInt]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
+   [:slug                   {:optional true} :string]
+   [:name                   {:optional true} :string]
+   [:allowed_hosts          {:optional true} [:maybe [:sequential :string]]]
+   [:bundle_path            {:optional true} :string]
+   [:bundle                 {:optional true} [:maybe [:or bytes? :string]]]
+   [:enabled                {:optional true} [:maybe :boolean]]
+   [:created_at             {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at             {:optional true} [:maybe ms/TemporalInstant]]
+   [:description            {:optional true} [:maybe :string]]
+   [:version                {:optional true} [:maybe :int]]
+   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
 
 (mr/def ::data-app.create
   "What creating a DataApp takes, as a caller gives it, before the hooks of the model normalize it: the columns of an
   update without the `:id`, and the slug, name and bundle path."
-  [:partial
-   [:select-keys ::data-app.row
-    [:entity_id :slug :name :allowed_hosts :bundle_path :bundle :enabled :created_at :updated_at :description
-     :version :resource_collection_id]]
-   [:slug :name :bundle_path]])
+  [:merge
+   (mut/dissoc ::data-app.update :id)
+   [:map
+    [:slug        :string]
+    [:name        :string]
+    [:bundle_path :string]]])
 
 (mr/def ::query-stage-spec
   "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table

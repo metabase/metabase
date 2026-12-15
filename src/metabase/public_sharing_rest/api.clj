@@ -396,11 +396,7 @@
                               (remove-card-non-public-columns series id->table))))
           (m/update-existing :action public-action)))))
 
-(mr/def ::public-dashboard
-  "A Dashboard without the columns that should not be visible to the general public."
-  [:require-only ::dashboards.schema/dashboard [:id]])
-
-(mu/defn public-dashboard :- ::public-dashboard
+(mu/defn public-dashboard :- ::dashboards.schema/dashboard
   "Return the public Dashboard with the given `dashboard-id`, removing all columns that should not be visible to
   the general public. Throws a 404 if the Dashboard doesn't exist. With `:enable-embedding? true`, additionally
   requires embedding to be enabled."

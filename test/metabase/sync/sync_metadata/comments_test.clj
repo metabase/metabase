@@ -57,7 +57,7 @@
         (mt/with-temp-copy-of-db
           (let [field-id (mt/id "update_desc" "updated_desc")]
             (t2/update! :model/Field :id field-id {:description nil})
-            (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:description "updated description"})
+            (field-user-settings/upsert-field-user-settings! {:id field-id} {:description "updated description"})
             (sync/sync-table! (t2/select-one :model/Table :id (mt/id "update_desc")))
             (is (= #{{:name (mt/format-name "id"), :description nil}
                      {:name (mt/format-name "updated_desc"), :description "updated description"}}
@@ -78,7 +78,7 @@
               (is (= "comment"
                      (t2/select-one-fn :description :model/Field :id field-id))))
             (testing "keeps it cleared when the user cleared it"
-              (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:description nil})
+              (field-user-settings/upsert-field-user-settings! {:id field-id} {:description nil})
               (sync/sync-table! table)
               (is (nil? (t2/select-one-fn :description :model/Field :id field-id))))))))))
 

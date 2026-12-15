@@ -134,7 +134,7 @@
 
 (mr/def ::implicit-action
   "An ImplicitAction as selected from the app DB: every column of `:implicit_action`."
-  [:require-only ::implicit-action.row [:action_id]])
+  [:require-only ::implicit-action.row [:action_id :kind]])
 
 (mr/def ::implicit-action.update
   "An ImplicitAction by the id of its Action with the columns to change, each optional."
@@ -145,12 +145,8 @@
    [:kind]])
 
 (mr/def ::implicit-action.create
-  "What a caller gives to create an ImplicitAction: its Action, and what it does."
-  [:partial
-   [:select-keys ::implicit-action.row
-    [:action_id :kind :table_id]]
-   [:action_id]
-   [:kind]])
+  "What a caller gives to create an ImplicitAction: the columns of an update."
+  ::implicit-action.update)
 
 (mr/def ::query-action.row
   "Every column of a QueryAction, with its default if it has one. The schemas of a QueryAction select theirs from it
@@ -163,7 +159,7 @@
 
 (mr/def ::query-action
   "A QueryAction as selected from the app DB: every column of `:query_action`."
-  [:require-only ::query-action.row [:action_id]])
+  [:require-only ::query-action.row [:action_id :database_id :dataset_query :legacy_query]])
 
 (mr/def ::query-action.update
   "A QueryAction by the id of its Action with the columns to change, each optional."
@@ -204,52 +200,80 @@
    [:entity_id              ms/NanoIdString]])
 
 (mr/def ::action
-  "An Action as selected from the app DB: its columns, those of its QueryAction or ImplicitAction, and the keys some
-  callers hydrate onto it. An implicit one has the `:database_id` of its Table."
+  "An Action as selected from the app DB: its columns, those of its QueryAction or ImplicitAction, by its `:type`, and
+  the keys some callers hydrate onto it. An implicit one has the `:database_id` of its Table."
   [:merge
-   [:require-only ::action.row [:id :model_id :collection_id]]
-   [:require-only [:select-keys ::query-action.row [:dataset_query :legacy_query]] []]
-   [:require-only [:select-keys ::implicit-action.row [:kind :table_id]] []]
+   [:require-only ::action.row [:id]]
+   [:require-only [:select-keys ::query-action.row [:legacy_query]] []]
    [:map {:closed true}
     [:database_id {:optional true} [:maybe ::lib.schema.id/database]]
     [:creator     {:optional true} [:maybe ::users.schema/user]]
     [:collection  {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
     [:model       {:optional true} [:maybe :metabase.queries.schema/card]]
-    [:can_write   {:optional true} :boolean]]])
+    [:can_write   {:optional true} :boolean]]
+   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+            :dispatch         (comp #{:implicit :query} keyword :type)}
+    [:implicit [:require-only [:select-keys ::implicit-action.row [:kind :table_id]] []]]
+    [:query    [:require-only [:select-keys ::query-action.row [:dataset_query]] []]]
+    [nil       [:merge
+                [:require-only [:select-keys ::implicit-action.row [:kind :table_id]] []]
+                [:require-only [:select-keys ::query-action.row [:dataset_query]] []]]]]])
 
-(mr/def ::action.update
-  "An Action by its `id` with the columns to change: those of the Action and those of its QueryAction or
-  ImplicitAction, each optional."
-  [:merge
-   [:partial
-    [:select-keys ::action.row
-     [:id :name :type :model_id :collection_id :archived :archived_directly :description :parameters
-      :parameter_mappings :visualization_settings :created_at :updated_at :public_uuid :public_uuid_prefix
-      :made_public_by_id :creator_id :entity_id]]
-    [:id]
-    [:name :type :archived :archived_directly :created_at :updated_at]]
-   [:partial [:select-keys ::query-action.row [:dataset_query :database_id :legacy_query]] [] [:dataset_query]]
-   [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]])
+(mr/def ::action.details-by-type
+  "The columns of the ImplicitAction or QueryAction of an Action that a write gives with it, by the `:type` of the
+  Action; an update need not repeat the type, and then takes the columns of either."
+  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+           :dispatch         (comp #{:implicit :query} keyword :type)}
+   [:implicit [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]]
+   [:query    [:partial [:select-keys ::query-action.row [:dataset_query]] [] [:dataset_query]]]
+   [nil       [:merge
+               [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]
+               [:partial [:select-keys ::query-action.row [:dataset_query]] [] [:dataset_query]]]]])
 
-(mr/def ::action.create
-  "What a caller gives to create an Action: the columns of an update without the `:id`, and the name and type."
+(mr/def ::action.changes
+  "The columns of an Action to change: those of the Action and those of its QueryAction or ImplicitAction, by its
+  `:type`, each optional."
   [:merge
    [:partial
     [:select-keys ::action.row
      [:name :type :model_id :collection_id :archived :archived_directly :description :parameters :parameter_mappings
       :visualization_settings :created_at :updated_at :public_uuid :public_uuid_prefix :made_public_by_id :creator_id
       :entity_id]]
-    [:name :type]
-    [:archived :archived_directly :created_at :updated_at]]
-   [:partial [:select-keys ::query-action.row [:dataset_query :database_id :legacy_query]] [] [:dataset_query]]
-   [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]])
+    []
+    [:name :type :archived :archived_directly :created_at :updated_at]]
+   [:partial [:select-keys ::query-action.row [:database_id :legacy_query]] []]
+   ::action.details-by-type])
+
+(mr/def ::action.update
+  "An Action by its `id` with the columns to change."
+  [:merge
+   ::action.changes
+   [:require-only [:select-keys ::action.row [:id]] [:id]]])
+
+(mr/def ::action.create.columns
+  "The columns of `:action` that a caller gives to create an Action, without those of its QueryAction or ImplicitAction."
+  [:partial
+   [:select-keys ::action.row
+    [:name :type :model_id :collection_id :archived :archived_directly :description :parameters :parameter_mappings
+     :visualization_settings :created_at :updated_at :public_uuid :public_uuid_prefix :made_public_by_id :creator_id
+     :entity_id]]
+   [:name :type]
+   [:archived :archived_directly :created_at :updated_at]])
+
+(mr/def ::action.create
+  "What a caller gives to create an Action: the columns of an update without the `:id`, and the name and type."
+  [:merge
+   ::action.create.columns
+   [:partial [:select-keys ::query-action.row [:database_id :legacy_query]] []]
+   ::action.details-by-type])
 
 (mr/def ::action.executable
   "An Action that can be executed: one selected from the app DB, or an ad-hoc one built without saving it."
   [:or ::action ::action.create])
 
 (mr/def ::action.create-request
-  "Schema for the REST API body that creates an Action, without the columns the server populates."
+  "Schema for the REST API body that creates an Action, without the columns the server populates, whose required
+  `:type` leaves nothing for a body without one."
   [:merge
    [:partial
     [:select-keys ::action.row
@@ -262,7 +286,6 @@
     [:implicit [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]]
     [:query    [:map {:closed true}
                 [:dataset_query ::query-action.native-dataset-query]]]
-    ;; refused by the `:type` above
     [nil       [:map {:closed true}]]]])
 
 (mr/def ::action.adhoc
@@ -270,7 +293,8 @@
   ::action.create-request)
 
 (mr/def ::action.update-request
-  "Schema for the REST API body that updates an Action, without the columns the server populates."
+  "Schema for the REST API body that updates an Action, without the columns the server populates; a body need not
+  repeat the `:type`, and then takes the keys of either."
   [:merge
    [:partial
     [:select-keys ::action.row
@@ -283,7 +307,6 @@
     [:implicit [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]]
     [:query    [:map {:closed true}
                 [:dataset_query {:optional true} ::query-action.native-dataset-query]]]
-    ;; an update need not repeat `:type`, so it takes the keys of every type rather than dropping them
     [nil       [:merge
                 [:partial [:select-keys ::implicit-action.row [:kind :table_id]] [] [:kind]]
                 [:map {:closed true}

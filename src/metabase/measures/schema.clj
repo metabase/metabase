@@ -64,7 +64,7 @@
   "A Measure as selected from the app DB: every column of `:measure`, plus `:creator` and `:table` some callers
   hydrate onto it."
   [:merge
-   [:require-only ::measure.row [:id :table_id]]
+   [:require-only ::measure.row [:id]]
    [:map {:closed true}
     [:creator {:optional true} [:maybe :metabase.users.schema/user]]
     [:table   {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])

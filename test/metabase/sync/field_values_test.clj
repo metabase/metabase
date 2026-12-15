@@ -344,7 +344,7 @@
       (testing "sanity check: the sync values show by default"
         (is (=? {:has_field_values nil, :visibility_type :normal}
                 (first (sync.db/fields-for-field-values [field-id])))))
-      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:has_field_values :none, :visibility_type :sensitive})
+      (field-user-settings/upsert-field-user-settings! {:id field-id} {:has_field_values :none, :visibility_type :sensitive})
       (is (=? {:has_field_values :none, :visibility_type :sensitive}
               (first (sync.db/fields-for-field-values [field-id])))))))
 

@@ -50,7 +50,7 @@
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
     [:require-only
-     [:select-keys ::glossary.row [:entity_id :term :definition :creator_id]]
+     [:select-keys ::glossary.row [:entity_id :term :definition]]
      [:entity_id :term :definition]]
     [:map {:closed true}
      [:creator_id [:and {:default config/internal-mb-user-email} ::lib.schema.id/user]]

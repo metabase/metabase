@@ -77,7 +77,7 @@
    "testfixture"        ::data-testing.schema/test-fixture.synced-item
    "testsuite"          ::data-testing.schema/test-suite.synced-item
    "timeline"           ::timeline.schema/timeline
-   "transform"          ::transforms.schema/transform.synced-item
+   "transform"          ::transforms.schema/transform
    "transformtag"       ::transforms.schema/transform-tag
    "transformtest"      ::data-testing.schema/transform-test})
 

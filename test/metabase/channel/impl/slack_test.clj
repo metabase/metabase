@@ -63,11 +63,9 @@
 (deftest mkdwn-link-escaping-test
   (let [parts [{:type :card
                 :card {:id   1
-                       :collection_id nil
                        :name "&amp;a"}}
                {:type :card
                 :card {:id   1
-                       :collection_id nil
                        :name "> click <https://c.com|here>"}}]
         processed   (mt/with-dynamic-fn-redefs [slack/upload-file! (fn [_ _]
                                                                      {:id "uploaded"})]
@@ -86,7 +84,6 @@
         (fn [label card-id char-limit]
           (let [part        [{:type :card
                               :card {:id   card-id
-                                     :collection_id nil
                                      :name label}}]
                 processed   (with-redefs [channel.slack/block-text-length-limit char-limit
                                           slack/upload-file!                    (fn [_ _]
@@ -195,7 +192,7 @@
                                      :parameters      dashboard-params
                                      :top_level_parameters dashboard-params
                                      :dashboard_parts [{:type :card
-                                                        :card {:id card-id :collection_id nil :name "Test Card"}
+                                                        :card {:id card-id :name "Test Card"}
                                                         :dashcard (test-dashcard 456 dashboard-id card-id)
                                                         :result empty-result}]}
                       :creator      {:common_name "Test User"}}
@@ -216,8 +213,8 @@
           notification {:payload_type :notification/dashboard
                         :payload {:dashboard       {:id 1 :name "Test Dashboard"}
                                   :parameters      []
-                                  :dashboard_parts [{:type :card :card {:id 1 :collection_id nil :name "Good Card"} :dashcard (test-dashcard 10 1 1) :result empty-result}
-                                                    {:type :card :card {:id 2 :collection_id nil :name "Bad Card"}  :dashcard (test-dashcard 20 1 2) :result empty-result}]}
+                                  :dashboard_parts [{:type :card :card {:id 1 :name "Good Card"} :dashcard (test-dashcard 10 1 1) :result empty-result}
+                                                    {:type :card :card {:id 2 :name "Bad Card"}  :dashcard (test-dashcard 20 1 2) :result empty-result}]}
                         :creator {:common_name "Test User"}}
           recipient    {:type :notification-recipient/raw-value :details {:value "#test-channel"}}]
       (mt/with-dynamic-fn-redefs [slack/upload-file!             (fn [_ _] {:id "uploaded-file-id"})

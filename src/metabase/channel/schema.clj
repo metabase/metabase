@@ -72,24 +72,37 @@
         (keep channel-type->details-schema)
         [:channel/metabase-test :channel/slack :channel/http :channel/email]))
 
+(defn- details-by-type
+  "A `:multi` on the `:type` of a Channel whose branches each hold the `:details` entry that `details-entry` returns
+  for that type and its details schema, to merge with the other columns of a Channel."
+  [details-entry]
+  (into [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+                 :dispatch         (fn [channel]
+                                     (let [channel-type (some-> (:type channel) keyword)]
+                                       (when (and channel-type (= "channel" (namespace channel-type)))
+                                         channel-type)))}]
+        (for [[channel-type details-schema] channel-type->details-schema]
+          [channel-type [:map {:closed true} (details-entry channel-type details-schema)]])))
+
+(def ^:private details-without-type
+  "The branch of [[details-by-type]] for a request that gives no type, which takes the details of any."
+  [nil [:map {:closed true}
+        [:details {:optional true} [:maybe ::channel.details]]]])
+
 (mr/def ::channel.details-by-type
   "The `:details` of a Channel that fit its `:type`, to merge with its other columns. An email channel needs none, as
-  settings configure email. [[::channel.type]] refuses any other type, except the test channel in tests."
-  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-           :dispatch         (comp #{:channel/http :channel/slack :channel/email} keyword :type)}
-   [:channel/http  [:map {:closed true} [:details ::http-details]]]
-   [:channel/slack [:map {:closed true} [:details ::slack-details]]]
-   [:channel/email [:map {:closed true} [:details {:optional true} [:maybe ::email-details]]]]
-   [nil            [:map {:closed true} [:details {:optional true} [:maybe ::channel.details]]]]])
+  settings configure email."
+  (conj (details-by-type (fn [channel-type details-schema]
+                           (if (= channel-type :channel/email)
+                             [:details {:optional true} [:maybe details-schema]]
+                             [:details details-schema])))
+        details-without-type))
 
 (mr/def ::channel.changed-details-by-type
   "[[::channel.details-by-type]] for an update, which need not give the details."
-  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-           :dispatch         (comp #{:channel/http :channel/slack :channel/email} keyword :type)}
-   [:channel/http  [:map {:closed true} [:details {:optional true} [:maybe ::http-details]]]]
-   [:channel/slack [:map {:closed true} [:details {:optional true} [:maybe ::slack-details]]]]
-   [:channel/email [:map {:closed true} [:details {:optional true} [:maybe ::email-details]]]]
-   [nil            [:map {:closed true} [:details {:optional true} [:maybe ::channel.details]]]]])
+  (conj (details-by-type (fn [_channel-type details-schema]
+                           [:details {:optional true} [:maybe details-schema]]))
+        details-without-type))
 
 (mr/def ::channel.row
   "Every column of a Channel, with its default if it has one. The schemas of a Channel select theirs from it and say
@@ -105,12 +118,18 @@
    [:updated_at  ms/TemporalInstant]])
 
 (mr/def ::channel
-  "A Channel as selected from the app DB: every column of `:channel`."
-  [:require-only ::channel.row [:id :type]])
+  "A Channel as selected from the app DB: every column of `:channel`, with the `:details` that fit its `:type`."
+  [:merge
+   [:require-only
+    [:select-keys ::channel.row [:id :name :description :type :active :created_at :updated_at]]
+    [:id :name :type :created_at :updated_at]]
+   ::channel.details-by-type])
 
 (mr/def ::channel.update
   "What an update of a Channel takes: its `:id` and the columns to change, every column of `:channel`."
-  [:partial ::channel.row [:id]])
+  [:partial
+   [:select-keys ::channel.row [:id :name :description :type :details :active :created_at :updated_at]]
+   [:id]])
 
 (mr/def ::channel.create
   "What a caller gives to create a Channel."
@@ -189,12 +208,10 @@
     [:require-only
      [:select-keys ::channel.row [:name :description :type :active]]
      [:name :type :active]]
-    [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-             :dispatch         (comp #{:channel/http :channel/slack :channel/email} keyword :type)}
-     [:channel/http  [:map {:closed true} [:details ::http-details]]]
-     [:channel/slack [:map {:closed true} [:details ::slack-details]]]
-     [:channel/email [:map {:closed true} [:details [:maybe {:default {}} ::email-details]]]]
-     [nil            [:map {:closed true} [:details ::channel.details]]]]
+    (details-by-type (fn [channel-type details-schema]
+                       (if (= channel-type :channel/email)
+                         [:details [:and {:default {}} details-schema]]
+                         [:details details-schema])))
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 

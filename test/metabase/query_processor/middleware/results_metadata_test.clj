@@ -215,7 +215,7 @@
                          :columns)]
           (is (seq cols-1))
           (middleware.results-metadata/store-previous-result-metadata!
-           (assoc card :result_metadata cols-1))
+           {:result_metadata cols-1})
           (let [call-count      (atom 0)
                 t2-update!-orig (mt/original-fn #'t2/update!)]
             (mt/with-dynamic-fn-redefs [t2/update! (fn [modelable & args]

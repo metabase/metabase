@@ -1,6 +1,5 @@
 (ns metabase.actions.models
   (:require
-   [malli.util :as mut]
    [medley.core :as m]
    [metabase.actions.actions :as actions]
    [metabase.actions.collection-items :as actions.collection-items]
@@ -1012,7 +1011,7 @@
   update event, a change of the details columns alone setting the update time of the Action and a change of its
   `:type` replacing its QueryAction or ImplicitAction."
   [id      :- ::actions.schema/id
-   changes :- (mut/dissoc ::actions.schema/action.update :id)
+   changes :- ::actions.schema/action.changes
    opts    :- :metabase.events.schema/write-opts]
   (update-actions! [(assoc changes :id id)] opts)
   nil)

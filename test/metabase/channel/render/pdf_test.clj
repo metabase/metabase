@@ -791,7 +791,7 @@
                                     :display_name "N"
                                     :base_type    :type/Integer}]
                             :rows (mapv vector (range 50))}
-        part               {:card     {:id 1 :collection_id nil}
+        part               {:card     {}
                             :dashcard nil
                             :result   {:data data}}
         px-w               400
@@ -893,7 +893,7 @@
   (testing "table-body-png renders each table-like card with its own renderer, not always the flat table"
     (let [data     {:cols [{:name "n" :display_name "N" :base_type :type/Integer}]
                     :rows [[1]]}
-          part     {:card {:id 1 :collection_id nil} :dashcard nil :result {:data data}}
+          part     {:card {} :dashcard nil :result {:data data}}
           rendered (atom [])
           orig     body/render]
       (with-redefs [body/render (fn [chart-type & args]

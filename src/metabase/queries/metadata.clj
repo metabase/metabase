@@ -158,7 +158,7 @@
   "Fetch dependent metadata for cards.
 
   Models and native queries need their definitions walked as well as their own, card-level metadata."
-  [cards :- [:sequential ::queries.schema/card.partial]]
+  [cards :- [:sequential ::queries.schema/card]]
   (let [;; remove any Cards with empty queries
         cards (remove #(empty? (:dataset_query %)) cards)
         ;; All the queries on all the cards

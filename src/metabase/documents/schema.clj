@@ -63,7 +63,7 @@
   "A Document as selected from the app DB: every column of `:document`, plus `:creator` and `:collection` some
   callers hydrate onto it."
   [:merge
-   [:require-only ::document.row [:id :collection_id]]
+   [:require-only ::document.row [:id]]
    [:map {:closed true}
     [:creator          {:optional true} [:maybe :metabase.users.schema/user]]
     [:collection       {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
