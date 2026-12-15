@@ -6,21 +6,67 @@ on:
   workflow_dispatch:
     inputs:
       target_branch:
-        description: "Target branch for documentation update. Leave empty for every branch below."
+        description: "Target branch for documentation update. Leave empty for master and every supported release branch."
         required: false
         default: ""
         type: string
 
+env:
+  # The docs site and its version support page read the same file.
+  VERSION_INFO_URL: https://static.metabase.com/version-info.json
+  # Older release branches lack some of the generators that `mage docs-generate` runs.
+  MIN_MAJOR_VERSION: 64
+
 jobs:
-  update-docs:
+  find-targets:
     if: ${{ github.event_name != 'schedule' || github.repository == 'metabase/metabase' }}
-    name: Call documentation update for ${{ matrix.target_branch }}
+    name: Find the branches to update
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      # A release branch is a target until its version's end of life.
+      # The CLI reference comes from the latest CLI release, so only master and the two newest Metabase releases get it.
+      # Two, because the docs site switches its `latest` docs to a new release by hand, some time after the release.
+      - name: Read the supported versions
+        id: targets
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        run: | # bash
+          curl --fail --silent --show-error --retry 3 --retry-delay 5 "$VERSION_INFO_URL" -o version-info.json
+
+          # `-e` fails the step when jq outputs nothing, such as for a `latest` version it can't parse.
+          targets="$(jq -ce \
+            --arg branch "$TARGET_BRANCH" \
+            --arg today "$(date -u +%F)" \
+            --argjson min "$MIN_MAJOR_VERSION" '
+            def release_branch: "release-x.\(.).x";
+
+            (.latest.version | capture("^v0\\.(?<major>[0-9]+)").major | tonumber) as $latest
+            | ["master", ($latest, $latest - 1 | release_branch)] as $cli_branches
+            | [.major_version_support[]
+               | select((.eol | strings // error("a version has no end-of-life date")) > $today and .major >= $min)
+               | .major | release_branch] as $supported
+            | if $supported == [] then error("no supported versions") else . end
+            | (if $branch == "" then ["master"] + $supported else [$branch] end)
+            | map({branch: ., skip: (if IN($cli_branches[]) then "" else "cli" end)})
+          ' version-info.json)"
+
+          echo "$targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  update-docs:
+    needs: find-targets
+    name: Call documentation update for ${{ matrix.target.branch }}
     strategy:
       fail-fast: false
       matrix:
-        target_branch: ${{ fromJSON(inputs.target_branch && format('["{0}"]', inputs.target_branch) || '["master", "release-x.64.x", "release-x.65.x"]') }}
+        target: ${{ fromJSON(needs.find-targets.outputs.targets) }}
     uses: ./.github/workflows/docs-generate-base.yml
     with:
-      target_branch: ${{ matrix.target_branch }}
+      target_branch: ${{ matrix.target.branch }}
+      skip_suite: ${{ matrix.target.skip }}
     secrets:
       automation_token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
