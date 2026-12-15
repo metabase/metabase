@@ -3,7 +3,7 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 
 import { isDraftNode } from "../../nodes/types";
-import { removeDraft } from "../actions";
+import { exitDraft } from "../actions";
 import { findDraftAt, isEmptyDraft } from "../read";
 import type { DraftPos } from "../types";
 
@@ -18,7 +18,7 @@ const removeLeftoverDrafts = (editor: Editor, transaction: Transaction) => {
     ({ node }) => node !== caretDraft?.node || isEmptyDraft(node),
   );
   drafts.reverse().forEach((draft) => {
-    removeDraft(editor, transaction, draft, "commit");
+    exitDraft(editor, transaction, draft, "commit");
   });
   return transaction;
 };

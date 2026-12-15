@@ -6,10 +6,10 @@ import { useLatest } from "react-use";
 import {
   type DraftSuggestion,
   type EditorContext,
+  exitDraftAtCaret,
   hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
-  removeDraftAtCaret,
 } from "../../editor";
 import { isPillToken } from "../../model";
 import type { FilterBarProps, FilterParts, KeyHandler } from "../../types";
@@ -59,7 +59,7 @@ export const useFilterBarEditor = <F>({
   );
 
   const settleDocument = (editor: Editor) => {
-    removeDraftAtCaret(editor, "commit");
+    exitDraftAtCaret(editor, "commit");
     normalizeDocument<F>(editor);
     settleErrors(editor);
   };
@@ -121,7 +121,7 @@ export const useFilterBarEditor = <F>({
         return;
       }
       if (refocus) {
-        removeDraftAtCaret(editor, "rollback");
+        exitDraftAtCaret(editor, "rollback");
         editor.commands.focus();
       } else {
         settleDocument(editor);

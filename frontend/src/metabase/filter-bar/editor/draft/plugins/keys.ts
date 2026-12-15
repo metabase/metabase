@@ -3,7 +3,7 @@ import type { ResolvedPos } from "@tiptap/pm/model";
 import { type EditorState, Plugin, TextSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
-import { removeDraft } from "../actions";
+import { exitDraft } from "../actions";
 import { placeDraftInput } from "../layout";
 import {
   findDraftAt,
@@ -117,7 +117,7 @@ const escapeDraft = (editor: Editor) => {
   if (finishPartEdit(editor, draft)) {
     return true;
   }
-  const transaction = removeDraft(editor, editor.state.tr, draft, "rollback");
+  const transaction = exitDraft(editor, editor.state.tr, draft, "rollback");
   const caret = transaction.mapping.map(getDraftRange(draft).to);
   editor.view.dispatch(
     transaction.setSelection(TextSelection.create(transaction.doc, caret)),

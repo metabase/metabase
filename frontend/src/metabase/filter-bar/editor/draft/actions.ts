@@ -86,18 +86,18 @@ export const commitDraft = (editor: Editor, draft: DraftPos) => {
   return true;
 };
 
-type RemoveDraftMode = "rollback" | "commit";
+type ExitDraftMode = "rollback" | "commit";
 
 /**
  * Exits the draft state. In commit mode, a valid draft becomes a pill.
  * In rollback mode, the old pill version is restored (if available).
  * If neither is possible, the draft is deleted completely.
  */
-export const removeDraft = (
+export const exitDraft = (
   editor: Editor,
   transaction: Transaction,
   draft: DraftPos,
-  mode: RemoveDraftMode,
+  mode: ExitDraftMode,
 ) => {
   const isCommitted =
     mode === "commit" && insertDraftPill(editor, transaction, draft) !== null;
@@ -116,11 +116,11 @@ export const removeDraft = (
   );
 };
 
-/** Removes the draft at the caret, as `removeDraft` does */
-export const removeDraftAtCaret = (editor: Editor, mode: RemoveDraftMode) => {
+/** Exits the draft at the caret, as `exitDraft` does */
+export const exitDraftAtCaret = (editor: Editor, mode: ExitDraftMode) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (draft) {
-    editor.view.dispatch(removeDraft(editor, editor.state.tr, draft, mode));
+    editor.view.dispatch(exitDraft(editor, editor.state.tr, draft, mode));
   }
 };
 
@@ -173,7 +173,7 @@ export const pickExternalEditor = <F>(
   const draft = findDraftStartingAt(tr.doc, range.from);
   editor.view.dispatch(
     draft
-      ? removeDraft(editor, tr, draft, "rollback")
+      ? exitDraft(editor, tr, draft, "rollback")
       : tr.delete(range.from, range.to),
   );
   // the deletion can also remove `then`s left at the end of the document
