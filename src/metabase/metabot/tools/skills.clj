@@ -32,7 +32,7 @@
   "No skill has the requested ID, or the current request may not load it."
   {:payload [:map {:closed true} [:id :string]]}
   [{:keys [id]}]
-  ;; A missing skill and a hidden one get the same sentence.
+  ;; A missing skill and a hidden one get the same sentence, so the reply reveals nothing about hidden skills.
   {:message  (str "No skill with ID " (pr-str (llm-shape/truncate id max-echoed-id-chars)) " can be loaded here.")
    :recovery []})
 

@@ -208,7 +208,9 @@
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *current-skill-modes*
-  "Request-scoped atom mapping visible skill IDs to :always-on or :on-demand."
+  "Request-scoped atom mapping visible skill IDs to :always-on or :on-demand.
+  When bound, `load_skill` loads only `:on-demand` entries,
+  so a request can't load hidden skills by guessing IDs."
   nil)
 
 ;;; ──────────────────────────────────────────────────────────────────
