@@ -122,25 +122,16 @@ function AggregationPopover({
       clauseIndex != null
         ? Lib.aggregations(nextQuery, stageIndex).at(clauseIndex)
         : undefined;
-    const isInPlaceColumnChange =
-      clause != null && clauseIndex != null && nextClause != null;
-    const isRenamed =
-      isInPlaceColumnChange &&
-      Lib.displayInfo(nextQuery, stageIndex, nextClause).displayName !==
-        Lib.displayInfo(query, stageIndex, clause).displayName;
-    if (!isRenamed) {
-      onQueryChange(nextQuery, { isInPlaceColumnChange });
+    if (clause == null || nextClause == null) {
+      onQueryChange(nextQuery, { isInPlaceColumnChange: false });
       return;
     }
     // the formulas of later stages that refer to the renamed aggregation can have their names include renamed aggregation
     // and thus should be updated as well
     const renamedQuery =
       await import("metabase/querying/components/FormulaEditor")
-        .then(({ renameDependentFormulas }) =>
-          renameDependentFormulas(query, nextQuery, stageIndex, {
-            type: "aggregation",
-            index: clauseIndex,
-          }),
+        .then(({ renameAggregationDependents }) =>
+          renameAggregationDependents(query, nextQuery, stageIndex, clause),
         )
         .then((result) => result.query)
         .catch((error) => {

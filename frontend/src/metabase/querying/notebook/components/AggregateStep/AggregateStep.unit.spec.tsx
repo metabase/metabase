@@ -537,7 +537,7 @@ describe("AggregateStep", () => {
 
   it("should keep a renamed aggregation when renaming the custom columns of later stages fails", async () => {
     jest
-      .spyOn(FormulaEditor, "renameDependentFormulas")
+      .spyOn(FormulaEditor, "renameAggregationDependents")
       .mockRejectedValue(new Error("chunk failure"));
     const consoleError = jest
       .spyOn(console, "error")
