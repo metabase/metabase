@@ -91,17 +91,20 @@
       (recur (pop entries) (- total-chars (entry-chars (peek entries))) (inc dropped))
       {:entries entries, :chars total-chars, :dropped dropped})))
 
+(defn buffer-snapshot
+  "The log buffer of this process, from one read: `:events`, its events from newest to oldest, `:dropped`, how many
+  events went out of the buffer since the process started, and its limits `:max-entries` and `:max-chars`."
+  []
+  (let [{:keys [entries dropped]} @@buffer]
+    {:events      (rseq (vec entries))
+     :dropped     dropped
+     :max-entries max-log-entries
+     :max-chars   max-log-chars}))
+
 (defn messages
   "Get the currently buffered log entries, from most-recent to oldest."
   []
-  (rseq (vec (:entries @@buffer))))
-
-(defn buffer-info
-  "What the log buffer of this process holds: `:dropped`, how many events went out of the buffer since the process
-  started, and `:max-entries`, how many events it keeps at most."
-  []
-  {:dropped     (:dropped @@buffer)
-   :max-entries max-log-entries})
+  (:events (buffer-snapshot)))
 
 (defn- elide-string
   "Elides the string to the specified length, adding '...' if it exceeds that length."

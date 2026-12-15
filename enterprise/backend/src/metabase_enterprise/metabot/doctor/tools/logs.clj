@@ -17,8 +17,7 @@
    [metabase.util.i18n :refer [tru]])
   (:import
    (java.util.regex Pattern)
-   (org.apache.logging.log4j Level)
-   (org.apache.logging.log4j.core.config LoggerConfig)))
+   (org.apache.logging.log4j Level)))
 
 (set! *warn-on-reflection* true)
 
@@ -69,52 +68,55 @@
   "A predicate that is true for an event of the namespace `ns-name` or of a namespace under it. It compares whole name
   parts, so `metabase.task` does not match `metabase.task-history`."
   [ns-name]
-  (let [ns-name      (str/replace (str/trim ns-name) #"\.+$" "")
-        child-prefix (str ns-name ".")]
+  (let [child-prefix (str ns-name ".")]
     (fn [{:keys [fqns]}]
       (let [fqns (str fqns)]
         (or (= fqns ns-name) (str/starts-with? fqns child-prefix))))))
 
 (defn- filters
-  "A pair of a predicate and its description for each filter of `args` that the call gives."
+  "A pair of a predicate and its description for each filter of `args` that the call gives. A namespace with no name
+  part, for example only dots, is no filter."
   [{:keys [level minutes text], ns-name :namespace}]
-  (cond-> []
-    level
-    (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
+  (let [ns-name (some-> ns-name str/trim (str/replace #"\.+$" ""))]
+    (cond-> []
+      level
+      (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
 
-    minutes
-    (conj [(since-pred minutes) (str "the last " minutes " minutes")])
+      minutes
+      (conj [(since-pred minutes) (str "the last " minutes " minutes")])
 
-    (not (str/blank? ns-name))
-    (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
+      (not (str/blank? ns-name))
+      (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
 
-    (not (str/blank? text))
-    (conj [(text-pred text) (str "text \"" text "\"")])))
+      (not (str/blank? text))
+      (conj [(text-pred text) (str "text \"" text "\"")]))))
 
 (defn- coverage-lines
-  "What the buffer of this node covers: the node, the time range, and the levels that it records. `events` is the
-  whole buffer, newest first, and `buffer-info` is what [[logger/buffer-info]] gives."
-  [events {:keys [dropped], buffer-max-entries :max-entries}]
+  "What the buffer of this node covers: the node, the time range, and the levels that it records. `snapshot` is what
+  [[logger/buffer-snapshot]] gives."
+  [{:keys [events dropped max-chars], buffer-max-entries :max-entries}]
   [(str "Logs of this Metabase node only (process " config/local-process-uuid "). Each node of a cluster keeps its "
         "own logs, and another call can reach another node.")
    (if (seq events)
      (str "The buffer holds " (count events) " events, from " (:timestamp (last events)) " to "
           (:timestamp (first events)) ". "
           (if (pos? dropped)
-            (str "Older events went out of the buffer, which keeps at most " buffer-max-entries " events.")
+            (str "Older events went out of the buffer, which keeps at most " buffer-max-entries " events and "
+                 max-chars " characters of messages and stack traces.")
             "It holds each event since this node started."))
      "The buffer holds no events.")
    ;; the name of the Level object, so a custom Log4j level shows too
-   (str "The metabase logger records " (.getLevel ^LoggerConfig (logger/effective-ns-logger 'metabase)) " and above. "
+   (str "The metabase logger records " (.getLevel (logger/effective-ns-logger 'metabase)) " and above. "
         "A namespace can have a level of its own. An admin sets levels on the Log levels page (" log-levels-path "), "
         "which has the presets " (str/join ", " (map #(str "\"" % "\"") (log-level-presets))) ".")])
 
 (defn- event-lines
   "An event as text: its timestamp, level, logger and message on the first line. The next lines are the other lines of
-  its message and the lines of its exception, each with an indent of two spaces. So only the first line of an event
+  its message and the lines of its exception, each with an indent of two spaces. The message splits at each line end,
+  also a lone `\\r`, and [[logger/exception-lines]] gives lines with no line ends. So only the first line of an event
   starts with a timestamp, and a log message cannot look like a line of the tool output."
   [{:keys [timestamp level fqns msg exception]}]
-  (let [[first-line & other-lines] (str/split-lines (str timestamp " " level " " fqns ": " msg))]
+  (let [[first-line & other-lines] (str/split (str timestamp " " level " " fqns ": " msg) #"\r\n|\r|\n")]
     (str/join "\n" (cons first-line (map #(str "  " %) (concat other-lines exception))))))
 
 (defn- cut-text
@@ -145,15 +147,15 @@
     :else                        (str match-count " events match, oldest first.")))
 
 (defn- logs-text
-  "The `events` of the log buffer (newest first) that match all filters of `args`, with what the buffer covers, as
-  text for the model. `buffer-info` is what [[logger/buffer-info]] gives."
-  [events buffer-info args]
+  "The events of the log buffer `snapshot` that match all filters of `args`, with what the buffer covers, as text for
+  the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
+  [{:keys [events], :as snapshot} args]
   (let [active  (filters args)
         matches (if (seq active)
                   (filterv (apply every-pred (map first active)) events)
                   events)
         shown   (shown-events matches)]
-    (str/join "\n" (concat (coverage-lines events buffer-info)
+    (str/join "\n" (concat (coverage-lines snapshot)
                            [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
                             (match-count-line (count matches) (count shown))]
                            shown))))
@@ -186,7 +188,7 @@
                     [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
                                                         "in any case.")}]]]]})
   (handle [_ args _ctx]
-    (doctor.common/tool-output (logs-text (logger/messages) (logger/buffer-info) args))))
+    (doctor.common/tool-output (logs-text (logger/buffer-snapshot) args))))
 
 (def read-logs-tool
   "The `read_logs` tool."
