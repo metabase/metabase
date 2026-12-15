@@ -5,10 +5,12 @@ import { load as parseYaml } from "js-yaml";
 
 type Entity = Record<string, unknown>;
 
+type EntityFile = { file: string; entity: Entity };
+
 export type ToInstanceQuery = (query: unknown) => Promise<Entity>;
 
 type ReadResource = (
-  entity: Entity,
+  entityFile: EntityFile,
   toInstanceQuery: ToInstanceQuery,
 ) => Promise<Entity>;
 
@@ -44,7 +46,7 @@ const parseEntityFile = (file: string, contents: string): unknown => {
 const findEntity = (
   files: string[],
   entityId: string,
-): { file: string; entity: Entity } | undefined => {
+): EntityFile | undefined => {
   for (const file of files) {
     const contents = fs.readFileSync(file, "utf8");
 
@@ -60,9 +62,12 @@ const findEntity = (
   return undefined;
 };
 
-const readQuestion: ReadResource = async (entity, toInstanceQuery) => {
+const readQuestion: ReadResource = async (
+  { file, entity },
+  toInstanceQuery,
+) => {
   if (!isEntity(entity.dataset_query)) {
-    throw new Error(`${entity.entity_id} is not a question.`);
+    throw new Error(`${file} is not a question.`);
   }
 
   return { query: await toInstanceQuery(entity.dataset_query) };
@@ -80,12 +85,12 @@ const toTableQuery = (tableReference: unknown[]) => ({
   stages: [{ "lib/type": "mbql.stage/mbql", "source-table": tableReference }],
 });
 
-const readAction: ReadResource = async (entity, toInstanceQuery) => {
+const readAction: ReadResource = async ({ file, entity }, toInstanceQuery) => {
   const implicit = firstEntity(entity.implicit);
   const tableReference: unknown = implicit?.table_id;
 
   if (!implicit || !Array.isArray(tableReference)) {
-    throw new Error(`${entity.entity_id} is not an implicit action.`);
+    throw new Error(`${file} is not an implicit action.`);
   }
 
   const tableQuery = await toInstanceQuery(toTableQuery(tableReference));
@@ -133,15 +138,16 @@ export async function readRepositoryResource({
     );
   }
 
-  const { entity } = found;
-
-  if (appCollection === undefined || entity.collection_id !== appCollection) {
+  if (
+    appCollection === undefined ||
+    found.entity.collection_id !== appCollection
+  ) {
     throw new Error(
-      `${entityId} is not in the app's collection, so the published app can't run it.`,
+      `${found.file} is not in the app's collection, the collection of data_app.yaml, so the published app can't run it.`,
     );
   }
 
   return model === "card"
-    ? readQuestion(entity, toInstanceQuery)
-    : readAction(entity, toInstanceQuery);
+    ? readQuestion(found, toInstanceQuery)
+    : readAction(found, toInstanceQuery);
 }

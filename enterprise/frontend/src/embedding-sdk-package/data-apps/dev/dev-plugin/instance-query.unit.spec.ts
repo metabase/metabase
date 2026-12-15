@@ -84,6 +84,17 @@ describe("toInstanceQuery", () => {
     );
   });
 
+  it.each([401, 403])(
+    "names the API key setting when the instance answers %s",
+    async (status) => {
+      fetchMock.post(ENDPOINT, { status, body: "Unauthenticated" });
+
+      await expect(setup({ apiKey: "mb_test_key" })).rejects.toThrow(
+        `The instance refused to read the query (${status}). Set DATA_APP_MB_API_KEY to an API key in the Administrators group.`,
+      );
+    },
+  );
+
   it("refuses an answer without a query", async () => {
     fetchMock.post(ENDPOINT, {});
 

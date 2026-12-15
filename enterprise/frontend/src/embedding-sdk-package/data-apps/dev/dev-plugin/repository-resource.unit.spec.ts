@@ -208,23 +208,21 @@ describe("readRepositoryResource", () => {
       });
 
       await expect(resource).rejects.toThrow(
-        `${QUESTION_ENTITY_ID} is not in the app's collection, so the published app can't run it.`,
+        `${path.join(collectionsPath, file)} is not in the app's collection, the collection of data_app.yaml, so the published app can't run it.`,
       );
     },
   );
 
   it("refuses an action of another app's collection, which the published app can't run", async () => {
+    const file = "data_apps/data_app__other/add_team.yaml";
     const { resource } = setup({
-      files: {
-        "data_apps/data_app__other/add_team.yaml":
-          inOtherCollection(APP_ACTION_YAML),
-      },
+      files: { [file]: inOtherCollection(APP_ACTION_YAML) },
       model: "action",
       entityId: ACTION_ENTITY_ID,
     });
 
     await expect(resource).rejects.toThrow(
-      `${ACTION_ENTITY_ID} is not in the app's collection, so the published app can't run it.`,
+      `${path.join(collectionsPath, file)} is not in the app's collection, the collection of data_app.yaml, so the published app can't run it.`,
     );
   });
 
@@ -289,26 +287,28 @@ describe("readRepositoryResource", () => {
   });
 
   it("refuses an action asked for as a question", async () => {
+    const file = `${APP_FOLDER}/add_team.yaml`;
     const { resource } = setup({
-      files: { [`${APP_FOLDER}/add_team.yaml`]: APP_ACTION_YAML },
+      files: { [file]: APP_ACTION_YAML },
       model: "card",
       entityId: ACTION_ENTITY_ID,
     });
 
     await expect(resource).rejects.toThrow(
-      `${ACTION_ENTITY_ID} is not a question.`,
+      `${path.join(collectionsPath, file)} is not a question.`,
     );
   });
 
   it("refuses a question asked for as an action", async () => {
+    const file = `${APP_FOLDER}/team_list.yaml`;
     const { resource } = setup({
-      files: { [`${APP_FOLDER}/team_list.yaml`]: QUESTION_YAML },
+      files: { [file]: QUESTION_YAML },
       model: "action",
       entityId: QUESTION_ENTITY_ID,
     });
 
     await expect(resource).rejects.toThrow(
-      `${QUESTION_ENTITY_ID} is not an implicit action.`,
+      `${path.join(collectionsPath, file)} is not an implicit action.`,
     );
   });
 

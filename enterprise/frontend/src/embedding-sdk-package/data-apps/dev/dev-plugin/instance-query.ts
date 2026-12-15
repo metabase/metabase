@@ -1,4 +1,8 @@
-import { DATA_APP_MB_URL_ENV, parseInstanceUrl } from "../constants/env";
+import {
+  DATA_APP_MB_API_KEY_ENV,
+  DATA_APP_MB_URL_ENV,
+  parseInstanceUrl,
+} from "../constants/env";
 
 const INSTANCE_QUERY_PATH = "/api/dataset/instance";
 
@@ -41,6 +45,12 @@ export async function toInstanceQuery({
   if (isRedirect(response.status)) {
     throw new Error(
       `${instanceUrl} answered with a redirect to ${response.headers.get("location") ?? "another address"}, which the dev server does not follow. Set ${DATA_APP_MB_URL_ENV} to the URL that the instance answers on.`,
+    );
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(
+      `The instance refused to read the query (${response.status}). Set ${DATA_APP_MB_API_KEY_ENV} to an API key in the Administrators group.`,
     );
   }
 
