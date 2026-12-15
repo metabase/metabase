@@ -1,7 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 
-import type { ExtensionContext } from "../extensions";
 import { getPillToken } from "../nodes/nodes";
 import { type PillNode, isPillNode } from "../nodes/types";
 
@@ -28,19 +27,18 @@ const getClickedFieldIndex = ({ target }: MouseEvent) => {
   return [...root.querySelectorAll("[data-part=value]")].indexOf(value);
 };
 
-const editClickedPill = <F>(
-  context: ExtensionContext<F>,
+const editClickedPill = (
   editor: Editor,
   pill: PillNode,
   pos: number,
   event: MouseEvent,
 ) => {
   const step = getClickedStep(event);
-  const hasParts = getPillToken<F>(pill)?.content.type === "parts";
+  const hasParts = getPillToken(pill)?.content.type === "parts";
   if (hasParts && step === null) {
     return false;
   }
-  return editPill(context, editor, pos, step);
+  return editPill(editor, pos, step);
 };
 
 const editClickedPart = (editor: Editor, part: PmNode, pos: number) => {
@@ -60,15 +58,14 @@ const placeCaretInClickedField = (editor: Editor, event: MouseEvent) => {
 };
 
 /** Edits the clicked pill or draft part, or selects a pill it can't edit. */
-export const handleNodeClick = <F>(
-  context: ExtensionContext<F>,
+export const handleNodeClick = (
   editor: Editor,
   node: PmNode,
   pos: number,
   event: MouseEvent,
 ) => {
   const isEdited = isPillNode(node)
-    ? editClickedPill(context, editor, node, pos, event)
+    ? editClickedPill(editor, node, pos, event)
     : editClickedPart(editor, node, pos);
   if (isEdited) {
     placeCaretInClickedField(editor, event);

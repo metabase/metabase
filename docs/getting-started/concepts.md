@@ -142,7 +142,7 @@ The main tool here is [transforms](../data-modeling/transforms/transforms-overvi
 
 Data teams also use Data Studio to curate metadata, publish vetted tables and metrics to the [Library](../data-modeling/semantic-layer/library.md) (your semantic layer), view a [dependency graph](../data-modeling/tools/graph.md) of what a change would affect, and explore how your tables connect to each other with a fancy schema viewer.
 
-You can also version your changes and push them to a git repo with [Remote Sync](../data-modeling/semantic-layer/remote-sync.md).
+You can also version your changes and push them to a git repo with [Git integration](../data-modeling/semantic-layer/git-integration.md).
 
 Admins can have an AI coding agent build [data apps](../data-apps/start.md) (beta, pro feature) on your semantic layer: custom apps with their own layout and pages, and forms that can add, edit, and delete rows in your database.
 

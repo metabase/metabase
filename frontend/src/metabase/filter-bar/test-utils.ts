@@ -1,12 +1,10 @@
 import { type Editor, findChildren } from "@tiptap/core";
 
+import type { EditorContext } from "./editor/context";
 import { documentToTokens } from "./editor/document";
 import { insertPillDraft } from "./editor/draft/layout";
 import { findDraftAt } from "./editor/draft/read";
-import {
-  type ExtensionContext,
-  createEditorExtensions,
-} from "./editor/extensions";
+import { createEditorExtensions } from "./editor/extensions";
 import { isDraftNode } from "./editor/nodes/types";
 import {
   type PillToken,
@@ -46,9 +44,9 @@ export const TEST_ADAPTER: FilterBarAdapter<string> = {
   tree: () => TEST_TREE_ADAPTER,
 };
 
-export const createTestContext = <F = string>(
-  context: Partial<ExtensionContext<F>> = {},
-): ExtensionContext<F> => ({
+const createTestContext = <F = string>(
+  context: Partial<EditorContext<F>> = {},
+): EditorContext<F> => ({
   getAdapter: () => {
     throw new Error("No adapter provided to createTestContext");
   },
@@ -60,7 +58,7 @@ export const createTestContext = <F = string>(
 });
 
 export const createTestExtensions = <F = string>(
-  context: Partial<ExtensionContext<F>> = {},
+  context: Partial<EditorContext<F>> = {},
 ) =>
   createEditorExtensions<F>({
     caretClassName: "caret",

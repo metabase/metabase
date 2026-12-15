@@ -1535,7 +1535,7 @@
   (te/lines
    "Your query has been created."
    ""
-   (instructions/query-hidden-instructions-for query-id)
+   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
 

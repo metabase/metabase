@@ -50,6 +50,7 @@
  [tools.construct
   construct-notebook-query-tool]
  [tools.shared
+  with-required-show-chart
   without-show-chart]
  [tools.run-query
   run-query-tool

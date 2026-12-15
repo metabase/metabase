@@ -10,11 +10,9 @@ import {
   useUserKeyValue,
 } from "metabase/current-user";
 import { useDataStudioSettings } from "metabase/data-studio/settings/hooks/use-data-studio-settings";
-import {
-  AreaLayout,
-  AreaTab,
-  AreaTabGroup,
-} from "metabase/nav/components/AreaLayout";
+import { AreaLayout } from "metabase/nav/components/AreaLayout";
+import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
+import { AreaLayoutTabGroup } from "metabase/nav/components/AreaLayoutTabGroup";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
@@ -59,7 +57,7 @@ export function DataStudioLayout() {
 
   const upperNav = (
     <>
-      <AreaTab
+      <AreaLayoutTab
         label={t`Guide`}
         icon="book_open"
         to={Urls.dataStudioGuide()}
@@ -67,9 +65,9 @@ export function DataStudioLayout() {
         showLabel={isNavbarOpened}
       />
 
-      <AreaTabGroup label={t`Data`} showLabel={isNavbarOpened}>
+      <AreaLayoutTabGroup label={t`Data`} showLabel={isNavbarOpened}>
         {canAccessDataModel && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Connected data`}
             icon="database"
             to={Urls.dataStudioData()}
@@ -78,7 +76,7 @@ export function DataStudioLayout() {
           />
         )}
         {shouldShowTransforms && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Data transformation`}
             icon="transform"
             to={Urls.transformList()}
@@ -86,10 +84,10 @@ export function DataStudioLayout() {
             showLabel={isNavbarOpened}
           />
         )}
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
 
-      <AreaTabGroup label={t`Library`} showLabel={isNavbarOpened}>
-        <AreaTab
+      <AreaLayoutTabGroup label={t`Library`} showLabel={isNavbarOpened}>
+        <AreaLayoutTab
           label={t`Semantic layer`}
           icon="repository"
           to={Urls.dataStudioLibrary()}
@@ -97,14 +95,14 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasLibraryFeature}
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`SQL snippets`}
           icon="snippet"
           to={Urls.dataStudioSnippets()}
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`Data actions`}
           icon="bolt"
           to={Urls.dataStudioActions()}
@@ -112,7 +110,7 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
         />
         {isAdmin && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Data apps`}
             icon="app"
             to={Urls.dataStudioDataApps()}
@@ -121,17 +119,17 @@ export function DataStudioLayout() {
             isGated={!PLUGIN_DATA_APPS.isEnabled}
           />
         )}
-        <AreaTab
+        <AreaLayoutTab
           label={t`Glossary`}
           icon="glossary"
           to={Urls.dataStudioGlossary()}
           isSelected={currentTab === "glossary"}
           showLabel={isNavbarOpened}
         />
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
 
-      <AreaTabGroup label={t`Tools`} showLabel={isNavbarOpened}>
-        <AreaTab
+      <AreaLayoutTabGroup label={t`Tools`} showLabel={isNavbarOpened}>
+        <AreaLayoutTab
           label={t`Schema viewer`}
           icon="network"
           to={Urls.dataStudioSchemaViewer()}
@@ -139,7 +137,7 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasSchemaViewerFeature}
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`Dependency graph`}
           icon="dependencies"
           to={Urls.dependencyGraph()}
@@ -147,7 +145,7 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasDependenciesFeature}
         />
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
     </>
   );
 
@@ -169,7 +167,7 @@ export function DataStudioLayout() {
           />
         </>
       ) : (
-        <AreaTab
+        <AreaLayoutTab
           label={t`Git integration`}
           icon="git_branch"
           to={Urls.dataStudioGitSync()}
@@ -179,7 +177,7 @@ export function DataStudioLayout() {
         />
       )}
       {settings.length > 0 && (
-        <AreaTab
+        <AreaLayoutTab
           label={t`Settings`}
           icon="gear"
           to={Urls.dataStudioSettings()}

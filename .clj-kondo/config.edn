@@ -76,6 +76,8 @@
   :metabase/namespace-name                                   {:level :warning}
   :metabase/no-jsqlparser-imports                            {:level :warning}
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
+  :metabase/db-public-fn-uses-mu-defn                        {:level :warning}
+  :metabase/db-ns-instrument-args                            {:level :warning}
   :metabase/t2-query-namespace                               {:level :warning}
   :metabase/t2-implicit-pk                                   {:level :warning}
   :metabase/change-log-raw-write                             {:level :warning}
@@ -84,7 +86,9 @@
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
   :metabase/toucan-model-ns                                  {:level :warning}
+  :metabase/import-shape-checker                             {:level :warning}
   :metabase/require-shape-checker                            {:level :warning}
+  :metabase/single-import-clause                             {:level :warning}
   :metabase/tests-must-live-in-known-modules                 {:level :warning}
   :metabase/validate-defendpoint-route-uses-kebab-case       {:level :warning}
   :metabase/validate-defendpoint-query-params-use-kebab-case {:level :warning}

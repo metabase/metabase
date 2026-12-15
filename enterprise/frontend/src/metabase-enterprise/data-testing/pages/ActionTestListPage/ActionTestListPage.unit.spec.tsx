@@ -5,7 +5,6 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
-  setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetDataTestEndpoint,
   setupListDataTestsEndpoint,
@@ -47,18 +46,12 @@ const SLOW_RESPONSE_DELAY = 500;
 type SetupOpts = {
   tests?: ActionTest[];
   listRequest?: "succeeds" | "fails" | "slow";
-  canRunNativeQueries?: boolean;
-  hasActionsEnabled?: boolean;
-  hasDatabaseListError?: boolean;
   action?: WritebackAction;
 };
 
 function setup({
   tests = [],
   listRequest = "succeeds",
-  canRunNativeQueries = true,
-  hasActionsEnabled = true,
-  hasDatabaseListError = false,
   action = createMockQueryAction({
     id: ACTION_ID,
     name: "Refund order",
@@ -66,20 +59,7 @@ function setup({
   }),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  if (hasDatabaseListError) {
-    setupDatabaseListEndpointError({
-      status: 500,
-      body: { message: "Databases are unavailable" },
-    });
-  } else {
-    setupDatabasesEndpoints([
-      createMockDatabase({
-        id: 1,
-        native_permissions: canRunNativeQueries ? "write" : "none",
-        settings: { "database-enable-actions": hasActionsEnabled },
-      }),
-    ]);
-  }
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupActionEndpoints(action);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
@@ -272,20 +252,6 @@ describe("ActionTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the error when the databases can't be loaded", async () => {
-    setup({
-      tests: [
-        createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
-      ],
-      hasDatabaseListError: true,
-    });
-
-    expect(
-      await screen.findByText("Databases are unavailable"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Refunds")).not.toBeInTheDocument();
-  });
-
   it("reloads the list after a run from the row menu that ends in an error", async () => {
     setup({
       tests: [
@@ -368,30 +334,16 @@ describe("ActionTestListPage", () => {
     ).toHaveAttribute("href", "/data-studio/actions/42/tests/5/runs");
   });
 
-  it(`offers "View runs" and not "Run test" for users who can't run native queries on the database`, async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
       tests: [
-        createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
+        createMockActionTest({
+          id: 1,
+          action_id: ACTION_ID,
+          name: "Refunds",
+          can_run: false,
+        }),
       ],
-      canRunNativeQueries: false,
-    });
-
-    const row = await findRow("Refunds");
-    await userEvent.click(within(row).getByLabelText("Test options"));
-    expect(
-      await screen.findByRole("menuitem", { name: /View runs/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("menuitem", { name: /Run test/ }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('offers "View runs" and not "Run test" when actions are disabled for the database', async () => {
-    setup({
-      tests: [
-        createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
-      ],
-      hasActionsEnabled: false,
     });
 
     const row = await findRow("Refunds");

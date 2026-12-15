@@ -1,16 +1,24 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupBugReportingDetailsEndpoint } from "__support__/server-mocks";
+import { setupEnterprisePlugins } from "__support__/enterprise";
+import {
+  setupBugReportingDetailsEndpoint,
+  setupHealthChecksEndpoint,
+  setupSecurityAdvisoriesEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import { PLUGIN_SECURITY_CENTER, reinitialize } from "metabase/plugins";
+import { reinitialize } from "metabase/plugins";
 import type { AdminPath } from "metabase/redux/store";
 import { Route } from "metabase/router";
+import type { Settings, User } from "metabase-types/api";
 import {
   createMockSettings,
+  createMockTokenFeatures,
   createMockTokenStatus,
   createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { AdminNavbar } from "./AdminNavbar";
@@ -25,47 +33,50 @@ const ADMIN_PATHS: AdminPath[] = [
 ];
 
 type SetupOpts = {
-  isAdmin?: boolean;
-  hasMonitoringPermission?: boolean;
-  isPaidPlan?: boolean;
+  user?: User;
+  settings?: Settings;
   adminPaths?: AdminPath[];
 };
 
-const setup = ({
-  isAdmin = false,
-  hasMonitoringPermission = false,
-  isPaidPlan = false,
+function setup({
+  user = createMockUser(),
+  settings = createMockSettings({
+    "token-features": createMockTokenFeatures({ admin_security_center: true }),
+  }),
   adminPaths = [],
-}: SetupOpts) => {
+}: SetupOpts = {}) {
+  reinitialize();
   setupBugReportingDetailsEndpoint();
-  const state = createMockState({
-    currentUser: createMockUser({
-      is_superuser: isAdmin,
-      permissions: { can_access_monitoring: hasMonitoringPermission },
-    }),
-    settings: mockSettings(
-      createMockSettings({
-        "token-status": createMockTokenStatus({ valid: isPaidPlan }),
-      }),
-    ),
-  });
-
+  setupHealthChecksEndpoint([]);
+  setupSecurityAdvisoriesEndpoint([]);
+  const settingsState = mockSettings(settings);
+  if (settings["token-features"].admin_security_center) {
+    setupEnterprisePlugins();
+  }
   return renderWithProviders(
     <Route
       path="*"
       element={<AdminNavbar path="/admin" adminPaths={adminPaths} />}
     />,
     {
-      storeInitialState: state,
+      storeInitialState: createMockState({
+        currentUser: user,
+        settings: settingsState,
+      }),
       withRouter: true,
       initialRoute: "/admin",
       withKBar: true,
     },
   );
-};
+}
 
-const setupTabs = async (adminPaths: AdminPath[] = ADMIN_PATHS) => {
-  const { router } = setup({ isAdmin: true, adminPaths });
+const setupTabs = async ({
+  adminPaths = ADMIN_PATHS,
+}: Pick<SetupOpts, "adminPaths"> = {}) => {
+  const { router } = setup({
+    user: createMockUser({ is_superuser: true }),
+    adminPaths,
+  });
 
   // The digit shortcut is registered from an effect; a keystroke dispatched in
   // the same tick as the initial render lands before that and is lost.
@@ -77,48 +88,72 @@ const setupTabs = async (adminPaths: AdminPath[] = ADMIN_PATHS) => {
 describe("AdminNavbar", () => {
   describe("StoreLink visibility", () => {
     it("does not show store link when user is not an admin", () => {
-      setup({ isAdmin: false, isPaidPlan: true });
+      setup({
+        user: createMockUser({ is_superuser: false }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            admin_security_center: true,
+          }),
+          "token-status": createMockTokenStatus({ valid: true }),
+        }),
+      });
       expect(screen.queryByTestId("store-link")).not.toBeInTheDocument();
     });
 
     it("shows store link when user is admin and not on paid plan", () => {
-      setup({ isAdmin: true, isPaidPlan: false });
+      setup({
+        user: createMockUser({ is_superuser: true }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            admin_security_center: true,
+          }),
+          "token-status": createMockTokenStatus({ valid: false }),
+        }),
+      });
       expect(screen.getByTestId("store-link")).toBeInTheDocument();
     });
 
     it("does not show store link when user is admin and on paid plan", () => {
-      setup({ isAdmin: true, isPaidPlan: true });
+      setup({
+        user: createMockUser({ is_superuser: true }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            admin_security_center: true,
+          }),
+          "token-status": createMockTokenStatus({ valid: true }),
+        }),
+      });
       expect(screen.queryByTestId("store-link")).not.toBeInTheDocument();
     });
   });
 
   describe("Security Center tab", () => {
-    function SecurityNavItemStub() {
-      return <li>Security</li>;
-    }
-
-    beforeEach(() => {
-      PLUGIN_SECURITY_CENTER.isEnabled = true;
-      PLUGIN_SECURITY_CENTER.SecurityCenterNavItem = SecurityNavItemStub;
-      PLUGIN_SECURITY_CENTER.SecurityCenterMobileNavItem = SecurityNavItemStub;
-    });
-
-    afterEach(() => {
-      reinitialize();
-    });
-
     it("hides the Security tab for non-admins without the monitoring permission", () => {
-      setup({ isAdmin: false });
+      setup({ user: createMockUser({ is_superuser: false }) });
       expect(screen.queryByText("Security")).not.toBeInTheDocument();
     });
 
     it("shows the Security tab for non-admins with the monitoring permission", () => {
-      setup({ isAdmin: false, hasMonitoringPermission: true });
+      setup({
+        user: createMockUser({
+          is_superuser: false,
+          permissions: createMockUserPermissions({
+            can_access_monitoring: true,
+          }),
+        }),
+      });
       expect(screen.getByText("Security")).toBeInTheDocument();
     });
 
     it("shows the Security item in the mobile menu for non-admins with the monitoring permission", async () => {
-      setup({ isAdmin: false, hasMonitoringPermission: true });
+      setup({
+        user: createMockUser({
+          is_superuser: false,
+          permissions: createMockUserPermissions({
+            can_access_monitoring: true,
+          }),
+        }),
+      });
 
       await userEvent.click(screen.getByLabelText("Toggle navigation"));
 
@@ -130,7 +165,7 @@ describe("AdminNavbar", () => {
     });
 
     it("hides the Security item in the mobile menu for non-admins without the monitoring permission", async () => {
-      setup({ isAdmin: false });
+      setup({ user: createMockUser({ is_superuser: false }) });
 
       await userEvent.click(screen.getByLabelText("Toggle navigation"));
 
@@ -142,14 +177,53 @@ describe("AdminNavbar", () => {
     });
 
     it("shows the Security tab for admins when the plugin is enabled", () => {
-      setup({ isAdmin: true });
+      setup({ user: createMockUser({ is_superuser: true }) });
       expect(screen.getByText("Security")).toBeInTheDocument();
     });
 
     it("hides the Security tab for admins when the plugin is disabled", () => {
-      PLUGIN_SECURITY_CENTER.isEnabled = false;
-      setup({ isAdmin: true });
+      setup({
+        user: createMockUser({ is_superuser: true }),
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            admin_security_center: false,
+          }),
+        }),
+      });
       expect(screen.queryByText("Security")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("mobile navigation", () => {
+    it("toggles the navigation links", async () => {
+      setup({ adminPaths: ADMIN_PATHS });
+      const toggle = screen.getByRole("button", { name: "Toggle navigation" });
+      expect(
+        screen.queryByRole("list", { name: "Navigation links" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(toggle);
+      const links = screen.getByRole("list", { name: "Navigation links" });
+      expect(
+        within(links).getByRole("link", { name: "Settings" }),
+      ).toHaveAttribute("href", "/admin/settings");
+      await userEvent.click(toggle);
+      expect(
+        screen.queryByRole("list", { name: "Navigation links" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("closes the links when clicking outside", async () => {
+      setup({ adminPaths: ADMIN_PATHS });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Toggle navigation" }),
+      );
+      expect(
+        screen.getByRole("list", { name: "Navigation links" }),
+      ).toBeInTheDocument();
+      await userEvent.click(document.body);
+      expect(
+        screen.queryByRole("list", { name: "Navigation links" }),
+      ).not.toBeInTheDocument();
     });
   });
 
