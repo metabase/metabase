@@ -79,14 +79,10 @@
       (is (driver.s/include-schema? nil nil "mb__customer_data")
           "double-underscore but different suffix is NOT the iso prefix; passes through"))))
 
-(deftest ^:synchronized workspace-isolation-schemas-synced-on-child-instance-test
-  ;; `with-redefs` to flip workspace-mode? to true -- not :parallel-safe.
-  ;; Wrapping ns ^:synchronous would be cleaner but this single test stays local.
-  (testing "On child (workspace-mode) instances, include-schema? DOES sync mb__isolation_* (GHY-3489)"
+(deftest ^:synchronized workspace-isolation-schemas-skipped-on-workspace-instance-test
+  (testing "On a workspace instance too, include-schema? rejects mb__isolation_*: the run that writes a table there describes it"
     (mt/with-dynamic-fn-redefs [workspaces/workspace-mode? (constantly true)]
-      (is (driver.s/include-schema? nil nil "mb__isolation_abc_42")
-          "iso schemas must be synced on child -- table remapping needs them")
-      (is (driver.s/include-schema? "mb*" nil "mb__isolation_abc_42")
-          "inclusion patterns continue to apply normally on child")
-      (is (not (driver.s/include-schema? nil "mb*" "mb__isolation_abc_42"))
-          "exclusion patterns continue to apply normally on child -- user can still opt out"))))
+      (is (not (driver.s/include-schema? nil nil "mb__isolation_abc_42")))
+      (is (not (driver.s/include-schema? "mb*" nil "mb__isolation_abc_42"))
+          "an inclusion pattern that matches the prefix does not bring the schema back")
+      (is (driver.s/include-schema? nil nil "public")))))

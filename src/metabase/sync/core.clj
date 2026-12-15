@@ -149,9 +149,10 @@
   (fetch-metadata/table-fields-metadata database table (constantly place)))
 
 (mu/defn ensure-table! :- ::warehouse-schema.schema/table
-  "The Table row of `target` in `database`, active or not, inserted inactive when there is none."
+  "The Table row of `target` in `database`, active or not, inserted inactive when there is none, with the
+  `:data_authority` and `:data_source` of `target`, if any."
   [database :- ::lib.schema.metadata/database
-   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+   target   :- ::sync-metadata.tables/ensured-table]
   (with-sync-rows
     (sync-metadata.tables/ensure-table! database target)))
 

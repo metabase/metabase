@@ -75,19 +75,19 @@
     (ws/workspace-mode?)))
 
 (defmacro ^:private with-remappings-scope
-  "Run `body` in the worktree whose TableRemappings this thread follows, its own, or the default worktree in the scope
-  of every worktree."
+  "Run `body` in the worktree whose TableRemappings this thread follows, or return nil when it follows none."
   [& body]
-  `(app-db/with-worktree-scope (app-db/copies-worktree-id) ~@body))
+  `(when-let [worktree-id# (app-db/copies-worktree-id)]
+     (app-db/with-worktree-scope worktree-id# ~@body)))
 
 (defrecord AppDBRemappingStore []
-  ;; reads follow the remappings of the worktree of the thread, or of the default worktree in the scope of every
-  ;; worktree ([[app-db/copies-worktree-id]]); writes keep to the worktree of the thread
+  ;; reads follow the remappings of the worktree that [[app-db/copies-worktree-id]] gives, and find none when it
+  ;; gives none; writes keep to the worktree of the thread
   RemappingStore
   (enabled-for-db?* [_ db-id]
-    (and (may-have-remappings?)
-         (with-remappings-scope
-           (ws.db/table-remappings-exist? db-id))))
+    (boolean (and (may-have-remappings?)
+                  (with-remappings-scope
+                    (ws.db/table-remappings-exist? db-id)))))
   (remappings-for-db* [_ db-id]
     (if (may-have-remappings?)
       (into {} (map row->spec-pair) (with-remappings-scope
@@ -176,11 +176,19 @@
 
 ;;; ------------------------------------------------ Public API ---------------------------------------------------
 
+(defn- follows-remappings?
+  "Whether this thread follows the remappings of a worktree. A thread in the stored-rows scope follows none: it reads
+  and writes the rows that describe the warehouse, and what it asks the warehouse is about the real tables. See
+  [[app-db/copies-worktree-id]], which decides it."
+  []
+  (some? (app-db/copies-worktree-id)))
+
 (defn enabled-for-db?
-  "Returns true if database `db-id` has any active workspace remappings.
+  "Returns true if database `db-id` has any active workspace remappings that this thread follows.
    Returns false when [[*skip-remapping?*]] is true."
   [db-id]
   (and (not *skip-remapping?*)
+       (follows-remappings?)
        (enabled-for-db?* *remapping-store* db-id)))
 
 (defn remappings-for-db
@@ -191,15 +199,18 @@
    where each spec is a `::table-spec` map `{:db :schema :table}`. Empty-string `\"\"`
    in `:db`/`:schema` is the sentinel for \"this driver doesn't emit this level.\"
 
-   Returns empty map if no remappings exist."
+   Returns empty map if no remappings exist, or if this thread follows none."
   [db-id]
-  (remappings-for-db* *remapping-store* db-id))
+  (if (follows-remappings?)
+    (remappings-for-db* *remapping-store* db-id)
+    {}))
 
 (defn get-mapping
   "Targeted lookup: return the to-side `::table-spec` for `from-spec`, or nil if no
-   matching remap exists. Hot path during sync -- O(1) per call."
+   matching remap exists, or if this thread follows none."
   [db-id from-spec]
-  (get-mapping* *remapping-store* db-id from-spec))
+  (when (follows-remappings?)
+    (get-mapping* *remapping-store* db-id from-spec)))
 
 (defn insert-mapping!
   "Idempotently ensure the remapping from `from-spec` points at `to-spec` in the active store. Specs MUST be

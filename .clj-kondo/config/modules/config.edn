@@ -1108,8 +1108,7 @@
            util.classloader
            util.config
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Database :model/Field :model/Table}}
 
   dynamic-goals
@@ -5304,6 +5303,7 @@
            sample-data
            settings
            sql-tools
+           startup
            sync
            transforms
            util

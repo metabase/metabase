@@ -1357,9 +1357,9 @@
   "A production table, and a copy of it with another range."
   ["CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, TOTAL INT)"
    "INSERT INTO PUBLIC.ORDERS SELECT X, X FROM SYSTEM_RANGE(1, 100)"
-   "CREATE SCHEMA WS"
-   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, TOTAL INT)"
-   "INSERT INTO WS.PUBLIC__ORDERS SELECT X, 1000 + X FROM SYSTEM_RANGE(1, 100)"])
+   "CREATE SCHEMA \"mb__isolation_ws\""
+   "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, TOTAL INT)"
+   "INSERT INTO \"mb__isolation_ws\".PUBLIC__ORDERS SELECT X, 1000 + X FROM SYSTEM_RANGE(1, 100)"])
 
 (defn- earliest-after-coercion-of-copied-field!
   "The earliest date of the fingerprint of TOTAL, a Field of a Table that readers see a copy of, read after crowberto
@@ -1378,7 +1378,7 @@
 (deftest refingerprint-of-a-copied-field-is-read-in-every-worktree-test
   (when config/ee-available?
     (testing "after a type change of a Field of a copied Table, the new fingerprint is that of the copy"
-      (testing "in the default worktree, which follows the copy only in workspace mode"
+      (testing "in the default worktree of a workspace instance, whose requests run in that worktree"
         (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
           (is (= "1970-01-01T00:16:41Z" (earliest-after-coercion-of-copied-field!)))))
       (testing "in another worktree, which has the copy"

@@ -826,6 +826,21 @@
   [database-id :- ::lib.schema.id/database]
   (set (t2/select-pks-set :model/Table :db_id database-id)))
 
+(mu/defn copy-table-ids :- [:sequential ::lib.schema.id/table]
+  "The ids of the Tables that are the copies, in the workspace of any worktree, of the Tables with `target-ids`."
+  [target-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/with-all-worktrees-scope
+    (into []
+          (map :id)
+          (app-db/select-batched #(t2/select [(t2/table-name :model/Table) :id] :remapping_target_table_id [:in %])
+                                 target-ids))))
+
+(mu/defn copy-table-ids-of-worktree :- [:sequential ::lib.schema.id/table]
+  "The ids of the Tables that are copies of tables in the workspace of the worktree with `worktree-id`."
+  [worktree-id :- pos-int?]
+  (app-db/with-all-worktrees-scope
+    (into [] (map :id) (t2/select [(t2/table-name :model/Table) :id] :remapping_worktree_id worktree-id))))
+
 (mu/defn change-tables-case!
   "Set each of `columns` of the Tables with `table-ids` to its value in `kase`, `:lower` or `:upper` case, returning the
   number updated."

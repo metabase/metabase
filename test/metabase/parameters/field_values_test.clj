@@ -95,9 +95,9 @@
   "A production table, and a copy of it with other values."
   ["CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, STATUS VARCHAR(20))"
    "INSERT INTO PUBLIC.ORDERS VALUES (1, 'prod-1'), (2, 'prod-2')"
-   "CREATE SCHEMA WS"
-   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, STATUS VARCHAR(20))"
-   "INSERT INTO WS.PUBLIC__ORDERS VALUES (1, 'copy-1'), (2, 'copy-2')"])
+   "CREATE SCHEMA \"mb__isolation_ws\""
+   "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, STATUS VARCHAR(20))"
+   "INSERT INTO \"mb__isolation_ws\".PUBLIC__ORDERS VALUES (1, 'copy-1'), (2, 'copy-2')"])
 
 (defn- copy-tu
   "The var named `fn-name` of the enterprise helpers for tests of copied tables."

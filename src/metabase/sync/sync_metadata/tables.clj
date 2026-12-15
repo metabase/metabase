@@ -22,13 +22,13 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.humanization :as warehouse-schema.humanization]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.models.database :as database]
-   [metabase.workspaces.core :as workspaces]
-   [metabase.workspaces.table-remapping :as ws.table-remapping])
+   [metabase.workspaces.core :as workspaces])
   (:import
    (clojure.lang ITransientSet)))
 
@@ -176,16 +176,26 @@
    table    :- ::sync.schema/table-metadata]
   (insert-table! database table {:sample? (sync.db/database-sample? (:id database))}))
 
+(mr/def ::ensured-table
+  "What [[ensure-table!]] takes: the names of a table, and the marks of a row that it inserts."
+  [:map
+   [:schema         {:optional true} [:maybe :string]]
+   [:name           :string]
+   [:data_authority {:optional true} :keyword]
+   [:data_source    {:optional true} :keyword]])
+
 (mu/defn ensure-table! :- ::warehouse-schema.schema/table
   "The Table named `name` in `schema` of `database`, active or not, inserted inactive when there is none, so that no one
-  lists it until a sync finds it."
-  [database                        :- ::lib.schema.metadata/database
-   {:keys [schema] table-name :name} :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+  lists it until a sync finds it. A row that it inserts gets the `:data_authority` and `:data_source` of `target`,
+  if any."
+  [database                                  :- ::lib.schema.metadata/database
+   {:keys [schema] table-name :name :as target} :- ::ensured-table]
   (sql-errors/call-retrying-duplicate-keys
    #(or (sync.db/table-by-schema-and-name (:id database) schema table-name)
         (first (table/create-tables!
                 [(assoc (new-table-row database
-                                       {:schema schema, :name table-name, :is_writable false}
+                                       (merge {:schema schema, :name table-name, :is_writable false}
+                                              (select-keys target [:data_authority :data_source]))
                                        {:sample? false})
                         :active false
                         :initial_sync_status "complete")])))))
@@ -343,11 +353,13 @@
 
 (mu/defn- ignore-table? :- :boolean
   "Tables we never create `:model/Table` rows for: the special `_metabase_metadata` table (its
-  contents are applied to other Tables/Fields instead) and temporary transform output tables."
+  contents are applied to other Tables/Fields instead), temporary transform output tables, and the tables of a
+  workspace isolation schema, on a workspace instance too (the transform run that writes one describes it)."
   [table :- ::sync.schema/database-metadata-table]
   (boolean
    (or (metabase-metadata/is-metabase-metadata-table? table)
-       (sync-util/is-temp-transform-table? table))))
+       (sync-util/is-temp-transform-table? table)
+       (driver.u/workspace-isolated-schema? (:schema table)))))
 
 (mu/defn- table-name+schema :- TableNameAndSchema
   "The `{:name :schema}` identity a Table is keyed on during sync."
@@ -400,10 +412,10 @@
   archive-tables-threshold [-14 :day])
 
 (mu/defn- archive-tables! :- :int
-  "Archive the Tables deactivated for longer than the configured threshold, suffixing their names and skipping
-  provisional transform targets and the Tables that readers see a copy in a workspace in the place of, which they list
-  under their names, with one update call, or one Table at a time when it fails so that a name clash fails only its own
-  Table, and return the number archived."
+  "Archive the Tables deactivated for longer than the configured threshold, suffixing their names, and return the
+  number archived. Skips provisional transform targets, and the targets of linked remappings, which readers list
+  under their names from the rows of the copies. Archives with one update call, or one Table at a time when it fails,
+  so that a name clash fails only its own Table."
   [database :- ::lib.schema.metadata/database]
   (let [;; we use UTC offset time for suffix, may not match db time but
         ;; it doesn't matter much, the source of time truth is `archived_at`,
@@ -458,10 +470,9 @@
 
   Captures any `_metabase_metadata` table(s) from the raw batch (for the downstream metabase-metadata
   step), then narrows the batch -- dropping tables we never sync, collapsing duplicate `(name, schema)`,
-  dropping names too long for the app DB, and dropping workspace-isolated tables (they back canonical
-  Tables via remap, so they get no `:model/Table` of their own) -- and creates/reactivates new tables
-  and updates metadata on existing ones. The reconcile is error-handled per batch: on failure we log,
-  skip the batch, and mark the sync incomplete so retirement is skipped."
+  and dropping names too long for the app DB -- and creates/reactivates new tables and updates metadata
+  on existing ones. The reconcile is error-handled per batch: on failure we log, skip the batch, and
+  mark the sync incomplete so retirement is skipped."
   [database :- ::lib.schema.metadata/database
    db-name  :- :string
    context  :- SyncContext
@@ -469,8 +480,7 @@
   (letfn [(reconcile! []
             (let [tables         (as-> batch <>
                                    (into #{} (comp (remove ignore-table?) (m/distinct-by table-name+schema)) <>)
-                                   (remove-tables-with-too-long-names database <>)
-                                   (ws.table-remapping/filter-workspace-side-tables <> (u/the-id database)))
+                                   (remove-tables-with-too-long-names database <>))
                   existing       (existing-tables-by-name+schema database tables)
                   existing-row   #(get existing (table-name+schema %))
                   already-active (into #{} (filter #(:active (existing-row %))) tables)
@@ -509,17 +519,16 @@
 
 (mu/defn- retire-unseen-tables! :- :int
   "Retire active app-DB tables the warehouse no longer reports. `seen` holds the `:model/Table` id of
-  every table reconciled this sync (accumulated by [[sync-table-batch!]], including the injected
-  workspace-canonical tuples). Streams the active app-DB table ids and retires, a batch at a time, the
-  ones not in `seen` -- so we never hold either the full active set or the full retire set in memory.
-  Keeps the Tables that readers see a copy in a workspace in the place of: the warehouse may lack such a Table.
-  Returns the number retired."
+  every table reconciled this sync (accumulated by [[sync-table-batch!]]). Streams the active app-DB
+  table ids and retires, a batch at a time, the ones not in `seen` -- so we never hold either the full
+  active set or the full retire set in memory. The target of a linked remapping is retired like any
+  other Table: its stored row describes the warehouse, and the readers that follow the copy go on listing
+  it from the rows of the copy. Returns the number retired."
   [database :- ::lib.schema.metadata/database
    seen     :- [:set ::lib.schema.id/table]]
   (transduce
    (comp (map :id)
          (remove seen)
-         (remove (workspaces/linked-table-ids-of-database (u/the-id database)))
          (partition-all table-sync-batch-size))
    (completing (fn [retired batch]
                  (retire-tables! (set batch))
@@ -558,7 +567,6 @@
                                 :sample? (sync.db/database-sample? (:id database))
                                 :seen (transient #{}), :metabase-metadata []}
                                (:tables db-metadata))
-           context  (reconcile-batch context (ws.table-remapping/inject-workspace-canonical-tuples [] (u/the-id database)))
            {:keys [created updated complete?]} context]
        (when-let [holder (:metabase-metadata-tables db-metadata)]
          (vreset! holder (:metabase-metadata context)))

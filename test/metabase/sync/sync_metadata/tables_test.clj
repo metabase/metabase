@@ -19,6 +19,7 @@
    [metabase.test.mock.toucanery :as toucanery]
    [metabase.util :as u]
    [metabase.warehouses.models.database :as database]
+   [metabase.workspaces.core :as workspaces]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
 
@@ -58,6 +59,20 @@
       (mt/with-premium-features #{:hosting :transforms-basic}
         (is (= #{normal-table}
                (into #{} (remove #'sync-tables/ignore-table?) (:tables db-metadata))))))))
+
+(deftest tables-of-workspace-schemas-are-not-synced-test
+  (testing "a table in a schema that a workspace writes into gets no Table, whatever the driver lists"
+    (doseq [workspace-instance? [false true]]
+      (testing (if workspace-instance? "on a workspace instance" "on an instance that is no workspace")
+        (mt/with-dynamic-fn-redefs [workspaces/workspace-mode? (constantly workspace-instance?)]
+          (mt/with-temp [:model/Database db {}]
+            (sync-tables/sync-tables-and-database!
+             (driver.u/lib-database (:id db))
+             {:tables #{{:name "orders", :schema "public"}
+                        {:name "orders", :schema "mb__isolation_abc_42"}
+                        {:name "fresh", :schema "mb__isolation_abc_42"}}})
+            (is (= #{["public" "orders"]}
+                   (t2/select-fn-set (juxt :schema :name) :model/Table :db_id (:id db))))))))))
 
 (deftest retire-tables-test
   (testing "`retire-tables!` should retire the Table(s) passed to it, not all Tables in the DB -- see #9593"

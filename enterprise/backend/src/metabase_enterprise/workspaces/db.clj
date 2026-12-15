@@ -357,6 +357,58 @@
 (def ^:private linked-columns
   [:model/TableRemapping :id :database_id :from_table_id :to_table_id :synced_at])
 
+(mu/defn unlinked-table-remappings :- [:sequential [:map
+                                                    [:id              ms/PositiveInt]
+                                                    [:database_id     ::lib.schema.id/database]
+                                                    [:from_schema     [:maybe :string]]
+                                                    [:from_table_name :string]]]
+  "The TableRemappings of the worktree of this thread that are not linked, ordered by id."
+  []
+  (t2/select [:model/TableRemapping :id :database_id :from_schema :from_table_name]
+             {:where    [:not linked-clause]
+              :order-by [[:id :asc]]}))
+
+(mu/defn linked-copy-table-ids :- [:set ::lib.schema.id/table]
+  "The ones of the Tables with `table-ids` that a TableRemapping of any worktree is linked to as its copy."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/with-all-worktrees-scope
+    (into #{}
+          (map :to_table_id)
+          (app-db/select-batched #(t2/select [(t2/table-name :model/TableRemapping) :to_table_id]
+                                             {:where [:and [:in :to_table_id %] linked-clause]})
+                                 table-ids))))
+
+(mu/defn copy-table-ids-at :- [:sequential ::lib.schema.id/table]
+  "The ids of the Tables that are copies, in the workspace of the worktree with `worktree-id`, of the table with
+  `schema` and `table-name` of the Database with `database-id`, linked or not."
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]
+   table-name  :- :string
+   worktree-id :- pos-int?]
+  (app-db/with-all-worktrees-scope
+    (into []
+          (map :id)
+          (t2/select [(t2/table-name :model/Table) :id]
+                     {:where [:and
+                              [:= :db_id database-id]
+                              [:= :schema schema]
+                              [:= :name table-name]
+                              [:= :remapping_worktree_id worktree-id]]}))))
+
+(mu/defn copy-table-ids-at-places :- [:sequential ::lib.schema.id/table]
+  "The ids of the Tables that are copies, linked or not, at `places`: each the id of a Database, the schema and the
+  name of a table of it, and the id of the worktree whose workspace has the copy."
+  [places :- [:sequential [:tuple ::lib.schema.id/database [:maybe :string] :string pos-int?]]]
+  (let [place? (set places)]
+    (app-db/with-all-worktrees-scope
+      (into []
+            (comp (filter (comp place? (juxt :db_id :schema :name :remapping_worktree_id)))
+                  (map :id))
+            (app-db/select-batched #(t2/select [(t2/table-name :model/Table)
+                                                :id :db_id :schema :name :remapping_worktree_id]
+                                               {:where [:and [:in :db_id %] [:not= :remapping_worktree_id nil]]})
+                                   (into [] (comp (map first) (distinct)) places))))))
+
 (mu/defn linked-table-remappings-of-databases :- [:sequential ::linked-table-remapping]
   "The linked TableRemappings of the Databases with `database-ids`, ordered by id."
   [database-ids :- [:sequential ::lib.schema.id/database]]
@@ -370,14 +422,16 @@
   (app-db/select-batched #(t2/select linked-columns {:where [:and [:in :id %] linked-clause]}) ids))
 
 (mr/def ::locked-table-remapping
-  "A TableRemapping as a write that locks it reads it: its id, its worktree, its Database, and the Tables of its target
-  and of its copy, which a linked one has."
+  "A TableRemapping as a write that locks it reads it: its id, its worktree, its Database, the schema and the name of
+  its target, and the Tables of its target and of its copy, which a linked one has."
   [:map {:closed true}
-   [:id            ms/PositiveInt]
-   [:worktree_id   pos-int?]
-   [:database_id   ::lib.schema.id/database]
-   [:from_table_id [:maybe ::lib.schema.id/table]]
-   [:to_table_id   [:maybe ::lib.schema.id/table]]])
+   [:id              ms/PositiveInt]
+   [:worktree_id     pos-int?]
+   [:database_id     ::lib.schema.id/database]
+   [:from_schema     :string]
+   [:from_table_name :string]
+   [:from_table_id   [:maybe ::lib.schema.id/table]]
+   [:to_table_id     [:maybe ::lib.schema.id/table]]])
 
 (defn- select-for-update
   "The TableRemappings of the worktree of this thread that match the Toucan conditions `conditions`, locked until the
@@ -385,7 +439,8 @@
   [& conditions]
   ;; rows read through the model have no `worktree_id`
   (apply t2/select
-         [(t2/table-name :model/TableRemapping) :id :worktree_id :database_id :from_table_id :to_table_id]
+         [(t2/table-name :model/TableRemapping)
+          :id :worktree_id :database_id :from_schema :from_table_name :from_table_id :to_table_id]
          (concat conditions [{:for :update}])))
 
 (mu/defn table-remappings-for-update :- [:sequential ::locked-table-remapping]

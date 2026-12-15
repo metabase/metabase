@@ -40,9 +40,9 @@
    "CREATE TABLE PUBLIC.ORDERS (ID INT PRIMARY KEY, STATUS VARCHAR(20),
                                 PERSON_ID INT REFERENCES PUBLIC.PEOPLE (ID))"
    "INSERT INTO PUBLIC.ORDERS VALUES (1, 'production', 1), (2, 'production', 2)"
-   "CREATE SCHEMA WS"
-   "CREATE TABLE WS.PUBLIC__ORDERS (ID INT, STATUS VARCHAR(20), PERSON_ID INT)"
-   "INSERT INTO WS.PUBLIC__ORDERS VALUES (1, 'copy', 1)"])
+   "CREATE SCHEMA \"mb__isolation_ws\""
+   "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (ID INT, STATUS VARCHAR(20), PERSON_ID INT)"
+   "INSERT INTO \"mb__isolation_ws\".PUBLIC__ORDERS VALUES (1, 'copy', 1)"])
 
 (defn- do-with-orders!
   "Call `f` with a Database of [[warehouse]], synced, and the ids of its Fields, STATUS and CITY having lists, with no
@@ -115,7 +115,7 @@
                                                      :crowberto :get 200 (format "field/%d/values" status)
                                                      (worktree.tu/worktree-request-options worktree-id))))))))
      (testing "after another run the list has the new values"
-       (copy.tu/exec! (:details database) "UPDATE WS.PUBLIC__ORDERS SET STATUS = 'run 2'")
+       (copy.tu/exec! (:details database) "UPDATE \"mb__isolation_ws\".PUBLIC__ORDERS SET STATUS = 'run 2'")
        (copy.tu/sync-copy! database "ORDERS")
        (is (= ["run 2"] (listed-values status))))
      (testing "once the copy is gone the list has production's values again"
@@ -168,7 +168,7 @@
 (deftest statement-counts-do-not-grow-with-the-copied-fields-test
   (testing "the Fields of many copied Tables take as many reads of their copies as those of few"
     (copy.tu/do-with-warehouse!
-     ["CREATE SCHEMA WS"]
+     ["CREATE SCHEMA \"mb__isolation_ws\""]
      (fn [database]
        (let [tables    (fn [schema]
                          (t2/insert-returning-pks! :model/Table (for [i (range 6)]
@@ -179,7 +179,7 @@
                                                                   {:table_id table-id :name "A" :base_type :type/Text
                                                                    :database_type "VARCHAR"})))
              targets   (tables "PUBLIC")
-             copies    (tables "WS")
+             copies    (tables "mb__isolation_ws")
              field-ids (fields targets)
              copy-ids  (fields copies)
              lacking   (t2/insert-returning-pk! :model/Field {:table_id (first targets) :name "B" :base_type :type/Text
@@ -190,7 +190,7 @@
                   {:id            (t2/insert-returning-pk! :model/TableRemapping
                                                            {:database_id     (:id database)
                                                             :from_schema     "PUBLIC", :from_table_name (str "T" i)
-                                                            :to_schema       "WS", :to_table_name (str "T" i)})
+                                                            :to_schema       "mb__isolation_ws", :to_table_name (str "T" i)})
                    :from_table_id target
                    :to_table_id   copy})
                 (range) targets copies))
@@ -205,14 +205,14 @@
   (testing "a reference to a Field of a table names the stored Field, and reads what the copy has of it"
     (copy.tu/do-with-copied-table!
      ["CREATE TABLE PUBLIC.ORDERS (TOTAL VARCHAR(9))"
-      "CREATE SCHEMA WS"
-      "CREATE TABLE WS.PUBLIC__ORDERS (TOTAL INT, EXTRA INT)"]
+      "CREATE SCHEMA \"mb__isolation_ws\""
+      "CREATE TABLE \"mb__isolation_ws\".PUBLIC__ORDERS (TOTAL INT, EXTRA INT)"]
      "ORDERS"
      (fn [database table-id]
        (let [field-id   (t2/select-one-pk :model/Field :table_id table-id :name "TOTAL")
              field-ref  [(:name database) "PUBLIC" "ORDERS" "TOTAL"]
              extra-ref  [(:name database) "PUBLIC" "ORDERS" "EXTRA"]
-             copy-ref   [(:name database) "WS" "PUBLIC__ORDERS" "TOTAL"]]
+             copy-ref   [(:name database) "mb__isolation_ws" "PUBLIC__ORDERS" "TOTAL"]]
          (testing "and not the Field of the copy, whose Table has the same schema and name"
            (is (= {field-ref {:id field-id, :base_type :type/Integer}}
                   (update-vals (protocol.app-db/field-rows-by-refs #{field-ref} [:id :base_type])

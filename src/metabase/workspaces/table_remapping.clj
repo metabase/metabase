@@ -28,51 +28,6 @@
   [_db-id]
   (constantly nil))
 
-(defenterprise table-remappings-exist?
-  "Whether the Database with `db-id` has any TableRemapping. OSS fallback is false."
-  metabase-enterprise.workspaces.table-remapping
-  [_db-id]
-  false)
-
-(defenterprise filter-workspace-side-tables
-  "Drop tuples from a `describe-database` result whose `(schema, name)` matches
-  the to-side of any active TableRemapping for `db-id`. The workspace's physical
-  isolation tables are surfaced by the warehouse driver but must not become
-  `:model/Table` rows in app-db -- they back canonical Tables via remap, not
-  their own identity. OSS fallback is identity (no filtering). See DEV-1898."
-  metabase-enterprise.workspaces.table-remapping
-  [tuples _db-id]
-  tuples)
-
-(defenterprise expand-schema-names-with-workspace
-  "Augment a list of `:schema-names` with workspace-isolation schemas
-  (`to_schema` values) for any remap whose `from_schema` appears in the input.
-  Lets sync's FK fetch reach the warehouse tables that physically back canonical
-  Tables on a workspace child. OSS fallback is identity."
-  metabase-enterprise.workspaces.table-remapping
-  [schema-names _db-id]
-  schema-names)
-
-(defenterprise inject-workspace-canonical-tuples
-  "Augment a `describe-database` result with synthetic canonical-side tuples for
-  any `from_*` remap row whose to-side is materialized in the warehouse. The
-  canonical name doesn't physically exist on a workspace child (only the
-  isolation-schema copy does), so without this it'd be diffed against app-db's
-  Table rows and silently retired. OSS fallback is identity."
-  metabase-enterprise.workspaces.table-remapping
-  [tuples _db-id]
-  tuples)
-
-(defenterprise rewrite-fk-result-canonical
-  "Translate workspace-side identifiers in a `describe-fks` result back to canonical
-  names. When sync redirects FK lookups to the workspace warehouse table, the
-  returned rows reference workspace-side `(schema, name)` on both sides; app-db's
-  view needs them in canonical terms so subsequent FK resolution finds the
-  matching `:model/Table`. OSS fallback is identity (no rewriting)."
-  metabase-enterprise.workspaces.table-remapping
-  [rows _db-id]
-  rows)
-
 (defenterprise call-with-display-context
   "Invoke `thunk` with workspace remapping suppressed. Used by display-only paths
   (the QB's `POST /api/dataset/native` SQL preview, anywhere we surface compiled
@@ -95,22 +50,6 @@
   [[call-with-display-context]]."
   [& body]
   `(call-with-display-context (fn [] ~@body)))
-
-(defenterprise call-with-fk-probe-iso-dbs
-  "Invoke `f` once per iso-`:db` slot the FK probe needs to visit on a workspaced
-  database. `f` is called with no arguments inside a `with-swapped-connection-details`
-  scope (or no swap if iso-`:db` equals the canonical bound `:db`). Callers collect
-  results across invocations and merge.
-
-  On MySQL workspaces with a cross-DB swap, the iso table lives in a different
-  bound database than the canonical one; describe-fks must run with the JDBC
-  connection pointed at the iso DB to discover its FKs.
-
-  OSS fallback: just calls `f` once with no swap -- the warehouse FK probe runs
-  against the canonical connection only."
-  metabase-enterprise.workspaces.table-remapping
-  [_db-id f]
-  [(f)])
 
 (defenterprise canonical-schema+name
   "Inverse of `workspace-remap-schema+name`. Given an isolation-side

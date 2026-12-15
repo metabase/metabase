@@ -29,8 +29,8 @@
   other test has a column of that name, so a statement by that name meets only the rows of this warehouse."
   ["CREATE TABLE PUBLIC.A (ID INT PRIMARY KEY, STORED_ROW_WRITES_V INT)"
    "CREATE TABLE PUBLIC.B (ID INT PRIMARY KEY, W VARCHAR(10))"
-   "CREATE SCHEMA WS"
-   "CREATE TABLE WS.PUBLIC__A (ID INT PRIMARY KEY, STORED_ROW_WRITES_V VARCHAR(10))"])
+   "CREATE SCHEMA \"mb__isolation_ws\""
+   "CREATE TABLE \"mb__isolation_ws\".PUBLIC__A (ID INT PRIMARY KEY, STORED_ROW_WRITES_V VARCHAR(10))"])
 
 (defn- raw
   "The value of `column`, by id, of the rows of `model` that match `conditions`, as stored, rows of copies included."
@@ -112,8 +112,6 @@
    (fn [database]
      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "copies"}]
        (sync/sync-database! (:id database))
-       ;; as in `copy.tu/do-with-copied-table!`: drop the Table that this sync listed in the schema of the copies
-       (t2/delete! :model/Table :db_id (:id database) :schema "WS")
        (mdb/with-worktree-scope worktree-id
          (copy.tu/remap! database "A")
          (copy.tu/sync-copy! database "A"))
