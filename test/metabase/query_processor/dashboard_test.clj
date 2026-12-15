@@ -286,16 +286,11 @@
                       :type               :metric
                       :database_id        (mt/id)
                       :dataset_query      (mt/native-query {:query "SELECT COUNT(*) AS count FROM ORDERS"})
-                      :dimensions         [{:id             dimension-id
-                                            :display-name   "Count"
-                                            :effective-type :type/Integer
-                                            :status         :status/active
-                                            :default        true}]
-                      :dimension_mappings [{:type         :table
-                                            :dimension-id dimension-id
-                                            :target       [:field {:base-type :type/Integer
-                                                                   :lib/uuid  (str (random-uuid))}
-                                                           "count"]}]}]
+                      :curated_dimensions [{:id           dimension-id
+                                            :name         "count"
+                                            :column       "COUNT"
+                                            :display-name "Count"
+                                            :default      true}]}]
         (let [original (t2/select-one :model/Card :id metric-id)
               card     (mt/as-admin
                          (qp.dashboard/card-with-default-metric-dimension original))]

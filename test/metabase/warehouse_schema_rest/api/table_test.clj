@@ -1679,7 +1679,7 @@
           (is (zero? calls)
               "dimensions were resolved while hydrating a table's metrics")
           (is (=? {:id                 metric-id
-                   :dimensions         nil
+                   :dimensions         (symbol "nil #_\"key is not present.\"")
                    :curated_dimensions (symbol "nil #_\"key is not present.\"")}
                   metric)
               "the metric is hydrated without its dimensions, and without the list it stores"))))))

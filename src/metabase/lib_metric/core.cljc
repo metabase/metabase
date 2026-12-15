@@ -90,8 +90,8 @@
      default-curated-dimensions
      default-dimension
      default-dimensions
-     metric-dimensions
-     stored-curated-dimensions]
+     earlier-format-curated-dimensions
+     metric-dimensions]
     [lib-metric.metadata.provider
      database-provider-for-table
      metric-context-metadata-provider]

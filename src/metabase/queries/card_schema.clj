@@ -14,27 +14,19 @@
   could change, so it is free to SELECT whatever narrow set of columns it likes.
 
   Keep this in sync when adding an upgrade that rewrites a new column."
-  #{:dataset_query :result_metadata :dimensions :dimension_mappings})
+  #{:dataset_query :result_metadata})
 
 (def schema-upgrade-triggers
-  "Every column a [[metabase.queries.models.card/upgrade-card-schema-to]] implementation reads or writes. A SELECT
-  naming any [[schema-governed-columns]] must include all of these, or the upgrade cannot run correctly.
-
-  Beyond the governed columns themselves this is:
-
-  - `:card_schema`, the version marker that says which upgrades still have to run. It is not a governed
-    representation, so selecting it alone must not demand the rest of the set.
-  - `:type`, read by the upgrade to 24 to recognize a metric. It is never written by an upgrade, but leaving it out
-    is worse than an error: the upgrade silently skips the card and still stamps it as current.
-
-  Keep this in sync with the columns read by the [[metabase.queries.models.card/upgrade-card-schema-to]]
-  implementations."
-  (conj schema-governed-columns :card_schema :type))
+  "The columns that a SELECT naming any [[schema-governed-columns]] must include, or the upgrade cannot run: the
+  governed columns themselves, and `:card_schema`, the version marker that says which upgrades still have to run.
+  `:card_schema` is not a governed representation, so selecting it alone does not demand the rest of the set."
+  (conj schema-governed-columns :card_schema))
 
 (def ^:private schema-select-columns
   "The `[modelable & columns]` projection [[selection]] SELECTs with: `:id` and `:entity_id`, so callers can key and
-  identify the rows they get back, plus every [[schema-upgrade-triggers]] column."
-  (into [:id :entity_id] schema-upgrade-triggers))
+  identify the rows they get back, `:type`, so they know what kind of Card each is, and every
+  [[schema-upgrade-triggers]] column."
+  (into [:id :entity_id :type] schema-upgrade-triggers))
 
 (def ^:private base-selection
   (into [:model/Card] schema-select-columns))
