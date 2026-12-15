@@ -86,6 +86,20 @@ summary: Breaking changes to the Metabase API, listed by release.
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
+- The `/api/ee/apps/generate` endpoints now generate a data app's TypeScript files from the questions and actions of
+  its YAML files, with no deprecation period. metabase-cli (`@metabase/cli`) 0.6.1 and earlier send the old requests,
+  so they can't generate the files of a data app on Metabase 67. The old requests to the `POST` endpoints return
+  `400 Bad Request`.
+  - `GET /api/ee/apps/generate/schema`, which returned an app's `src/metabase.schema.ts`, is removed.
+  - `POST /api/ee/apps/generate/queries` takes `queries`, the app's questions, each with the `name` to export it
+    under, its `entity_id` and its `query`. It returns `src/metabase.queries.ts` as one object with `path` and
+    `contents`. It no longer takes `collection` or `defineQuery` definitions, and no longer returns the questions'
+    YAML files.
+  - `POST /api/ee/apps/generate/actions` takes `actions`, the app's implicit actions, each with the `name` to export
+    it under, its `entity_id`, its `kind` and its `table_id`. It returns `src/metabase.actions.ts` as one object with
+    `path` and `contents`. It no longer takes `collection` or `defineAction` definitions, and no longer returns the
+    actions' YAML files.
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
