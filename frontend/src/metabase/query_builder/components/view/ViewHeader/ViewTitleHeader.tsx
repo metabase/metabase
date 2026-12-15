@@ -1,6 +1,6 @@
 import cx from "classnames";
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { usePrevious } from "react-use";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
@@ -130,19 +130,21 @@ export function ViewTitleHeader({
   const { isNative } = Lib.queryDisplayInfo(query);
 
   const filterBarRef = useRef<QueryFilterBarHandle>(null);
-  const [shouldFocusFilterBar, setShouldFocusFilterBar] = useState(false);
+  const shouldFocusFilterBarRef = useRef(false);
+
+  const handleFocusFilters = () => filterBarRef.current?.focus();
 
   const handleExpandFilters = () => {
-    setShouldFocusFilterBar(getFilterItems(query).length === 0);
+    shouldFocusFilterBarRef.current = getFilterItems(query).length === 0;
     expandFilters();
   };
 
-  const handleCollapseFilters = () => {
-    setShouldFocusFilterBar(false);
-    collapseFilters();
-  };
-
-  const handleFocusFilters = () => filterBarRef.current?.focus();
+  useEffect(() => {
+    if (areFiltersExpanded && shouldFocusFilterBarRef.current) {
+      shouldFocusFilterBarRef.current = false;
+      filterBarRef.current?.focus();
+    }
+  }, [areFiltersExpanded]);
 
   useEffect(() => {
     const isPreviousQuestionNative =
@@ -230,7 +232,7 @@ export function ViewTitleHeader({
           isModelOrMetric={isModelOrMetric}
           areFiltersExpanded={areFiltersExpanded}
           onExpandFilters={handleExpandFilters}
-          onCollapseFilters={handleCollapseFilters}
+          onCollapseFilters={collapseFilters}
           onFocusFilters={handleFocusFilters}
         />
       </ViewSection>
@@ -243,7 +245,6 @@ export function ViewTitleHeader({
           (isFilterBarEnabled ? (
             <QuestionFilterBarHeader
               expanded={areFiltersExpanded}
-              autoFocus={shouldFocusFilterBar}
               filterBarRef={filterBarRef}
               question={question}
               updateQuestion={updateQuestion}

@@ -15,7 +15,6 @@ import { useAutoRun } from "./use-auto-run";
 type QuestionFilterBarHeaderProps = {
   question: Question;
   expanded: boolean;
-  autoFocus?: boolean;
   filterBarRef?: Ref<QueryFilterBarHandle>;
   updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
 };
@@ -23,7 +22,6 @@ type QuestionFilterBarHeaderProps = {
 export const QuestionFilterBarHeader = ({
   question,
   expanded,
-  autoFocus,
   filterBarRef,
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
@@ -46,7 +44,6 @@ export const QuestionFilterBarHeader = ({
       <QueryFilterBar
         ref={filterBarRef}
         query={query}
-        autoFocus={autoFocus}
         onChange={handleChange}
       />
     </Box>
