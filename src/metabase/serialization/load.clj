@@ -3,6 +3,7 @@
   (:refer-clojure :exclude [import load])
   (:require
    [clojure.walk :as walk]
+   [metabase.serialization.db :as serialization.db]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.protocol :as protocol]
@@ -86,13 +87,29 @@
   [row local]
   (into {} (remove (fn [[k v]] (same? v (get local k)))) row))
 
+(defn- without-unset-not-null
+  "The `items` of `model` that update a row, without the nil columns of their `:row` that take no NULL. A nil there
+  is a key the file leaves out, not a value to store: an insert leaves such a column to its default, and an update
+  leaves it as it is, where storing the nil would fail. A file written by hand often has no `card_schema` or `width`."
+  [model items]
+  (if-not (some :local items)
+    items
+    (let [not-null (serialization.db/not-null-columns model)
+          unset?   (fn [[k v]] (and (nil? v) (contains? not-null k)))]
+      (mapv (fn [item]
+              (cond-> item
+                (:local item) (update :row #(into {} (remove unset?) %))))
+            items))))
+
 (defn- write!
   "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the columns
-  of their `:row` that changed, but those their entity loads without to break a cycle, by the write functions of
-  `model` (see [[metabase.serialization.writes]]). Returns the items that were loaded, each with its `:instance` and
-  whether it was `:written?`, inserted or updated: an item its write function left out is not among them."
+  of their `:row` that changed, but those their entity loads without to break a cycle and the nil ones that take no
+  NULL (see [[without-unset-not-null]]), by the write functions of `model` (see [[metabase.serialization.writes]]).
+  Returns the items that were loaded, each with its `:instance` and whether it was `:written?`, inserted or updated:
+  an item its write function left out is not among them."
   [model items]
-  (let [pk       (serialization.spec/primary-key model)
+  (let [items    (without-unset-not-null model items)
+        pk       (serialization.spec/primary-key model)
         new-idxs (into [] (keep-indexed (fn [i {:keys [local]}] (when-not local i))) items)
         inserted (when (seq new-idxs)
                    (zipmap new-idxs

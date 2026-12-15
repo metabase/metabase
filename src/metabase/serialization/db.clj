@@ -2,6 +2,8 @@
   "Application database queries for the serialization module."
   (:require
    [metabase.app-db.core :as app-db]
+   [metabase.util :as u]
+   [metabase.util.connection :as u.conn]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
@@ -15,6 +17,16 @@
 (mr/def ::columns
   "The columns a query selects, or nil for every column."
   [:maybe [:sequential :keyword]])
+
+(def ^{:arglists '([model])} not-null-columns
+  "The set of the columns of the table of `model` that take no NULL."
+  (memoize
+   (fn [model]
+     (into #{}
+           (keep (fn [[column {:keys [notnull]}]]
+                   (when notnull
+                     (keyword (u/lower-case-en column)))))
+           (u.conn/app-db-column-types {:db-type (app-db/db-type)} (t2/table-name model))))))
 
 (defn- selected
   "`model` with only `columns` unless nil."
