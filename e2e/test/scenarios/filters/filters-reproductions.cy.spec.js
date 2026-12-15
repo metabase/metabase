@@ -396,6 +396,10 @@ function assertFilterValueIsSelected(value) {
   cy.findByRole("checkbox", { name: value }).should("be.checked");
 }
 
+function stringFilterPicker() {
+  return cy.findByTestId("string-filter-picker");
+}
+
 describe("issue 45410", () => {
   beforeEach(() => {
     H.restore();
@@ -814,25 +818,34 @@ describe("issue 58923", () => {
     H.tableHeaderClick("Name");
 
     H.popover().findByText("Filter by this column").click();
-    cy.findByLabelText("Filter operator").should("have.text", "Is").click();
+    stringFilterPicker()
+      .findByLabelText("Filter operator")
+      .should("have.text", "Is")
+      .click();
     H.menu().findByText("Contains").click();
 
-    cy.findByLabelText("Filter operator")
+    stringFilterPicker()
+      .findByLabelText("Filter operator")
       .should("have.text", "Contains")
       .click();
     H.menu().findByText("Is").click();
-    cy.findByLabelText("Filter operator").should("have.text", "Is");
+    stringFilterPicker()
+      .findByLabelText("Filter operator")
+      .should("have.text", "Is");
 
-    cy.findByPlaceholderText("Search by Name").then((input) => {
-      cy.button("Add filter")
-        .parent()
-        .then((footer) => {
-          const { bottom } = input[0].getBoundingClientRect();
-          const { top } = footer[0].getBoundingClientRect();
+    stringFilterPicker()
+      .findByPlaceholderText("Search by Name")
+      .then((input) => {
+        stringFilterPicker()
+          .button("Add filter")
+          .parent()
+          .then((footer) => {
+            const { bottom } = input[0].getBoundingClientRect();
+            const { top } = footer[0].getBoundingClientRect();
 
-          cy.wrap(top - bottom).should("be.gt", 16);
-        });
-    });
+            cy.wrap(top - bottom).should("be.gt", 16);
+          });
+      });
   });
 });
 
