@@ -75,19 +75,24 @@ function isQuestionQueryInput(
   return input.source.type === "card";
 }
 
-function validateQuestionScopedInputs(input: QuestionQueryInput) {
+function validateKeys(
+  input: object,
+  allowedKeys: readonly string[],
+  label: string,
+  hint?: string,
+) {
   const extraKeys = Object.keys(input).filter(
-    (key) => !QUESTION_QUERY_KEYS.includes(key),
+    (key) => !allowedKeys.includes(key),
   );
 
   if (extraKeys.length > 0) {
-    throw new Error(
-      `Saved question queries only support ${QUESTION_QUERY_KEYS.join(
-        ", ",
-      )}, but received ${extraKeys.join(", ")}.`,
-    );
+    const message = `${label} only support ${allowedKeys.join(", ")}, but received ${extraKeys.join(", ")}.`;
+    throw new Error(hint === undefined ? message : `${message} ${hint}`);
   }
+}
 
+function validateQuestionScopedInputs(input: QuestionQueryInput) {
+  validateKeys(input, QUESTION_QUERY_KEYS, "Saved question queries");
   validateResultColumnClauses(
     input,
     "Saved question query",
@@ -101,17 +106,12 @@ function validateQuestionScopedInputs(input: QuestionQueryInput) {
  * clauses, so a clause on the definition would silently do nothing.
  */
 export function validateQuestionDefinition(input: QuestionDefinitionInput) {
-  const extraKeys = Object.keys(input).filter(
-    (key) => !QUESTION_DEFINITION_KEYS.includes(key),
+  validateKeys(
+    input,
+    QUESTION_DEFINITION_KEYS,
+    "Query definitions",
+    "Pass clauses as the dynamic query.",
   );
-
-  if (extraKeys.length > 0) {
-    throw new Error(
-      `Query definitions only support ${QUESTION_DEFINITION_KEYS.join(
-        ", ",
-      )}, but received ${extraKeys.join(", ")}. Pass clauses as the dynamic query.`,
-    );
-  }
 }
 
 /**
@@ -124,18 +124,7 @@ export function validateDynamicQuery(input: DynamicQueryInput | undefined) {
     return;
   }
 
-  const extraKeys = Object.keys(input).filter(
-    (key) => !DYNAMIC_QUERY_KEYS.includes(key),
-  );
-
-  if (extraKeys.length > 0) {
-    throw new Error(
-      `Dynamic queries only support ${DYNAMIC_QUERY_KEYS.join(
-        ", ",
-      )}, but received ${extraKeys.join(", ")}.`,
-    );
-  }
-
+  validateKeys(input, DYNAMIC_QUERY_KEYS, "Dynamic queries");
   validateLimit(input.limit, "Dynamic query");
   validateResultColumnClauses(
     input,
