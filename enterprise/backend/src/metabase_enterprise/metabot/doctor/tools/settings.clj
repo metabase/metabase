@@ -69,6 +69,23 @@
     :default  "the default"
     "no value"))
 
+(def ^:private flag-legends
+  "The flags that a line can end with, each with its explanation. The output explains a flag once, not on each line."
+  {"env-only"  (str "only its environment variable (`MB_` and the name in upper case, with `_` for `-`) changes it, "
+                    "not Admin settings")
+   "read-only" (str "Admin settings cannot change it, as Metabase computes it or only its environment variable sets "
+                    "it")})
+
+(defn- change-flag
+  "The flag, a key of [[flag-legends]], of a `setting` that Admin settings cannot change, else nil. A setting that an
+  environment variable sets has no flag, as its [[source-text]] says the same."
+  [{:keys [setter custom-getter? can-read-from-env?] :as setting}]
+  (when (= :none setter)
+    (case (setting/get-raw-value-source setting)
+      :env     nil
+      :default (if (and can-read-from-env? (not custom-getter?)) "env-only" "read-only")
+      "read-only")))
+
 (defn- without-url-credentials
   "`text` with the user name, password and query string of each URL in it removed, as they can hold a token."
   [text]
@@ -145,7 +162,7 @@
              (str " = " (value-text value) "; " (source-text setting) (override-text setting value))
 
              (some? value)
-             (str " = " (value-text value) "; computed by Metabase")
+             (str " = " (value-text value) "; computed")
 
              :else
              ": no value")
@@ -155,6 +172,8 @@
                   :secret         "a secret, so its value is not shown"
                   :sign-in-status "`sign_in_status` reads its value"
                   "its value is not shown")))
+         (when-let [flag (change-flag setting)]
+           (str "; " flag))
          (when describe?
            (str ". " (description-text setting))))))
 
@@ -251,7 +270,9 @@
      "\n"
      (concat
       [(str title " (" (count found) (when (pos? more) (str ", " (count shown) " shown")) "). Each line: "
-            "the name, the value in effect, and where the value comes from.")]
+            "the name, the value in effect, and where the value comes from."
+            (str/join (for [flag (sort (distinct (keep change-flag shown)))]
+                        (str " `" flag "`: " (flag-legends flag) "."))))]
       (map #(setting-line % (<= (count shown) max-described)) shown)
       (when (and (empty? found) (empty? missing))
         ["- none. Call again with other words, or with fewer of them."])

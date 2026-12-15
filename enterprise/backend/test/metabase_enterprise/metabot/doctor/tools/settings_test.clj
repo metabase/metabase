@@ -105,7 +105,7 @@
 
 (deftest value-in-effect-test
   (testing "a value that a getter computes when nothing sets the setting"
-    (is (re-find #"^- search-engine = [a-z-]+; computed by Metabase$" (plain-line :search-engine))))
+    (is (re-find #"^- search-engine = [a-z-]+; computed; read-only$" (plain-line :search-engine))))
   (testing "a getter that computes another value than the saved one"
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
@@ -119,6 +119,24 @@
           (is (= (str "- jwt-enabled = false; saved in Metabase; the stored value is \"true\", but the license has no "
                       "`sso-jwt` feature, so Metabase uses the default")
                  (plain-line :jwt-enabled))))))))
+
+(deftest change-flag-test
+  (testing "a setting that only its environment variable changes"
+    (is (= "- send-email-on-first-login-from-new-device = true; the default; env-only"
+           (plain-line :send-email-on-first-login-from-new-device)))
+    (testing "has no flag when the variable is set, as the line then says the same"
+      (mt/with-temp-env-var-value! [mb-send-email-on-first-login-from-new-device "false"]
+        (is (str/ends-with? (plain-line :send-email-on-first-login-from-new-device)
+                            "so it cannot be changed in Admin settings")))))
+  (testing "a setting that Metabase computes is not `env-only`, also when it has a default"
+    (is (str/ends-with? (plain-line :slack-connect-configured) "; the default; read-only")))
+  (testing "a setting that Admin settings change has no flag"
+    (is (not (re-find #"env-only|read-only" (plain-line :ldap-port)))))
+  (testing "the output explains each flag once, and only a flag that it has"
+    (let [out (settings-out {:query "first login new device"})]
+      (is (= 1 (count (re-seq #"`env-only`: " out))))
+      (is (not (str/includes? out "`read-only`"))))
+    (is (not (re-find #"env-only|read-only" (settings-out {:keys ["ldap-port"]}))))))
 
 (deftest git-sync-type-test
   (testing "the git sync type shows without a call to the git remote, so also when nothing can reach it"
