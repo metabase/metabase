@@ -17,7 +17,6 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
@@ -359,13 +358,22 @@
    :id
    {:default nil}))
 
+(defn- readable-transforms-by-target-table-id
+  [table-ids]
+  (->> (warehouse-schema.db/transforms-by-target-table-id table-ids)
+       vals
+       mi/readable
+       ;; the Transform `:can_read` hydration also puts its answer in the row, not only in the metadata
+       (map #(dissoc % :can_read))
+       (u/index-by :target_table_id)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
    #(if-let [table-ids (not-empty (into #{} (keep :id) tables))]
-      (warehouse-schema.db/transforms-by-target-table-id table-ids)
+      (readable-transforms-by-target-table-id table-ids)
       {})
    :id
    {:default nil}))
@@ -404,19 +412,14 @@
 
 (mi/define-batched-hydration-method with-metrics
   :metrics
-  "Efficiently hydrate the Metrics for a collection of `tables`.
-
-  Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's `:dimensions`, so the
-  `card_schema` 24 backfill is skipped. Without that the upgrade builds the whole implicitly-joined dimension set
-  for every pre-curation metric on these tables -- work proportional to (metrics x columns), then discarded --
-  which is minutes of CPU and enough garbage to exhaust the heap on a wide table with many old metrics (#83937).
-  Every other `card_schema` upgrade still runs."
+  "Efficiently hydrate the Metrics for a collection of `tables`. A metric comes back without its dimensions (see
+  [[metabase.metrics.core/with-dimensions]] for those)."
+  ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
+  ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]
   (with-objects :metrics
     (fn [table-ids]
-      (->> (binding [card-schema/*skip-dimension-backfill?* true]
-             (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids))
-           mi/readable))
+      (mi/readable (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids)))
     tables))
 
 (defn with-fields
@@ -567,18 +570,33 @@
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/table-ids-of-database database-id))
 
+(defmulti delete-for-tables!
+  "Delete the rows of `model` that belong to the Table rows `tables`, through the write functions of `model`, as
+  [[delete-tables!]] deletes those Tables. Each model of [[table-follower-models]] implements it in its own model file."
+  {:arglists '([model tables])}
+  (fn [model _tables] model))
+
+(def ^:private table-follower-models
+  "The models that implement [[delete-for-tables!]], in the order their rows are deleted."
+  [:model/Measure :model/Segment])
+
 (defn- delete-table-content-and-publish!
-  "Delete the Fields of the Table rows `tables`, nested ones first, and the implicit Actions that write to them, then
+  "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
+  Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
   publish the Tables' delete event."
   [tables]
+  (doseq [model table-follower-models]
+    (t2/resolve-model model)
+    (delete-for-tables! model tables))
   (let [batches (partition-all mdb/delete-partition-size (map :id tables))]
     (field/delete-fields! (into [] (mapcat #(warehouse-schema.db/field-ids-for-tables (vec %))) batches))
     (actions.models/delete-actions! (into [] (mapcat #(actions.models/action-ids-of-tables (vec %))) batches)))
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
-  "Delete the Tables with `ids`, their Fields, nested ones first, and the implicit Actions that write to them, in one
-  transaction, publishing their delete event after those and before the Tables' own statements."
+  "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
+  with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
+  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 

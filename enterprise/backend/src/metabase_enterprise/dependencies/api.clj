@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.models.dependency :as dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
@@ -264,10 +265,10 @@
 (def ^:private entity-select-fields
   {:card      [:id :name :description :type :display :database_id :query_type :collection_id :dashboard_id :document_id :result_metadata
                :created_at :creator_id :view_count
-               ;; :card_schema always has to be selected, and every column the Card schema upgrade
-               ;; reads has to come with it. The last four are not part of the response — `entity-keys`
-               ;; decides that — they are here only to make the upgrade runnable.
-               :card_schema :entity_id :dataset_query :dimensions :dimension_mappings]
+               ;; :card_schema always has to be selected, and with :result_metadata the Card schema upgrade
+               ;; also needs :dataset_query. :dataset_query is not part of the response — [[entity-keys]]
+               ;; decides that — it is here only to make the upgrade runnable.
+               :card_schema :dataset_query]
    :dashboard [:id :name :description :created_at :creator_id :collection_id :view_count]
    :document  [:id :name :created_at :creator_id :collection_id :view_count]
    :table     [:id :name :description :display_name :db_id :schema
@@ -475,12 +476,14 @@
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
-  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency."
+  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency. On a
+  node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [starting-nodes [[type id]]
         upstream-graph (readable-graph-dependencies {:include-archived-items :all})
         downstream-graph (graph/cached-graph (readable-graph-dependents))
@@ -589,7 +592,9 @@
    - `query`: Search string to filter results by name or location (case-insensitive)
    - `include-personal-collections`: Include items in personal collections (default: false)
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
-   - `sort-direction`: Sort direction - asc or desc (default: asc)"
+   - `sort-direction`: Sort direction - asc or desc (default: asc)
+
+   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type dependent-types dependent-card-types broken
            query include-personal-collections sort-column sort-direction]
@@ -597,6 +602,7 @@
          sort-column :name
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
         nodes (vec (-> (graph/children-of downstream-graph [[type id]])
                        (get [type id])))

@@ -1,4 +1,4 @@
-(ns metabase.activity-feed.db
+(ns ^{:instrument/args true} metabase.activity-feed.db
   "Application database queries for the activity feed module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -16,10 +16,10 @@
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/Card
                                    :id :name :collection_id :description :display
-                                   :dataset_query :type :archived :card_schema
-                                   ;; required alongside :card_schema for the Card schema upgrade
-                                   :entity_id :result_metadata :dimensions :dimension_mappings
-                                   :collection.authority_level [:collection.name :collection_name]
+                                   :dataset_query :type :archived :card_schema :entity_id
+                                   ;; required alongside :dataset_query and :card_schema for the Card schema upgrade
+                                   :result_metadata
+                                   :collection.authority_level [:collection.is_remote_synced :collection_is_remote_synced] [:collection.name :collection_name]
                                    [:dashboard.name :dashboard_name] :dashboard_id]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Card) :id) %]
                                    :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id (u/qualified-key (t2/table-name :model/Card) :collection_id)]
@@ -32,7 +32,9 @@
   (mdb/select-batched #(t2/select [:model/Dashboard
                                    :id :name :collection_id :description
                                    :archived
-                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level) [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
+                                   (u/qualified-key (t2/table-name :model/Collection) :authority_level)
+                                   [(u/qualified-key (t2/table-name :model/Collection) :is_remote_synced) :collection_is_remote_synced]
+                                   [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Dashboard) :id) %]
                                    :left-join [(t2/table-name :model/Collection) [:= (u/qualified-key (t2/table-name :model/Collection) :id) (u/qualified-key (t2/table-name :model/Dashboard) :collection_id)]]})
                       ids))

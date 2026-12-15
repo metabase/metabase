@@ -436,7 +436,7 @@
   ;; by the user later somehow
   (let [encoded-obj (cond-> (json/encode value)
                       (json/has-custom-encoder? value) json/decode)]
-    (.setCellValue cell (str encoded-obj))))
+    (.setCellValue cell ^String (u/truncate (str encoded-obj) *number-of-characters-cell*))))
 
 (defmethod set-cell! nil [^Cell cell _value _styles _typed-styles]
   (.setBlank cell))

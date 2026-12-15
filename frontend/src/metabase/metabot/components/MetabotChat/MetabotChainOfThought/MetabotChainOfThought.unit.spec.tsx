@@ -402,6 +402,47 @@ describe("MetabotChainOfThought", () => {
     ).not.toHaveAttribute("href", "/404");
   });
 
+  it.each([
+    { closeCount: 0, label: "No close matches" },
+    { closeCount: 1, label: "1 close match" },
+  ])(
+    "labels weak rows when the summary says $label",
+    async ({ closeCount, label }) => {
+      const closeResults = closeCount
+        ? [{ id: 1, type: "dashboard", name: "Orders" }]
+        : [];
+      const results = [
+        ...closeResults,
+        { id: 2, type: "dashboard", name: "Forecast", weak_match: true },
+      ];
+      setup(
+        chain({
+          steps: [
+            {
+              kind: "tool",
+              id: "t1",
+              name: "search",
+              status: "ended",
+              searchResults: {
+                totalCount: results.length,
+                results,
+              },
+            },
+          ],
+        }),
+        false,
+      );
+      await expandChain();
+      await userEvent.click(screen.getByText(label));
+      expect(
+        await screen.findByRole("link", { name: /Forecast.*Weak match/ }),
+      ).toBeVisible();
+      expect(screen.queryAllByRole("link", { name: /Orders$/ })).toHaveLength(
+        closeCount,
+      );
+    },
+  );
+
   it("labels an empty search with No results", async () => {
     setup(
       chain({

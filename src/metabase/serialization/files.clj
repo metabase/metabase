@@ -14,6 +14,7 @@
    [metabase.util.string :as u.str]
    [metabase.util.yaml :as yaml])
   (:import
+   (java.io InputStream)
    (java.nio.charset StandardCharsets)
    (org.eclipse.jgit.lib Constants ObjectInserter$Formatter)))
 
@@ -183,12 +184,13 @@
 
 (def legal-top-level-paths
   "The top-level directories of an export, with `python-libraries` for the exports from before `python_libraries`."
-  #{"actions" "channels" "collections" "custom_viz_plugins" "data_apps" "databases" "embedding_themes" "glossary" "metabots" "python_libraries" "python-libraries" "osi_ai_context" "snippets" "test_suites" "transforms"})
+  #{"actions" "channels" "collections" "custom_viz_plugins" "data_apps" "data_test_fixtures" "databases" "embedding_themes" "glossary" "metabots" "python_libraries" "python-libraries" "osi_ai_context" "snippets" "test_suites" "transforms"})
 
 (def ^:private shared-top-level-paths
   "The [[legal-top-level-paths]] whose directories also hold files serialization does not own, such as a data app's
-  source code, to the name of the entity files in them."
-  {"data_apps" "data_app.yaml"})
+  or a custom viz plugin's source code, to the name of the entity files in them."
+  {"data_apps"          "data_app.yaml"
+   "custom_viz_plugins" "custom_viz_plugin.yaml"})
 
 (defn entity-file-path?
   "Whether the `/`-separated relative `path` names an entity YAML file: a `.yaml` file that isn't a dotfile under one
@@ -206,6 +208,9 @@
                     true)))))
 
 (defn blob-id
-  "The id git gives a file with the content `content`."
-  [^String content]
-  (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (.getBytes content StandardCharsets/UTF_8))))
+  "The id git gives a file with the content `content`, a string or bytes, or with the `size` bytes of the stream `in`."
+  ([content]
+   (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB
+                  ^bytes (if (string? content) (.getBytes ^String content StandardCharsets/UTF_8) content))))
+  ([^InputStream in size]
+   (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (long size) in))))

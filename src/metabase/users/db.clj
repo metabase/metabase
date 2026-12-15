@@ -1,4 +1,4 @@
-(ns metabase.users.db
+(ns ^{:instrument/args true} metabase.users.db
   "Application database queries for the users module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -36,9 +36,8 @@
   "Honeysql clause to shove into user query if there's a query"
   [query]
   [:or
-   [:like [:lower :first_name] (wildcard-query query)]
-   [:like [:lower :last_name]  (wildcard-query query)]
-   [:like [:lower :email]      (wildcard-query query)]])
+   [:like [:lower [:concat [:coalesce :first_name ""] " " [:coalesce :last_name ""]]] (wildcard-query query)]
+   [:like [:lower :email] (wildcard-query query)]])
 
 (defn- table-metadata-perms-exist-clause
   "EXISTS clause, correlated to :core_user.id, testing whether the user is in a group that grants
@@ -188,10 +187,10 @@
         (map (juxt (comp u/lower-case-en :email) :id))
         (by-id-partitions #(t2/select [:model/User :id :email] {:where [:in [:lower :email] (vec %)]}) lower-case-emails)))
 
-(defn deactivated-at-clause
+(mu/defn deactivated-at-clause
   "The `deactivated_at` a User gets when its `is_active` becomes `active?`: NULL on activation, else the stored stamp or
   now, an expression that reads no column the same statement assigns."
-  [active?]
+  [active? :- :boolean]
   (when-not active?
     [:coalesce :deactivated_at [:now]]))
 

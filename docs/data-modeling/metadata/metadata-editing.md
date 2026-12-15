@@ -12,7 +12,7 @@ redirect_from:
 
 _Admin > Table metadata_
 
-![Table metadata settings](../images/table-metadata-settings.png)
+![Table metadata settings](https://cdn.metabase.com/docs/5eebf7163cf2292e07e2b314f0b2973a54e56d6abda25c08e893cdc9d45e9e86/table-metadata-settings.png)
 
 The **Table metadata settings only affect the way Metabase displays the data. None of the settings change the data in your database.**
 
@@ -83,7 +83,7 @@ To add a description, click into the box below the column name. Descriptions are
 
 ## Field preview
 
-![Field filtering preview](../images/field-filtering-preview.png)
+![Field filtering preview](https://cdn.metabase.com/docs/febf8c5d6077a4758aa175b9de4f24d86db1631494d7c4de22239de43fb4239a/field-filtering-preview.png)
 
 Click the preview button to see sample data from that field.
 

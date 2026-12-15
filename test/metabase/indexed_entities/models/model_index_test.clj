@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.indexed-entities.models.model-index-test
+(ns metabase.indexed-entities.models.model-index-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase.indexed-entities.models.model-index-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.indexed-entities.models.model-index-test]}}}}}}
   (:require
@@ -177,7 +177,7 @@
              (model-index/find-changes {:current-index already-indexed
                                         :source-values fresh-values}))))))
 
-(deftest ^:parallel fetch-values-test
+(deftest ^:parallel ^:mb/driver-tests fetch-values-test
   (mt/test-drivers (disj (mt/normal-drivers) :mongo)
     (mt/dataset test-data
       (doseq [[scenario query [field-refs]]

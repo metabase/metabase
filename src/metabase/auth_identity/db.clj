@@ -1,4 +1,4 @@
-(ns metabase.auth-identity.db
+(ns ^{:instrument/args true} metabase.auth-identity.db
   "Application database queries for the auth identity module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -86,6 +86,20 @@
   (when-not (string? provider)
     (throw (ex-info "provider must be a string" {:provider provider})))
   (vec (t2/select-pks-vec :model/AuthIdentity :user_id (long user-id) :provider provider)))
+
+(mu/defn auth-identities-for-users :- [:sequential [:map {:closed true}
+                                                    [:id      ms/PositiveInt]
+                                                    [:user_id ::lib.schema.id/user]]]
+  "The `:id` and `:user_id` of every AuthIdentity at `provider` of the Users with `user-ids`, one statement per
+  partition of the ids."
+  [user-ids :- [:sequential ::lib.schema.id/user]
+   provider :- :string]
+  (when-not (string? provider)
+    (throw (ex-info "provider must be a string" {:provider provider})))
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :id :user_id]
+                                  :user_id  [:in %]
+                                  :provider provider)
+                      user-ids))
 
 (mu/defn user
   "The User with `user-id`, or nil."

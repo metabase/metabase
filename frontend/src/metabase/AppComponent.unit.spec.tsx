@@ -24,6 +24,7 @@ import {
   setupPropertiesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRecentViewsEndpoints,
+  setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
   setupSettingEndpoint,
   setupSettingsEndpoints,
@@ -94,6 +95,7 @@ const setup = ({
   setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupCollectionsEndpoints({ collections: [] });
+  setupRootCollectionItemsEndpoint({ rootCollectionItems: [] });
   setupTimelinesEndpoints([]);
 
   const { router } = renderRoutes(
@@ -101,7 +103,7 @@ const setup = ({
       {
         element: <App />,
         children: [
-          { path: "/document/:entityId", element: <DocumentPageOuter /> },
+          { path: "/document/:documentId", element: <DocumentPageOuter /> },
           {
             path: "/collection/:slug",
             element: <CollectionPage />,

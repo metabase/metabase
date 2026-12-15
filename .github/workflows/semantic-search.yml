@@ -2,6 +2,12 @@ name: Semantic Search Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-semantic-search
@@ -18,17 +24,25 @@ env:
   PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: semantic-search.yml
+      map: ${{ inputs.runner-map }}
+
   # A CI run is a smoke run -- Postgres Latest alone, to keep PRs cheap -- unless the whole suite is
-  # forced to run (master, release branches, `ci:run-all`).
+  # forced to run (master, release branches, `ci:run-all`) or shared backend dependencies changed.
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all
+      filters: backend_all backend_deps
 
   semantic-search-tests-h2:
-    needs: gate
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [gate, runners]
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-h2'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -47,9 +61,12 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -71,9 +88,9 @@ jobs:
             :exclude-tags '[${{ matrix.job.exclude-tag }}]'
 
   semantic-search-tests-mariadb:
-    needs: gate
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [gate, runners]
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -97,9 +114,12 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -137,9 +157,9 @@ jobs:
             :exclude-tags '[${{ matrix.job.exclude-tag }}]'
 
   semantic-search-tests-mysql:
-    needs: gate
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [gate, runners]
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mysql'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -170,9 +190,12 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -210,9 +233,9 @@ jobs:
             :exclude-tags '[${{ matrix.job.exclude-tag }}]'
 
   semantic-search-tests-postgres:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -228,6 +251,7 @@ jobs:
             pgvector-image: pgvector/pgvector:pg17
         exclude: >-
           ${{ needs.gate.outputs.force-run != 'true'
+          && !contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')
           && fromJSON('[{"version":{"name":"Postgres 14.x with pgvector pg17"}}]')
           || fromJSON('[]') }}
         job:
@@ -240,17 +264,23 @@ jobs:
     services:
       pgvector:
         image: ${{ matrix.version.pgvector-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_DB: mb_semantic_search
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
       postgres:
         image: ${{ matrix.version.postgres-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5433:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -282,9 +312,9 @@ jobs:
   # MB_PGVECTOR_DB_URL is deliberately unset. The dedicated-harness tests gate themselves off; the
   # appdb-pgvector-mode round trip (and the URL-independent unit tests) run for real.
   semantic-search-tests-appdb-mode:
-    needs: gate
-    if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [gate, runners]
+    if: ${{ needs.gate.outputs.run == 'true' && (needs.gate.outputs.force-run == 'true' || contains(fromJSON(needs.gate.outputs.matched), 'backend_deps')) }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-appdb-mode'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -303,9 +333,12 @@ jobs:
     services:
       postgres:
         image: ${{ matrix.version.appdb-image }}
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust

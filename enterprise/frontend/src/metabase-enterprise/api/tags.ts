@@ -11,7 +11,9 @@ import {
 } from "metabase/api/tags";
 import {
   type ActionDependencyNode,
+  type ActionTest,
   type CardDependencyNode,
+  type CardTest,
   DEPENDENCY_TYPES,
   type DashboardDependencyNode,
   type DataAppDependencyNode,
@@ -20,9 +22,11 @@ import {
   type DependencyNode,
   type DocumentDependencyNode,
   type MeasureDependencyNode,
+  type MeasureTest,
   type PythonLibrary,
   type SandboxDependencyNode,
   type SegmentDependencyNode,
+  type SegmentTest,
   type Session,
   type SnippetDependencyNode,
   type SourceReplacementRun,
@@ -56,6 +60,10 @@ export const ENTERPRISE_TAG_TYPES = [
   "security-health-check",
   "session",
   "transform-test",
+  "card-test",
+  "segment-test",
+  "action-test",
+  "measure-test",
   "data-test-run",
 ] as const;
 
@@ -302,7 +310,12 @@ export function provideSourceReplacementRunListTags(
 export function provideTransformTestTags(
   test: TransformTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("transform-test", test.id)];
+  return [idTag("transform-test", test.id), ...provideDataTestDatabaseTags()];
+}
+
+// `database_refusal` and `can_run` depend on how the test's database is configured
+function provideDataTestDatabaseTags(): TagDescription<EnterpriseTagType>[] {
+  return [listTag("database")];
 }
 
 export function provideTransformTestListTags(
@@ -312,6 +325,70 @@ export function provideTransformTestListTags(
     listTag("transform-test"),
     ...tests.flatMap(provideTransformTestTags),
   ];
+}
+
+export function provideCardTestTags(
+  test: CardTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("card-test", test.id),
+    idTag("card", test.card_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideCardTestListTags(
+  tests: CardTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("card-test"), ...tests.flatMap(provideCardTestTags)];
+}
+
+export function provideSegmentTestTags(
+  test: SegmentTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("segment-test", test.id),
+    idTag("segment", test.segment_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideSegmentTestListTags(
+  tests: SegmentTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("segment-test"), ...tests.flatMap(provideSegmentTestTags)];
+}
+
+export function provideActionTestTags(
+  test: ActionTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("action-test", test.id),
+    idTag("action", test.action_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideActionTestListTags(
+  tests: ActionTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("action-test"), ...tests.flatMap(provideActionTestTags)];
+}
+
+export function provideMeasureTestTags(
+  test: MeasureTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("measure-test", test.id),
+    idTag("measure", test.measure_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideMeasureTestListTags(
+  tests: MeasureTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("measure-test"), ...tests.flatMap(provideMeasureTestTags)];
 }
 
 export function provideDataTestRunTags(

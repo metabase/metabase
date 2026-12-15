@@ -22,7 +22,7 @@ export const UpsellRemoteSync = ({ source }: { source: string }) => {
     location: source,
   });
   const { url: remoteSyncDocsUrl } = useDocsUrl(
-    "data-modeling/semantic-layer/remote-sync",
+    "data-modeling/semantic-layer/git-integration",
   );
 
   if (hasRemoteSync || isPro) {

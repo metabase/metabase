@@ -1970,24 +1970,34 @@ describe("QueryBuilder > table columns settings", () => {
         await assertShowingColumn(sumColumn);
       });
 
-      it("should be able to show and hide columns from a nested query with a self join", async () => {
-        const sourceCard = getTestQuestion(ORDERS_QUERY);
-        await setupColumnsQuestion({
-          card: getAdhocCard(getNestedSelfJoinQuery(sourceCard)),
-          sourceCards: [sourceCard],
-        });
-
-        const taxColumn = {
+      describe("nested query with a self join", () => {
+        const joinedTaxColumn = {
           column: `Question ${TEST_QUESTION_ID} → Tax`,
           columnName: `Question ${TEST_QUESTION_ID} → Tax`,
           // the second group of the same question
           table: "test question 2",
           sanityCheck: "Tax",
         };
-        await assertHidingColumn(taxColumn);
-        await assertShowingColumn(taxColumn);
-        await assertRemovingColumn(taxColumn);
-        await assertAddingColumn(taxColumn);
+
+        it("should be able to show and hide columns", async () => {
+          const sourceCard = getTestQuestion(ORDERS_QUERY);
+          await setupColumnsQuestion({
+            card: getAdhocCard(getNestedSelfJoinQuery(sourceCard)),
+            sourceCards: [sourceCard],
+          });
+          await assertHidingColumn(joinedTaxColumn);
+          await assertShowingColumn(joinedTaxColumn);
+        });
+
+        it("should be able to remove columns and add them back", async () => {
+          const sourceCard = getTestQuestion(ORDERS_QUERY);
+          await setupColumnsQuestion({
+            card: getAdhocCard(getNestedSelfJoinQuery(sourceCard)),
+            sourceCards: [sourceCard],
+          });
+          await assertRemovingColumn(joinedTaxColumn);
+          await assertAddingColumn(joinedTaxColumn);
+        });
       });
 
       it("should be able to show and hide custom expressions from a joined question", async () => {
