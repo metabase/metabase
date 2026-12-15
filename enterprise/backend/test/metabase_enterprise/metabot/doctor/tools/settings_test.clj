@@ -56,8 +56,14 @@
                 "`:secret` when it is or can hold a credential; `:withheld` for file data, free text and "
                 "bookkeeping. The doctor sends what it shows to an AI provider.")
     (is (= #{} (set/difference (text-settings) (set (keys disclosure/text-settings))))))
-  (testing "Each decision names a registered, non-sensitive setting that holds text or JSON"
-    (is (= #{} (set/difference (set (keys disclosure/text-settings)) (text-settings)))))
+  (testing (str "Each decision names a registered, non-sensitive setting that holds text or JSON, or a sensitive one "
+                "that `sign_in_status` reads")
+    (let [readable (#'doctor.settings/readable-settings)]
+      (is (= #{} (into (sorted-set)
+                       (remove #(and (:sensitive? (get readable %))
+                                     (not (disclosure/plain-type? (get readable %)))
+                                     (= :sign-in-status (get disclosure/text-settings %))))
+                       (set/difference (set (keys disclosure/text-settings)) (text-settings)))))))
   (testing "Each decision is one of the known kinds"
     (is (= #{} (set/difference (set (vals disclosure/text-settings)) disclosure/disclosures)))))
 
@@ -68,6 +74,25 @@
           lines  (mapv plain-line (keys (#'doctor.settings/readable-settings)))]
       (is (every? #(str/starts-with? % "- ") lines))
       (is (= before (t2/select-fn-set :key :model/Setting))))))
+
+(deftest ^:parallel sensitive-disclosure-test
+  (testing "a sensitive setting is a secret, unless `sign_in_status` reads its fields that are not secret"
+    (are [setting expected] (= expected (disclosure/disclosure setting))
+      {:name :oidc-providers :type :json :sensitive? true}       :sign-in-status
+      {:name :jwt-shared-secret :type :string :sensitive? true}  :secret
+      {:name :site-url :type :string :sensitive? true}           :secret
+      {:name :site-url :type :string}                            :show
+      {:name :saml-group-mappings :type :json}                   :sign-in-status
+      {:name :not-a-setting :type :string}                       :withheld)))
+
+(deftest oidc-providers-line-test
+  (testing "the OIDC providers point to `sign_in_status`, and the line holds no field of a provider"
+    (mt/with-premium-features #{:sso-oidc}
+      (mt/with-temporary-setting-values [oidc-providers [{:key           "okta-heron"
+                                                          :client-id     "client-id-heron-123"
+                                                          :client-secret "client-secret-heron-456"}]]
+        (is (= "- oidc-providers: saved in Metabase; `sign_in_status` reads its value"
+               (plain-line :oidc-providers)))))))
 
 ;;; ------------------------------------------------------ Values ------------------------------------------------------
 
