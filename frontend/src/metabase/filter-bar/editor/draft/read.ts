@@ -134,6 +134,45 @@ const getFieldValues = (
     .otherwise(() => []);
 };
 
+const splitList = (text: string) =>
+  text
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
+
+const addListValues = (values: readonly unknown[], text: string) => {
+  const texts = new Set(values.map(String));
+  const added = splitList(text).filter((value) => !texts.has(value));
+  return [...values, ...new Set(added)];
+};
+
+/**
+ * The column, operator and values of a draft at its last step, with the typed
+ * text added to list values. Null before the last step.
+ */
+export const getCompleteParts = (draft: DraftState) => {
+  const {
+    column,
+    operator: operatorPart,
+    step,
+    allowedSteps,
+    text,
+    values,
+  } = draft;
+  const isAtLastStep = step === allowedSteps.at(-1);
+  if (!column || !operatorPart || !isAtLastStep) {
+    return null;
+  }
+  const { operator } = operatorPart;
+  return {
+    column: column.column,
+    targetTree: column.targetTree,
+    operator,
+    values:
+      operator.valueKind === "multi" ? addListValues(values, text) : values,
+  };
+};
+
 export const getDraftRange = (draft: DraftPos) => ({
   from: draft.pos,
   to: draft.pos + draft.node.nodeSize,

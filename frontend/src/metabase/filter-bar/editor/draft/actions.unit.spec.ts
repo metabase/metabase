@@ -24,29 +24,15 @@ import type {
 import { tokensToContent } from "../document";
 
 import {
-  addListValues,
   commitDraft,
   editPill,
   pickColumn,
   pickExternalEditor,
   pickOperator,
 } from "./actions";
+import { setDraftValues } from "./layout";
 import { findPartStep, getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
-
-describe("addListValues", () => {
-  it.each<[unknown[], string, unknown[]]>([
-    [[], "", []],
-    [[], "a, b,, c", ["a", "b", "c"]],
-    [["a"], "b", ["a", "b"]],
-    [["a"], "a, b", ["a", "b"]],
-    [["a"], "b, b", ["a", "b"]],
-    [[10], "10, 20", [10, "20"]],
-    [["a"], "", ["a"]],
-  ])("adds %j to %j", (values, text, expected) => {
-    expect(addListValues(values, text)).toEqual(expected);
-  });
-});
 
 const ID: FilterColumn = { value: "id", label: "ID", icon: "int" };
 const SUBTOTAL: FilterColumn = {
@@ -192,6 +178,16 @@ describe("draft actions", () => {
       type(editor, "1");
       press(editor, ",");
       type(editor, "2");
+      press(editor, "Enter");
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", "=", "1", "2"))],
+      ]);
+    });
+
+    it("adds the typed list to the values, skipping empty and repeated ones", () => {
+      const { editor } = setup(SUBTOTAL, IS);
+      setDraftValues(editor, getCaretDraft(editor), [1]);
+      type(editor, "1, 2,, 2");
       press(editor, "Enter");
       expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "=", "1", "2"))],

@@ -17,28 +17,16 @@ import { abandonDraft } from "./plugins/lifecycle";
 import {
   findDraftAt,
   findDraftStartingAt,
+  getCompleteParts,
   getDraftRange,
   readDraft,
 } from "./read";
 import type {
   ColumnPart,
   DraftPos,
-  DraftState,
   DraftStep,
   ExternalEditorRequest,
 } from "./types";
-
-const splitList = (text: string) =>
-  text
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "");
-
-export const addListValues = (values: readonly unknown[], text: string) => {
-  const texts = new Set(values.map(String));
-  const added = splitList(text).filter((value) => !texts.has(value));
-  return [...values, ...new Set(added)];
-};
 
 export const commitFilter = <F>(
   editor: Editor,
@@ -50,32 +38,6 @@ export const commitFilter = <F>(
   const token = pillToken(filter, adapter.tree(targetTree).toPill(filter));
   placePill(editor, range, token, targetTree);
 };
-
-const getCompleteParts = (draft: DraftState) => {
-  const {
-    column,
-    operator: operatorPart,
-    step,
-    allowedSteps,
-    text,
-    values,
-  } = draft;
-  const isAtLastStep = step === allowedSteps.at(-1);
-  if (!column || !operatorPart || !isAtLastStep) {
-    return null;
-  }
-  const { operator } = operatorPart;
-  return {
-    column: column.column,
-    targetTree: column.targetTree,
-    operator,
-    values:
-      operator.valueKind === "multi" ? addListValues(values, text) : values,
-  };
-};
-
-export const getValueStep = (draft: DraftState) =>
-  draft.step === "value" ? getCompleteParts(draft) : null;
 
 export const commitDraft = (editor: Editor, draft: DraftPos) => {
   const adapter = getContext(editor).getAdapter();
