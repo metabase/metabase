@@ -87,6 +87,7 @@ import {
 import { toMappingDimensions } from "../dimension_side_by_side/apiDimensions";
 import {
   type NewMetricMapping,
+  type Term,
   type TermSource,
   mappingProblem,
   remapDimensions,
@@ -166,8 +167,10 @@ import { HeadlineValue } from "./HeadlineValue";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
 import {
+  type DimensionsLayout,
   NewMetricActions,
   NewMetricDimensions,
+  NewMetricDimensionsBelow,
   type NewMetricStep,
   NewMetricStepper,
 } from "./NewMetricSteps";
@@ -616,14 +619,14 @@ export function FiltersInPillDefinition({
 /**
  * The New metric page as V4: this prototype's Definition editor under the
  * app's header, with the editable name, Cancel and Save. Starts blank or from
- * an example. In V7, mapping the dimensions is a second step, and Save creates
+ * an example. In V7, the dimensions are mapped here too, and Save creates
  * a metric to open. The backend can't store a formula, so the metric only
  * queries its first measure; the rest is kept for the session.
  */
 export function FiltersInPillNewMetric({
   exampleId,
   sessionKey,
-  hasDimensionsStep,
+  dimensionsLayout,
   collection,
   onCancel,
   onCreated,
@@ -631,7 +634,8 @@ export function FiltersInPillNewMetric({
 }: {
   exampleId?: string;
   sessionKey: string;
-  hasDimensionsStep: boolean;
+  /** Where the dimensions are mapped, in the variants that do it here. */
+  dimensionsLayout?: DimensionsLayout;
   /** Where the metric is saved. */
   collection: { id: CollectionId | null; name: string };
   onCancel: () => void;
@@ -728,8 +732,9 @@ export function FiltersInPillNewMetric({
         setSegments(upsertSegment(segments, segment))
       }
       sessionKey={sessionKey}
-      dimensionsOf={hasDimensionsStep ? sources.dimensionsOf : undefined}
-      onCreate={hasDimensionsStep ? handleCreate : undefined}
+      dimensionsLayout={dimensionsLayout}
+      dimensionsOf={dimensionsLayout ? sources.dimensionsOf : undefined}
+      onCreate={dimensionsLayout ? handleCreate : undefined}
       fixedTab="Definition"
       renderHeader={renderHeader}
     />
@@ -742,8 +747,22 @@ type RenderEditorHeader = (
   nameInput?: ReactNode,
 ) => ReactNode;
 
+/** Lower than elsewhere, so the dimensions under it are seen without scrolling. */
+const CHART_HEIGHT_OVER_DIMENSIONS = 520;
+
+/** Changes when the mapping has to: another term, name or set of columns. */
+const termsKeyOf = (terms: Term[]) =>
+  JSON.stringify(
+    terms.map(({ id, name, dimensions }) => [
+      id,
+      name,
+      dimensions.map((dimension) => dimension.id),
+    ]),
+  );
+
 function MetricEditorPage({
   sessionKey,
+  dimensionsLayout,
   dimensionsOf,
   onCreate,
   fixedTab,
@@ -764,7 +783,8 @@ function MetricEditorPage({
 }: {
   /** Keeps the edits for the session; without it they live as long as the page. */
   sessionKey?: string;
-  /** Given for a new metric whose dimensions are mapped in a second step, before Save. */
+  dimensionsLayout?: DimensionsLayout;
+  /** Given for a new metric whose dimensions are mapped before Save. */
   dimensionsOf?: TermSource["dimensionsOf"];
   /** Creates the new metric and leaves the page. */
   onCreate?: (draft: MetricDraft, description: string) => Promise<void>;
@@ -803,7 +823,7 @@ function MetricEditorPage({
     key,
     undefined,
   );
-  const isMappingStep = dimensionsOf != null && step === "Dimensions";
+  const isMappingStep = dimensionsLayout === "step" && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
     MATCH_STATES,
@@ -865,44 +885,68 @@ function MetricEditorPage({
     onSave(draft);
   };
 
+  const getTerms = () =>
+    dimensionsOf
+      ? termsOfFormula(withoutDrafts(draft), {
+          nameOf,
+          dimensionsOf,
+          inner: resolver.inner,
+        })
+      : [];
+
   const handleChangeStep = (nextStep: NewMetricStep) => {
-    if (dimensionsOf && nextStep === "Dimensions" && step !== nextStep) {
-      const terms = termsOfFormula(withoutDrafts(draft), {
-        nameOf,
-        dimensionsOf,
-        inner: resolver.inner,
-      });
-      setMapping(remapDimensions(mapping, terms));
+    if (nextStep === "Dimensions" && step !== nextStep) {
+      setMapping(remapDimensions(mapping, getTerms()));
     }
     setStep(nextStep);
   };
 
+  // Under the chart the mapping follows the formula, but waits while a part of
+  // it is being typed, so the author's work isn't dropped with every edit.
+  const isMappingBelow = dimensionsLayout === "below";
+  const isFormulaSettled =
+    withoutDrafts(draft).formula.length === draft.formula.length &&
+    isComplete(draft.formula) &&
+    findProblem(draft.formula, nameOf) == null;
+  useEffect(() => {
+    if (!isMappingBelow || !isFormulaSettled) {
+      return;
+    }
+    const terms = getTerms();
+    if (termsKeyOf(terms) !== termsKeyOf(mapping?.terms ?? [])) {
+      setMapping(remapDimensions(mapping, terms));
+    }
+  });
+
   const savingProblem =
-    isMappingStep && mapping ? mappingProblem(mapping) : undefined;
-  const actions = dimensionsOf ? (
-    <Group gap="xxl" wrap="nowrap" flex="none">
-      <NewMetricStepper
-        step={step}
-        canOpenDimensions={problem == null}
-        onChange={handleChangeStep}
-      />
-      <NewMetricActions
-        step={step}
-        problem={problem ?? savingProblem}
-        onCancel={handleCancel}
-        onChangeStep={handleChangeStep}
+    (isMappingStep || isMappingBelow) && mapping
+      ? mappingProblem(mapping)
+      : undefined;
+  const actions =
+    dimensionsLayout === "step" ? (
+      <Group gap="xxl" wrap="nowrap" flex="none">
+        <NewMetricStepper
+          step={step}
+          canOpenDimensions={problem == null}
+          onChange={handleChangeStep}
+        />
+        <NewMetricActions
+          step={step}
+          problem={problem ?? savingProblem}
+          onCancel={handleCancel}
+          onChangeStep={handleChangeStep}
+          onSave={handleSave}
+        />
+      </Group>
+    ) : (
+      <PaneHeaderActions
+        isDirty={isDirty}
+        isValid={problem == null && savingProblem == null}
+        errorMessage={problem ?? savingProblem}
         onSave={handleSave}
+        onCancel={handleCancel}
       />
-    </Group>
-  ) : (
-    <PaneHeaderActions
-      isDirty={isDirty}
-      isValid={problem == null}
-      errorMessage={problem}
-      onSave={handleSave}
-      onCancel={handleCancel}
-    />
-  );
+    );
 
   const nameInput = (
     <PaneHeaderInput
@@ -1007,7 +1051,11 @@ function MetricEditorPage({
             withBorder
             shadow="none"
             p={0}
-            h={DEFINITION_CHART_HEIGHT}
+            h={
+              isMappingBelow
+                ? CHART_HEIGHT_OVER_DIMENSIONS
+                : DEFINITION_CHART_HEIGHT
+            }
             flex={1}
             miw={0}
           >
@@ -1030,6 +1078,12 @@ function MetricEditorPage({
             </Stack>
           )}
         </Flex>
+      )}
+      {isMappingBelow && (
+        <NewMetricDimensionsBelow
+          mapping={draft.formula.length > 0 ? mapping : undefined}
+          onChange={setMapping}
+        />
       )}
       {isSaveModalOpen && (
         <SaveMetricModal

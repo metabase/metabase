@@ -5,6 +5,7 @@ import {
   DIMENSION_VARIANTS,
   type DefinitionVariant,
   ITERATIONS,
+  type NewMetricVariant,
   isV5OrLater,
   setDefinitionVariant,
   setDimensionVariant,
@@ -35,6 +36,16 @@ const OTHER_VARIANTS: ReadonlySet<string> = new Set([
   "v7-custom-expression",
 ]);
 
+type BarVariant = DefinitionVariant | NewMetricVariant;
+
+/** The metric tabs' shared choice, which has no New-metric-only variants. */
+const chooseDefinitionVariant = (variant: BarVariant) => {
+  const option = DEFINITION_VARIANTS.find(({ value }) => value === variant);
+  if (option) {
+    setDefinitionVariant(option.value);
+  }
+};
+
 /**
  * Floating controls at the bottom: which example a prototype starts the
  * metric from, and which metric definition prototype the tabs show.
@@ -42,7 +53,7 @@ const OTHER_VARIANTS: ReadonlySet<string> = new Set([
 export function DefinitionVariantBar({
   options = DEFINITION_VARIANTS,
   value,
-  onChange = setDefinitionVariant,
+  onChange = chooseDefinitionVariant,
   exampleScope,
   emptyLabel = "This metric",
   withDimensionVariants = false,
@@ -50,13 +61,13 @@ export function DefinitionVariantBar({
   /** Also offer the Dimensions-tab-only prototypes. */
   withDimensionVariants?: boolean;
   options?: ReadonlyArray<{
-    value: DefinitionVariant;
+    value: BarVariant;
     label: string;
     iteration: number;
   }>;
   /** Defaults to the metric tabs' shared choice. */
-  value?: DefinitionVariant;
-  onChange?: (variant: DefinitionVariant) => void;
+  value?: BarVariant;
+  onChange?: (variant: BarVariant) => void;
   /** Whose examples the picker sets; defaults to the metric in the URL. */
   exampleScope?: string;
   /** What starting from no example is called. */

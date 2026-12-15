@@ -66,7 +66,10 @@ export function V5SideBySide({
   example,
   mapping,
   saved,
+  isFullHeight = false,
 }: {
+  /** As tall as its rows, for a page that scrolls, instead of scrolling itself. */
+  isFullHeight?: boolean;
   example: Pick<SideBySideExample, "terms">;
   /** A new metric's dimensions, kept by its page, which also guards Save. */
   mapping?: {
@@ -341,7 +344,11 @@ export function V5SideBySide({
   );
 
   return (
-    <Box className={S.root} onWheel={handleWheel}>
+    <Box
+      className={S.root}
+      data-full-height={isFullHeight}
+      onWheel={handleWheel}
+    >
       <ConfirmModal
         opened={leaveModal.opened}
         title="Some dimensions aren't fully mapped"
@@ -352,7 +359,7 @@ export function V5SideBySide({
         onConfirm={leaveModal.confirm}
         onClose={leaveModal.close}
       />
-      <Box className={S.row}>
+      <Box className={`${S.row} ${S.headerRow}`}>
         <Box className={S.left} />
         <Box ref={headerRef} className={S.components}>
           <Box className={S.grid} style={componentsStyle}>
@@ -379,7 +386,11 @@ export function V5SideBySide({
         </Box>
       </Box>
 
-      <Box ref={bodyRef} className={S.body} data-split={isSplit && showBottom}>
+      <Box
+        ref={bodyRef}
+        className={S.body}
+        data-split={isSplit && showBottom && !isFullHeight}
+      >
         <Box className={S.top}>
           <Box ref={topContentRef} className={S.row}>
             <Box className={`${S.grid} ${S.left}`} style={rowsStyle}>

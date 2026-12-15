@@ -2,6 +2,7 @@ import { skipToken, useGetCardQuery } from "metabase/api";
 import type {
   DefinitionVariant,
   DimensionVariant,
+  NewMetricVariant,
 } from "metabase/common/metrics/definition-prototype";
 import type { CardId } from "metabase-types/api";
 
@@ -18,6 +19,7 @@ type ExampleOption = { id: string; name: string; hint: string };
 /** The examples each definition prototype can load into a metric. */
 export type PrototypeVariant =
   | DefinitionVariant
+  | NewMetricVariant
   | Exclude<DimensionVariant, "none">
   /** V5 in the Dimensions tab: its own side-by-side mapping and examples. */
   | "v6"
@@ -29,6 +31,7 @@ export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   v5: V3_EXAMPLES,
   v6: V3_EXAMPLES,
   v7: V3_EXAMPLES,
+  "v7-one-page": V3_EXAMPLES,
   "popover-c": V3_EXAMPLES,
   "bar-below": V3_EXAMPLES,
   "v7-custom-expression": V3_EXAMPLES,

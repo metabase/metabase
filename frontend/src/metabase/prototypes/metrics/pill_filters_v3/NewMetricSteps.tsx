@@ -7,13 +7,18 @@ import {
   Group,
   Icon,
   Paper,
+  Stack,
   Text,
+  Title,
   Tooltip,
   UnstyledButton,
 } from "metabase/ui";
 
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
 import type { NewMetricMapping } from "../dimension_side_by_side/data";
+
+/** Where a new metric's dimensions are mapped: in a second step, or under the chart. */
+export type DimensionsLayout = "step" | "below";
 
 export const NEW_METRIC_STEPS = ["Definition", "Dimensions"] as const;
 
@@ -143,5 +148,41 @@ export function NewMetricDimensions({
         }}
       />
     </Paper>
+  );
+}
+
+/** The mapping under the chart: the page scrolls, and it follows the formula. */
+export function NewMetricDimensionsBelow({
+  mapping,
+  onChange,
+}: {
+  /** Missing until the formula has a term. */
+  mapping: NewMetricMapping | undefined;
+  onChange: (mapping: NewMetricMapping) => void;
+}) {
+  return (
+    <Stack gap="md" flex="none">
+      <Title order={3}>Dimensions</Title>
+      {mapping ? (
+        <Paper withBorder shadow="none">
+          <V5SideBySide
+            key={mapping.terms.map(({ id }) => id).join()}
+            example={mapping}
+            mapping={{
+              dimensions: mapping.dimensions,
+              onChange: (dimensions) => onChange({ ...mapping, dimensions }),
+            }}
+            isFullHeight
+          />
+        </Paper>
+      ) : (
+        <Paper withBorder shadow="none" p="xl">
+          <Text c="text-secondary">
+            Add a measure or metric above to choose the dimensions of your
+            metric.
+          </Text>
+        </Paper>
+      )}
+    </Stack>
   );
 }

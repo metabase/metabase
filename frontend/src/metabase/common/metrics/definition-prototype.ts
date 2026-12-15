@@ -50,6 +50,7 @@ export const useIsV7 = () => useContext(V7Context);
 
 const POPOVER_STYLES = {
   v7: "pill-expression",
+  "v7-one-page": "pill-expression",
   "popover-c": "drill",
   "bar-below": "formula",
   "v7-custom-expression": "inline-expression",
@@ -128,6 +129,7 @@ export function useDefinitionVariant(): DefinitionVariant {
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
+  { value: "v7-one-page", label: "V7 one page", iteration: 7 },
   {
     value: "v7-custom-expression",
     label: "CE formula bar",

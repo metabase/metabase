@@ -7,6 +7,7 @@ import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import {
   MeasureCreateStyleContext,
   NEW_METRIC_VARIANTS,
+  type NewMetricVariant,
   V5Context,
   V6Context,
   V7Context,
@@ -22,12 +23,20 @@ import { NewMetricPage } from "metabase/metrics/pages/NewMetricPage";
 import { DefinitionVariantBar } from "metabase/prototypes/metrics/definition_variants/DefinitionVariantBar";
 import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
 import { FiltersInPillNewMetric } from "metabase/prototypes/metrics/pill_filters_v3/MetricEditorPrototype";
+import type { DimensionsLayout } from "metabase/prototypes/metrics/pill_filters_v3/NewMetricSteps";
 import { useLocation, useNavigate } from "metabase/router";
 import * as Urls from "metabase/urls";
 
 import { dataStudioMetricUrls } from "../../urls";
 
 const EXAMPLE_SCOPE = "new";
+
+/** The variants that map the dimensions while creating the metric. */
+const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
+  {
+    v7: "step",
+    "v7-one-page": "below",
+  };
 
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
@@ -71,7 +80,7 @@ export function DataStudioNewMetricPage() {
                   key={`${variant}:${exampleId ?? ""}`}
                   exampleId={exampleId}
                   sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
-                  hasDimensionsStep={variant === "v7"}
+                  dimensionsLayout={DIMENSIONS_LAYOUTS[variant]}
                   collection={{
                     id: collectionId ?? null,
                     name: collection?.name ?? t`Our analytics`,

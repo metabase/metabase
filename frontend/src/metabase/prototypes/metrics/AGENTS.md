@@ -30,7 +30,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | Choice | Hook | Default | Values |
 |---|---|---|---|
 | Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
-| New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching |
+| New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching and V7 tab rework, plus `v7-one-page` |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
 | Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` |
 | Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
@@ -75,7 +75,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | `/data-studio/library/metrics/:id/query` (Definition) | `EE/pages/DataStudioMetricQueryPage` | `current`: the real `MetricQueryPage`. Otherwise `EE/components/PrototypeMetricDefinition`: `FiltersInPillDefinition` (V4–V7) or `ExtendedMappingDefinition` (Columns stitching) |
 | `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
 | `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
-| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. V7 (`hasDimensionsStep`) has two steps: Definition, then Dimensions. Save creates a metric and opens its Definition |
+| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. `dimensionsLayout`: V7 (`step`) has two steps, Definition then Dimensions; V7 one page (`below`) has the dimensions under the chart, remapped as the formula changes. In both, Save creates a metric and opens its Definition |
 | `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 editor, V5SideBySide and the tree in `ReadOnlyContext` |
 | Library page | `EE/../pages/LibraryPage/SeedPrototypeMetrics.tsx` | Seeds a Library, the example measures and one metric card per example on a fresh instance |
 | `/prototypes/…` (canvas) | `P/index.ts` | Older standalone iterations (`explorer`, `explorer_v2`, `investigation`, …). V5+ is only in Data Studio |
@@ -100,7 +100,7 @@ All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
 | New measure / New segment typed in the bar (V7) | `pill_filters_v3/V7Drafts.tsx` (`DraftMeasure`, `DraftSegment`), `pill_filters_v3/inlineCreate.ts` |
 | New measure in a popover (Popover steps) | `pill_filters_v3/popover_create/`: `MeasurePopover.tsx` (shared shell), one body per style, `measureDefinition.ts` |
 | New measure in a bar below (Bar below) | `pill_filters_v3/popover_create/`: `MeasureFormulaBar.tsx`, `columnMeasures.ts` (column options, dedupe), `useColumnMeasures.ts` (save, switch, rename), `ColumnMeasurePill.tsx`; `useInlineMeasures().createFromClause` |
-| New metric's steps (V7): stepper, Next / Back / Save, mapping step | `pill_filters_v3/NewMetricSteps.tsx`; state in `MetricEditorPage` |
+| New metric's dimensions: V7's steps (stepper, Next / Back / Save), V7 one page's mapping under the chart | `pill_filters_v3/NewMetricSteps.tsx`; state in `MetricEditorPage` |
 | Column stats in V7 drafts (histogram, value counts) | `pill_filters_v3/stats/` |
 | Starting from the metric's own query | `definition_variants/metricFilters.ts` |
 | Missing example measures | `explorer_v3/MissingMeasures.tsx` |
