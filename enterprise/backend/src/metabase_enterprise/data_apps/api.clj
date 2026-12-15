@@ -1,18 +1,22 @@
 (ns metabase-enterprise.data-apps.api
-  "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, and
-  serve their bundles."
+  "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, serve
+  their bundles, and generate the TypeScript files of their repository."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
    [metabase-enterprise.data-apps.checks :as data-apps.checks]
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase-enterprise.data-apps.generate :as data-apps.generate]
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
+   [metabase.actions.schema :as actions.schema]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.server.middleware.security :as mw.security]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -86,6 +90,48 @@
    [:configured :boolean]
    [:url [:maybe :string]]])
 
+(def ^:private GeneratedFile
+  [:map {:closed true}
+   [:path     ms/NonBlankString]
+   [:contents :string]])
+
+(def ^:private reserved-words
+  "The words that JavaScript and TypeScript keep from being the name of a constant."
+  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "delete" "do" "else"
+    "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if" "implements" "import" "in" "instanceof"
+    "interface" "let" "new" "null" "package" "private" "protected" "public" "return" "static" "super" "switch" "this"
+    "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
+
+(def ^:private ExportName
+  "A name that a TypeScript file can export."
+  [:and
+   [:re {:error/message "must be a JavaScript identifier"} #"^[A-Za-z_$][A-Za-z0-9_$]*(?![\s\S])"]
+   [:fn {:error/message "must not be a reserved word"} (complement reserved-words)]])
+
+(defn- exports-schema
+  "Request schema for a list of `export-schema`, each with its own `:name`."
+  [export-schema]
+  [:and
+   [:sequential export-schema]
+   [:fn {:error/message "must have distinct names"} #(or (empty? %) (apply distinct? (map :name %)))]])
+
+(def ^:private GenerateQueriesRequest
+  [:map {:closed true}
+   [:queries (exports-schema
+              [:map {:closed true}
+               [:name      ExportName]
+               [:entity_id ms/NanoIdString]
+               [:query     ::lib-be.schema/maybe-legacy-query]])]])
+
+(def ^:private GenerateActionsRequest
+  [:map {:closed true}
+   [:actions (exports-schema
+              [:map {:closed true}
+               [:name      ExportName]
+               [:entity_id ms/NanoIdString]
+               [:kind      ::actions.schema/implicit-action.kind]
+               [:table_id  ::lib.schema.id/table]])]])
+
 (def ^:private AddGroupsRequest
   [:map {:closed true}
    [:group_ids [:sequential {:min 1 :max 100} ms/PositiveInt]]])
@@ -142,6 +188,24 @@
     (api/update-check app {:enabled enabled})
     (data-app/update-data-apps! [{:id id :enabled enabled}])
     (data-app-response (data-apps.db/data-app id))))
+
+(api.macros/defendpoint :post "/generate/queries" :- GeneratedFile
+  "The `src/metabase.queries.ts` file of a data app, which declares each question in `queries` under its `name`, with its
+  `entity_id` and the columns its `query` returns. Nothing is saved. Superusers only."
+  [_route-params
+   _query-params
+   {:keys [queries]} :- GenerateQueriesRequest]
+  (api/check-superuser)
+  (data-apps.generate/queries queries))
+
+(api.macros/defendpoint :post "/generate/actions" :- GeneratedFile
+  "The `src/metabase.actions.ts` file of a data app, which declares each implicit action in `actions` under its `name`,
+  with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers only."
+  [_route-params
+   _query-params
+   {:keys [actions]} :- GenerateActionsRequest]
+  (api/check-superuser)
+  (data-apps.generate/actions actions))
 
 (def ^:private GroupPermissionWarning
   [:map

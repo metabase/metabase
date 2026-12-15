@@ -479,6 +479,16 @@
                 (remove unwritable-field?)
                 (map field-implicit-parameter))])))
 
+(mu/defn table-row-key-parameter-ids :- [:map-of ::lib.schema.id/table :string]
+  "Returns a map of Table id -> the id of the parameter that identifies a row for an implicit action without a model,
+  for each of `table-ids` whose Table has exactly one usable primary key."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (into {}
+        (for [table (when (seq table-ids) (actions.db/tables-with-fields (vec table-ids)))
+              :let  [row-keys (filter ::pk? (map field-implicit-parameter (table-action-fields table)))]
+              :when (= 1 (count row-keys))]
+          [(:id table) (:id (first row-keys))])))
+
 (defn- select-actions-implicit-params [action implicit-parameters]
   (let [saved-params (m/index-by :id (:parameters action))
         action-kind  (keyword (:kind action))]
@@ -580,17 +590,23 @@
           (enrich-implicit-action action (table-id->db-id table-id) (table-id->params table-id) field-id->viz))
         action))))
 
+(mu/defn adhoc-actions :- [:sequential ::actions.schema/action.create]
+  "The ad-hoc `actions`, built without saving them: an implicit one with its parameters derived from its Table, and a
+  query one writing to the database of its query. Each has the `:collection_id` and `:model_id` its checks read, nil when
+  not given."
+  [actions :- [:sequential ::actions.schema/action.adhoc]]
+  (mapv (partial t2/instance :model/Action)
+        (enrich-actions-with-implicit-params
+         (for [action actions
+               :let   [action (merge {:collection_id nil, :model_id nil} action)]]
+           (if (implicit? action)
+             (merge {:visualization_settings {}} action)
+             (assoc action :database_id (get-in action [:dataset_query :database])))))))
+
 (mu/defn adhoc-action :- ::actions.schema/action.create
-  "The ad-hoc `action`, built without saving it: an implicit one with its parameters derived from its Table, and a query
-  one writing to the database of its query. It has the `:collection_id` and `:model_id` its checks read, nil when not
-  given."
+  "The ad-hoc `action`, built by [[adhoc-actions]]."
   [action :- ::actions.schema/action.adhoc]
-  (let [action (merge {:collection_id nil, :model_id nil} action)]
-    (t2/instance :model/Action
-                 (if (= :implicit (keyword (:type action)))
-                   (first (enrich-actions-with-implicit-params
-                           [(merge {:visualization_settings {}} action)]))
-                   (assoc action :database_id (get-in action [:dataset_query :database]))))))
+  (first (adhoc-actions [action])))
 
 (mu/defn select-actions :- [:maybe [:sequential ::actions.schema/action]]
   "Find actions with given options and generate implicit parameters for execution. Also adds the `:database_id` of the

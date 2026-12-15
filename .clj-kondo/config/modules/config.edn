@@ -4309,9 +4309,11 @@
            lib
            lib.be
            lib.schema
+           lib.types
            models
            permissions
            premium-features
+           query-processor
            remote-sync
            search
            serialization

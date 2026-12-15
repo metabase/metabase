@@ -351,6 +351,95 @@
 
 ;;; --------------------------------------------------- Generate ---------------------------------------------------
 
+(deftest generate-queries-test
+  (mt/with-premium-features #{:data-apps}
+    (let [mp       (mt/metadata-provider)
+          query    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                       (lib/aggregate (lib/count))
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :name))))
+          question {:name "venuesByName", :entity_id "VenuesByName123456789", :query query}
+          generate (fn [user status questions]
+                     (mt/user-http-request user :post status "ee/apps/generate/queries" {:queries questions}))]
+      (testing "a question is declared under its name, with its entity ID and typed result columns"
+        (is (= {:path     "src/metabase.queries.ts"
+                :contents (str "// Generated from the app's YAML files. Do not edit: change those and generate this file again.\n"
+                               "import { defineQuery } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                               "\n"
+                               "export const venuesByName = defineQuery({\n"
+                               "  entityId: \"VenuesByName123456789\",\n"
+                               "  columns: {\n"
+                               "    \"NAME\": { type: \"column\", name: \"NAME\", displayName: \"Name\", jsType: \"string\" },\n"
+                               "    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },\n"
+                               "  },\n"
+                               "});\n")}
+               (generate :crowberto 200 [question]))))
+      (testing "a column name is written as a string literal"
+        (let [named (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                   (lib/with-expression-name (lib/count) "a \"naïve\"\nname"))]
+          (is (= (str "    \"a \\\"naïve\\\"\\nname\": { type: \"column\", name: \"a \\\"naïve\\\"\\nname\","
+                      " displayName: \"a \\\"naïve\\\"\\nname\", jsType: \"number\" },")
+                 (nth (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query named)]))) 6)))))
+      (testing "a name that is no identifier is refused"
+        (doseq [export-name ["x = 1; evil" "venuesByName\n"]]
+          (is (=? {:specific-errors {:queries [{:name [(str "must be a JavaScript identifier, received: "
+                                                            (pr-str export-name))]}]}}
+                  (generate :crowberto 400 [(assoc question :name export-name)])))))
+      (testing "a name that is a reserved word is refused"
+        (is (=? {:specific-errors {:queries [{:name ["must not be a reserved word, received: \"default\""]}]}}
+                (generate :crowberto 400 [(assoc question :name "default")]))))
+      (testing "a name that two questions share is refused"
+        (is (=? {:specific-errors {:queries [#"(?s)must have distinct names, received: .*"]}}
+                (generate :crowberto 400 [question question]))))
+      (testing "only superusers can generate files"
+        (generate :rasta 403 [question])))))
+
+(deftest generate-actions-test
+  (mt/with-premium-features #{:data-apps}
+    (let [action   (fn [export-name kind]
+                     {:name export-name, :entity_id "CategoryAction1234567", :kind kind, :table_id (mt/id :categories)})
+          generate (fn [user status actions]
+                     (mt/user-http-request user :post status "ee/apps/generate/actions" {:actions actions}))]
+      (testing "an action is declared under its name, with its entity ID, its kind and typed parameters"
+        (is (= {:path     "src/metabase.actions.ts"
+                :contents (str "// Generated from the app's YAML files. Do not edit: change those and generate this file again.\n"
+                               "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                               "\n"
+                               "export const updateCategory = defineAction({\n"
+                               "  entityId: \"CategoryAction1234567\",\n"
+                               "  kind: \"row/update\",\n"
+                               "  parameters: {\n"
+                               "    \"id\": { jsType: \"number\", required: true },\n"
+                               "    \"name\": { jsType: \"string\", required: false },\n"
+                               "  },\n"
+                               "});\n"
+                               "\n"
+                               "export const createCategory = defineAction({\n"
+                               "  entityId: \"CategoryAction1234567\",\n"
+                               "  kind: \"row/create\",\n"
+                               "  parameters: {\n"
+                               "    \"name\": { jsType: \"string\", required: true },\n"
+                               "  },\n"
+                               "});\n"
+                               "\n"
+                               "export const deleteCategory = defineAction({\n"
+                               "  entityId: \"CategoryAction1234567\",\n"
+                               "  kind: \"row/delete\",\n"
+                               "  parameters: {\n"
+                               "    \"id\": { jsType: \"number\", required: true },\n"
+                               "  },\n"
+                               "});\n")}
+               (generate :crowberto 200 [(action "updateCategory" "row/update")
+                                         (action "createCategory" "row/create")
+                                         (action "deleteCategory" "row/delete")]))))
+      (testing "an unknown kind is refused"
+        (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
+                (generate :crowberto 400 [(action "upsertCategory" "row/upsert")]))))
+      (testing "an action on a table that does not exist is refused"
+        (is (= "The action updateCategory needs a table with exactly one primary key."
+               (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id Integer/MAX_VALUE)]))))
+      (testing "only superusers can generate files"
+        (generate :rasta 403 [(action "updateCategory" "row/update")])))))
+
 (deftest bundle-policy-and-revalidation-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
