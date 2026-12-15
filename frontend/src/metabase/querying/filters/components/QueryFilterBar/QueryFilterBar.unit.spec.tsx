@@ -601,6 +601,43 @@ describe("QueryFilterBar", () => {
         expect(await getStatsRequest()).toContain("Acme");
       });
 
+      it("keeps the stage of the only filter that is edited", async () => {
+        setupStats();
+        const emptyQuery = createAutoRunQuery();
+        const summarizedQuery = Lib.aggregateByCount(
+          Lib.breakout(
+            emptyQuery,
+            0,
+            columnFinder(emptyQuery, Lib.breakoutableColumns(emptyQuery, 0))(
+              "PRODUCTS",
+              "CATEGORY",
+            ),
+          ),
+          0,
+        );
+        const filterQuery = Lib.ensureFilterStage(summarizedQuery);
+        const query = Lib.filter(
+          filterQuery,
+          1,
+          Lib.stringFilterClause({
+            operator: "=",
+            column: columnFinder(
+              filterQuery,
+              Lib.filterableColumns(filterQuery, 1),
+            )("PRODUCTS", "CATEGORY"),
+            values: ["Gadget"],
+            options: {},
+          }),
+        );
+        await setup({ query });
+
+        await editPill(0);
+
+        const statsRequest = await getStatsRequest();
+        expect(statsRequest.match(/mbql\.stage\/mbql/g)).toHaveLength(2);
+        expect(statsRequest).not.toContain("Gadget");
+      });
+
       it("lets a value be picked before the stats arrive", async () => {
         setupAdhocStatsQueryEndpoint(() => new Promise<Dataset>(() => {}));
         const { getNewQuery } = await setup({

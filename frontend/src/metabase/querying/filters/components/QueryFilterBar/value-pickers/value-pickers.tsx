@@ -82,7 +82,7 @@ export const renderValuePicker = (
         <Box miw="20rem">
           <FieldValuesList
             {...props}
-            sourceQuery={
+            baseQuery={
               props.otherFilters
                 ? replaceStageFilters(query, stageIndex, props.otherFilters)
                 : query

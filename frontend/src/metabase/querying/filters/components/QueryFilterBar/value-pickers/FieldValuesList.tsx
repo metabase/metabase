@@ -61,7 +61,7 @@ type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
   canListValues: boolean;
   canSearchValues: boolean;
-  sourceQuery: Lib.Query;
+  baseQuery: Lib.Query;
   stageIndex: number;
 };
 
@@ -122,7 +122,7 @@ const useFieldValues = ({
 };
 
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, sourceQuery, stageIndex, onChange } = props;
+  const { parts, query, keys, baseQuery, stageIndex, onChange } = props;
   const {
     values,
     isLoading,
@@ -133,7 +133,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
   } = useFieldValues(props);
   const column = parts.column.value;
   const counts = useValueCounts({
-    query: sourceQuery,
+    query: baseQuery,
     stageIndex,
     column: canSelectAll && Lib.isColumnMetadata(column) ? column : null,
   });
