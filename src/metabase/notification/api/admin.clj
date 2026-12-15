@@ -41,7 +41,7 @@
 ;; String-literal constants — hoisted to avoid scattered raw strings
 ;; ---------------------------------------------------------------------------
 
-(def ^:private run-type-alert          "alert")
+(def ^:private run-types               ["alert" "subscription"])
 (def ^:private task-notification-send  "notification-send")
 (def ^:private task-channel-send       "channel-send")
 (def ^:private terminal-statuses       ["success" "failed" "abandoned"])
@@ -346,10 +346,10 @@
   "Up to `:result-limit` most-recent terminal alert TaskRuns for `notification-id`, newest first, as
   `::run-summary` maps. Attributed directly via `task_run.notification_id`."
   [notification-id & {:keys [result-limit] :or {result-limit 10}}]
-  (let [runs       (notification.db/terminal-alert-runs run-type-alert
-                                                        notification-id
-                                                        terminal-statuses
-                                                        result-limit)
+  (let [runs       (notification.db/terminal-alert-runs run-types
+                                                    notification-id
+                                                    terminal-statuses
+                                                    result-limit)
         failed-ids (into #{} (keep (fn [{:keys [id status]}]
                                      (when (#{:failed :abandoned} status) id))
                                    runs))
@@ -376,7 +376,7 @@
                         :status   (if (some #(= :failing (:status %)) channel-entries) :failing :successful)
                         :error    (some :error channel-entries)
                         :channels channel-entries}))))
-        (notification.db/channel-send-history-reducible run-type-alert
+        (notification.db/channel-send-history-reducible run-types
                                                         notification-id
                                                         task-channel-send)))
 
@@ -415,7 +415,7 @@
                         {:creator_id creator-id})))
 
 (defn- bulk-update!
-  "Apply `update-map` to all card-type notifications in `ids` in a single SQL update. Returns the
+  "Apply `update-map` to all card and dashboard notifications in `ids` in a single SQL update. Returns the
   hydrated before-state so the caller can drive post-commit side effects via
   [[notification-api/publish-notification-updates!]]."
   [update-map ids]
@@ -423,7 +423,7 @@
   ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
   (if (empty? ids)
     []
-    (let [before (-> (notification.db/card-notifications ids)
+    (let [before (-> (notification.db/admin-notifications ids)
                      models.notification/hydrate-notification
                      vec)]
       (models.notification/update-notifications! (mapv #(assoc update-map :id (:id %)) before))

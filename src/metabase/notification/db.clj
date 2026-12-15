@@ -100,12 +100,15 @@
    [:creator_active              {:optional true} [:maybe :boolean]]
    [:creatorless                 {:optional true} [:maybe :boolean]]
    [:card_id                     {:optional true} [:maybe ::lib.schema.id/card]]
+   [:dashboard_id                {:optional true} [:maybe ::lib.schema.id/dashboard]]
+   [:payload_type                {:optional true} [:maybe [:enum :notification/card :notification/dashboard]]]
    [:recipient_notification_ids  {:optional true} [:maybe [:or [:set ms/PositiveInt] [:sequential ms/PositiveInt]]]]
    [:channel                     {:optional true} [:maybe [:or :string [:sequential :string]]]]
    [:last_send_status            {:optional true} [:maybe [:enum :failing :successful]]]
    [:last_check_status           {:optional true} [:maybe [:enum :failing :successful]]]
    [:query                       {:optional true} [:maybe :string]]
-   [:sort_column                 {:optional true} [:maybe [:enum :id :last_send :last_check :card_name :creator_name :updated_at]]]
+   [:sort_column                 {:optional true} [:maybe [:enum :id :last_send :last_check :card_name :dashboard_name :creator_name
+                                                                  :updated_at]]]
    [:sort_direction              {:optional true} [:maybe [:enum :asc :desc]]]])
 
 ;;; --------------------------------------------- Notification ---------------------------------------------
@@ -192,10 +195,13 @@
   [notification-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/Notification :id [:in %]) notification-ids))
 
-(mu/defn card-notifications
-  "The card Notifications among `notification-ids`."
+(mu/defn admin-notifications
+  "The card and dashboard Notifications among `notification-ids`."
   [notification-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/Notification :id [:in %] :payload_type :notification/card) notification-ids))
+  (mdb/select-batched #(t2/select :model/Notification
+                                  :id [:in %]
+                                  :payload_type [:in [:notification/card :notification/dashboard]])
+                      notification-ids))
 
 (mu/defn active-card-notifications-for-cards
   "The active card Notifications attached to the Cards with `card-ids`."
@@ -603,15 +609,15 @@
   [:date-add [:now] (- admin-run-lookback-days) :day])
 
 (mu/defn terminal-alert-runs
-  "Up to `limit` TaskRuns of `run-type` for the Notification with `notification-id` that reached one of `statuses`
+  "Up to `limit` TaskRuns of `run-types` for the Notification with `notification-id` that reached one of `statuses`
   within the admin lookback window, newest first."
-  [run-type        :- :string
+  [run-types       :- [:sequential :string]
    notification-id :- ms/PositiveInt
    statuses        :- [:sequential :string]
    limit           :- ms/PositiveInt]
   (t2/select [:model/TaskRun :id :status :started_at]
              {:where    [:and
-                         [:= :run_type run-type]
+                         [:in :run_type run-types]
                          [:= :notification_id notification-id]
                          [:in :status statuses]
                          [:> :started_at (admin-lookback-cutoff)]]
@@ -619,10 +625,10 @@
               :limit    limit}))
 
 (mu/defn channel-send-history-reducible
-  "Reducible TaskHistory rows of `task` for the runs of `run-type` for the Notification with `notification-id`
+  "Reducible TaskHistory rows of `task` for the runs of `run-types` for the Notification with `notification-id`
   started within the admin lookback window, newest run first with `tr.id` as the tiebreaker so each run's rows stay
   adjacent, capped at 500 rows."
-  [run-type        :- :string
+  [run-types       :- [:sequential :string]
    notification-id :- ms/PositiveInt
    task            :- :string]
   (t2/reducible-select :model/TaskHistory
@@ -631,7 +637,7 @@
                         :from     [[(t2/table-name :model/TaskHistory) :th]]
                         :join     [[(t2/table-name :model/TaskRun) :tr] [:= :tr.id :th.run_id]]
                         :where    [:and
-                                   [:= :tr.run_type        run-type]
+                                   [:in :tr.run_type       run-types]
                                    [:= :tr.notification_id notification-id]
                                    [:= :th.task            task]
                                    [:> :tr.started_at      (admin-lookback-cutoff)]]
@@ -668,7 +674,7 @@
 
 ;;; --------------------------------------------- Admin listing ---------------------------------------------
 
-(def ^:private admin-run-type-alert "alert")
+(def ^:private admin-run-types ["alert" "subscription"])
 (def ^:private admin-task-channel-send "channel-send")
 (def ^:private admin-terminal-statuses ["success" "failed" "abandoned"])
 
@@ -685,7 +691,7 @@
                         :rn]]
               :from   [(t2/table-name :model/TaskRun)]
               :where  [:and
-                       [:= :run_type admin-run-type-alert]
+                       [:in :run_type admin-run-types]
                        [:is-not :notification_id nil]
                        [:in :status admin-terminal-statuses]
                        [:> :started_at lookback]]}
@@ -720,7 +726,7 @@
                         :rn]]
               :from   [[(t2/table-name :model/TaskRun) :tr2]]
               :where  [:and
-                       [:= :tr2.run_type admin-run-type-alert]
+                       [:in :tr2.run_type admin-run-types]
                        [:is-not :tr2.notification_id nil]
                        [:in :tr2.status admin-terminal-statuses]
                        [:> :tr2.started_at lookback]
@@ -737,12 +743,13 @@
   "Maps the public `sort_column` enum to the SQL expression used in `ORDER BY`. Uses raw expressions rather than the
   SELECT aliases because H2 does not resolve aliases inside expressions."
   []
-  {:id           :notification.id
-   :last_send    :ls.started_at
-   :last_check   :lc.started_at
-   :card_name    :c.name
-   :creator_name [:coalesce :cu.last_name :cu.first_name :cu.email]
-   :updated_at   :notification.updated_at})
+  {:id             :notification.id
+   :last_send      :ls.started_at
+   :last_check     :lc.started_at
+   :card_name      :c.name
+   :dashboard_name :d.name
+   :creator_name   [:coalesce :cu.last_name :cu.first_name :cu.email]
+   :updated_at     :notification.updated_at})
 
 (defn- admin-channel-exists
   [channels]
@@ -760,12 +767,13 @@
   (let [wildcard (funnysql.util/like-substring query)]
     [:or
      [:like [:lower :c.name]        wildcard]
+     [:like [:lower :d.name]        wildcard]
      [:like [:lower :cu.first_name] wildcard]
      [:like [:lower :cu.last_name]  wildcard]
      [:like [:lower :cu.email]      wildcard]]))
 
 (defn- admin-list-where-clauses
-  [{:keys [active creator_id creator_active creatorless card_id recipient_notification_ids channel
+  [{:keys [active creator_id creator_active creatorless card_id dashboard_id recipient_notification_ids channel
            last_send_status last_check_status query]}]
   (keep
    identity
@@ -777,6 +785,7 @@
       [:and [:is-not :notification.creator_id nil] [:= :cu.is_active true]])
     (when creator_id    [:= :notification.creator_id creator_id])
     (when card_id       [:= :nc.card_id card_id])
+    (when dashboard_id  [:= :nd.dashboard_id dashboard_id])
     (when (seq channel) (admin-channel-exists channel))
     (when last_send_status
       (case last_send_status
@@ -795,7 +804,7 @@
     (when-not (str/blank? query) (admin-query-where-clause query))]))
 
 (defn- admin-base-list-query
-  [{:keys [skip-run-joins?] :as filters}]
+  [{:keys [skip-run-joins? payload_type] :as filters}]
   (let [lookback (admin-lookback-cutoff)]
     (reduce
      sql.helpers/where
@@ -807,6 +816,7 @@
                                :notification.payload_type
                                :notification.payload_id
                                [:c.name                                           :card_name]
+                               [:d.name                                           :dashboard_name]
                                [:cu.is_active                                     :creator_is_active]
                                [[:coalesce :cu.last_name :cu.first_name :cu.email] :creator_name]]
                         (not skip-run-joins?)
@@ -818,12 +828,22 @@
                                [:ls.has_failure                                   :ls_has_failure]]))
               :from   [[(t2/table-name :model/Notification) :notification]]
               :where  [:and
-                       [:= :notification.payload_type "notification/card"]
+                       (if payload_type
+                         [:= :notification.payload_type (u/qualified-name payload_type)]
+                         [:in :notification.payload_type ["notification/card" "notification/dashboard"]])
                        [:is-not :notification.payload_id nil]]}
 
        true
-       (-> (sql.helpers/left-join [(t2/table-name :model/NotificationCard) :nc] [:= :nc.id :notification.payload_id])
+       (-> (sql.helpers/left-join [(t2/table-name :model/NotificationCard) :nc]
+                                  [:and
+                                   [:= :nc.id :notification.payload_id]
+                                   [:= :notification.payload_type "notification/card"]])
            (sql.helpers/left-join [(t2/table-name :model/Card) :c]        [:= :c.id :nc.card_id])
+           (sql.helpers/left-join [(t2/table-name :model/NotificationDashboard) :nd]
+                                  [:and
+                                   [:= :nd.id :notification.payload_id]
+                                   [:= :notification.payload_type "notification/dashboard"]])
+           (sql.helpers/left-join [(t2/table-name :model/Dashboard) :d]   [:= :d.id :nd.dashboard_id])
            (sql.helpers/left-join [(t2/table-name :model/User) :cu]         [:= :cu.id :notification.creator_id]))
 
        (not skip-run-joins?)
