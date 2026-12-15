@@ -34,9 +34,11 @@
 ;;; ------------------------------------------------ Disclosure decisions ------------------------------------------------
 
 (defn- test-setting?
-  "Whether `setting` is defined by a test helper, so it exists only in tests."
-  [{:keys [namespace]}]
-  (str/starts-with? (str namespace) "metabase.test."))
+  "Whether `setting` is defined by a test helper or a test namespace, so it exists only in tests."
+  [{setting-ns :namespace}]
+  (let [setting-ns (str setting-ns)]
+    (or (str/starts-with? setting-ns "metabase.test.")
+        (str/ends-with? setting-ns "-test"))))
 
 (defn- text-settings
   "The names of the registered settings that the tool reads, that hold text or JSON and that are not `:sensitive?`."
