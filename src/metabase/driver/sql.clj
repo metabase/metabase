@@ -169,7 +169,7 @@
   - The connection uses `default-schema`. The stored value can be older than `details`.
 
   Workspaces refuse SQL with a name that may be a table of another schema. The default, false, keeps that refusal."
-  {:added "0.66.0" :arglists '([driver details default-schema])}
+  {:added "0.67.0" :arglists '([driver details default-schema])}
   (fn [driver _details _default-schema] (driver/dispatch-on-initialized-driver driver))
   :hierarchy #'driver/hierarchy)
 
