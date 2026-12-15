@@ -232,3 +232,14 @@
           (testing "the main app's Table is as it was"
             (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
                     (user-table table-id)))))))))
+
+(deftest default-segment-change-skips-publication-check-test
+  (mt/with-temp [:model/Table      {table-id :id :as table} {}
+                 :model/Segment    {segment-id :id}         {:table_id table-id}
+                 :model/Collection {collection-id :id}      {}]
+    (table-user-settings/upsert-table-user-settings! table {:caveats "c"})
+    ;; A settings row that is in a Collection without being published, which only a write that skips the model can make.
+    (t2/update! :metabase_table_user_settings :table_id table-id {:is_published false :collection_id collection-id})
+    (testing "a change of the default segment does not check the publication the change leaves as it is"
+      (table-user-settings/upsert-table-user-settings! table {:default_segment_id segment-id})
+      (is (= segment-id (t2/select-one-fn :default_segment_id :model/TableUserSettings :table_id table-id))))))
