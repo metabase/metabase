@@ -32,8 +32,7 @@
 (mu/defn- with-dimensions :- ::lib.schema.metadata/metric
   "`metric` as its readers see it, with its dimension list under `:dimensions` and `:dimension-mappings`: its curated
   list resolved against the columns of its query, or its default list when it has no curated list (see
-  [[metabase.lib-metric.dimension.jvm/metric-dimensions]]). A list stored in the earlier format is read as the
-  curated list it converts to, which goes under `:curated-dimensions`."
+  [[metabase.lib-metric.dimension.jvm/metric-dimensions]])."
   [metadata-provider :- ::lib.metadata.protocols/cached-metadata-provider-with-cache
    metric            :- ::lib.schema.metadata/metric]
   ;; Computed once for each provider, so every reader of the metric from one provider sees the same list.
@@ -45,7 +44,6 @@
 (mu/defn- without-dimensions :- ::lib.schema.metadata/metric
   "`metric` with no dimension list: for a reader that uses none."
   [metric :- ::lib.schema.metadata/metric]
-  ;; The row may hold a list in the earlier format, which no reader uses as it is.
   (assoc metric :dimensions nil, :dimension-mappings nil))
 
 (defn- fetch-metrics

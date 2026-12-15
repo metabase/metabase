@@ -776,7 +776,7 @@
         listed (m/find-first #(= test-id (:id %))
                              (mt/user-http-request :crowberto :get 200 "ee/action-test" :action-id action-id))]
     {:can-run  [(:can_run one) (:can_run listed)]
-     :refusals [(:error-code (:database_refusal one)) (:error-code (:database_refusal listed))]
+     :refusals [(:error_code (:database_refusal one)) (:error_code (:database_refusal listed))]
      :run      (:error-code (mt/user-http-request :crowberto :post (str "ee/action-test/" test-id "/run")))}))
 
 (defn- refused

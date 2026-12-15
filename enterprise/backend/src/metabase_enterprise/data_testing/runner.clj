@@ -641,14 +641,15 @@
     nil))
 
 (mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]
-  "The refusal that [[check-database]] throws for `subject-type` and `db-id`, as a message and an `:error-code`, or nil."
+  "The refusal that [[check-database]] throws for `subject-type` and `db-id`, as a message and an `:error_code`, or nil."
   [subject-type :- ::data-testing.subject/subject-type
    db-id        :- ::lib.schema.id/database]
   (try
     (check-database subject-type db-id)
     (catch clojure.lang.ExceptionInfo e
-      (or (run-refusal subject-type e)
-          (throw e)))))
+      (if-let [{:keys [message error-code]} (run-refusal subject-type e)]
+        {:message message :error_code error-code :database_id db-id}
+        (throw e)))))
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and

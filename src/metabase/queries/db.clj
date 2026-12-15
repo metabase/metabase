@@ -677,7 +677,8 @@
 
 (mu/defn stale-card-items
   "The listing columns of the Cards with `card-ids`, with the hydrations the stale content page shows. `:type` is read
-  to label each Card, and the columns after it are there for the Card schema upgrade, not for the listing."
+  to label each Card and `:dataset_query` to tell whether it is fully parameterized. `:result_metadata` and
+  `:card_schema` are there for the Card schema upgrade, not for the listing."
   [card-ids :- [:set ::lib.schema.id/card]]
   (-> (mdb/select-batched
        (fn [card-ids]
@@ -698,8 +699,6 @@
                      :type
                      :entity_id
                      :result_metadata
-                     :dimensions
-                     :dimension_mappings
                      :last_used_at
                      [^:allow-subquery
                       {:select   [:status]
@@ -831,14 +830,12 @@
                            :card.id
                            :card.database_id
                            :card.display
+                           :card.type
+                           :card.entity_id
                            :card.card_schema
                            ;; required alongside :card_schema for the Card schema upgrade
-                           :card.type
-                           :card.dimensions
-                           :card.dimension_mappings
                            :card.result_metadata
                            :card.dataset_query
-                           :card.entity_id
                            :card.visualization_settings
                            [:dashboard.id :dashboard_id]
                            [:dashboard.name :dashboard_name]

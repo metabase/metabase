@@ -348,7 +348,12 @@ export function provideSourceReplacementRunListTags(
 export function provideTransformTestTags(
   test: TransformTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("transform-test", test.id)];
+  return [idTag("transform-test", test.id), ...provideDataTestDatabaseTags()];
+}
+
+// `database_refusal` and `can_run` depend on how the test's database is configured
+function provideDataTestDatabaseTags(): TagDescription<EnterpriseTagType>[] {
+  return [listTag("database")];
 }
 
 export function provideTransformTestListTags(
@@ -363,7 +368,11 @@ export function provideTransformTestListTags(
 export function provideCardTestTags(
   test: CardTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("card-test", test.id), idTag("card", test.card_id)];
+  return [
+    idTag("card-test", test.id),
+    idTag("card", test.card_id),
+    ...provideDataTestDatabaseTags(),
+  ];
 }
 
 export function provideCardTestListTags(
@@ -375,7 +384,11 @@ export function provideCardTestListTags(
 export function provideSegmentTestTags(
   test: SegmentTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("segment-test", test.id), idTag("segment", test.segment_id)];
+  return [
+    idTag("segment-test", test.id),
+    idTag("segment", test.segment_id),
+    ...provideDataTestDatabaseTags(),
+  ];
 }
 
 export function provideSegmentTestListTags(
@@ -387,7 +400,11 @@ export function provideSegmentTestListTags(
 export function provideActionTestTags(
   test: ActionTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("action-test", test.id), idTag("action", test.action_id)];
+  return [
+    idTag("action-test", test.id),
+    idTag("action", test.action_id),
+    ...provideDataTestDatabaseTags(),
+  ];
 }
 
 export function provideActionTestListTags(
@@ -399,7 +416,11 @@ export function provideActionTestListTags(
 export function provideMeasureTestTags(
   test: MeasureTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("measure-test", test.id), idTag("measure", test.measure_id)];
+  return [
+    idTag("measure-test", test.id),
+    idTag("measure", test.measure_id),
+    ...provideDataTestDatabaseTags(),
+  ];
 }
 
 export function provideMeasureTestListTags(
