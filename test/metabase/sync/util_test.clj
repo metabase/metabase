@@ -540,13 +540,17 @@
       (is (nil? (ThreadContext/get "mb-db-id"))))))
 
 (deftest sync-error-log-context-test
-  (mt/with-temp [:model/Database {db-id :id} {:name "Toucans", :engine :h2, :details (:details (mt/db)), :is_full_sync true}]
+  (mt/with-temp [:model/Database {db-id :id} {:name         "Toucans"
+                                              :engine       :h2
+                                              :details      (:details (mt/db))
+                                              :is_full_sync true}]
     (doseq [[label sync!]      {"scheduled sync"    #(#'task.sync-databases/sync-and-analyze-database*! db-id)
                                 "manual sync"       #(#'task.sync-database/sync-database! db-id)
                                 "field values scan" #(sync/update-field-values! db-id)}
             [make-error level] [[#(java.net.ConnectException. ^String %) Level/WARN]
                                 [#(Exception. ^String %) Level/ERROR]]]
-      (testing (format "a %s whose driver cannot open its connection logs the error at %s with its database" label level)
+      (testing (format "a %s whose driver cannot open its connection logs the error at %s with its database"
+                       label level)
         (let [marker (str "sync-error-log-context-test " (random-uuid))]
           (with-redefs [driver/sync-in-context (fn [& _] (throw (make-error marker)))]
             (is (thrown-with-msg? Exception (re-pattern marker) (sync!))))
