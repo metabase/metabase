@@ -89,7 +89,7 @@
    :entity_id              ms/NanoIdString
    :slug                   ::slug
    :name                   ::name
-   :allowed_hosts          ::allowed-hosts
+   :allowed_hosts          [:schema {:default []} ::allowed-hosts]
    :bundle_path            ::bundle-path
    :bundle                 ::bundle
    :bundle_hash            :string
@@ -97,7 +97,7 @@
    :created_at             ms/TemporalInstant
    :updated_at             ms/TemporalInstant
    :description            ::description
-   :version                ::version
+   :version                [:schema {:default 1} ::version]
    :resource_collection_id ms/PositiveInt
    :serdes/meta            ::models.schema/external-meta
    :collection             ::lib.schema.id/collection
@@ -177,6 +177,6 @@
   [:schema {:registry lib.schema.id/external-registry}
    (models.schema/map-of
     properties
-    {:required [:entity_id :slug :name :path]
+    {:required [:entity_id :slug :name :path :version :allowed_hosts]
      :optional [:serdes/meta :collection]
-     :non-nil  [:allowed_hosts :description :version :serdes/resources]})])
+     :non-nil  [:description :serdes/resources]})])
