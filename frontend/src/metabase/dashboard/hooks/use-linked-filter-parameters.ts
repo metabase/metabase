@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { getValuePopulatedParameters } from "metabase-lib/v1/parameters/utils/parameter-values";
 
 export function useLinkedFilterParameters() {
-  const { parameters, parameterValues } = useDashboardContext();
+  const { parameters, parameterValues } = useDashboardStableContext();
 
   return useMemo(
     () => getValuePopulatedParameters({ parameters, values: parameterValues }),

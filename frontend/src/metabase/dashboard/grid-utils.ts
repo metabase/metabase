@@ -50,12 +50,12 @@ export function getLayoutForDashCard(
   };
 }
 
-export function getVisibleCards(
-  cards: BaseDashboardCard[],
+export function getVisibleCards<T extends BaseDashboardCard>(
+  cards: T[],
   visibleCardIds: Set<number>,
   isEditing: boolean,
   selectedTabId: DashboardTabId | null,
-) {
+): T[] {
   const tabCards = cards.filter(
     (card) =>
       !selectedTabId ||

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import DashboardS from "metabase/css/dashboard.module.css";
 import { DashboardHeader } from "metabase/dashboard/components/DashboardHeader";
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { getIsHeaderVisible } from "metabase/dashboard/selectors";
 import { useDashboardTimelines } from "metabase/dashboard/timeline-events";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
@@ -40,7 +40,7 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
     isSharing,
     selectedTabId,
     sidebar,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
 
   const hasDockedSidebar = isSharing || sidebar.name === SIDEBAR_NAME.events;
 

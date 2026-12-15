@@ -1,5 +1,6 @@
 import cx from "classnames";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { shallowEqual } from "react-redux";
 import { useMount, useUpdateEffect } from "react-use";
 
 import { isActionCard } from "metabase/actions/utils";
@@ -14,8 +15,12 @@ import {
   getNewCardUrlFromDashboard,
 } from "metabase/dashboard/actions";
 import { DASHBOARD_SLOW_TIMEOUT } from "metabase/dashboard/constants";
-import { useDashboardContext } from "metabase/dashboard/context";
-import { getDashcardData, getDashcardHref } from "metabase/dashboard/selectors";
+import { useDashboardStableContext } from "metabase/dashboard/context";
+import {
+  getDashcardData,
+  getDashcardHref,
+  getSlowCards,
+} from "metabase/dashboard/selectors";
 import {
   getDashcardGoalSourcesScope,
   getDashcardResultsError,
@@ -103,6 +108,8 @@ export interface DashCardProps {
   ) => void;
 }
 
+const EMPTY_SLOW_CARDS: Record<number, boolean> = {};
+
 function DashCardInner({
   dashcard,
   isMobile,
@@ -122,13 +129,12 @@ function DashCardInner({
 }: DashCardProps) {
   const {
     dashboard,
-    slowCards,
     isEditing,
     isEditingParameter,
     navigateToNewCardFromDashboard,
     reportAutoScrolledToDashcard,
     isGuestEmbed,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
 
   const dashcardData = useSelector((state) =>
     getDashcardData(state, dashcard.id),
@@ -185,6 +191,22 @@ function DashCardInner({
     }
     return [mainCard];
   }, [mainCard, dashcard]);
+
+  // Subscribe only to slowness flags for this dashcard's own card(s) so one slow
+  // card does not re-render every other card on the dashboard.
+  const slowCards = useSelector((state) => {
+    const allSlowCards = getSlowCards(state);
+    let result: Record<number, boolean> | null = null;
+    for (const card of cards) {
+      if (card.id != null && allSlowCards[card.id]) {
+        if (!result) {
+          result = {};
+        }
+        result[card.id] = true;
+      }
+    }
+    return result ?? EMPTY_SLOW_CARDS;
+  }, shallowEqual);
 
   const series: DashCardSeries = useMemo(() => {
     return cards.map((card) => {

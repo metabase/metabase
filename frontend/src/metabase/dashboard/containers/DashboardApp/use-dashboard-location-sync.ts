@@ -1,4 +1,4 @@
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useLocationSync } from "metabase/dashboard/hooks";
 import type { RefreshPeriod } from "metabase/dashboard/types";
 import type { Location } from "metabase/router";
@@ -13,7 +13,7 @@ export const useDashboardLocationSync = ({
     onRefreshPeriodChange,
     isFullscreen,
     onFullscreenChange,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
 
   useLocationSync<RefreshPeriod>({
     key: "refresh",

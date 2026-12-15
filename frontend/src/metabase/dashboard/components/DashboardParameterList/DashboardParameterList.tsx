@@ -7,7 +7,7 @@ import {
   setParameterValue,
   setParameterValueToDefault,
 } from "metabase/dashboard/actions";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useLinkedFilterParameters } from "metabase/dashboard/hooks";
 import { ParametersList } from "metabase/parameters/components/ParametersList";
 import { useDispatch } from "metabase/redux";
@@ -50,7 +50,7 @@ export const DashboardParameterList = forwardRef<
     isEditing,
     dashboard,
     hideParameters,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
   const linkedFilterParameters = useLinkedFilterParameters();
 
   return (

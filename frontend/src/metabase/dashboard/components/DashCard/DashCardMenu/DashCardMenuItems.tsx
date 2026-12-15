@@ -3,7 +3,7 @@ import { t } from "ttag";
 
 import { canDownloadResults } from "metabase/common/utils/dataset";
 import { editQuestion, openEventsSidebar } from "metabase/dashboard/actions";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { transformSdkQuestion } from "metabase/embedding-sdk/lib/transform-question";
 import type {
   DashCardMenuItem,
@@ -44,7 +44,7 @@ export const DashCardMenuItems = ({
       question: Question,
       mode: "query" | "view" | "notebook" = "notebook",
     ) => dispatch(editQuestion(question, mode)),
-  } = useDashboardContext();
+  } = useDashboardStableContext();
   // Unjustified type cast. FIXME
   const dashcardMenuItems = dashcardMenu as
     | DashboardCardCustomMenuItem

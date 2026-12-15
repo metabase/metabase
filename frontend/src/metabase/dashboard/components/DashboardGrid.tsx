@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
 import type { ComponentType, ForwardedRef } from "react";
-import { Component, forwardRef } from "react";
-import type { ConnectedProps } from "react-redux";
+import { Component, forwardRef, useMemo } from "react";
+import { type ConnectedProps, shallowEqual } from "react-redux";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -18,9 +18,12 @@ import {
 } from "metabase/common/components/Pickers/QuestionPicker";
 import { ContentViewportContext } from "metabase/common/context/ContentViewportContext";
 import DashboardS from "metabase/css/dashboard.module.css";
-import { getVisibleCardIds } from "metabase/dashboard/utils";
+import {
+  getVisibleCardIds,
+  isHideEmptyDashCard,
+} from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
-import { connect } from "metabase/redux";
+import { connect, useSelector } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
 import { Box, Flex, type FlexProps } from "metabase/ui";
@@ -40,6 +43,8 @@ import type {
   BaseDashboardCard,
   Card,
   CardId,
+  DashCardDataMap,
+  DashCardId,
   Dashboard,
   DashboardCard,
   DashboardTabId,
@@ -59,7 +64,10 @@ import {
   showClickBehaviorSidebar,
   trashDashboardQuestion,
 } from "../actions";
-import { type DashboardContextReturned, useDashboardContext } from "../context";
+import {
+  type DashboardContextReturned,
+  useDashboardStableContext,
+} from "../context";
 import {
   getInitialCardSizes,
   getLayoutForDashCard,
@@ -74,6 +82,24 @@ import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
 import { GridLayout } from "./grid/GridLayout";
 
+const EMPTY_DASHCARD_IDS: DashCardId[] = [];
+const EMPTY_DASHCARD_DATA: DashCardDataMap = {};
+
+function areSetsEqual(a: Set<number>, b: Set<number>): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const item of a) {
+    if (!b.has(item)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 type GridBreakpoint = "desktop" | "mobile";
 
 type ExplicitSizeProps = {
@@ -82,6 +108,7 @@ type ExplicitSizeProps = {
 
 interface DashboardGridInnerState {
   visibleCardIds: Set<number>;
+  visibleCards: DashboardCard[];
   initialCardSizes: { [key: string]: { w: number; h: number } };
   layouts: {
     desktop: ReactGridLayout.Layout[];
@@ -107,7 +134,6 @@ type LastProps = {
 
 const mapStateToProps = (state: State) => ({
   dashcards: getDashcards(state),
-  dashcardData: getDashcardDataMap(state),
 });
 
 const mapDispatchToProps = {
@@ -136,10 +162,10 @@ export type DashboardGridProps = {
 
 type DashboardGridContext = {
   dashboard: NonNullable<DashboardContextReturned["dashboard"]>;
+  dashcardData: DashCardDataMap;
 } & Pick<
   DashboardContextReturned,
   | "selectedTabId"
-  | "slowCards"
   | "isEditing"
   | "isEditingParameter"
   | "isFullscreen"
@@ -172,9 +198,15 @@ class DashboardGridInner extends Component<
   constructor(props: DashboardGridInnerProps, context: unknown) {
     super(props, context);
 
-    const visibleCardIds = getVisibleCardIds(
+    const visibleCardIds = !props.isEditing
+      ? getVisibleCardIds(props.dashboard.dashcards, props.dashcardData)
+      : new Set(props.dashboard.dashcards.map((card) => card.id));
+
+    const visibleCards = getVisibleCards(
       props.dashboard.dashcards,
-      props.dashcardData,
+      visibleCardIds,
+      props.isEditing,
+      props.selectedTabId,
     );
 
     const initialCardSizes = getInitialCardSizes(
@@ -184,14 +216,12 @@ class DashboardGridInner extends Component<
 
     this.state = {
       visibleCardIds,
+      visibleCards,
       dashcardCountByCardId: this.getDashcardCountByCardId(
         props.dashboard.dashcards,
       ),
       initialCardSizes,
-      layouts: getLayouts(
-        props.dashboard.dashcards,
-        this.state?.initialCardSizes,
-      ),
+      layouts: getLayouts(visibleCards, this.state?.initialCardSizes),
       replaceCardModalDashCard: null,
       isDragging: false,
       _lastProps: {
@@ -202,30 +232,39 @@ class DashboardGridInner extends Component<
     };
   }
 
-  componentDidUpdate(prevProps: DashboardGridInnerProps) {
-    if (prevProps.dashboard.dashcards !== this.props.dashboard.dashcards) {
-      this.setState({
-        dashcardCountByCardId: this.getDashcardCountByCardId(
-          this.props.dashboard.dashcards,
-        ),
-      });
-    }
-  }
-
   static getDerivedStateFromProps(
     nextProps: DashboardGridInnerProps,
     state: DashboardGridInnerState,
-  ): Partial<DashboardGridInnerState> {
+  ): Partial<DashboardGridInnerState> | null {
     const { dashboard, dashcardData, isEditing, selectedTabId } = nextProps;
     const lastProps = state._lastProps;
 
-    const visibleCardIds = !isEditing
+    const nextVisibleCardIds = !isEditing
       ? getVisibleCardIds(
           dashboard.dashcards,
           dashcardData,
           state.visibleCardIds,
         )
       : new Set(dashboard.dashcards.map((card) => card.id));
+
+    const visibleIdsChanged = !areSetsEqual(
+      nextVisibleCardIds,
+      state.visibleCardIds,
+    );
+    const dashcardsChanged =
+      !lastProps || lastProps.dashboard.dashcards !== dashboard.dashcards;
+    const propsChanged =
+      dashcardsChanged ||
+      lastProps.isEditing !== isEditing ||
+      lastProps.selectedTabId !== selectedTabId;
+
+    if (!visibleIdsChanged && !propsChanged) {
+      return null;
+    }
+
+    const visibleCardIds = visibleIdsChanged
+      ? nextVisibleCardIds
+      : state.visibleCardIds;
 
     const visibleCards = getVisibleCards(
       dashboard.dashcards,
@@ -234,18 +273,9 @@ class DashboardGridInner extends Component<
       selectedTabId,
     );
 
-    const lastVisibleCards = lastProps?.dashboard?.dashcards
-      ? getVisibleCards(
-          lastProps.dashboard.dashcards,
-          state.visibleCardIds,
-          lastProps.isEditing,
-          lastProps.selectedTabId,
-        )
-      : [];
-
     const hasVisibleDashcardsChanged = !_.isEqual(
       visibleCards,
-      lastVisibleCards,
+      state.visibleCards,
     );
 
     const initialCardSizes =
@@ -255,8 +285,16 @@ class DashboardGridInner extends Component<
 
     return {
       visibleCardIds,
+      visibleCards: hasVisibleDashcardsChanged
+        ? visibleCards
+        : state.visibleCards,
+      dashcardCountByCardId: dashcardsChanged
+        ? _.countBy(dashboard.dashcards, "card_id")
+        : state.dashcardCountByCardId,
       initialCardSizes,
-      layouts: getLayouts(visibleCards, state.initialCardSizes),
+      layouts: hasVisibleDashcardsChanged
+        ? getLayouts(visibleCards, state.initialCardSizes)
+        : state.layouts,
       _lastProps: {
         dashboard,
         isEditing,
@@ -610,6 +648,47 @@ class DashboardGridInner extends Component<
     );
   };
 
+  private _gridItemRendererCache: {
+    deps: readonly unknown[];
+    fn: (params: {
+      item: DashboardCard;
+      breakpoint: GridBreakpoint;
+      gridItemWidth: number;
+      totalNumGridCols: number;
+    }) => React.ReactNode;
+  } | null = null;
+
+  getGridItemRenderer() {
+    const deps = [
+      this.props.isEditing,
+      this.props.autoScrollToDashcardId,
+      this.props.clickBehaviorSidebarDashcard,
+      this.props.onUpdateDashCardVisualizationSettings,
+      this.props.onReplaceAllDashCardVisualizationSettings,
+      this.props.showClickBehaviorSidebar,
+      this.state.dashcardCountByCardId,
+    ];
+
+    if (
+      this._gridItemRendererCache &&
+      this._gridItemRendererCache.deps.every(
+        (dep, index) => dep === deps[index],
+      )
+    ) {
+      return this._gridItemRendererCache.fn;
+    }
+
+    const fn = (params: {
+      item: DashboardCard;
+      breakpoint: GridBreakpoint;
+      gridItemWidth: number;
+      totalNumGridCols: number;
+    }) => this.renderGridItem(params);
+
+    this._gridItemRendererCache = { deps, fn };
+    return fn;
+  }
+
   renderGrid() {
     const { width } = this.props;
     const { layouts, visualizerModalStatus } = this.state;
@@ -636,8 +715,8 @@ class DashboardGridInner extends Component<
         onDragStop={this.onDragStop}
         isEditing={this.isEditingLayout && !visualizerModalStatus}
         compactType="vertical"
-        items={this.getVisibleCards()}
-        itemRenderer={this.renderGridItem}
+        items={this.state.visibleCards}
+        itemRenderer={this.getGridItemRenderer()}
       />
     );
   }
@@ -700,7 +779,6 @@ const DashboardGrid = forwardRef<
   const {
     dashboard,
     selectedTabId,
-    slowCards,
     isEditing = false,
     isEditingParameter = false,
     isFullscreen,
@@ -713,7 +791,33 @@ const DashboardGrid = forwardRef<
     onChangeLocation,
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
+
+  const hideEmptyDashcardIds = useMemo(() => {
+    if (isEditing || !dashboard) {
+      return EMPTY_DASHCARD_IDS;
+    }
+    const ids = dashboard.dashcards
+      .filter(isHideEmptyDashCard)
+      .map((dc) => dc.id);
+    return ids.length > 0 ? ids : EMPTY_DASHCARD_IDS;
+  }, [dashboard, isEditing]);
+
+  // Only subscribe to dashcardData entries for cards with `card.hide_empty`,
+  // so completing ordinary cards does not re-render DashboardGrid / GridLayout.
+  const hideEmptyDashcardData = useSelector((state) => {
+    if (hideEmptyDashcardIds.length === 0) {
+      return EMPTY_DASHCARD_DATA;
+    }
+    const dataMap = getDashcardDataMap(state);
+    const subset: DashCardDataMap = {};
+    for (const id of hideEmptyDashcardIds) {
+      if (id in dataMap) {
+        subset[id] = dataMap[id];
+      }
+    }
+    return subset;
+  }, shallowEqual);
 
   if (!dashboard) {
     return null;
@@ -723,8 +827,8 @@ const DashboardGrid = forwardRef<
     <DashboardGridInner
       width={width}
       dashboard={dashboard}
+      dashcardData={hideEmptyDashcardData}
       selectedTabId={selectedTabId}
-      slowCards={slowCards}
       isEditing={isEditing}
       isEditingParameter={isEditingParameter}
       isFullscreen={isFullscreen}

@@ -153,9 +153,17 @@ export function GridLayout<T extends { id: number | null }>(
     };
   }, [cols, gridWidth, rowHeight, margin]);
 
+  const layoutById = useMemo(() => {
+    const map = new Map<string, ReactGridLayout.Layout>();
+    for (const itemLayout of layout) {
+      map.set(String(itemLayout.i), itemLayout);
+    }
+    return map;
+  }, [layout]);
+
   const renderItem = useCallback(
     (item: T) => {
-      const itemLayout = layout.find((l) => String(l.i) === String(item.id));
+      const itemLayout = layoutById.get(String(item.id));
       if (!itemLayout) {
         return null;
       }
@@ -169,7 +177,7 @@ export function GridLayout<T extends { id: number | null }>(
         totalNumGridCols: cols,
       });
     },
-    [layout, cellSize, itemRenderer, currentBreakpoint, cols],
+    [layoutById, cellSize, itemRenderer, currentBreakpoint, cols],
   );
 
   const height = useMemo(() => {

@@ -9,7 +9,8 @@ import { useSelector } from "metabase/redux";
 import { Loader } from "metabase/ui";
 import type { DashboardCard } from "metabase-types/api";
 
-import { useDashboardContext } from "../../../context";
+import { useDashboardStableContext } from "../../../context";
+import { getIsLoadingWithoutCards } from "../../../selectors";
 import {
   DashboardGridConnected,
   type DashboardGridProps,
@@ -31,10 +32,10 @@ export const Grid = ({
     selectedTabId,
     isEditing,
     onRefreshPeriodChange,
-    isLoadingWithoutCards,
     onAddQuestion,
     isEditableDashboard,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
+  const isLoadingWithoutCards = useSelector(getIsLoadingWithoutCards);
 
   const currentTabDashcards = useMemo(() => {
     if (!dashboard || !Array.isArray(dashboard.dashcards)) {
