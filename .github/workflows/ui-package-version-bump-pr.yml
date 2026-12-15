@@ -44,7 +44,7 @@ jobs:
           fi
           {
             printf '## Request submitted\n\n'
-            printf -- '- Repository: `%s`\n- Run ID: `%s`\n- Attempt: `%s`\n- Bump: `%s`\n- Source commit: `%s`\n\n' \
+            printf -- "- Repository: \`%s\`\n- Run ID: \`%s\`\n- Attempt: \`%s\`\n- Bump: \`%s\`\n- Source commit: \`%s\`\n\n" \
               "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BUMP" "$GITHUB_SHA"
             printf 'Find this run ID and attempt in the [release task list](%s). Submission does not mean a pull request exists.\n\n' "$TASK_LIST_URL"
             printf 'If no matching task appears, give the run ID and attempt to the platform owner before retrying. The request may still be waiting for an active task to finish.\n'
