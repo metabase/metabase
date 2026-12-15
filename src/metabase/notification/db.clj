@@ -322,6 +322,38 @@
     (t2/delete! :model/NotificationDashboardCard :notification_dashboard_id [:in (vec chunk)]))
   nil)
 
+(mu/defn dashboard-notification-ids-for-dashboards
+  "The IDs of the dashboard Notifications attached to the Dashboards with `dashboard-ids`."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (if (seq dashboard-ids)
+    (mdb/select-batched-set #(t2/select-pks-set :model/Notification
+                                                :payload_type :notification/dashboard
+                                                :payload_id [:in ^:allow-subquery {:select [:id]
+                                                                                   :from   [(t2/table-name :model/NotificationDashboard)]
+                                                                                   :where  [:in :dashboard_id %]}]) dashboard-ids)
+    #{}))
+
+(mu/defn delete-notification-dashboard-cards-for-dashcards!
+  "Delete the NotificationDashboardCards of the DashboardCards with `dashcard-ids`, in one statement per partition of ids,
+  logging them to the change log first, and return the number deleted."
+  [dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [chunk]
+                     (change-log/log-rows! :model/NotificationDashboardCard :delete :dashboard_card_id [:in chunk])
+                     (t2/delete! :model/NotificationDashboardCard :dashboard_card_id [:in chunk]))
+                   dashcard-ids))
+
+(mu/defn log-notification-dashboard-cards-in-tabs!
+  "Log to the change log the deletion of the NotificationDashboardCards of the DashboardCards on the DashboardTabs with
+  `tab-ids`, which the delete of the tabs deletes with them."
+  [tab-ids :- [:sequential ms/PositiveInt]]
+  (doseq [chunk (partition-all mdb/delete-partition-size tab-ids)]
+    (change-log/log-rows! :model/NotificationDashboardCard :delete
+                          :dashboard_card_id [:in ^:allow-subquery {:select [:id]
+                                                                    :from   [(t2/table-name :model/DashboardCard)]
+                                                                    :where  [:in :dashboard_tab_id (vec chunk)]}]))
+  nil)
+
 (mu/defn delete-notification-dashboards-for-notifications!
   "Delete the NotificationDashboards that are the payloads of the dashboard Notifications with `notification-ids`, in
   one statement per partition of ids, returning the number deleted. The database deletes their NotificationDashboardCards

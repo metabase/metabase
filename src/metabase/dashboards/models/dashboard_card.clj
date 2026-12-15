@@ -16,6 +16,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as notification.models]
    [metabase.parameters.core :as parameters]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.pulse.models.pulse :as pulse]
@@ -544,9 +545,11 @@
            (partition-all app-db/create-partition-size rows)))))
 
 (defn- delete-dashboard-card-batch!
-  "Delete the DashboardCards with `ids`, one batch of a call, with their PulseCards and DashboardCardSeries."
+  "Delete the DashboardCards with `ids`, one batch of a call, with their PulseCards, NotificationDashboardCards and
+  DashboardCardSeries."
   [ids]
   (pulse/delete-pulse-cards-for-dashcards! ids)
+  (notification.models/delete-notification-dashboard-cards-for-dashcards! ids)
   (dashboards.db/delete-dashcards! ids))
 
 (mu/defn delete-dashboard-cards! :- :nil

@@ -896,6 +896,7 @@
            lib.be
            lib.schema
            models
+           notification
            parameters
            parameters.schema
            permissions
