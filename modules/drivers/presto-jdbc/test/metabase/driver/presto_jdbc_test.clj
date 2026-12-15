@@ -25,9 +25,9 @@
    [toucan2.core :as t2])
   (:import
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
-   (java.io File UncheckedIOException)
+   (java.io File)
    (java.net InetSocketAddress)
-   (java.sql DriverManager SQLException SQLTimeoutException SQLTransientConnectionException)
+   (java.sql DriverManager SQLException SQLTimeoutException)
    (java.util Properties)))
 
 (set! *warn-on-reflection* true)
@@ -306,111 +306,56 @@
       (finally
         (.stop server 0)))))
 
-(defn- do-with-presto-probe!
-  [{:keys [prepare-response execute-response cleanup-response]
-    :or   {prepare-response {:columns [], :updateType "PREPARE"}
-           cleanup-response {:columns [], :updateType "DEALLOCATE"}}}
-   f]
-  (let [listings        (atom #{})
-        executed-probes (atom #{})]
-    (do-with-presto-http!
-     (fn [_base _exchange sql]
-       (let [[command arg statement] (str/split sql #"\s+" 4)
-             listing? (or (str/starts-with? sql "SHOW TABLES")
-                          (and (= command "EXECUTE") (contains? @listings arg)))]
-         (when (and (= command "PREPARE") (str/includes? sql "SHOW TABLES"))
-           (swap! listings conj arg))
-         (cond
-           (and (= command "PREPARE") (not (contains? @listings arg)))
-           prepare-response
+(defn- presto-error
+  [code error-name error-type]
+  {:stats {:state "FAILED"}
+   :error {:message   (str "Probe failed with " error-name)
+           :errorCode code
+           :errorName error-name
+           :errorType error-type}})
 
-           (and (= command "EXECUTE") (not listing?))
-           (do (swap! executed-probes conj arg)
-               execute-response)
+(defn- describe-database-with-probe-response!
+  "Run `describe-database` against a stub Presto that lists one table, `probed`, and answers its SELECT probe with
+  `probe-response`."
+  [probe-response]
+  (do-with-presto-http!
+   (fn [_base _exchange sql]
+     (cond
+       (str/starts-with? sql "SHOW TABLES")
+       {:columns [{:name "Table", :type "varchar", :typeSignature {:rawType "varchar", :arguments []}}]
+        :data    [["probed"]]}
 
-           (and (= command "DEALLOCATE") (contains? @executed-probes statement))
-           cleanup-response
+       (str/starts-with? sql "SELECT")
+       probe-response
 
-           listing?
-           {:columns [{:name "Table", :type "varchar", :typeSignature {:rawType "varchar", :arguments []}}]
-            :data    [["readable"]]}
+       :else
+       {:columns [], :updateType "PREPARE"}))
+   (fn [port]
+     (mt/with-temp [:model/Database db {:engine  :presto-jdbc
+                                        :details {:host    "127.0.0.1"
+                                                  :port    port
+                                                  :user    "test"
+                                                  :ssl     false
+                                                  :catalog "test_data"
+                                                  :schema  "default"}}]
+       (:tables (driver/describe-database :presto-jdbc (driver.u/ensure-lib-database db)))))))
 
-           :else
-           {:columns [], :updateType "PREPARE"})))
-     (fn [port]
-       (mt/with-temp [:model/Database db {:engine  :presto-jdbc
-                                          :details {:host    "127.0.0.1"
-                                                    :port    port
-                                                    :user    "test"
-                                                    :ssl     false
-                                                    :catalog "test_data"
-                                                    :schema  "default"}}]
-         (mt/with-db db
-           (mt/with-temp [:model/Table table {:db_id  (:id db)
-                                              :schema "default"
-                                              :name   "readable"
-                                              :active true}]
-             (f db table))))))))
-
-(deftest sync-preserves-tables-on-probe-transport-error-test
+(deftest describe-database-probe-errors-test
   (mt/test-driver :presto-jdbc
-    (do-with-presto-probe!
-     {:cleanup-response 502}
-     (fn [db table]
-       (doseq [[mode sync!] [["metadata sync" sync/sync-db-metadata!]
-                             ["full sync" sync/sync-database!]]]
-         (testing mode
-           (let [error (try
-                         (sync! (:id db))
-                         nil
-                         (catch SQLTransientConnectionException e e))
-                 cause (some-> error ex-cause)]
-             (is (instance? SQLTransientConnectionException error))
-             (is (instance? UncheckedIOException (some-> cause ex-cause)))
-             (is (= 1 (some-> ^Throwable cause .getSuppressed alength)))
-             (is (true? (t2/select-one-fn :active :model/Table :id (:id table)))))))))))
-
-(deftest sync-preserves-tables-when-probe-cleanup-fails-test
-  (mt/test-driver :presto-jdbc
-    (do-with-presto-probe!
-     {:execute-response {:columns [{:name "_", :type "boolean", :typeSignature {:rawType "boolean", :arguments []}}]
-                         :data    []}
-      :cleanup-response {:stats {:state "FAILED"}
-                         :error {:message   "Could not deallocate probe statement"
-                                 :errorCode 65536
-                                 :errorName "GENERIC_INTERNAL_ERROR"
-                                 :errorType "INTERNAL_ERROR"}}}
-     (fn [db table]
-       (let [result (sync/sync-db-metadata! (:id db))
-             cause  (when (instance? Throwable result) (ex-cause result))]
-         (is (= 65536 (when (instance? SQLException cause) (.getErrorCode ^SQLException cause))))
-         (is (str/includes? (if (instance? Throwable result) (ex-message result) "")
-                            "Could not deallocate probe statement"))
-         (is (true? (t2/select-one-fn :active :model/Table :id (:id table)))))))))
-
-(deftest sync-preserves-tables-on-presto-probe-error-test
-  (mt/test-driver :presto-jdbc
-    (doseq [[scenario responses expected]
-            [["gateway failure" {:prepare-response 502} "statusCode=502"]
-             ["internal server error"
-              {:execute-response {:stats {:state "FAILED"}
-                                  :error {:message   "Internal Presto probe error"
-                                          :errorCode 65536
-                                          :errorName "GENERIC_INTERNAL_ERROR"
-                                          :errorType "INTERNAL_ERROR"}}}
-              "Internal Presto probe error"]]]
-      (testing scenario
-        (do-with-presto-probe!
-         responses
-         (fn [db table]
-           (let [result (try
-                          (sync/sync-db-metadata! (:id db))
-                          (catch SQLTransientConnectionException e e))]
-             (is (instance? SQLException result))
-             (is (some #(str/includes? (ex-message %) expected)
-                       (when (instance? Throwable result)
-                         (take-while some? (iterate ex-cause result)))))
-             (is (true? (t2/select-one-fn :active :model/Table :id (:id table)))))))))))
+    (testing "A probe error that shows the table can't be read drops the table"
+      (doseq [[code error-name] [[1 "SYNTAX_ERROR"]
+                                 [4 "PERMISSION_DENIED"]]]
+        (testing error-name
+          (is (= #{}
+                 (describe-database-with-probe-response! (presto-error code error-name "USER_ERROR")))))))
+    (testing "Any other probe error keeps the table"
+      (doseq [[scenario response] [["gateway failure" 502]
+                                   ["internal error" (presto-error 65536 "GENERIC_INTERNAL_ERROR" "INTERNAL_ERROR")]
+                                   ["full queue" (presto-error 131074 "QUERY_QUEUE_FULL" "INSUFFICIENT_RESOURCES")]
+                                   ["time limit" (presto-error 131075 "EXCEEDED_TIME_LIMIT" "INSUFFICIENT_RESOURCES")]]]
+        (testing scenario
+          (is (= #{{:name "probed", :schema "default"}}
+                 (describe-database-with-probe-response! response))))))))
 
 (deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
