@@ -43,14 +43,6 @@
   [_model k rows]
   (mi/assoc-each rows k (boolean (can-access?))))
 
-(def run-types
-  "Valid run types."
-  #{:subscription :alert :sync :fingerprint})
-
-(def entity-types
-  "Valid entity types for task runs."
-  #{:database :card :dashboard})
-
 (def ^:private entity-type->names-fn
   {:database  task-history.db/database-names-by-id
    :card      task-history.db/card-names-by-id
