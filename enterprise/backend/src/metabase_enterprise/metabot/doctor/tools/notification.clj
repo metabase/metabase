@@ -242,10 +242,12 @@
 
 (defn- subscription-lines
   "A dashboard subscription and its channels. `webhooks` maps the id of each webhook channel to the channel."
-  [webhooks {subscription-name :name, dashboard-id :dashboard_id, skip-if-empty? :skip_if_empty
-             :keys [id archived channels]}]
+  [webhooks {subscription-name :name, dashboard-id :dashboard_id, dashboard-name :dashboard_name
+             skip-if-empty? :skip_if_empty :keys [id archived channels]}]
   (cons (str "- " (quoted-name subscription-name) " (subscription id " id ")"
-             (if dashboard-id (str " on dashboard id " dashboard-id) ", with no dashboard")
+             (if dashboard-id
+               (str " on dashboard " (quoted-name dashboard-name) " (id " dashboard-id ")")
+               ", with no dashboard")
              (when archived ", archived")
              (when skip-if-empty?
                (str ", skips empty results: it leaves out the questions with no results, and sends nothing when "
@@ -328,22 +330,23 @@
 (defn- alerts-and-subscriptions
   "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
   [query]
-  (let [query         (u/trimmed-string query)
-        webhooks      (into {} (comp (filter #(= :channel/http (:type %))) (map (juxt :id identity)))
-                            (models.channel/channels))
-        subscriptions (cond->> (concat (models.pulse/retrieve-pulses {:archived? false})
-                                       (models.pulse/retrieve-pulses {:archived? true}))
-                        query (filter #(matches? query [(:id %) (:dashboard_id %)] [(:name %)])))
-        alerts        (cond->> (sort-by :id (notification.api/list-notifications
-                                             {:payload_type     :notification/card
-                                              :include_inactive true}))
-                        query (filter #(matches? query [(:id %) (-> % :payload :card :id)]
-                                                 [(-> % :payload :card :name)])))]
+  (let [query           (u/trimmed-string query)
+        webhooks        (into {} (comp (filter #(= :channel/http (:type %))) (map (juxt :id identity)))
+                              (models.channel/channels))
+        subscriptions   (cond->> (concat (models.pulse/retrieve-pulses {:archived? false :dashboard-name? true})
+                                         (models.pulse/retrieve-pulses {:archived? true :dashboard-name? true}))
+                          query (filter #(matches? query [(:id %) (:dashboard_id %)]
+                                                   [(:name %) (:dashboard_name %)])))
+        alerts          (cond->> (sort-by :id (notification.api/list-notifications
+                                               {:payload_type     :notification/card
+                                                :include_inactive true}))
+                          query (filter #(matches? query [(:id %) (-> % :payload :card :id)]
+                                                   [(-> % :payload :card :name)])))]
     (str/join
      "\n"
      (concat
-      (section "Dashboard subscriptions, the archived ones last" subscriptions (partial subscription-lines webhooks)
-               query)
+      (section "Dashboard subscriptions, the archived ones last" subscriptions
+               (partial subscription-lines webhooks) query)
       (section "Alerts on questions" alerts (partial alert-lines webhooks) query)
       alerts-and-subscriptions-notes))))
 
@@ -360,9 +363,9 @@
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:query {:optional true}
-                    [:maybe [:string {:description (str "The name or the id of a subscription, the id of an alert, "
-                                                        "the name or the id of the question of an alert, or the id "
-                                                        "of a dashboard. Only those that match are listed.")}]]]]})
+                    [:maybe [:string {:description (str "The name or the id of a subscription or of its dashboard, "
+                                                        "the id of an alert, or the name or the id of the question of "
+                                                        "an alert. Only those that match are listed.")}]]]]})
   (handle [_ {:keys [query]} _ctx]
     (doctor.common/tool-output (alerts-and-subscriptions query))))
 

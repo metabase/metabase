@@ -245,7 +245,8 @@
       (testing (str "it gives the subscription, its dashboard and each channel with its state, its schedule in the "
                     "report time zone and its recipients")
         (is (str/includes? out (str "- " (quoting/quoted "Puffin report") " (subscription id " pulse-id
-                                    ") on dashboard id " dash-id ", skips empty results: it leaves out the "
+                                    ") on dashboard " (quoting/quoted "Puffin dashboard") " (id " dash-id
+                                    "), skips empty results: it leaves out the "
                                     "questions with no results, and sends nothing when all of them have none\n"
                                     "  - email, on, schedule: Run daily at 8 AM America/New_York "
                                     "(cron `0 0 8 * * ? *`), "
@@ -260,9 +261,12 @@
                                       " \\(channel id " hook-id "\\), on, schedule: [^\\n]+\\n"))
                      out))
         (is (not (str/includes? out "0 email addresses"))))
+      (testing "the name of its dashboard finds a subscription"
+        (is (str/includes? (setup-out "puffin DASHBOARD") (str "(subscription id " pulse-id ")"))))
       (testing "an archived subscription is listed last, as archived"
         (is (str/includes? out (str "- " (quoting/quoted "Puffin report old") " (subscription id "
-                                    archived-id ") on dashboard id " dash-id ", archived\n  - no channels")))
+                                    archived-id ") on dashboard " (quoting/quoted "Puffin dashboard") " (id " dash-id
+                                    "), archived\n  - no channels")))
         (is (< (str/index-of out (str "(subscription id " pulse-id ")"))
                (str/index-of out (str "(subscription id " archived-id ")"))))))))
 
