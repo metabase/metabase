@@ -1110,6 +1110,45 @@ describe("request comparison rules", () => {
     },
   );
 
+  it.each([
+    ['arg ? { ...arg, q: "kept" } : { q: "kept" }', "unverified"],
+    ['!arg ? { q: "kept" } : { ...arg, q: "kept" }', "unverified"],
+    ['arg ? { q: "kept" } : { q: "other" }', "compatible"],
+  ])(
+    "should check both branches of conditional params %s",
+    (params, status) => {
+      const results = check({
+        frontend,
+        backend: operation({ query: "query: {q: string}" }),
+        endpoint: request(
+          "Record<string, string> | null",
+          `arg => ({ url: "/api/user", params: ${params} })`,
+        ),
+      });
+      expect(resultFor(results, "request.query")?.status).toBe(status);
+    },
+  );
+
+  it.each([
+    ["const count = NaN", "mismatch"],
+    [
+      "const limit = Number.POSITIVE_INFINITY; const count = -limit",
+      "mismatch",
+    ],
+    ["let count = NaN; count = 2", "compatible"],
+    ["const NaN = 2; const count = NaN", "compatible"],
+  ])("should follow immutable numeric query values in %s", (setup, status) => {
+    const results = check({
+      frontend,
+      backend: operation({ query: "query: {count: number}" }),
+      endpoint: request(
+        "void",
+        `() => { ${setup}; return {url: "/api/user", params: {count}}; }`,
+      ),
+    });
+    expect(resultFor(results, "request.query")?.status).toBe(status);
+  });
+
   it("should leave query keys copied from a GET body typed any unverified", () => {
     const results = check({
       frontend,
@@ -1451,6 +1490,30 @@ describe("request comparison rules", () => {
         }),
         endpoint: request(
           argumentType,
+          `name => \`/api/user/\${${expression}}\``,
+        ),
+      });
+      expect(resultFor(results, "request.path.0")?.status).toBe(status);
+    },
+  );
+
+  it.each([
+    ["name", "`id-${number}`", "unverified"],
+    ["name", "`id-${number}` | `user-${string}`", "unverified"],
+    ["name", "`id-${string}` | `user-${number}`", "compatible"],
+    ["encodeURIComponent(name)", "`id-${number}`", "compatible"],
+    ["name", "`id-${string}`", "compatible"],
+  ])(
+    "should check numeric template text in %s against %s after URL parsing",
+    (expression, schema, status) => {
+      const results = check({
+        frontend,
+        backend: operation({
+          url: "/api/user/{name}",
+          path: `path: {name: ${schema}}`,
+        }),
+        endpoint: request(
+          "`id-${number}`",
           `name => \`/api/user/\${${expression}}\``,
         ),
       });

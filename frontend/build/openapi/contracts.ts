@@ -749,7 +749,7 @@ function hasUnverifiedPathText(
       }
       // TypeScript accepts whitespace as numeric template text. It can disappear in a URL.
       if (
-        types.some((part) => part.flags & ts.TypeFlags.Number) &&
+        hasNumericPlaceholder(type) &&
         !texts.some((text) => /[^.\s]/.test(text))
       ) {
         return true;
@@ -772,6 +772,36 @@ function hasUnverifiedPathText(
         ts.TypeFlags.Unknown |
         ts.TypeFlags.TypeParameter)) !==
     0
+  );
+}
+
+function hasNumericPlaceholder(type: ts.Type): boolean {
+  if (type.isIntersection()) {
+    return type.types.some(hasNumericPlaceholder);
+  }
+  if (isStringMappingType(type)) {
+    return hasNumericPlaceholder(type.type);
+  }
+  return (
+    isTemplateLiteralType(type) &&
+    type.types.some((part) => part.flags & ts.TypeFlags.Number)
+  );
+}
+
+// A fixed prefix keeps the segment in place even if a tab was the entire
+// numeric part. The remaining text must still fit the backend schema.
+function mayLoseRequiredNumber(
+  checker: ts.TypeChecker,
+  types: ts.Type[],
+  expected: ts.Type,
+): boolean {
+  const alternatives = unionMembers(checker, expected).filter(
+    (target) => !hasNumericPlaceholder(target),
+  );
+  return types.some(
+    (type) =>
+      hasNumericPlaceholder(type) &&
+      !alternatives.some((target) => checker.isTypeAssignableTo(type, target)),
   );
 }
 
@@ -798,18 +828,27 @@ function pathParameterVerdict(
             }
           : compareShape(context, "request", location, value, expected, node),
       );
-  if (
-    verdicts.every((verdict) => verdict.status === "compatible") &&
-    parameter.values.some(
-      (value) =>
-        value.kind === "type" &&
-        hasUnverifiedPathText(value.type, parameter.encoded),
-    )
-  ) {
+  if (verdicts.some((verdict) => verdict.status !== "compatible")) {
+    return combineVerdicts(verdicts, parameter.notes);
+  }
+  const types = parameter.values.flatMap((value) =>
+    value.kind === "type" ? unionMembers(context.checker, value.type) : [],
+  );
+  if (types.some((type) => hasUnverifiedPathText(type, parameter.encoded))) {
     verdicts.push({
       status: "unverified",
       diagnostics: [
         `$: ${parameter.source} may contain text that changes the route, so the checker cannot verify that it stays in one path segment`,
+      ],
+    });
+  } else if (
+    !parameter.encoded &&
+    mayLoseRequiredNumber(context.checker, types, expected)
+  ) {
+    verdicts.push({
+      status: "unverified",
+      diagnostics: [
+        `$: ${parameter.source} may contain only whitespace in a numeric placeholder, which URL parsing can remove`,
       ],
     });
   }

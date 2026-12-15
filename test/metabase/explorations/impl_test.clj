@@ -482,6 +482,20 @@
           (finally
             (t2/update! :model/Field :id tax-field-id {:visibility_type :normal})))))))
 
+(deftest catalog-metrics-leaves-out-orphaned-dimensions-test
+  (testing "the catalog leaves out a curated dimension whose column is gone, and lists the others"
+    (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders count"
+                                                :type          :metric
+                                                :dataset_query (count-metric-query :orders)}]
+      (metrics.tu/store-default-dimensions! metric-id)
+      (let [[orphan & others] (metrics.tu/curated-dimensions metric-id)]
+        (metrics.tu/store-curated-dimensions! metric-id (into [(assoc orphan :column "NO_SUCH_COLUMN")] others))
+        (is (= (set (map :id others))
+               (into #{}
+                     (comp (mapcat :dimensions) (map :id))
+                     (mt/with-test-user :crowberto
+                       (#'explorations.impl/catalog-metrics {:metric-ids [metric-id]})))))))))
+
 ;;; ------------------------------------------ exploration-data ------------------------------------------
 
 (def ^:private threshold-source {:source 3})
@@ -521,9 +535,9 @@
         (lib/aggregate (lib/count)))))
 
 (defn- wipe-dimensions!
-  "Make sure a metric row stores no dimensions, bypassing Card transforms/hooks."
+  "Make sure a metric row stores no dimension list, bypassing Card transforms/hooks."
   [metric-id]
-  (t2/update! (t2/table-name :model/Card) :id metric-id {:dimensions nil :dimension_mappings nil}))
+  (t2/update! (t2/table-name :model/Card) :id metric-id {:curated_dimensions nil}))
 
 (deftest exploration-data-computes-default-dimensions-test
   (testing "a metric on an MBQL model that stores no dimensions gets its default ones on read, and stores none"
@@ -542,7 +556,10 @@
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
           (is (seq (:dimension_ids mine))
               "response includes the computed dimensions")
-          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+          (is (= {:curated_dimensions               nil
+                  :dimensions_for_downgrade         nil
+                  :dimension_mappings_for_downgrade nil}
+                 (metrics.tu/stored-dimension-list (:id metric)))
               "the computed dimensions are not stored"))))))
 
 (deftest exploration-data-computes-default-dimensions-sql-model-test
@@ -567,7 +584,10 @@
           (is (= #{"ID" "NAME" "CATEGORY_ID"}
                  (into #{} (map :name) (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
               "the default dimensions match the model's result_metadata columns")
-          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+          (is (= {:curated_dimensions               nil
+                  :dimensions_for_downgrade         nil
+                  :dimension_mappings_for_downgrade nil}
+                 (metrics.tu/stored-dimension-list (:id metric)))
               "the computed dimensions are not stored"))))))
 
 (deftest exploration-data-uncomputable-metric-does-not-break-test
@@ -588,7 +608,10 @@
                 mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
             (is (some? mine) "metric still appears in the response")
             (is (empty? (:dimension_ids mine)))
-            (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+            (is (= {:curated_dimensions               nil
+                    :dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil}
+                   (metrics.tu/stored-dimension-list (:id metric)))
                 "nothing is stored, and a later read computes the dimensions again")))))))
 
 ;;; --------------------------------------- metric search matching ---------------------------------------

@@ -222,7 +222,8 @@
   (->> cards
        (m/distinct-by :collection_id)
        interesting-mix
-       (keep (comp xrays.db/collection :collection_id))
+       ;; A card in the root collection has no collection_id: there is no Collection to look up.
+       (keep #(some-> % :collection_id xrays.db/collection))
        filter-visible))
 
 (defn related-metric

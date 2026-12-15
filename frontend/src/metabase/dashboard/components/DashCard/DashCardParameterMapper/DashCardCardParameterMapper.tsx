@@ -197,7 +197,7 @@ export function DashCardCardParameterMapper({
                 fw="bold"
                 fz="sm"
                 lh={1}
-                color="text-secondary"
+                c="text-secondary"
               >{t`Auto-connected`}</Text>
             </Flex>
           );

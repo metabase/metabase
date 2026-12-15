@@ -95,6 +95,22 @@
   :type       :boolean
   :default    true)
 
+(defsetting expand-official-collections-in-nav
+  (deferred-tru "User preference for whether the ''Official collections'' section of the nav is expanded.")
+  :user-local :only
+  :export?    false
+  :visibility :authenticated
+  :type       :boolean
+  :default    true)
+
+(defsetting expand-data-apps-in-nav
+  (deferred-tru "User preference for whether the ''Data apps'' section of the nav is expanded.")
+  :user-local :only
+  :export?    false
+  :visibility :authenticated
+  :type       :boolean
+  :default    true)
+
 (defsetting browse-filter-only-verified-models
   (deferred-tru "User preference for whether the ''Browse models'' page should be filtered to show only verified or curated models.")
   :user-local :only

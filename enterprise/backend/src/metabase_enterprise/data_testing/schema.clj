@@ -179,6 +179,10 @@
          [:updated_at ms/TemporalInstant]]
         fixture-fields))
 
+(mr/def ::stored-test-fixture
+  "A TestFixture row as the app DB holds it, with its rows under `:fixture_rows`."
+  (-> ::test-fixture (mut/dissoc :rows) (mut/assoc :fixture_rows ::fixture-row-list)))
+
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
   [:map {:closed true}
@@ -562,49 +566,87 @@
    [:total  :int]])
 
 (mr/def ::transform-test.response
-  "A transform test as the read endpoints return it, with its newest run."
+  "A transform test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a transform what `::card-test.response` says they mean for a card."
   [:merge
    ::transform-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::card-test.response
-  "A card test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
-  permissions that a run needs, the card is not archived, and the user may read the test fixtures that the inputs
-  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the card reads."
+  "A card test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`.
+  `database_refusal` is nil, or the refusal that every run on the card's Database gets for how the Database is
+  configured. `can_run` is whether the current user has the permissions that a run needs, the card is not archived,
+  `database_refusal` is nil, and the user may read the test fixtures that the inputs name, all of which exist. A run
+  of a test with `can_run` true can still be refused for other reasons, such as a default login that may change a
+  table, or an input that lacks a column the card reads."
   [:merge
    ::card-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::action-test.response
-  "An action test as the read endpoints return it, with its newest run."
+  "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a
+  database with actions turned off, and `can_run` is also false for an action that is not a query action."
   [:merge
    ::action-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::segment-test.response
-  "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
-  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
-  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the segment reads."
+  "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a segment what `::card-test.response` says they mean for a card."
   [:merge
    ::segment-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with its newest run and `can_run`. `can_run` means for a measure
-  what `::segment-test.response` says it means for a segment."
+  "A measure test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a measure what `::card-test.response` says they mean for a card."
   [:merge
    ::measure-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
+
+(def ^:private graph-node-creator
+  "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
+  [:creator {:optional true} [:maybe :metabase.users.schema/user]])
+
+(def ^:private graph-node-last-run
+  "The newest run that the dependency graph hydrates onto a saved test, as a `:map` entry."
+  [:last_run {:optional true} [:maybe ::data-test-run]])
+
+(mr/def ::saved-test.graph-node
+  "A saved test of any subject type as the dependency graph reads it: some of its columns, with its creator and its
+  newest run when hydrated."
+  (into [:or]
+        (map (fn [row-schema]
+               [:merge row-schema [:map {:closed true} graph-node-creator graph-node-last-run]]))
+        [::transform-test ::card-test ::action-test ::segment-test ::measure-test]))
+
+(mr/def ::test-fixture.graph-node
+  "A test fixture as the dependency graph reads it: its `:id` and some of its other columns, with its creator when
+  hydrated."
+  (into [:map {:closed true}
+         [:id         ms/PositiveInt]
+         [:format     {:optional true} fixture-format]
+         [:created_at {:optional true} ms/TemporalInstant]
+         [:updated_at {:optional true} ms/TemporalInstant]
+         graph-node-creator]
+        (map (fn [[k schema]] [k {:optional true} schema]))
+        fixture-fields))
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
@@ -734,6 +776,14 @@
    [:status       ::status]
    [:expectations [:sequential ::expectation-result]]
    [:tables       (ms/string-keyed-map :string)]])
+
+(mr/def ::database-refusal
+  "The refusal that every run of a test on a Database gets from the app-DB checks of the Database: the message, and the
+  `:error_code` naming the refusal."
+  [:map {:closed true}
+   [:message     :string]
+   [:error_code  :string]
+   [:database_id ::lib.schema.id/database]])
 
 (mr/def ::run-refusal
   "A run refused after it started: the message, and the `:error-code` naming the refusal."

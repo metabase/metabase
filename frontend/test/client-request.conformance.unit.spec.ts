@@ -798,6 +798,40 @@ describe("modelClientRequest against the real API client", () => {
       projected({ query: "unverified" }),
     ],
     [
+      "should send keys hidden by a conditional dictionary spread",
+      {
+        endpoint:
+          '{ query: (arg: Record<string, string> | null) => ({ url: "/api/x", params: arg ? { ...arg, q: "kept" } : { q: "kept" } }) }',
+        argument: '{ extra: "sent" }',
+      },
+      sentRequest({
+        query: [
+          ["extra", "sent"],
+          ["q", "kept"],
+        ],
+      }),
+      projected({ query: "unverified" }),
+    ],
+    [
+      "should send NaN through a shorthand property as text",
+      {
+        endpoint:
+          '{ query: () => { const count = NaN; return {url: "/api/x", params: {count}}; } }',
+        argument: "undefined",
+      },
+      sentRequest({ query: [["count", "NaN"]] }),
+      projected({ query: [{ count: ['"NaN"'] }] }),
+    ],
+    [
+      "should strip a tab accepted by a numeric template type from the URL",
+      {
+        endpoint: "{ query: (name: `id-${number}`) => `/api/x/${name}` }",
+        argument: '"id-\\t"',
+      },
+      sentRequest({ path: "/api/x/id-" }),
+      projected({ path: "/api/x/{param}", parameters: [["`id-${number}`"]] }),
+    ],
+    [
       "should keep literal query values and skip an empty list",
       {
         endpoint:

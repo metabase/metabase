@@ -6,6 +6,7 @@
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.macros.defendpoint.params :as params]
    [metabase.api.open-api]
@@ -162,6 +163,11 @@
         schema                        (if (= :maybe (mc/type schema))
                                         (mc/deref-all (first (mc/children schema)))
                                         schema)
+        hidden-keys                   (when (= :map (mc/type schema))
+                                        (for [[k entry] (mc/entries schema)
+                                              :when (:openapi/hidden (mc/properties entry))]
+                                          k))
+        schema                        (reduce mut/dissoc schema hidden-keys)
         {:keys [properties required]} (mjs-collect-definitions schema)
         required                      (set required)]
     (for [[k param-schema] properties

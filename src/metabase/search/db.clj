@@ -1,4 +1,4 @@
-(ns metabase.search.db
+(ns ^{:instrument/args true} metabase.search.db
   "Application database queries for the search module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (connection and transaction handling still use `toucan2.core`)."
   (:require
@@ -301,11 +301,18 @@
   (t2/delete! table))
 
 (mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
+  "Delete the rows of the search index `table` for `model` and `model-ids`.
+  Rows are found first and deleted by primary key. On MySQL and MariaDB, a delete by `(model, model_id)` that matches
+  no row locks the gap where the row would be until the transaction ends, so concurrent index writers deadlock."
   [table      :- [:or :keyword :string]
    model      :- [:or :keyword :string]
    model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [batch]
+                     (if-let [row-ids (seq (t2/select-fn-vec :id table :model model :model_id [:in batch]))]
+                       (t2/delete! table :id [:in row-ids])
+                       0))
+                   model-ids))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
@@ -532,12 +539,8 @@
 (mu/defn card-result-metadata
   "A map of Card id to result metadata for the Cards with `card-ids`.
 
-  SELECTs `report_card` directly instead of `:model/Card`, so the `:card_schema` read-time upgrade stays out of it.
-  Naming a schema-governed column on the model arms the whole upgrade chain, and the upgrade to 24 recomputes a
-  legacy metric's entire dimension set from its query — several app-db round trips per row, to produce columns
-  search never looks at. What search wants is the stored result metadata, so all that is needed from the model is
-  its `:out` transform, applied here. (The upgrade to 22 also strips `:ident` keys left by an abandoned experiment;
-  a stale one reaching a search payload is harmless.)"
+  SELECTs `report_card` directly instead of `:model/Card`, so the model's after-select stays out of it. What search
+  wants is the stored result metadata, so all that is needed from the model is its `:out` transform, applied here."
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [result-metadata-out (:out mi/transform-result-metadata)]
     (into {}

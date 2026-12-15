@@ -50,6 +50,12 @@ function spreadLosesKeys(
   );
 }
 
+function valueSymbol(checker: ts.TypeChecker, name: ts.Identifier) {
+  return ts.isShorthandPropertyAssignment(name.parent)
+    ? checker.getShorthandAssignmentValueSymbol(name.parent)
+    : checker.getSymbolAtLocation(name);
+}
+
 export function unresolvedKeys(
   checker: ts.TypeChecker,
   expression: ts.Expression,
@@ -60,6 +66,12 @@ export function unresolvedKeys(
     return undefined;
   }
   seen.add(expression);
+  if (ts.isConditionalExpression(expression)) {
+    return (
+      unresolvedKeys(checker, expression.whenTrue, seen) ??
+      unresolvedKeys(checker, expression.whenFalse, seen)
+    );
+  }
   if (ts.isObjectLiteralExpression(expression)) {
     for (const property of expression.properties) {
       if (ts.isSpreadAssignment(property)) {
@@ -77,10 +89,7 @@ export function unresolvedKeys(
   if (!ts.isIdentifier(expression)) {
     return undefined;
   }
-  const symbol = ts.isShorthandPropertyAssignment(expression.parent)
-    ? checker.getShorthandAssignmentValueSymbol(expression.parent)
-    : checker.getSymbolAtLocation(expression);
-  const declaration = symbol?.valueDeclaration;
+  const declaration = valueSymbol(checker, expression)?.valueDeclaration;
   if (
     declaration &&
     ts.isVariableDeclaration(declaration) &&
@@ -325,8 +334,13 @@ export function literalType(
 export function numberInitializer(
   checker: ts.TypeChecker,
   expression: ts.Expression,
+  seen = new Set<ts.Expression>(),
 ): number | undefined {
   expression = unwrap(expression);
+  if (seen.has(expression)) {
+    return undefined;
+  }
+  seen.add(expression);
   const type = checker.getTypeAtLocation(expression);
   if (type.isNumberLiteral()) {
     return type.value;
@@ -336,16 +350,30 @@ export function numberInitializer(
     (expression.operator === ts.SyntaxKind.MinusToken ||
       expression.operator === ts.SyntaxKind.PlusToken)
   ) {
-    const operand = numberInitializer(checker, expression.operand);
+    const operand = numberInitializer(checker, expression.operand, seen);
     if (operand !== undefined) {
       return expression.operator === ts.SyntaxKind.MinusToken
         ? -operand
         : operand;
     }
   }
-  const symbol = checker.getSymbolAtLocation(
-    ts.isPropertyAccessExpression(expression) ? expression.name : expression,
-  );
+  const symbol = ts.isIdentifier(expression)
+    ? valueSymbol(checker, expression)
+    : checker.getSymbolAtLocation(
+        ts.isPropertyAccessExpression(expression)
+          ? expression.name
+          : expression,
+      );
+  const declaration = symbol?.valueDeclaration;
+  if (
+    ts.isIdentifier(expression) &&
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer
+  ) {
+    return numberInitializer(checker, declaration.initializer, seen);
+  }
   if (ts.isPropertyAccessExpression(expression)) {
     const receiver = unwrap(expression.expression);
     if (

@@ -16,6 +16,19 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
+  To get a collection's ancestors, use `GET /api/collection/:id`.
+
+- Search endpoints no longer accept `ids` or `display_type`. Requests that include either parameter return
+  `400 Bad Request`. To look up known items, use their resource endpoints, such as `GET /api/card/:id`,
+  `GET /api/dashboard/:id`, or `GET /api/apps/:slug` from the host page for a Data App.
+
+- `GET /api/search` has a `curated=true` filter, for verified items, items in official or remote-synced collections,
+  and Library content. Use `verified=true` for verified items only.
+
+- The `created_at` and `last_edited_at` filters on `GET /api/search` now consistently exclude the given day or minute
+  for Before (`~<date>`) and After (`<date>~`).
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
@@ -33,12 +46,33 @@ summary: Breaking changes to the Metabase API, listed by release.
     ranges of tables that it describes in full, and each of its entries has a `hash`.
   - `POST /api/warehouse/metadata/apply` returns `more` and `progress` in place of `next`.
 
-- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
-  and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
-  list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
-  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. A list that one of
-  those readers stored before this release stays stored. Use `GET /api/metric/:id` to get the dimensions of a Metric
-  whether it stores a list or not.
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, no longer return `dimensions` and
+  `dimension_mappings`. Before, these endpoints returned a Metric's stored dimension list, or a computed list for a
+  Metric created before 0.64. `GET /api/metric/:id` and the other readers of a Metric no longer store the list that
+  they compute. Use `GET /api/metric/:id` to get the dimensions of a Metric whether it stores a list or not.
+
+- A Metric now stores the dimension list that a user edited as a list of curated dimensions, each naming its column,
+  in place of `dimensions` and `dimension_mappings`, and the upgrade converts each list stored before this release to
+  one. Endpoints that return a Card do not return the curated list.
+  `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return `dimensions` and `dimension_mappings` in the same
+  shape as before, computed from the curated list on each request:
+
+  - A dimension shows the display name of its column unless a user or an import gave it one, and the types, group
+    and field values setting that its column has now. Before, these were copies made when the list was stored. A
+    list stored before this release keeps the display names it stored until a user renames a dimension or an import
+    replaces the list.
+  - With `include-orphaned=true`, a dimension whose column is gone or hidden has its `id`, `name`, `status` and
+    `status_message`, and the display name, description, default temporal unit and default flag that were set for
+    it. Its `effective_type` and `semantic_type` are `null`, it has no `sources` or `group`, and it has no entry in
+    `dimension_mappings`. Only admins get orphaned dimensions.
+  - `GET /api/metric/:id` and `GET /api/metric/:id/dimension` no longer write to the Metric.
+
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, no longer return `card_schema`.
+  It was the version of the format that Metabase stored the Card in, so nothing replaces it. It was removed without a
+  deprecation period: a client that reads it must stop now. A request may still send `card_schema`, for example a
+  `PUT /api/card/:id` whose body is a Card in the form that an earlier release returned. Such a request is accepted,
+  and the value is ignored.
+  Serialization exports no longer hold `card_schema`, and an import ignores it in an export made before this release.
 
 - For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
   default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
@@ -58,7 +92,46 @@ summary: Breaking changes to the Metabase API, listed by release.
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
+- `GET /api/ee/dependencies/graph/breaking` without `types` now returns every type of entity that an error can name as
+  its cause, such as segments, measures and transforms, not only cards and tables. To keep the old result, pass
+  `types` with `card` and `table`. `GET /api/ee/dependencies/counts` without `breaking-types` counts the same way.
+
+- `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` now return saved data tests and
+  test fixtures, as nodes of the new types `transform-test`, `card-test`, `segment-test`, `measure-test`,
+  `action-test` and `test-fixture`. To leave them out of `/graph/dependents`, pass `dependent-types` without them.
+
+- `POST /api/ee/lint` now reports saved data tests that can no longer run as written, such as a test whose subject
+  reads a column that the test's inputs do not declare. Each such test adds a result with the rule `test-refusal`,
+  whose severity is `error`, so a report that passed before can now have `status` `failed`.
+
 ## Metabase 0.66.0
+
+- The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
+  `<type>` is `transform`, `card`, `segment`, `measure` or `action`), and the edit endpoint (`PUT
+  /api/ee/<type>-test/:id`) and `POST /api/revision/revert` when they change a test's subject, `inputs`, `expectations`,
+  `now` or `parameters`, refuse every test on a database that has no writable connection, or whose writable connection
+  sets no detail to a value other than the default connection's, with `422` and the `error-code`
+  `<type>-test.shared-write-login`. Before, only a test whose subject modifies tables was refused. Where the database's
+  driver lists table privileges, they also refuse a test when the database's default login may insert, update or delete
+  on a table, with `422` and `<type>-test.writable-default-login`. When that list cannot be read, they answer `422` and
+  `<type>-test.privilege-check-failed`, and a run of a saved test is recorded with the status `error`. They do the same
+  when reading the list takes more than 30 seconds. A database with a workspace schema is refused for none of these reasons. They
+  also refuse every test on a router or a destination of database routing, with `422` and
+  `<type>-test.routing-database`. `POST /api/ee/test-suite/:id/run` reports a member that one of these refuses with the
+  status `refused` and an `error` that holds its `error_code`.
+
+- `PUT /api/ee/<type>-test/:id` and `POST /api/revision/revert` return `403` to a user without native query permission
+  on the database of the test's subject when they change the test's `now` or `parameters`, as they already did when
+  they change its `inputs` or `expectations`.
+
+- The tests that `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` return, for every type, carry a new key,
+  `database_refusal`. Its value is `null`, or the `message`, `error_code` and `database_id` that every run of the test
+  gets because of how its subject's database is configured: no writable connection of its own, database routing, a
+  driver that does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
+  `database_refusal` is not `null`. Neither key accounts for the default login's table privileges, so a run can still
+  be refused with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
+  meaning it has on card, segment and measure tests; on an action test it is also `false` when the action is not a
+  query action.
 
 - `POST /api/ee/transform-test`, `POST /api/ee/card-test`, `POST /api/ee/segment-test`, `POST /api/ee/measure-test`
   and `POST /api/ee/action-test` return `400 Bad Request` when another test of the same transform, card, segment,

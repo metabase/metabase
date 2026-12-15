@@ -25,6 +25,7 @@
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync.interface]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
@@ -2289,6 +2290,10 @@
         (testing msg
           (is (str/includes? (compile! filter-clause) expected)))))))
 
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql {:engine :snowflake, :details {:db "test-data"}}
+                                        sql.qp-test-util/standard-percentile-sql))
+
 (deftest ^:parallel snowflake-collate-comparison-test
   (mt/test-driver :snowflake
     (let [mp (mt/metadata-provider)
@@ -2441,6 +2446,7 @@
       (testing "an internal host is refused whichever parameter names it"
         (doseq [opts ["authenticator=OAUTH_CLIENT_CREDENTIALS&oauthTokenRequestUrl=http://localhost:18078/steal"
                       "oauthAuthorizationUrl=http://localhost/authorize"
+                      "workloadIdentityHost=localhost"
                       "serverURL=https://localhost/"
                       "authenticator=https://localhost/"
                       "AUTHENTICATOR=http://localhost:8080/okta"]]
