@@ -61,13 +61,15 @@
              (diagnostics (merge stage clauses {:limit 0})))))
     (is (empty? (diagnostics (merge stage clauses {:breakout breakout}))))))
 
-(deftest ^:parallel keep-window-aggregation-sort-and-limit-test
+(deftest ^:parallel keep-window-and-saved-aggregation-sort-and-limit-test
   (let [created-at (meta/field-metadata :orders :created-at)
         total      (meta/field-metadata :orders :total)
         offset     (lib/offset total -1)
         base-query (lib/query meta/metadata-provider (meta/table-metadata :orders))]
     (doseq [[description aggregation] [["Offset" offset]
-                                       ["Offset in an arithmetic expression" (lib/+ offset 1)]]]
+                                       ["Offset in an arithmetic expression" (lib/+ offset 1)]
+                                       ["Saved metric" [:metric {:lib/uuid (str (random-uuid))} 100]]
+                                       ["Saved measure" [:measure {:lib/uuid (str (random-uuid))} 100]]]]
       (testing description
         (is (= [{:path [:stages 0 :limit], :reason :ungrouped-summary}
                 {:path [:stages 0 :order-by], :reason :ungrouped-summary}]
