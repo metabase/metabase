@@ -1,3 +1,5 @@
+import { getter } from "metabase/utils/scripts-sandbox/distortions-blocked-apis";
+
 import { APP_DOCUMENT_EVENT_TYPES } from "./add-event-listener";
 import { setupDistortion } from "./test-utils";
 
@@ -14,11 +16,29 @@ const STILL_BLOCKED_EVENT_TYPES = [
   "storage",
 ];
 
+// Under the node:test runner, `window` is Node's global object with jsdom's
+// members copied onto it, and jsdom refuses it as the `this` of a native
+// method. The document's own window is jsdom's under both runners.
+function documentWindow() {
+  const view: unknown = getter(Document.prototype, "defaultView")?.call(
+    document,
+  );
+
+  if (!(view instanceof Window)) {
+    throw new Error("Expected the document to have a window");
+  }
+
+  // A jsdom window carries the full set of globals.
+  return view as Window & typeof globalThis;
+}
+
+const topWindow = documentWindow();
+
 type SetupOpts = {
   realm?: Window & typeof globalThis;
 };
 
-function setup({ realm }: SetupOpts = {}) {
+function setup({ realm = topWindow }: SetupOpts = {}) {
   const { distort, onBlocked } = setupDistortion({ realm });
 
   return {
@@ -50,7 +70,7 @@ function appendFrame() {
 describe("data-app addEventListener distortion", () => {
   const appTargets = [
     { name: "document", target: document },
-    { name: "window", target: window },
+    { name: "window", target: topWindow },
   ];
 
   describe.each(appTargets)("on the app's own $name", ({ target }) => {
@@ -122,7 +142,7 @@ describe("data-app addEventListener distortion", () => {
       "[data-app sales] blocked addEventListener for global event type: keydown",
     );
     expect(() =>
-      addEventListener.call(window, "compositionstart", listener),
+      addEventListener.call(topWindow, "compositionstart", listener),
     ).toThrow(
       "[data-app sales] blocked addEventListener for global event type: compositionstart",
     );
