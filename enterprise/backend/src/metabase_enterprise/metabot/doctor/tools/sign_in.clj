@@ -253,14 +253,22 @@
                   ", but the license has no session timeout feature, so Metabase does not apply it"))
            "none, sessions last until the person signs out"))))
 
+(defn- idp-group-name
+  "The text of `idp-group`, a key of group mappings. It is a keyword, or for LDAP an UnboundID `DN`, which is not a
+  keyword."
+  [idp-group]
+  (if (keyword? idp-group)
+    (u/qualified-name idp-group)
+    (str idp-group)))
+
 (defn- group-mappings-line
   "The group mappings of an SSO method, from identity provider group to Metabase groups, by name."
   [title mappings]
   (let [groups (group-names (mapcat val mappings))]
     (str title " group mappings: "
          (if (seq mappings)
-           (str/join "; " (for [[idp-group group-ids] (sort-by (comp str key) mappings)]
-                            (str (doctor.common/quoted-name (u/qualified-name idp-group)) " -> "
+           (str/join "; " (for [[idp-group group-ids] (sort-by (comp idp-group-name key) mappings)]
+                            (str (doctor.common/quoted-name (idp-group-name idp-group)) " -> "
                                  (if (seq group-ids)
                                    (str/join ", " (map (partial group-label groups) group-ids))
                                    "no groups"))))

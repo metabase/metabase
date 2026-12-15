@@ -224,6 +224,17 @@
           (is (str/includes? out (str "JWT group mappings: \"idp-admins\" -> \"" (:name (perms/admin-group)) "\"")))
           (is (not (str/includes? out "0123456789abcdef"))))))))
 
+(deftest sign-in-status-ldap-group-mappings-test
+  (testing "the LDAP group mappings, whose keys are distinguished names and not keywords"
+    (mt/with-temporary-setting-values [ldap-host           "ldap.example.com"
+                                       ldap-user-base      "ou=people,dc=example,dc=org"
+                                       ldap-group-mappings {"cn=Admins,ou=groups,dc=example,dc=org"
+                                                            [(:id (perms/admin-group))]}]
+      (let [out (status-out)]
+        (is (str/includes? out "- LDAP: off, set up. `settings` with query \"ldap\" reads its settings"))
+        (is (str/includes? out (str "LDAP group mappings: \"cn=Admins,ou=groups,dc=example,dc=org\" -> \""
+                                    (:name (perms/admin-group)) "\"")))))))
+
 (deftest sign-in-status-saml-certificate-test
   (let [certificate (slurp "test_resources/sso/auth0-public-idp.cert")]
     (mt/with-premium-features #{:sso-saml}
