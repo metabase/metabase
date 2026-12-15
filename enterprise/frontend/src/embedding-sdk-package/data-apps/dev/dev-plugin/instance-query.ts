@@ -11,6 +11,8 @@ type InstanceQueryOptions = {
 const isQuery = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+const isRedirect = (status: number) => status >= 300 && status < 400;
+
 export async function toInstanceQuery({
   instanceUrl,
   apiKey,
@@ -31,8 +33,16 @@ export async function toInstanceQuery({
         ...(apiKey ? { "x-api-key": apiKey } : {}),
       },
       body: JSON.stringify({ query }),
+      // A followed redirect would send the API key to wherever it points.
+      redirect: "manual",
     },
   );
+
+  if (isRedirect(response.status)) {
+    throw new Error(
+      `${instanceUrl} answered with a redirect to ${response.headers.get("location") ?? "another address"}, which the dev server does not follow. Set ${DATA_APP_MB_URL_ENV} to the URL that the instance answers on.`,
+    );
+  }
 
   if (!response.ok) {
     throw new Error(
