@@ -159,8 +159,15 @@
    group-ids groups identities tenant]
   (concat
    [(str "- " (doctor.common/quoted-name common_name) ", " email " (user id " id ")")
-    (str "  - Active: " (if is_active "yes" (str "no, deactivated " (doctor.common/format-time deactivated_at)
-                                                 ". A deactivated account cannot sign in with any method")))
+    (str "  - Active: " (if is_active
+                          "yes"
+                          ;; An account can be deactivated with no `deactivated_at`.
+                          (str "no, deactivated " (if deactivated_at
+                                                    (doctor.common/format-time deactivated_at)
+                                                    "at a time that is not known")
+                               ". Password, Google, LDAP and Slack sign-ins are refused. A JWT, SAML or OIDC "
+                               "sign-in reactivates the account, without its admin rights, when user provisioning "
+                               "of that method is on")))
     (str "  - Admin: " (yes-no is_superuser))
     (str "  - Groups: " (if (seq group-ids)
                           (str/join ", " (sort (map (partial group-label groups) group-ids)))

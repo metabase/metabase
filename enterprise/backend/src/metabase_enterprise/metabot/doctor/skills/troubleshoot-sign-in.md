@@ -24,7 +24,7 @@ Unless they asked for the list, ask these first, in this order, skipping any a c
 Causes to check, most common first:
 
 One person: the account
-- The account is deactivated (`user_status`). No method signs in a deactivated account, and a password reset does not help. An admin reactivates it in Admin > People. A reactivated account loses its admin rights.
+- The account is deactivated (`user_status`). A password, Google, LDAP or Slack sign-in is refused, and a password reset does not help. A JWT, SAML or OIDC sign-in reactivates the account when user provisioning of that method is on, so with provisioning off it is refused too. An admin reactivates it in Admin > People. A reactivated account loses its admin rights.
 - The account belongs to a tenant that is deactivated (the tenant line of `user_status`). No account of a deactivated tenant can sign in, and Admin > People refuses to reactivate one. The admin reactivates the tenant with **Reactivate tenant** in Admin > People > Tenants, which reactivates the accounts that were deactivated with it. When tenants are off (`use-tenants`), no tenant account can sign in, and turning them off deactivated every tenant and its accounts: the admin turns tenants on, then reactivates each tenant. A JWT or SAML sign-in with the tenant reactivates it when user provisioning of that method is on.
 - No account has the address that the person types. `user_status` shows an account under another or a mistyped address. An admin corrects the address of the account.
 - An admin forced a password reset (`user_status`): the old password no longer works, and the person needs a reset link (see "No SMTP host").
