@@ -17,6 +17,7 @@ export * from "./collection";
 export * from "./comments";
 export * from "./content-diagnostics";
 export * from "./content-translation";
+export * from "./custom-expression";
 export * from "./custom-viz-plugin";
 export * from "./dashboard";
 export * from "./data-app";

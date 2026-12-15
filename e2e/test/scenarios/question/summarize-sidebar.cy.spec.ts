@@ -605,7 +605,7 @@ describe("scenarios > question > summarize sidebar > pivot round trip", () => {
 });
 
 describe("scenarios > question > summarize sidebar > AI formulas", () => {
-  const GENERATE_ENDPOINT = "/api/metabot/custom-expression/generate";
+  const GENERATE_ENDPOINT = "/api/custom-expression/generate";
   const MOCK_LLM_PORT = 6125;
 
   beforeEach(() => {

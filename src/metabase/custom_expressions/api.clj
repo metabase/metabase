@@ -1,5 +1,5 @@
-(ns metabase.metabot.api.custom-expression
-  "`/api/metabot/custom-expression` routes.
+(ns metabase.custom-expressions.api
+  "`/api/custom-expression` routes.
 
   Drafts or revises Metabase custom expressions from natural-language requests. The client is responsible for
   compiling and validating the generated expressions."
@@ -9,7 +9,6 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.api.routes.common :refer [+auth]]
    [metabase.metabot.core :as metabot]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -19,7 +18,7 @@
 
 (def ^:private feature-id
   "The feature's entry in the `metabase.metabot.ai` registry."
-  :custom-expression/generate)
+  :custom-expressions/generate)
 
 (def ^:private expression-modes
   ["aggregation" "expression" "filter"])
@@ -358,7 +357,3 @@
   (for [mode   expression-modes
         reason error-reason-labels]
     {:mode mode :reason reason}))
-
-(def ^{:arglists '([request respond raise])} routes
-  "`/api/metabot/custom-expression` routes."
-  (api.macros/ns-handler *ns* +auth))

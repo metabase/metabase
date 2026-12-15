@@ -45,7 +45,7 @@ import { MAX_FORMULA_PROMPT_LENGTH } from "./utils";
 
 jest.unmock("@uiw/react-codemirror");
 
-const GENERATE_ROUTE = "path:/api/metabot/custom-expression/generate";
+const GENERATE_ROUTE = "path:/api/custom-expression/generate";
 const PERMISSIONS_ROUTE = "path:/api/metabot/permissions/user-permissions";
 const PERMISSIONS_ROUTE_NAME = "metabot-user-permissions";
 
