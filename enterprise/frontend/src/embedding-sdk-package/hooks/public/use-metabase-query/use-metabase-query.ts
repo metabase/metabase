@@ -8,9 +8,11 @@ import {
   type DynamicQueryInput,
   type QueryInput,
   isQueryInput,
+  isQuestionDefinition,
 } from "embedding-sdk-shared/lib/create-metabase-query/input-guards";
 
 import {
+  assertSdkBundleRunsDefinitions,
   getEmbeddingSdkBundle,
   getResolveDatasetQueryFromBundle,
 } from "./bundle";
@@ -70,6 +72,10 @@ const useMetabaseQueryImpl = (
         }
 
         try {
+          if (isQuestionDefinition(currentQuery)) {
+            assertSdkBundleRunsDefinitions();
+          }
+
           const datasetQuery = await resolveDatasetQuery(reduxStore)(
             currentQuery,
             currentDynamicQuery,

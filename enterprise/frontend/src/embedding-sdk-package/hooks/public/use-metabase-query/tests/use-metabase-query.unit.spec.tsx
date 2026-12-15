@@ -21,6 +21,8 @@ import type { DatasetQuery } from "metabase-types/api";
 import { filter, useMetabaseQuery, useMetabaseQueryObject } from "..";
 import { defineQuery } from "../define-query";
 
+import { TEST_SCHEMA } from "./fixtures";
+
 const ORDERS_COLUMNS = {
   STATUS: { type: "column", name: "STATUS", jsType: "string" },
   AMOUNT: { type: "column", name: "AMOUNT", jsType: "number" },
@@ -419,6 +421,71 @@ describe("useMetabaseQuery", () => {
         datasetQuery: TEST_DATASET_QUERY,
       }),
     );
+  });
+});
+
+describe("on the SDK bundle of Metabase 66", () => {
+  const query = defineQuery({
+    entityId: PUBLISHED_QUESTION_ENTITY_ID,
+    columns: ORDERS_COLUMNS,
+  });
+  const needsMetabase67 = new Error(
+    "This app needs Metabase 67 or later. This instance serves v1.66.3.",
+  );
+
+  beforeEach(() => {
+    window.METABASE_EMBEDDING_SDK_BUNDLE_BUILD_INFO = { version: "v1.66.3" };
+  });
+
+  afterEach(() => {
+    window.METABASE_EMBEDDING_SDK_BUNDLE_BUILD_INFO = undefined;
+  });
+
+  function stubBundle() {
+    const resolveDatasetQuery = jest.fn(
+      () => () => Promise.resolve(TEST_DATASET_QUERY),
+    );
+
+    stubSdkBundle({
+      resolveDatasetQuery,
+      queryDataset: jest.fn(
+        () => () =>
+          Promise.resolve({
+            rowCount: 0,
+            runningTime: 1,
+            columns: [],
+            rows: [],
+          }),
+      ),
+    });
+
+    return resolveDatasetQuery;
+  }
+
+  it("useMetabaseQuery refuses a definition, naming the version it needs", async () => {
+    const resolveDatasetQuery = stubBundle();
+    const { result } = renderHook(() => useMetabaseQuery(query));
+
+    await waitFor(() => expect(result.current.error).toEqual(needsMetabase67));
+    expect(resolveDatasetQuery).not.toHaveBeenCalled();
+  });
+
+  it("useMetabaseQueryObject refuses a definition, naming the version it needs", async () => {
+    const resolveDatasetQuery = stubBundle();
+    const { result } = renderHook(() => useMetabaseQueryObject(query));
+
+    await waitFor(() => expect(result.current.error).toEqual(needsMetabase67));
+    expect(resolveDatasetQuery).not.toHaveBeenCalled();
+  });
+
+  it("runs the table query of an app built for that version", async () => {
+    const resolveDatasetQuery = stubBundle();
+    const tableQuery = defineQuery({ source: TEST_SCHEMA.tables.orders });
+    const { result } = renderHook(() => useMetabaseQuery(tableQuery));
+
+    await waitFor(() => expect(result.current.data).not.toBeNull());
+    expect(result.current.error).toBeNull();
+    expect(resolveDatasetQuery).toHaveBeenCalled();
   });
 });
 
