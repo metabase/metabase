@@ -29,6 +29,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
+   [metabase.metrics.dimension-list-cleanup :as dimension-list-cleanup]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.native-query-snippets.models.native-query-snippet :as snippet]
    [metabase.queries.models.card :as card]
    [metabase.segments.models.segment :as segment]
@@ -909,6 +911,33 @@
            (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                            :to_entity_type :table :to_entity_id (mt/id :venues))
                "the query's own table remains a dependency")))))))
+
+(deftest metric-dimension-list-cleanup-marks-stale-and-leaves-out-foreign-key-tables-test
+  (testing "the cleanup of unedited dimension lists marks a metric that it clears stale, and its dependencies are
+            computed again, without the tables that only the cleared list reached through a foreign key"
+    (deps.test/run-with-dependencies-setup!
+     (fn [mp]
+       (let [table-dependencies (fn [card-id]
+                                  (t2/select-fn-set :to_entity_id :model/Dependency
+                                                    :from_entity_type :card :from_entity_id card-id
+                                                    :to_entity_type :table))
+             count-of-orders    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                    (lib/aggregate (lib/count)))]
+         (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query count-of-orders}]
+           (metrics.tu/store-unedited-old-default-list! card-id)
+           (deps.test/synchronously-run-dependency-job!)
+           (testing "premise: with the old default list stored, the metric depends on the tables behind its foreign
+                     keys"
+             (is (= #{(mt/id :orders) (mt/id :people) (mt/id :products)}
+                    (table-dependencies card-id)))
+             (is (not (pending? :card card-id))))
+           ;; Only this Card: the writes of this test commit, and a whole run would write the metrics of other tests.
+           (#'dimension-list-cleanup/clean-up-batch! [card-id] false)
+           (is (nil? (metrics.tu/curated-dimensions card-id)))
+           (assert-pending :card card-id)
+           (deps.test/synchronously-run-dependency-job!)
+           (is (= #{(mt/id :orders)}
+                  (table-dependencies card-id)))))))))
 
 (deftest snippet-marks-pending-on-create-and-stale-on-update-test
   (testing "a created snippet is pending for the dependency job, and changing its content makes it pending again"

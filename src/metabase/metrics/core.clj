@@ -97,6 +97,13 @@
   {:arglists '([metric curated-dimensions])}
   (fn [metric _curated-dimensions] (:lib/type metric)))
 
+(defmulti dimension-ids-in-use
+  "The ids of the dimensions of the metrics with `metric-ids` that `referrer` refers to, as a set. A `referrer` is
+   what stores the ids of dimensions outside the metrics themselves: its module implements this method for a keyword
+   of its own, in a namespace that its `init` namespace loads."
+  {:arglists '([referrer metric-ids])}
+  (fn [referrer _metric-ids] referrer))
+
 (defmulti save-dimensions!
   "Persists dimensions and dimension-mappings to the storage of `entity`, a measure.
    This writes to the app DB."

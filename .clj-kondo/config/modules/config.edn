@@ -1955,10 +1955,10 @@
 
   metrics
   {:team "UX West"
-   :api  #{metabase.metrics.api
-           metabase.metrics.core}
+   :api  #{metabase.metrics.api metabase.metrics.core metabase.metrics.init}
    :uses #{api
            app-db
+           collections
            lib
            lib.be
            lib.metadata
@@ -1967,10 +1967,13 @@
            models
            parameters
            permissions
+           queries
            query-processor
            request
            serialization
            server
+           settings
+           task
            util}
    :model-imports #{:model/Card
                     :model/Field

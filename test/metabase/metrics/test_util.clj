@@ -1,6 +1,7 @@
 (ns metabase.metrics.test-util
   "Helpers for tests of the dimensions of metrics."
   (:require
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions-migration]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -127,3 +128,50 @@
   (t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings]
                  :from   [(t2/table-name :model/Card)]
                  :where  [:= :id card-id]}))
+
+(defn- own-columns-list
+  "The list that the metric Card with `card-id` stored when it was first read, if it was created in v64 or later: a
+  dimension for each column of its own table and of its joins, in the earlier format, as
+  `{:dimensions … :dimension-mappings …}`."
+  [card-id]
+  (let [{entity-id :entity_id, query :dataset_query} (t2/select-one :model/Card :id card-id)
+        pairs (lib-metric/compute-dimension-pairs (lib-metric/metadata-provider) entity-id query
+                                                  {:include-implicitly-joinable? false})
+        {:keys [dimensions dimension-mappings]} (lib-metric/reconcile-dimensions-and-mappings pairs nil nil)]
+    {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
+     :dimension-mappings dimension-mappings}))
+
+(defn- migrated-list
+  "The curated list that the migration [[metabase.app-db.custom-migrations.curated-dimensions]] writes for
+  `dimension-list`, a list in the earlier format that the metric Card with `card-id` stored at `card-schema`. Below
+  24 the migration puts the display name of a column's group in front of the display name of the column, for each
+  column of a joined table, and takes the default dimension from the first breakout of the query that maps to a
+  dimension."
+  [card-id {:keys [dimensions dimension-mappings]} card-schema]
+  (let [stored-query (:dataset_query (t2/query-one {:select [:dataset_query]
+                                                    :from   [(t2/table-name :model/Card)]
+                                                    :where  [:= :id card-id]}))]
+    (get (curated-dimensions-migration/curated-lists [{:id                 card-id
+                                                       :type               "metric"
+                                                       :card_schema        card-schema
+                                                       :dataset_query      stored-query
+                                                       :dimensions         (json/encode dimensions)
+                                                       :dimension_mappings (json/encode dimension-mappings)}])
+         card-id)))
+
+(defn store-unedited-default-list!
+  "Store, as the curated dimension list of the metric Card with `card-id`, the list that the migration of stored
+  lists wrote for a metric created in v64 or later that nobody edited: the columns of its own table and of its joins.
+  Returns the stored list."
+  [card-id]
+  (store-curated-dimensions! card-id (migrated-list card-id (own-columns-list card-id) 24))
+  (curated-dimensions card-id))
+
+(defn store-unedited-old-default-list!
+  "Store, as the curated dimension list of the metric Card with `card-id`, the list that the migration of stored
+  lists wrote for a metric created before v64 that nobody edited: every column that its query can reach, those of a
+  joined table with the display name of their group in front of their display name, and as the default the dimension
+  of the first breakout that has one. Returns the stored list."
+  [card-id]
+  (store-curated-dimensions! card-id (migrated-list card-id (every-reachable-dimension-list-of-card card-id) 23))
+  (curated-dimensions card-id))

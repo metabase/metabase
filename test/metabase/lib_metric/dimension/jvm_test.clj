@@ -1,6 +1,8 @@
 (ns metabase.lib-metric.dimension.jvm-test
   (:require
+   [clojure.set :as set]
    [clojure.test :refer :all]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib-metric.dimension.jvm :as dimension.jvm]
    [metabase.lib-metric.metadata.jvm :as lib-metric.metadata.jvm]
@@ -9,6 +11,7 @@
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -166,6 +169,113 @@
              (dimensions pairs)))
       (testing "the columns of the join in the query are kept"
         (is (some #(= :source/joins (get-in % [:dimension :lib/source])) pairs))))))
+
+(deftest has-field-values-by-field-id-test
+  (testing "each Field gets the value that Lib infers from the whole Field"
+    ;; A text column read as a date: its effective type decides that its values cannot be searched.
+    (mt/with-temp [:model/Field {coerced-id :id} {:table_id          (mt/id :orders)
+                                                  :name              "COERCED"
+                                                  :base_type         :type/Text
+                                                  :effective_type    :type/DateTime
+                                                  :coercion_strategy :Coercion/ISO8601->DateTime}]
+      (let [fields (t2/select :model/Field :table_id [:in [(mt/id :orders) (mt/id :products) (mt/id :people)]])
+            found  (#'dimension.jvm/has-field-values-by-field-id (into #{} (map :id) fields))]
+        (testing "premise: some of the Fields store a `has_field_values`, and some store none"
+          (is (some (comp some? :has_field_values) fields))
+          (is (some (comp nil? :has_field_values) fields)))
+        (testing "premise: the coerced Field stores no `has_field_values`, and its two types differ"
+          (is (=? [{:has_field_values nil, :base_type :type/Text, :effective_type :type/DateTime}]
+                  (filter #(= coerced-id (:id %)) fields))))
+        (is (= (into {}
+                     (map (juxt :id #(lib/infer-has-field-values (lib-be/instance->metadata % :metadata/column))))
+                     fields)
+               found))
+        (is (= :none (get found coerced-id)))))))
+
+(deftest ^:parallel dimension-id-test
+  (testing "the id of a dimension is the UUID of the text of `[owner-key column-name key]`, where the key is the
+            target without the options that say nothing about the column"
+    (let [seeded-id (fn [owner-key column-name column-key]
+                      (str (java.util.UUID/nameUUIDFromBytes
+                            (.getBytes (pr-str [owner-key column-name column-key]) "UTF-8"))))]
+      (doseq [owner-key           ["Hn6RGeBaZ9ZPIDKK7ZWAy" nil "an \"owner\" key"]
+              column-name         ["CREATED_AT" "a \"quoted\" name" "ÅÄÖ"]
+              [target column-key] [[[:field {:lib/uuid "00000000-0000-4000-8000-000000000000"} 12]
+                                    [:field {} 12]]
+                                   [[:field {:lib/uuid       "00000000-0000-4000-8000-000000000000"
+                                             :base-type      :type/Text
+                                             :effective-type :type/Text
+                                             :source-field   7
+                                             :join-alias     "P"}
+                                     12]
+                                    [:field {:source-field 7, :join-alias "P"} 12]]]]
+        (is (= (seeded-id owner-key column-name column-key)
+               (#'dimension.jvm/dimension-id owner-key column-name target)))))))
+
+(defn- without-reference-ids
+  "`pairs` without the random `:lib/uuid` of each mapping target."
+  [pairs]
+  (mapv #(update-in % [:mapping :target 1] dissoc :lib/uuid) pairs))
+
+(defn- reference-ids
+  "The `:lib/uuid` of the mapping target of each of `pairs`."
+  [pairs]
+  (into #{} (map #(get-in % [:mapping :target 1 :lib/uuid])) pairs))
+
+(deftest compute-dimension-pairs-shares-the-columns-of-a-table-test
+  (let [db-mp        (mt/metadata-provider)
+        orders       (lib.metadata/table db-mp (mt/id :orders))
+        field        #(lib.metadata/field db-mp (mt/id :orders %))
+        count-query  (-> (lib/query db-mp orders) (lib/aggregate (lib/count)))
+        other-query  (-> (lib/query db-mp orders)
+                         (lib/aggregate (lib/sum (field :total)))
+                         (lib/filter (lib/> (field :quantity) 2))
+                         (lib/breakout (field :created_at)))
+        joined-query (lib/join count-query
+                               (lib/join-clause (lib.metadata/table db-mp (mt/id :products))
+                                                [(lib/= (field :product_id)
+                                                        (lib.metadata/field db-mp (mt/id :products :id)))]))
+        with-expression (lib/expression count-query "double total" (lib/* (field :total) 2))
+        own-columns  {:include-implicitly-joinable? false}
+        column-pairs (dynamic-redefs/original-fn #'dimension.jvm/column-pairs)
+        direct       (fn [owner-key query]
+                       (column-pairs (lib-metric.metadata.jvm/metadata-provider) owner-key query own-columns))
+        expected     {:first  (direct "first" count-query)
+                      :second (direct "second" other-query)
+                      :joined (direct "first" joined-query)}
+        calls        (atom 0)]
+    (mt/with-dynamic-fn-redefs [dimension.jvm/column-pairs (fn [& args]
+                                                             (swap! calls inc)
+                                                             (apply column-pairs args))]
+      (let [mp           (lib-metric.metadata.jvm/metadata-provider)
+            pairs        (fn [owner-key query]
+                           (dimension.jvm/compute-dimension-pairs mp owner-key query own-columns))
+            first-pairs  (pairs "first" count-query)
+            second-pairs (pairs "second" other-query)]
+        (testing "the columns of a table are computed once for a provider, whatever the queries on it aggregate, filter
+                  and break out by"
+          (is (= 1 @calls)))
+        (testing "each entity gets the pairs that computing them for it alone gives, with its own dimension ids"
+          (is (seq first-pairs))
+          (is (= (without-reference-ids (:first expected)) (without-reference-ids first-pairs)))
+          (is (= (without-reference-ids (:second expected)) (without-reference-ids second-pairs)))
+          (is (empty? (set/intersection (into #{} (map (comp :id :dimension)) first-pairs)
+                                        (into #{} (map (comp :id :dimension)) second-pairs)))))
+        (testing "each mapping target has a reference id of its own"
+          (is (= (* 2 (count first-pairs))
+                 (count (set/union (reference-ids first-pairs) (reference-ids second-pairs))))))
+        (testing "a query with a join or an expression has columns of its own, which are computed for it"
+          (reset! calls 0)
+          (is (= (without-reference-ids (:joined expected))
+                 (without-reference-ids (pairs "first" joined-query))))
+          (pairs "second" joined-query)
+          (pairs "first" with-expression)
+          (is (= 3 @calls)))
+        (testing "so are the columns reachable through a foreign key"
+          (reset! calls 0)
+          (dimension.jvm/compute-dimension-pairs mp "first" count-query)
+          (dimension.jvm/compute-dimension-pairs mp "first" count-query {:column-keys #{{:column "TOTAL"}}})
+          (is (= 2 @calls)))))))
 
 (defn- orders-metric-query
   "A metric-style query on ORDERS, a table with foreign keys to PRODUCTS and PEOPLE, broken out by month."
@@ -532,3 +642,27 @@
       (testing "a default dimension whose column is gone is none"
         (metrics.tu/store-curated-dimensions! metric-id (assoc-in curated [1 :column] "NO_SUCH_COLUMN"))
         (is (nil? (default-of)))))))
+
+(deftest table-pairs-are-computed-for-each-provider-test
+  (let [query        (metrics.tu/count-metric-query :orders)
+        own-columns  {:include-implicitly-joinable? false}
+        column-pairs (dynamic-redefs/original-fn #'dimension.jvm/column-pairs)
+        calls        (atom 0)
+        total-name   (fn [pairs]
+                       (some #(when (= "TOTAL" (get-in % [:dimension :name])) (get-in % [:dimension :display-name]))
+                             pairs))
+        pairs        (fn [owner-key]
+                       (lib-be/with-metadata-provider-cache
+                         (dimension.jvm/compute-dimension-pairs (lib-metric.metadata.jvm/metadata-provider)
+                                                                owner-key query own-columns)))]
+    (mt/with-dynamic-fn-redefs [dimension.jvm/column-pairs (fn [& args]
+                                                             (swap! calls inc)
+                                                             (apply column-pairs args))]
+      (testing "premise: the first provider sees the Field's display name"
+        (is (= "Total" (total-name (pairs "first")))))
+      (mt/with-temp-vals-in-db :model/Field (mt/id :orders :total) {:display_name "Renamed total"}
+        (let [second-pairs (pairs "second")]
+          (testing "a second provider computes the pairs of the table again"
+            (is (= 2 @calls)))
+          (testing "and sees the Field as it is when it reads it"
+            (is (= "Renamed total" (total-name second-pairs)))))))))
