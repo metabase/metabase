@@ -117,9 +117,24 @@
   (t2/select-one :model/Workspace :name workspace-name {:order-by [[:id :asc]]}))
 
 (mu/defn workspaces
-  "Every Workspace, ordered by id."
+  "Every Workspace that this instance made for another instance, the ones with no remote sync worktree, ordered by id."
   []
-  (t2/select :model/Workspace {:order-by [[:id :asc]]}))
+  (t2/select :model/Workspace :worktree_id nil {:order-by [[:id :asc]]}))
+
+(mu/defn workspace-of-another-instance? :- :boolean
+  "Whether the Workspace with `workspace-id` exists and was made for another instance: it has no remote sync worktree."
+  [workspace-id :- ms/PositiveInt]
+  (t2/exists? :model/Workspace :id workspace-id :worktree_id nil))
+
+(mu/defn worktree-workspace-id :- [:maybe ms/PositiveInt]
+  "The id of the Workspace of the remote sync worktree with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt]
+  (t2/select-one-pk :model/Workspace :worktree_id worktree-id))
+
+(mu/defn worktree-workspace-ids :- [:sequential ms/PositiveInt]
+  "The ids of the Workspaces of the remote sync worktrees with `worktree-ids`, ordered by id."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (vec (sort (app-db/select-batched #(t2/select-pks-vec :model/Workspace :worktree_id [:in %]) worktree-ids))))
 
 (mu/defn workspace-id-by-idempotency-key :- [:maybe ms/PositiveInt]
   "The id of the Workspace that `creator-id` created with `idempotency-key`, or nil."
@@ -129,13 +144,15 @@
 
 (mu/defn insert-workspace!
   "Insert a Workspace and return its id. Throws a duplicate-key error when `creator-id` already has a Workspace with
-  `idempotency-key`."
+  `idempotency-key`, or when the remote sync worktree with `worktree-id` already has a Workspace."
   [workspace-name  :- :string
    creator-id      :- [:maybe ::lib.schema.id/user]
-   idempotency-key :- [:maybe :string]]
+   idempotency-key :- [:maybe :string]
+   worktree-id     :- [:maybe ms/PositiveInt]]
   (t2/insert-returning-pk! :model/Workspace {:name            workspace-name
                                              :creator_id      creator-id
-                                             :idempotency_key idempotency-key}))
+                                             :idempotency_key idempotency-key
+                                             :worktree_id     worktree-id}))
 
 (mu/defn update-workspace-name!
   "Rename the Workspace with `workspace-id`."
@@ -172,6 +189,18 @@
   (vec (sort-by :id (app-db/select-batched #(t2/select :model/WorkspaceDatabase :workspace_id [:in %]
                                                        {:order-by [[:id :asc]]})
                                            workspace-ids))))
+
+(mu/defn worktree-workspace-database :- [:maybe :map]
+  "The `:provisioned` WorkspaceDatabase of the Database with `database-id` in the Workspace of the remote sync worktree
+  with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt
+   database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/WorkspaceDatabase
+                 :database_id database-id
+                 :status      :provisioned
+                 :workspace_id [:in ^:allow-subquery {:select [:id]
+                                                      :from   [(t2/table-name :model/Workspace)]
+                                                      :where  [:= :worktree_id worktree-id]}]))
 
 (mu/defn workspace-database-ids-with-status
   "The ids of the WorkspaceDatabases of the Workspace with `workspace-id` whose status is `status`."

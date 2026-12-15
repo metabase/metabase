@@ -144,7 +144,16 @@
   "The tables with `worktree_id` whose unique keys may leave it out; add one only when a row is unique across every
   worktree."
   #{;; A user has one checkout, whichever worktree it is in.
-    "remote_sync_worktree_user"})
+    "remote_sync_worktree_user"
+    ;; Its worktree_id names the worktree whose workspace it is, not a scope, and its other unique keys span every
+    ;; worktree.
+    "workspace"})
+
+(def ^:private no-cascade-allowlist
+  "The tables with a foreign key over `worktree_id` that does not delete their rows with the worktree; add one only when
+  something must happen before such a row goes."
+  #{;; The delete of a worktree tears its workspace down in the warehouse first, then deletes the row.
+    "workspace"})
 
 (defn- primary-key
   "The column set of the primary key of `table`."
@@ -171,6 +180,7 @@
 (deftest worktree-foreign-keys-cascade-test
   (testing "every foreign key over worktree_id deletes its rows with the row it references"
     (let [bad (for [[table {:keys [foreign-keys]}] (sort-by key (app-db-schema))
+                    :when (not (no-cascade-allowlist table))
                     {:keys [columns parent cascade?]} foreign-keys
                     :when (and (some #{"worktree_id"} columns) (not cascade?))]
                 (format "%s (%s) -> %s" table (str/join ", " columns) parent))]

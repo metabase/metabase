@@ -107,10 +107,19 @@
           (update :creator present-creator)
           (m/update-existing :databases #(mapv present-workspace-database %))))
 
+(defn- check-manager-workspace
+  "Return `id`, or throw a 404 unless it is the id of a Workspace that this instance made for another instance. The
+  workspace of a remote sync worktree is not this API's: its worktree makes it and tears it down, and a delete here
+  would leave the worktree's remappings pointing at a dropped schema."
+  [id]
+  (api/check-404 (ws/workspace-of-another-instance? id))
+  id)
+
 ;;; ---------------------------------------------- Endpoints ---------------------------------------------------
 
 (api.macros/defendpoint :get "/" :- [:sequential WorkspaceResponse]
-  "List all Workspaces."
+  "List all Workspaces that this instance made for other instances. The workspaces of its remote sync worktrees are not
+  listed."
   {:scope api-scope.workspace-manager/workspace-manager}
   []
   (api/check-superuser)
@@ -120,7 +129,7 @@
   "Get a single Workspace by id."
   {:scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (api/read-check :model/Workspace id)
+  (api/read-check :model/Workspace (check-manager-workspace id))
   (present-workspace (api/check-404 (ws/get-workspace id))))
 
 (defn- request-idempotency-key
@@ -173,7 +182,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    params :- UpdateWorkspaceParams]
-  (api/write-check :model/Workspace id)
+  (api/write-check :model/Workspace (check-manager-workspace id))
   (when (:name params)
     (workspace/update-workspace! id {:name (:name params)}))
   (present-workspace (api/check-404 (ws/get-workspace id))))
@@ -255,7 +264,7 @@
    _query-params
    params :- ChangeWorkspaceSchemasParams
    request]
-  (api/write-check :model/Workspace id)
+  (api/write-check :model/Workspace (check-manager-workspace id))
   ;; from the raw request: decoding drops undeclared keys, and the paging middleware takes `limit` and `offset` out of
   ;; it. A request that misspells dry_run or a list must change nothing.
   (let [query-params (:query-params request)
@@ -298,7 +307,7 @@
   {:scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    {:keys [force]} :- [:map {:closed true} [:force {:default false} ms/BooleanValue]]]
-  (api/write-check :model/Workspace id)
+  (api/write-check :model/Workspace (check-manager-workspace id))
   (when force
     (ws/abandon-teardown-failed-databases! id))
   (ws/delete-workspace! id)
@@ -339,7 +348,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [database_id]} :- AddWorkspaceDatabaseParams]
-  (api/write-check :model/Workspace id)
+  (api/write-check :model/Workspace (check-manager-workspace id))
   (present-workspace (ws/add-workspace-database! id database_id)))
 
 (api.macros/defendpoint :delete "/:id/database/:database-id" :- :nil
@@ -364,7 +373,7 @@
   [{:keys [id database-id]} :- [:map {:closed true}
                                 [:id          ms/PositiveInt]
                                 [:database-id ::lib.schema.id/database]]]
-  (api/write-check :model/Workspace id)
+  (api/write-check :model/Workspace (check-manager-workspace id))
   (ws/remove-workspace-database! id database-id)
   nil)
 
@@ -391,7 +400,7 @@
    _query-params
    _body
    {:keys [token-scopes]}]
-  (api/write-check :model/Workspace id)
+  (api/write-check :model/Workspace (check-manager-workspace id))
   (let [config (api/check-404 (ws.config/build-workspace-config id))]
     (when (and (seq token-scopes) (not (contains? token-scopes ::scope/unrestricted)))
       (ws.config/check-no-tunnelled-databases id))

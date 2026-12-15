@@ -141,21 +141,21 @@
    details))
 
 (def ^:private pool-type->name-suffix
-  "Suffix appended to the pool name for each non-default [[driver.conn/connection-pool-type]]."
+  "Suffix appended to the pool name for each non-default `::driver.conn/connection-pool-type`."
   {:write-data "-write"
    :admin      "-admin"
    :transform  "-transform"})
 
 (mu/defn- pool-data-source-name :- :string
-  "The c3p0 `dataSourceName` for `database`'s pool of the current connection type: `db-<id>-<driver>-<name>`, with
-  `-write` (or the other suffixes in [[pool-type->name-suffix]]) appended for a non-default pool type."
+  "The c3p0 `dataSourceName` of `database`'s pool made with `details`, the [[driver.conn/effective-details]] of a
+  connection context: `db-<id>-<driver>-<name>`, with `-write` (or the other suffixes in [[pool-type->name-suffix]])
+  appended for a non-default pool type, then `-worktree-<id>` for a pool of a remote sync worktree's workspace login."
   [driver   :- :keyword
-   database :- ::lib.schema.metadata/database]
-  (str (format "db-%d-%s-%s"
-               (u/the-id database)
-               (name driver)
-               (data-source-name driver (driver.conn/effective-details database)))
-       (pool-type->name-suffix (driver.conn/connection-pool-type database))))
+   database :- ::lib.schema.metadata/database
+   details  :- :map]
+  (str (format "db-%d-%s-%s" (u/the-id database) (name driver) (data-source-name driver details))
+       (pool-type->name-suffix (::driver.conn/connection-pool-type details))
+       (some->> (::driver.conn/worktree-id details) (str "-worktree-"))))
 
 (defmethod data-warehouse-connection-pool-properties :default
   [driver database]
@@ -251,7 +251,9 @@
    ;; Set the data source name so that the pool has a useful identifier, which incorporates the DB ID, driver, and name
    ;; from the details. It is the `database` label on the exported c3p0_* pool metrics, so a non-default pool type gets
    ;; a suffix: otherwise the default and write pools of one warehouse would share a label and overwrite each other.
-   "dataSourceName"                       (pool-data-source-name driver database)})
+   "dataSourceName"                       (pool-data-source-name driver
+                                                                 database
+                                                                 (driver.conn/effective-details database))})
 
 (defn- connection-pool-spec
   "Like [[connection-pool/connection-pool-spec]] but also handles situations when the unpooled spec is a `:datasource`."
@@ -372,7 +374,7 @@
   (identical? cache (:swapped @pools-component)))
 
 (defn- new-swapped-pools-cache
-  "A Guava cache of swapped connection pools with TTL-based expiration, keyed by `[database-id details-hash]`.
+  "A Guava cache of swapped connection pools with TTL-based expiration, keyed as [[swap-cache-key]] says.
   Pools are evicted after inactivity, and the removal listener closes each one it removes.
   Different swapped details for the same database get separate pools, while identical details share a pool."
   ^Cache []
@@ -449,46 +451,50 @@
     e))
 
 (mu/defn- create-pool!
-  "Create a new C3P0 `ComboPooledDataSource` for connecting to the given `database`.
-   Uses [[driver.conn/effective-details]] to select the appropriate connection details
-   for the current connection context, and [[WarehouseConnectionCustomizer]] to set the current user's connection
-   impersonation role on every checkout."
-  [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database]
-  (log/debug (u/format-color :cyan "Creating new connection pool for %s database %s (%s) ..."
-                             driver id (driver.conn/connection-telemetry-info)))
-  ;; the row, not `database`, which a caller can have read before the Database became a stub
-  (some-> (driver.db/database-stub-flag id) driver.u/check-not-stub)
-  (let [details             (driver.conn/effective-details database)
-        ;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
-        ;; here as well as at connection-test time narrows the DNS-rebinding window and covers databases that never
-        ;; went through a connection test (serialization import, config files).
-        _                   (driver.u/with-database-network-policy database
-                              (driver.u/validate-connection-hosts! driver details))
-        ;; likewise for parameters that were disallowed after the database was saved
-        _                   (driver.u/validate-connection-parameters! driver details)
-        details-with-tunnel (driver/incorporate-ssh-tunnel-details ;; If the tunnel is disabled this returned unchanged
-                             driver
-                             (update details :port #(or % (default-ssh-tunnel-target-port driver))))
-        details-with-auth   (driver.u/fetch-and-incorporate-auth-provider-details
-                             driver
-                             id
-                             details-with-tunnel)
-        ;; the auth provider's response is merged into the details, so it can set parameters too
-        _                   (driver.u/validate-connection-parameters! driver details-with-auth)
-        spec                (connection-details->spec driver details-with-auth)
-        properties          (assoc (data-warehouse-connection-pool-properties driver database)
-                                   "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer))
-        pool-spec           (connection-pool-spec spec properties)]
-    (merge
-     pool-spec
-     ;; also capture entries related to ssh tunneling for later use
-     (select-internal-keys-for-spec details-with-auth)
-     (select-internal-keys-for-spec spec)
-     ;; remember when the password/token expires — either baked into the details by an auth-provider,
-     ;; or into the spec by a driver that derives it from the credential itself (e.g. Snowflake WIF's
-     ;; JWT exp claim).
-     (select-keys details-with-auth [:password-expiry-timestamp])
-     (select-keys spec              [:password-expiry-timestamp]))))
+  "Create a new C3P0 `ComboPooledDataSource` for connecting to the given `database` with `details`, by default the
+   [[driver.conn/effective-details]] of the current connection context, and with [[WarehouseConnectionCustomizer]] to
+   set the current user's connection impersonation role on every checkout."
+  ([database :- ::lib.schema.metadata/database]
+   (create-pool! database (driver.conn/effective-details database)))
+  ([{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database
+    details                                     :- :map]
+   (log/debug (u/format-color :cyan "Creating new connection pool for %s database %s (%s) ..."
+                              driver id (driver.conn/connection-telemetry-info)))
+   ;; the row, not `database`, which a caller can have read before the Database became a stub
+   (some-> (driver.db/database-stub-flag id) driver.u/check-not-stub)
+   (let [;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
+         ;; here as well as at connection-test time narrows the DNS-rebinding window and covers databases that never
+         ;; went through a connection test (serialization import, config files).
+         _                   (driver.u/with-database-network-policy database
+                               (driver.u/validate-connection-hosts! driver details))
+         ;; likewise for parameters that were disallowed after the database was saved
+         _                   (driver.u/validate-connection-parameters! driver details)
+         details-with-tunnel (driver/incorporate-ssh-tunnel-details ;; If the tunnel is disabled this returned unchanged
+                              driver
+                              (update details :port #(or % (default-ssh-tunnel-target-port driver))))
+         details-with-auth   (driver.u/fetch-and-incorporate-auth-provider-details
+                              driver
+                              id
+                              details-with-tunnel)
+         ;; the auth provider's response is merged into the details, so it can set parameters too
+         _                   (driver.u/validate-connection-parameters! driver details-with-auth)
+         spec                (connection-details->spec driver details-with-auth)
+         properties          (assoc (data-warehouse-connection-pool-properties driver database)
+                                    "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer)
+                                    ;; from the details the pool is made with, which its key follows: the method's
+                                    ;; name reads them again, and a worktree's workspace can change between the reads
+                                    "dataSourceName" (pool-data-source-name driver database details))
+         pool-spec           (connection-pool-spec spec properties)]
+     (merge
+      pool-spec
+      ;; also capture entries related to ssh tunneling for later use
+      (select-internal-keys-for-spec details-with-auth)
+      (select-internal-keys-for-spec spec)
+      ;; remember when the password/token expires — either baked into the details by an auth-provider,
+      ;; or into the spec by a driver that derives it from the credential itself (e.g. Snowflake WIF's
+      ;; JWT exp claim).
+      (select-keys details-with-auth [:password-expiry-timestamp])
+      (select-keys spec              [:password-expiry-timestamp])))))
 
 (defn- destroy-pool! [database-id pool-spec]
   ;; INFO (not DEBUG) so pool destruction is visible in CI test-log artifacts: destroying a pool closes its
@@ -509,9 +515,12 @@
 (mu/defn- jdbc-spec-hash
   "Computes a hash value for the JDBC connection spec based on the effective connection details, for the purpose of
   determining if details changed and therefore the existing connection pool needs to be invalidated.
-  Uses [[driver.conn/effective-details]] to select the appropriate details for the current connection context."
-  [{driver :engine, :as database} :- ::lib.schema.metadata/database]
-  (hash (connection-details->spec driver (driver.conn/effective-details database))))
+  Uses `details`, by default those [[driver.conn/effective-details]] gives for the current connection context."
+  ([database :- ::lib.schema.metadata/database]
+   (jdbc-spec-hash database (driver.conn/effective-details database)))
+  ([{driver :engine} :- ::lib.schema.metadata/database
+    details          :- :map]
+   (hash (connection-details->spec driver details))))
 
 (defn- set-canonical-pool!
   "Atomically update the canonical connection pool for a database and connection type.
@@ -560,8 +569,8 @@
         pool-map        (pool-cache-key->connection-pool)
         canonical-count (count (filter pool-map canonical-keys))
         swapped         (swapped-connection-pools)
-        ;; Find all swapped pool keys for this database (keys are [db-id, details-hash] tuples)
-        swapped-keys    (filter (fn [[cached-db-id _details-hash]]
+        ;; Find all swapped pool keys for this database (see [[swap-cache-key]])
+        swapped-keys    (filter (fn [[cached-db-id]]
                                   (= cached-db-id db-id))
                                 (keys (.asMap swapped)))]
     (log/infof "Invalidating connection pools for database %d (canonical count: %d, swapped count: %d)"
@@ -579,6 +588,17 @@
     ;; Clear all swapped pools for this DB (removal listener will call destroy-pool!), outside the slot lock, which the
     ;; listener takes
     (doseq [cache-key swapped-keys]
+      (.invalidate swapped cache-key))))
+
+(mu/defn invalidate-worktree-pools!
+  "Closes the connection pools of this process that connect with the workspace login of the remote sync worktree with
+  `worktree-id` (see `::driver.conn/worktree-id`), to any Database, and removes them from the cache. The pools of other
+  worktrees and of the Databases themselves stay open."
+  [worktree-id :- pos-int?]
+  (let [swapped (swapped-connection-pools)]
+    ;; the removal listener closes each pool
+    (doseq [[_database-id _details-hash pool-worktree-id :as cache-key] (keys (.asMap swapped))
+            :when (= pool-worktree-id worktree-id)]
       (.invalidate swapped cache-key))))
 
 (defn- empty-pool?
@@ -665,23 +685,31 @@
     pool-spec))
 
 (defn- swap-cache-key
-  "Generate cache key for swapped pools: [database-id, jdbc-spec-hash].
+  "Generate cache key for swapped pools from `details`, the effective details of `db`:
+  [database-id, jdbc-spec-hash, worktree-id, pool-type].
   Different details (e.g., different user credentials) will produce different keys,
   ensuring each unique swap gets its own connection pool.
-  Uses jdbc-spec-hash for stable hashing based on the actual connection spec."
-  [{:keys [id] :as db}]
-  [id (jdbc-spec-hash db)])
+  Uses jdbc-spec-hash for stable hashing based on the actual connection spec.
+  `worktree-id` is that of the remote sync worktree whose workspace login the pool connects with (the
+  `::driver.conn/worktree-id` of `details`), else nil, so that the pools of one worktree can be closed without those of
+  another. Such a pool also keys on its pool type, whose pool properties differ; any other swapped pool has nil there."
+  [{:keys [id] :as db} details]
+  (let [worktree-id (::driver.conn/worktree-id details)]
+    [id
+     (jdbc-spec-hash db details)
+     worktree-id
+     (when worktree-id (::driver.conn/connection-pool-type details))]))
 
 (defn- get-swapped-pool
   "Get or create a swapped connection pool from the Guava cache of the current pools state.
   Validates that existing pools are still valid (password not expired, tunnel open).
-  Pools are keyed by [database-id, details-hash] so different swapped details get separate pools.
-  The `db` should already have swapped details applied.
+  Pools are keyed as [[swap-cache-key]] says, so different swapped details get separate pools.
+  `details` are the effective details of `db`, with any swap applied; the key and a new pool both use them.
   A pool made in a cache that a stop took out of the state meanwhile is closed, and the lookup runs again on the
   current state, which throws once the global system has halted."
-  [{:keys [id] :as db}]
+  [{:keys [id] :as db} details]
   (let [cache     (swapped-connection-pools)
-        cache-key (swap-cache-key db)
+        cache-key (swap-cache-key db details)
         existing  (.getIfPresent cache cache-key)]
     (cond
       ;; No existing pool - create a new one
@@ -692,7 +720,7 @@
                               (call [_]
                                 (log/debugf "Creating new swapped connection pool for database %d with spec hash %d"
                                             id (second cache-key))
-                                (let [pool-spec (create-pool! db)
+                                (let [pool-spec (create-pool! db details)
                                       token     (pool-token pool-spec)]
                                   ;; checkouts read the database from the pools state, as for a canonical pool. A plain
                                   ;; write, so a stop meanwhile is not undone by a start; the check below catches it.
@@ -716,14 +744,14 @@
             (log/debugf "Swapped connection pool for database %d was made as the pools stopped, recreating" id)
             ;; the removal listener closes it
             (.invalidate cache cache-key)
-            (recur db))))
+            (recur db details))))
 
       ;; Existing pool is invalid (password expired, tunnel closed) - invalidate and recreate
       (nil? (get-pool-if-valid existing id true))
       (do
         (log/debugf "Swapped connection pool for database %d is invalid, recreating" id)
         (.invalidate cache cache-key)
-        (recur db))
+        (recur db details))
 
       ;; Existing pool is valid - use it
       :else
@@ -781,13 +809,17 @@
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
         _            (driver.u/check-not-stub db)
+        ;; Read once: the pool route, the keys and a new pool all follow these details, so they agree even when the
+        ;; worktree's workspace changes meanwhile.
+        details      (driver.conn/effective-details db)
         cache-key    (pool-cache-key db)
-        ;; Check for workspace detail swaps (for pool routing: canonical pools state vs Guava TTL cache).
-        ;; The actual swap is applied inside effective-details, not here.
-        has-swap?    (driver.w/has-connection-swap? (:id db))
+        ;; Check for workspace detail swaps, and for the workspace login of the worktree this thread works in (for pool
+        ;; routing: canonical pools state vs Guava TTL cache). Both are applied inside effective-details, not here.
+        has-swap?    (or (driver.w/has-connection-swap? (:id db))
+                         (some? (::driver.conn/worktree-id details)))
         ;; Calculate hash from effective details (includes write-connection merge + workspace swap)
-        details-hash (jdbc-spec-hash db)]
-    (driver.conn/track-connection-acquisition! (driver.conn/effective-details db))
+        details-hash (jdbc-spec-hash db details)]
+    (driver.conn/track-connection-acquisition! details)
     (cond
       (or (:is-audit db)
           (and (audit-app/analytics-dev-mode)
@@ -800,7 +832,7 @@
 
       ;; Swapped pool: use Guava cache with TTL
       has-swap?
-      (get-swapped-pool db)
+      (get-swapped-pool db details)
 
       ;; Canonical pool: use the pools state
       :else
@@ -815,7 +847,7 @@
           ;; check if another thread created the pool while we were waiting to acquire the lock
           (get-canonical-pool cache-key details-hash false)
           ;; create a new pool and add it to our cache, then return it
-          (u/prog1 (create-pool! db)
+          (u/prog1 (create-pool! db details)
             (set-canonical-pool! cache-key details-hash <> db)
             ;; the row again, since the Database can have become a stub while the pool was being made
             (when-let [row (driver.db/database-stub-flag (:id db))]

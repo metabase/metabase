@@ -21,7 +21,9 @@ the same on H2, PostgreSQL and MySQL/MariaDB.
 3. every remaining table has an explicit decision: `:scoped` (column and hook, e.g. logs and polymorphic references
    to content such as `revision` or `view_log`), `:unscoped` (neither, e.g. warehouse metadata, users, groups,
    settings, Metabot, transform jobs), or `:worktree-reference` (the column without the hook,
-   `remote_sync_worktree_user`, where it is the user's checkout).
+   `remote_sync_worktree_user`, where it is the user's checkout, and `workspace`, where it is the worktree whose
+   workspace the row is: nullable, unique, and with no `ON DELETE` action, because the delete of a worktree tears the
+   workspace down in the warehouse first).
 
 A new table fails the test until it lands in one of these, so decide in the same change.
 

@@ -4920,6 +4920,7 @@
            transforms.schema
            util
            warehouses.schema
+           workspaces
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies

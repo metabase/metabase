@@ -25,6 +25,20 @@
   ;; so we can `assoc` directly without a per-call shim.
   (assoc target :db to-db :schema to-schema :name to-name))
 
+(defenterprise ensure-workspace!
+  "Enterprise impl: [[ws/ensure-worktree-workspace!]]. Ungated on premium features, like [[workspace-transform-target]]:
+   a worktree's run must never write without a workspace. The creation of a workspace checks the feature."
+  :feature :none
+  [db-id]
+  (ws/ensure-worktree-workspace! db-id))
+
+(defenterprise worktree-runs-transforms?
+  "Enterprise impl: [[ws/worktree-runs-transforms?]]. Ungated, like [[workspace-transform-target]]; it checks the
+   feature itself."
+  :feature :none
+  []
+  (ws/worktree-runs-transforms?))
+
 (defenterprise workspace-transform-target
   "Enterprise impl of the read-only transform-target hook.
 

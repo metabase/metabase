@@ -155,14 +155,15 @@
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue
-    :model/Workspace
     :model/WorkspaceDatabase})
 
 (def ^:private worktree-reference-tables
   "The models of other tables, with `worktree_id` but without the hook, since the column names a worktree rather than
   scoping the row."
   #{;; Its worktree_id is the user's checked-out worktree.
-    :model/RemoteSyncWorktreeUser})
+    :model/RemoteSyncWorktreeUser
+    ;; Its worktree_id is the worktree whose workspace it is, if any.
+    :model/Workspace})
 
 (defn- model-table
   "The lower-cased table of `model`."

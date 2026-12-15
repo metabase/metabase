@@ -17,6 +17,26 @@
   [_driver _db-id sql]
   sql)
 
+(defenterprise ensure-workspace!
+  "Make sure, before a transform run on `db-id`, that the remote sync worktree of this thread has a workspace for it, so
+   that the run writes to the workspace's output namespace. Does nothing in the default worktree. The EE impl makes the
+   workspace at the first run of the worktree on the database, and throws when it can't.
+
+   OSS / no-workspace fallback: does nothing; in a worktree other than the default one, the write connections of the
+   run are refused."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id]
+  nil)
+
+(defenterprise worktree-runs-transforms?
+  "Whether a transform can run in the remote sync worktree of this thread, other than the default one, which needs a
+   workspace for that. A run on a database still throws when the worktree can't have a workspace for it.
+
+   OSS / no-workspace fallback: false."
+  metabase-enterprise.workspaces.transform-hooks
+  []
+  false)
+
 (defenterprise workspace-transform-target
   "The target a transform targeting `target` on `db-id` would write to, without recording
    anything. On a workspaced database that is the workspace's remapped copy; checks such as
