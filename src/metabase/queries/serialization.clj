@@ -9,6 +9,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -302,3 +303,11 @@
             (update item :row #(cond-> (dissoc % :dimensions :dimension_mappings)
                                  (some? curated-dimensions) (assoc :curated_dimensions curated-dimensions))))
           items converted)))
+
+(defn check-dimensions-format
+  "Throws when the Card `row` has only a dimension list of an export made before `curated_dimensions`, which
+  [[before-load]] converts with the columns the app DB has for its query."
+  [{:keys [dimensions curated_dimensions]}]
+  (when (and (seq dimensions) (nil? curated_dimensions))
+    (throw (ex-info (tru "The dimensions of this metric are in the format of an earlier version. Import the metric and export it again.")
+                    {:status-code 400}))))

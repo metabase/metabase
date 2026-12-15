@@ -814,19 +814,31 @@
 (deftest normalize-load-error-test
   (testing "an entity that fails to load has a load error, and the entities that load have their files"
     (mt/with-premium-features #{:serialization}
-      (let [orphan  (u/generate-nano-id)
-            missing (u/generate-nano-id)
-            valid   (u/generate-nano-id)]
+      (let [metric (u/generate-nano-id)
+            valid  (u/generate-nano-id)]
         (is (=? {:status  "failed"
                  :summary {:errors 1 :warnings 0 :files 2}
                  :rules   {:load-error-type {:severity "error"}}
                  :results [{:rule_id "load-error-type"
-                            :file    "collections/orphan.yaml"
-                            :message (str "Failed to load Collection \"" orphan "\"")
-                            :detail  (str "Collection \"" missing "\" was not found")}]
+                            :file    "collections/metric.yaml"
+                            :message (str "Failed to load Card \"" metric "\"")
+                            :detail  #"The dimensions of this metric are in the format of an earlier version.*"}]
                  :files   [{:source "collections/valid.yaml" :path "collections/main/valid.yaml"}]}
-                (normalize! 200 (archive-bytes {"collections/orphan.yaml" (collection-yaml orphan "orphan" missing)
-                                                "collections/valid.yaml"  (collection-yaml valid "valid")}))))
+                (normalize! 200 (archive-bytes
+                                 {"collections/metric.yaml" (u.yaml/generate-string
+                                                             {"name"          "metric"
+                                                              "entity_id"     metric
+                                                              "type"          "metric"
+                                                              "creator_id"    "user@example.com"
+                                                              "database_id"   "db"
+                                                              "dimensions"    [{"id" (str (random-uuid))}]
+                                                              "dataset_query" {"lib/type" "mbql/query"
+                                                                               "database" "db"
+                                                                               "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                                                                            "source-table" ["db" nil "orders"]
+                                                                                            "aggregation"  [["count" {}]]}]}
+                                                              "serdes/meta"   [{"model" "Card" "id" metric}]})
+                                  "collections/valid.yaml"  (collection-yaml valid "valid")}))))
         (is (not (t2/exists? :model/Collection :entity_id valid)))))))
 
 (deftest normalize-permissions-test

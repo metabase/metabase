@@ -140,8 +140,8 @@
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through
   [[check-entity]], or only normalized by the `:schema` of its spec when `opts` has `:skip-schema-validation?` or
   `:nested?`, with their references resolved to database ids in `store` with `opts` all at once, setting each column the
-  spec copies or exports to the value of the entity, else its default, else nil, a column it only imports only when the
-  entity holds a value, and leaving out the columns imported after insert."
+  spec copies or exports to the value of the entity, else its default in the schema or the spec, else nil, a column it
+  only imports only when the entity holds a value, and leaving out the columns imported after insert."
   [model store entities opts]
   (let [defaults   (serialization.spec/defaults model)
         transforms (serialization.spec/transforms model)
@@ -151,8 +151,8 @@
                    (let [entity (external-entity model entity)]
                      (if (or (:nested? opts) (:skip-schema-validation? opts))
                        (lib/normalize (serialization.spec/schema model) (apply dissoc entity raw-keys))
-                       (apply dissoc (check-entity model (apply dissoc entity query-keys) query-keys) raw-keys))))
-        entities (mapv #(merge (check %) (select-keys % raw-keys)) entities)
+                       (check-entity model (apply dissoc entity query-keys) query-keys))))
+        entities (mapv #(into (check %) (filter (comp some? val)) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])
                          (for [[k transform] transforms

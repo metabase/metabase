@@ -111,12 +111,20 @@
 (defmethod app-db-copy/spec :model/MetabotPrompt [_model]
   {:skip? false})
 
+(defn- derived-row
+  "The MetabotPrompt `row` with the type of its Card as its model, when the `store` has the Card."
+  [{:keys [card_id] :as row} {:keys [store]}]
+  (let [card-type (:type (first (serialization/select-by-pks store :model/Card [card_id] [:type])))]
+    (cond-> row
+      card-type (assoc :model card-type))))
+
 (defmethod serialization/spec :model/MetabotPrompt [_]
   {:schema              ::metabot.schema/external-metabot-prompt
    :copy                [:entity_id :model :prompt]
    :parent              {:model :model/Metabot :key :metabot_id :order (juxt :prompt :entity_id)}
    :transform           {:metabot_id serialization/import-only-transform
                          :card_id (serialization/fk-transform :model/Card)}
+   :derived-row         derived-row
    :insert!             create-metabot-prompts!
    :update!             #(do (update-metabot-prompts! %) %)
    :delete!             delete-metabot-prompts!

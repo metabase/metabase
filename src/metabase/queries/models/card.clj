@@ -3014,6 +3014,17 @@
            :metabot_conversation_id :metabot_chart_id]
    :skip  [:last_used_at :view_count :cache_invalidated_at]})
 
+(defn- derived-row
+  "The Card `row` with the Collection of its Dashboard, when the `store` has it, refused when only an import can convert
+  its dimensions."
+  [{:keys [dashboard_id] :as row} {:keys [store]}]
+  (queries.serialization/check-dimensions-format row)
+  (let [[{dashboard-name :name, :as dashboard}] (when dashboard_id
+                                                  (serialization/select-by-pks store :model/Dashboard [dashboard_id]
+                                                                               [:name :collection_id]))]
+    (cond-> row
+      dashboard-name (assoc :collection_id (:collection_id dashboard)))))
+
 (defmethod serialization/spec :model/Card [_]
   {:schema              ::queries.schema/external-card
    :copy                [:archived :archived_directly :collection_position :description :display
@@ -3043,6 +3054,7 @@
                          :enable_embedding  false}
    :storage-paths       queries.serialization/storage-paths
    :before-load         queries.serialization/before-load
+   :derived-row         derived-row
    :import-dependencies queries.serialization/import-dependencies
    :export-dependencies queries.serialization/export-dependencies
    :insert!             #(create-cards! % {:writer :import})

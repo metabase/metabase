@@ -9,6 +9,7 @@
    [metabase.lib.core :as lib]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.error :as serialization.error]
+   [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.storage :as serialization.storage]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -111,9 +112,12 @@
 
 (defn resolve-storage-paths
   "The resolved (slugified, deduplicated) storage path of each of `entities`, as a vector of strings whose last element
-  is the file name without extension, with the names `namer` (see [[file-namer]]) has given out."
-  [namer entities]
-  (mapv #(resolve-path namer %) (serialization.storage/batch-storage-paths entities)))
+  is the file name without extension, with the names `namer` (see [[file-namer]]) has given out, and with what the
+  entities name loaded from `store`, the app DB by default."
+  ([namer entities]
+   (resolve-storage-paths namer entities protocol.app-db/store))
+  ([namer entities store]
+   (mapv #(resolve-path namer %) (serialization.storage/batch-storage-paths store entities))))
 
 (defn yaml-file-path
   "The `/`-separated path of the YAML file at the `resolved` storage path."

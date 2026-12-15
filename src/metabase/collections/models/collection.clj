@@ -2054,9 +2054,11 @@
   "A transform fn importing parent Collection entity ids as the locations of their children."
   [store _entities parent-eids opts]
   (let [parent-ids (serialization/column-ids store :model/Collection parent-eids opts)
-        locations  (when-let [ids (seq (filter some? parent-ids))]
-                     (collections.db/collection-locations (vec (distinct ids))))]
-    (mapv #(if % (str (get locations %) % "/") "/") parent-ids)))
+        locations  (into {}
+                         (map (juxt :id :location))
+                         (serialization/select-by-pks store :model/Collection (into #{} (filter some?) parent-ids)
+                                                      [:id :location]))]
+    (mapv #(if % (str (get locations % "/") % "/") "/") parent-ids)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Perms Checking Helper Fns                                            |
@@ -3259,6 +3261,15 @@
 (defmethod app-db-copy/spec :model/Collection [_model]
   {:skip? false})
 
+(defn- derived-row
+  "The Collection `row` with the `namespace` and `type` it gets from its parent in the `store` where it leaves them
+  unset."
+  [row {:keys [store]}]
+  (let [parent-id (some-> (:location row) location-path->parent-id)
+        [parent]  (when parent-id
+                    (serialization/select-by-pks store :model/Collection [parent-id] [:namespace :type]))]
+    (merge row (select-keys (inherited-columns row parent) [:namespace :type]))))
+
 (defmethod serialization/spec :model/Collection [_]
   {:schema              ::collections.schema/external-collection
    :copy                [:archive_operation_id :archived :archived_directly :authority_level :description :entity_id
@@ -3275,6 +3286,7 @@
    :storage-paths       storage-paths
    :import-dependencies import-dependencies
    :export-dependencies export-dependencies
+   :derived-row         derived-row
    :insert!             #(create-collections! % {:writer :import})
    :update!             #(do (update-collections! % {:writer :import}) %)
    :delete!             delete-collections!})

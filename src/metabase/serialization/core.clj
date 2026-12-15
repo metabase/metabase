@@ -153,6 +153,9 @@
   found-or-nil
   import-in-bulk
   visit-some]
+ [protocol
+  select-by-pks
+  select-by-refs]
  [protocol.app-db
   channel-rows-by-refs
   database-rows-by-refs
@@ -161,7 +164,6 @@
   field-user-settings-rows-by-refs
   field-values-rows-by-refs
   osi-ai-context-rows-by-refs
-  rows-by-refs
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]

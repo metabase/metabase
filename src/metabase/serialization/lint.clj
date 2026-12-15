@@ -39,7 +39,7 @@
    "schema-error-type" {:severity    :error
                         :description "The entity does not match the schema of its model."}
    "load-error-type"   {:severity    :error
-                        :description "The entity fails to load into this instance."}})
+                        :description "The entity fails to load."}})
 
 (defn- lint-result
   "The result of the entity file at `file` with the serialization error `e`, with what the schema rejects, or why the

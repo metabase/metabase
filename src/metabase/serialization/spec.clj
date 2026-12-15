@@ -37,6 +37,10 @@
     exports it no longer loads, by default all of them.
   - `:before-load`, `(fn [items])`, the load items to load (see [[metabase.serialization.load/before-load]]), by
     default all of them as they are.
+  - `:derived-row`, `(fn [row ctx])`, `row`, one to insert and so without nil columns, with the columns the write
+    functions of the model derive from other rows, for [[metabase.serialization.normalize]], which runs the insert
+    hook of the model but not its write functions. `ctx` has the `:store` that holds the rows and the `:rows` of the
+    model. By default, `row`.
   - `:after-load`, `(fn [items])`, the side effects of loading `items`, by default none.
   - `:entity-ref`, `(fn [entity])`, the ref of `entity`, by default made of the exported values of its `:identity`.
   - `:rows-by-refs`, `(fn [refs columns])`, the map from each of the set `refs` to the oldest row of the app DB with
@@ -108,6 +112,7 @@
    [:import-dependencies {:optional true} fn?]
    [:loaded-entities     {:optional true} fn?]
    [:before-load         {:optional true} fn?]
+   [:derived-row         {:optional true} fn?]
    [:after-load          {:optional true} fn?]
    [:insert!             fn?]
    [:update!             fn?]
@@ -186,6 +191,12 @@
   "The load `items` of `model` to load, by the `:before-load` of its spec, the items as they are by default."
   [model items]
   (call model :before-load identity items))
+
+(defn derived-row
+  "`row` of `model` with the columns it derives from the other rows of `ctx`, by the `:derived-row` of its spec, as it
+  is by default."
+  [model row ctx]
+  (call model :derived-row (fn [row _ctx] row) row ctx))
 
 (defn after-load
   "Runs the side effects of loading `items` of `model` by the `:after-load` of its spec, none by default."

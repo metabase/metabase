@@ -395,8 +395,8 @@
 
 (api.macros/defendpoint :post "/normalize" :- ::serialization.schema/normalize-report
   "The files /export writes for the entities of an archive, from /export or written by hand, once /import imports it.
-  /normalize imports the archive in a transaction that it rolls back, so the app DB keeps nothing of it but the primary
-  key values the import used. Each entry of `files` is a file at its `path` in an export, with its `content`, for the
+  It works from the archive alone: it imports nothing, and an entity can refer to content that is not in the archive.
+  Each entry of `files` is a file at its `path` in an export, with its `content`, for the
   entity of the entity file at `source` in the archive. When /lint finds errors, `results` holds them and `files` is
   empty. Otherwise `results` holds the error of each entity that fails to load (`load-error-type`), which has no file.
 

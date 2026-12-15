@@ -16,14 +16,15 @@
   reads to the model whose row the key names and a fn of the subject's row returning that row's id. `with-refs`
   returns the stub, given the stub's name and entity id and a map from each key of `fk-models` to the reference of its
   row."
-  [tests subject-model subject-key columns fk-models with-refs]
-  (let [rows     (vals (serialization/rows-by-refs subject-model
-                                                   (into #{} (keep subject-key) tests)
-                                                   (into [:entity_id :name] columns)))
+  [tests {:keys [store]} subject-model subject-key columns fk-models with-refs]
+  (let [rows     (vals (serialization/select-by-refs store
+                                                     subject-model
+                                                     (into #{} (keep subject-key) tests)
+                                                     (into [:entity_id :name] columns)))
         fk-refs  (into {}
                        (map (fn [[k [model row-id]]]
                               [k (zipmap (map :entity_id rows)
-                                         (serialization/column-refs serialization/app-db-store
+                                         (serialization/column-refs store
                                                                     model
                                                                     (map row-id rows)))]))
                        fk-models)
@@ -34,7 +35,7 @@
                                                :entity_id   eid}
                                      (into {} (map (fn [[k refs]] [k (get refs eid)])) fk-refs))]))
                        rows)
-        paths    (serialization/batch-storage-paths (mapv #(get subjects (subject-key %)) tests))]
+        paths    (serialization/batch-storage-paths store (mapv #(get subjects (subject-key %)) tests))]
     (mapv (fn [saved-test path]
             (conj path {:label (:name saved-test) :key (:entity_id saved-test)}))
           tests paths)))
@@ -48,8 +49,8 @@
 
 (defn transform-test-storage-paths
   "The storage path of each of the TransformTest `entities`, in the directory of the file of its Transform."
-  [entities _ctx]
-  (subject-storage-paths entities :model/Transform :transform_id
+  [entities ctx]
+  (subject-storage-paths entities ctx :model/Transform :transform_id
                          [:collection_id]
                          {:collection_id [:model/Collection :collection_id]}
                          merge))
@@ -62,8 +63,8 @@
 (defn card-test-storage-paths
   "The storage path of each of the CardTest `entities`, in the directory of the file of its Card, which a collection,
   a dashboard or a document holds."
-  [entities _ctx]
-  (subject-storage-paths entities :model/Card :card_id
+  [entities ctx]
+  (subject-storage-paths entities ctx :model/Card :card_id
                          [:collection_id :dashboard_id :document_id]
                          {:collection_id [:model/Collection :collection_id]
                           :dashboard_id  [:model/Dashboard :dashboard_id]
@@ -78,8 +79,8 @@
 (defn action-test-storage-paths
   "The storage path of each of the ActionTest `entities`, in the directory of the file of its Action, which its
   collection holds."
-  [entities _ctx]
-  (subject-storage-paths entities :model/Action :action_id
+  [entities ctx]
+  (subject-storage-paths entities ctx :model/Action :action_id
                          [:collection_id :model_id]
                          {:collection_id [:model/Collection :collection_id]
                           :model_id      [:model/Card :model_id]}
@@ -93,10 +94,10 @@
 (defn- table-subject-test-storage-paths
   "The storage path of each of the saved tests `entities`, in the directory of the file of the row of `subject-model`
   that its `subject-key` names: a Segment or a Measure, whose table places its file."
-  [subject-model subject-key entities]
+  [subject-model subject-key entities ctx]
   ;; The table that the subject's definition reads places the subject's file. The stub's definition names only that
   ;; table, so the path does not depend on exporting the subject's own definition, which can fail.
-  (subject-storage-paths entities subject-model subject-key
+  (subject-storage-paths entities ctx subject-model subject-key
                          [:definition :table_id]
                          {:table [:model/Table (fn [{:keys [definition] table-id :table_id}]
                                                  ;; The model sets `table_id` from the definition; a row written to
@@ -110,8 +111,8 @@
 
 (defn segment-test-storage-paths
   "The storage path of each of the SegmentTest `entities`, in the directory of the file of its Segment."
-  [entities _ctx]
-  (table-subject-test-storage-paths :model/Segment :segment_id entities))
+  [entities ctx]
+  (table-subject-test-storage-paths :model/Segment :segment_id entities ctx))
 
 (defn segment-test-import-dependencies
   "The Segment each of the SegmentTest `entities` tests."
@@ -120,8 +121,8 @@
 
 (defn measure-test-storage-paths
   "The storage path of each of the MeasureTest `entities`, in the directory of the file of its Measure."
-  [entities _ctx]
-  (table-subject-test-storage-paths :model/Measure :measure_id entities))
+  [entities ctx]
+  (table-subject-test-storage-paths :model/Measure :measure_id entities ctx))
 
 (defn measure-test-import-dependencies
   "The Measure each of the MeasureTest `entities` tests."

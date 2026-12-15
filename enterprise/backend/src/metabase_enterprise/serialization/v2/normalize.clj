@@ -1,13 +1,12 @@
 (ns metabase-enterprise.serialization.v2.normalize
-  "Normalization of an export directory: the files an export writes for its entities once this instance imports them,
-  without keeping the import."
+  "Normalization of an export directory: the files an export writes for its entities once an import loads them, without
+  importing them."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase-enterprise.serialization.v2.lint :as v2.lint]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.schema :as serialization.schema]
-   [metabase.task.core :as task]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
@@ -37,8 +36,7 @@
 (mu/defn normalize-dir :- ::serialization.schema/normalize-report
   "The [[v2.lint/lint-dir]] report of the export directory `root-dir`, with no `:files` when it has errors. Otherwise
   the [[serialization/lint-report]] of the entities that fail to load, and the `:files` an export writes for the others
-  once this instance imports them (see [[serialization/normalize-all]]). The import runs with no Quartz scheduler,
-  since its rollback does not undo what a model schedules or unschedules."
+  once an import loads them (see [[serialization/normalize-all]])."
   [root-dir :- (ms/InstanceOfClass File)]
   (let [report (v2.lint/lint-dir root-dir)]
     (if (= :failed (:status report))
@@ -47,7 +45,7 @@
             path                      #(v2.ingest/ingest-path ingestion %)
             ks                        (filterv path (v2.ingest/ingest-list ingestion))
             read-batch                #(v2.ingest/ingest-many ingestion %)
-            {:keys [entities errors]} (task/do-without-scheduler #(serialization/normalize-all ks read-batch))]
+            {:keys [entities errors]} (serialization/normalize-all ks read-batch)]
         (assoc (serialization/lint-report (count ks)
                                           (map (juxt (comp path (juxt :model :id) ex-data) identity) errors))
                :files (normalized-files path entities))))))
