@@ -286,41 +286,27 @@
          distinct)))
 
 (defn build-skill-manifest
-  "Build the skill manifest for a profile + active tools, gated by `capabilities` and the user's scope.
-  Returns {:always-on [skill-map…] :catalog [{:id :title :description}…]} sorted by descending priority
-  then id.
-
-  Whether a skill is *always-on* (body inlined in the system prompt) vs *on-demand* (advertised in the
-  catalog, loaded via `load_skill`) is decided **per profile**, by the profile's `:always-on-skills`
-  set — not by the skill itself — so the same skill can be inlined for one profile and on-demand for
-  another (e.g. the SQL skills are always-on for `:sql` but on-demand for `:internal`).
-
-  Profiles with `:skills? false` opt out entirely: empty catalog and always-on, and an empty loadable
-  set (so `load_skill` is not injected and cannot resolve guessed ids)."
+  "Return the profile's visible skills in descending priority order, breaking ties by ID.
+  The prompt includes always-on skills in full and lists on-demand skills by ID, title and description.
+  When bound, [[scope/*current-skill-modes*]] records each visible skill's mode.
+  Profiles with `:skills? false` clear both the manifest and the request's skill modes."
   [profile active-tool-names capabilities]
-  (if (false? (:skills? profile))
-    (do
-      (when scope/*current-skill-modes*
-        (reset! scope/*current-skill-modes* {}))
-      {:always-on [] :catalog []})
-    (let [cap-set       (capabilities/capability-set capabilities)
-          always-on-ids (set (:always-on-skills profile))
-          always-on?    (comp always-on-ids :id)
-          visible       (->> (skills-for-profile profile active-tool-names)
-                             (filter #(skill-visible? % cap-set))
-                             (sort-by (juxt (comp - :priority) (comp str :id))))
-          ;; Always-on skill bodies are already inlined in the system prompt, so they are neither
-          ;; advertised in the catalog nor loadable on demand — only the on-demand skills are.
-          loadable      (remove always-on? visible)]
-      (when scope/*current-skill-modes*
-        (reset! scope/*current-skill-modes*
-                (into {} (map (fn [s] [(:id s) (if (always-on? s) :always-on :on-demand)])) visible)))
-      {:always-on (filter always-on? visible)
-       :catalog   (mapv (fn [s]
-                          {:id          (name (:id s))
-                           :title       (:title s)
-                           :description (:description s)})
-                        loadable)})))
+  (let [by-mode (when-not (false? (:skills? profile))
+                  (let [caps      (capabilities/capability-set capabilities)
+                        always-on (set (:always-on-skills profile))]
+                    (->> (skills-for-profile profile active-tool-names)
+                         (filter #(skill-visible? % caps))
+                         (sort-by (juxt (comp - :priority) (comp str :id)))
+                         (group-by #(if (always-on (:id %)) :always-on :on-demand)))))]
+    (when scope/*current-skill-modes*
+      (reset! scope/*current-skill-modes*
+              (u/for-map [[mode skills] by-mode
+                          {:keys [id]}  skills]
+                [id mode])))
+    {:always-on (get by-mode :always-on [])
+     :catalog   (mapv (fn [{:keys [id title description]}]
+                        {:id (name id), :title title, :description description})
+                      (:on-demand by-mode))}))
 
 ;;; Dialect preload
 

@@ -295,11 +295,10 @@
     (when (and (seq inputs)
                (every? #(get-in % [:result :error]) outputs)
                (= (set (map :id inputs)) (set (map :id outputs))))
-      (let [results (u/index-by :id outputs)
+      (let [results (u/index-by :id :result outputs)
             calls   (frequencies
-                     (for [{:keys [id function arguments]} inputs
-                           :let [result (:result (get results id))]]
-                       [function (get (meta result) ::tools.runtime/retry-args arguments)]))]
+                     (for [{:keys [id function arguments]} inputs]
+                       [function (get (meta (results id)) ::tools.runtime/retry-args arguments)]))]
         {:calls calls
          :count (if (= calls (:calls previous)) (inc (:count previous)) 1)}))))
 
@@ -968,7 +967,7 @@
   that filters `ai_service_event` on `result` counts failed turns the way it counts failed tool calls. A turn
   fails when the user got no answer, or an incomplete one:
   - `:error`           the LLM call failed, or an exception escaped the loop
-  - `:terminal-error`  a tool failed unrecoverably, only the user can act
+  - `:terminal-error`  a tool failed unrecoverably or the agent reached a retry limit
   - `:max-iterations`  the step cap was reached with tool calls still pending
   - `:empty-response`  the model returned nothing
   - `:length`          the provider cut the answer at its output-token limit
