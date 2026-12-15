@@ -64,10 +64,12 @@
 
 (defn- matching-users
   "The accounts whose name or email contains one of the [[search-texts]] of `query`, at most [[max-accounts]], and
-  whether there are more."
+  whether there are more. The account whose email is `query`, ignoring case, is first, so the limit never leaves it
+  out."
   [query]
   (let [found (->> (search-texts query)
                    (mapcat #(users/users-matching user-columns % (inc max-accounts)))
+                   (concat (users/users-with-email user-columns query))
                    (m/distinct-by :id))]
     [(take max-accounts found) (> (count found) max-accounts)]))
 
