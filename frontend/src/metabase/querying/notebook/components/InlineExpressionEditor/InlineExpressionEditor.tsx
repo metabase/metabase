@@ -23,6 +23,7 @@ export type InlineExpressionEditorProps = {
   expressionIndex?: number;
   clause: Lib.Expressionable | undefined;
   customName?: string;
+  initialFunctionName?: Lib.DefinedClauseName;
   isClauseRemoved: boolean;
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
@@ -44,6 +45,7 @@ export function InlineExpressionEditor({
   expressionIndex,
   clause,
   customName,
+  initialFunctionName,
   isClauseRemoved,
   availableColumns,
   availableMetrics,
@@ -121,6 +123,7 @@ export function InlineExpressionEditor({
       availableMetrics={availableMetrics}
       database={database}
       reportTimezone={reportTimezone}
+      initialFunctionName={initialFunctionName}
       askAi={
         hasAskAi
           ? {

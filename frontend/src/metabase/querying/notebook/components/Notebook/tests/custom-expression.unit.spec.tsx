@@ -109,12 +109,6 @@ function getStep(testId: string) {
   return screen.getByTestId(testId);
 }
 
-const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
-
-function queryCloseModal() {
-  return screen.queryByRole("dialog", { name: CLOSE_MODAL_TITLE });
-}
-
 function queryExpressionWidget() {
   return screen.queryByTestId("expression-editor");
 }
@@ -143,6 +137,22 @@ async function addCustomColumn(formula: string) {
     "expression-pill",
   );
   return checkNotNull(pills.at(-1)?.getAttribute("aria-label"));
+}
+
+/** Adds a summary with the inline editor, named on its draft pill. */
+async function addCustomSummary(formula: string, name: string) {
+  await userEvent.click(screen.getByRole("button", { name: "Summarize" }));
+  await userEvent.click(await screen.findByText("Custom Expression"));
+  await enterFormula(formula);
+  await userEvent.dblClick(
+    within(getStep("step-summarize-0-0")).getByText("New summary"),
+  );
+  await userEvent.type(
+    await screen.findByLabelText("Rename New summary"),
+    `${name}{Enter}`,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 }
 
 async function openFilterColumn(columnName: string) {
@@ -191,56 +201,20 @@ describe("Notebook > custom column > data type", () => {
   });
 });
 
-describe("Notebook > custom aggregation > exiting the editor", () => {
-  it("should be possible to close the popover when navigating away from the expression editor", async () => {
+describe("Notebook > custom aggregation > creation", () => {
+  it("should open a new summary in the inline editor and close the picker", async () => {
     setup();
 
     await userEvent.click(screen.getByRole("button", { name: "Summarize" }));
     await userEvent.click(await screen.findByText("Custom Expression"));
-    const input = await getExpressionInput();
-    await userEvent.click(input);
-    await userEvent.paste("1+1");
-    await userEvent.tab();
 
-    // go back to the aggregation picker
-    await userEvent.click(screen.getByText("Custom Expression"));
-    expect(await screen.findByText("Count of rows")).toBeInTheDocument();
-
-    // close the popover by clicking outside
-    await userEvent.click(
-      screen.getByRole("button", { name: "Outside the notebook" }),
-    );
-    expect(queryCloseModal()).not.toBeInTheDocument();
+    expect(await getExpressionInput()).toHaveValue("");
+    expect(
+      within(getStep("step-summarize-0-0")).getByText("New summary"),
+    ).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.queryByText("Count of rows")).not.toBeInTheDocument(),
+      expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument(),
     );
-    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
-  });
-});
-
-describe("Notebook > custom aggregation > function browser", () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it("should show aggregations in the function browser", async () => {
-    ignoreFunctionBrowserKeyWarning();
-    setup();
-
-    await userEvent.click(screen.getByRole("button", { name: "Summarize" }));
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    await getExpressionInput();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Function browser" }),
-    );
-    const functionBrowser = await screen.findByTestId(
-      "expression-editor-function-browser",
-    );
-    await userEvent.type(
-      within(functionBrowser).getByPlaceholderText("Search aggregations…"),
-      "Count",
-    );
-    expect(within(functionBrowser).getByText("Count")).toBeInTheDocument();
   });
 });
 
@@ -250,14 +224,10 @@ describe("Notebook > custom aggregation", () => {
       features: [...COMMON_DATABASE_FEATURES, "distinct-where"],
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Summarize" }));
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    await enterFormula("DistinctIf([ID], [Category] = 'Gadget')");
-    await userEvent.tab();
-    await userEvent.type(screen.getByTestId("expression-name"), "Distinct");
-    const doneButton = screen.getByRole("button", { name: "Done" });
-    await waitFor(() => expect(doneButton).toBeEnabled());
-    await userEvent.click(doneButton);
+    await addCustomSummary(
+      "DistinctIf([ID], [Category] = 'Gadget')",
+      "Distinct",
+    );
     expect(getDistinctIfParts(getRecentQuery())).toEqual({
       name: "Distinct",
       operator: "=",
@@ -270,11 +240,10 @@ describe("Notebook > custom aggregation", () => {
     const input = await getExpressionInput();
     expect(input).toHaveValue('DistinctIf([ID], [Category] = "Gadget")');
     await userEvent.clear(input);
+    await userEvent.click(input);
     await userEvent.paste("DistinctIf([ID], [Category] != 'Gadget')");
-    await userEvent.tab();
-    const updateButton = screen.getByRole("button", { name: "Update" });
-    await waitFor(() => expect(updateButton).toBeEnabled());
-    await userEvent.click(updateButton);
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 
     expect(getDistinctIfParts(getRecentQuery())).toEqual({
       name: "Distinct",
@@ -322,17 +291,18 @@ describe("Notebook > custom aggregation", () => {
       within(getStep("step-summarize-0-0")).getByText("Custom Sum"),
     );
     const input = await getExpressionInput();
-    expect(input).toHaveValue("Sum([Total])");
+    await waitFor(() => expect(input).toHaveValue("Sum([Total])"));
     await userEvent.clear(input);
+    await userEvent.click(input);
     await userEvent.paste("[Custom Sum 2]");
-    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
 
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cycle detected: Custom Sum → Custom Sum 2 → Custom Sum",
+    );
     expect(
-      await screen.findByText(
-        "Cycle detected: Custom Sum → Custom Sum 2 → Custom Sum",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+      screen.queryByRole("button", { name: "Done" }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -340,14 +310,7 @@ describe("Notebook > sorting by a custom aggregation", () => {
   it("should sort by a custom aggregation and toggle its direction (metabase#6239)", async () => {
     const { getRecentQuery } = setup({ tableId: ORDERS_ID });
 
-    await userEvent.click(screen.getByRole("button", { name: "Summarize" }));
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    await enterFormula("CountIf([Total] > 0)");
-    await userEvent.tab();
-    await userEvent.type(screen.getByTestId("expression-name"), "CE");
-    const doneButton = screen.getByRole("button", { name: "Done" });
-    await waitFor(() => expect(doneButton).toBeEnabled());
-    await userEvent.click(doneButton);
+    await addCustomSummary("CountIf([Total] > 0)", "CE");
     const summarizeStep = getStep("step-summarize-0-0");
     expect(await within(summarizeStep).findByText("CE")).toBeInTheDocument();
 
@@ -789,25 +752,4 @@ function getDistinctIfParts(query: Lib.Query) {
     operator: conditionParts.operator,
     value,
   };
-}
-
-/**
- * `FunctionBrowser` renders each group of functions in a fragment without a
- * key, and the test setup fails a test on that warning. Drop only that warning
- * until the component is fixed.
- */
-function ignoreFunctionBrowserKeyWarning() {
-  const originalError = console.error;
-  jest.spyOn(console, "error").mockImplementation((...args) => {
-    const [template, ...rest] = args;
-    const isFunctionBrowserKeyWarning =
-      typeof template === "string" &&
-      template.includes('unique "key" prop') &&
-      rest.some(
-        (arg) => typeof arg === "string" && arg.includes("FunctionBrowser"),
-      );
-    if (!isFunctionBrowserKeyWarning) {
-      originalError(...args);
-    }
-  });
 }

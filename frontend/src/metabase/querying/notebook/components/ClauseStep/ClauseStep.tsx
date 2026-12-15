@@ -1,8 +1,10 @@
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 
 import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
+import type * as Lib from "metabase-lib";
 
+import type { ExpressionPillRename } from "../ExpressionStep/ExpressionPill";
 import {
   NotebookCell,
   NotebookCellAdd,
@@ -12,6 +14,8 @@ import {
 import { ClausePopover } from "./ClausePopover";
 import S from "./ClauseStep.module.css";
 import { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
+import { InlineClauseItem } from "./InlineClauseItem";
+import { getEditedColor } from "./edited-color";
 
 export { ClauseStepDndContext, ClauseStepDndItem } from "./ClauseStepDnd";
 
@@ -28,6 +32,14 @@ type RenderPopoverOpts<T> = {
   onClose: () => void;
 };
 
+type InlineItem = {
+  clause: Lib.Clause;
+  name: string;
+  isActive: boolean;
+  onOpen: () => void;
+  rename?: ExpressionPillRename;
+};
+
 export type ClauseStepProps<T> = {
   color: ColorName;
   items: T[];
@@ -39,6 +51,10 @@ export type ClauseStepProps<T> = {
   hasRemoveButton?: boolean;
   renderName: (item: T, index: number) => JSX.Element | string;
   renderPopover: (opts: RenderPopoverOpts<T>) => JSX.Element | null;
+  // items that open in the step's inline editor instead of a popover
+  getInlineItem?: (item: T, index: number) => InlineItem | undefined;
+  extraItems?: ReactNode;
+  isItemEdited?: (item: T) => boolean;
   onRemove: (item: T, index: number) => void;
   onReorder: (sourceItem: T, targetItem: T) => void;
   "data-testid"?: string;
@@ -55,6 +71,9 @@ export const ClauseStep = <T,>({
   hasRemoveButton = !readOnly,
   renderName,
   renderPopover,
+  getInlineItem,
+  extraItems,
+  isItemEdited,
   onRemove,
   onReorder,
   ...props
@@ -64,28 +83,32 @@ export const ClauseStep = <T,>({
     index,
     onOpen,
     hasPopover,
-  }: RenderItemOpts<T>) => (
-    <ClauseStepDndItem index={index} readOnly={readOnly}>
-      <NotebookCellItem
-        color={color}
-        readOnly={readOnly}
-        onClick={onOpen}
-        hasPopover={hasPopover}
-      >
-        {renderName(item, index)}
-        {hasRemoveButton && (
-          <Icon
-            className={S.closeIcon}
-            name="close"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove(item, index);
-            }}
-          />
-        )}
-      </NotebookCellItem>
-    </ClauseStepDndItem>
-  );
+  }: RenderItemOpts<T>) => {
+    const isEdited = isItemEdited?.(item) ?? false;
+    return (
+      <ClauseStepDndItem index={index} readOnly={readOnly}>
+        <NotebookCellItem
+          color={isEdited ? getEditedColor(color) : color}
+          readOnly={readOnly}
+          aria-current={isEdited ? "true" : undefined}
+          onClick={onOpen}
+          hasPopover={hasPopover}
+        >
+          {renderName(item, index)}
+          {hasRemoveButton && (
+            <Icon
+              className={S.closeIcon}
+              name="close"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(item, index);
+              }}
+            />
+          )}
+        </NotebookCellItem>
+      </ClauseStepDndItem>
+    );
+  };
 
   const renderNewItem = ({ onOpen }: { onOpen?: () => void }) => (
     <NotebookCellAdd
@@ -99,17 +122,42 @@ export const ClauseStep = <T,>({
   return (
     <NotebookCell color={color} data-testid={props["data-testid"]}>
       <ClauseStepDndContext items={items} onReorder={onReorder}>
-        {items.map((item, index) => (
-          <ClausePopover
-            key={index}
-            disabled={readOnly}
-            renderItem={(onOpen, hasPopover) =>
-              renderItem({ item, index, onOpen, hasPopover })
-            }
-            renderPopover={(onClose) => renderPopover({ item, index, onClose })}
-          />
-        ))}
+        {items.map((item, index) => {
+          const inlineItem = readOnly
+            ? undefined
+            : getInlineItem?.(item, index);
+          if (inlineItem !== undefined) {
+            return (
+              <InlineClauseItem
+                key={index}
+                index={index}
+                clause={inlineItem.clause}
+                color={color}
+                name={inlineItem.name}
+                readOnly={readOnly}
+                isActive={inlineItem.isActive}
+                hasRemoveButton={hasRemoveButton}
+                rename={inlineItem.rename}
+                onOpen={inlineItem.onOpen}
+                onRemove={() => onRemove(item, index)}
+              />
+            );
+          }
+          return (
+            <ClausePopover
+              key={index}
+              disabled={readOnly}
+              renderItem={(onOpen, hasPopover) =>
+                renderItem({ item, index, onOpen, hasPopover })
+              }
+              renderPopover={(onClose) =>
+                renderPopover({ item, index, onClose })
+              }
+            />
+          );
+        })}
       </ClauseStepDndContext>
+      {extraItems}
       {hasAddButton && (
         <ClausePopover
           isInitiallyOpen={isLastOpened}
