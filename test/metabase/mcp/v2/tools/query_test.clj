@@ -213,6 +213,26 @@
                       body))
               (is (= (pos? limit) (str/includes? (first (:notebook_warnings body)) "Safe rewrite:"))))))))))
 
+(deftest single-row-summary-handle-keeps-only-explicit-sort-test
+  (mt/with-full-data-perms-for-all-users!
+    (let [user-id (mt/user->id :rasta)]
+      (mt/with-current-user user-id
+        (mt/with-model-cleanup [:model/McpQueryHandle]
+          (doseq [explicit-sort? [false true]]
+            (testing (if explicit-sort? "Keeps the caller's sort" "Leaves a single-row summary unsorted")
+              (let [session-id (str (random-uuid))
+                    query      (orders-query (cond-> {:aggregation [["count" {}]]}
+                                               explicit-sort? (assoc :order-by [["asc" {} ["aggregation" {} 0]]])))
+                    body       (payload (call! session-id {:query query, :row_limit 1}))
+                    stored     (:query (v2.queries/resolve-query-handle-for-save!
+                                        session-id user-id (:query_handle body)))]
+                (is (= 1 (:returned body)))
+                (is (false? (:truncated body)))
+                (is (nil? (:next_cursor body)))
+                (is (= explicit-sort? (boolean (seq (get-in stored [:stages 0 :order-by])))))
+                (is (= explicit-sort? (boolean (some #(str/includes? % "stages[0].order-by")
+                                                     (:notebook_warnings body)))))))))))))
+
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table

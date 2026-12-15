@@ -410,7 +410,7 @@
    minted only for a query whose order is already total, so skipping this costs paging, never
    correctness.
 
-   Returns the query unchanged when its order is already total, when no tiebreakers can be
+   Returns the query unchanged for a single-row summary, when its order is already total, or when no tiebreakers can be
    derived (an order-by outside the projection, or a projection with no provable unique key —
    see [[unique-key-specs]]), when a join makes them unsound anyway (see [[next-page-query]]), or
    on any failure to rehydrate or manipulate the query. Idempotent: a second pass finds every
@@ -424,16 +424,17 @@
         (try
           (let [mp (lib-be/application-database-metadata-provider (:database serialized-query))]
             (when-not (fan-out-join? mp serialized-query)
-              (let [query    (lib/query mp serialized-query)
-                    ret-cols (vec (lib/returned-columns query))]
-                (when-let [ordered (order-by-specs query ret-cols)]
-                  (when-let [tiebreakers (seq (tiebreaker-specs serialized-query query ret-cols
-                                                                (into #{} (map :idx) ordered)))]
-                    (->> (reduce (fn [q {:keys [idx dir]}]
-                                   (lib/order-by q (nth ret-cols idx) dir))
-                                 query
-                                 tiebreakers)
-                         (serialize-preserving-parameters serialized-query)))))))
+              (let [query (lib/query mp serialized-query)]
+                (when-not (lib/single-row-summary? (lib/query-stage query -1))
+                  (let [ret-cols (vec (lib/returned-columns query))]
+                    (when-let [ordered (order-by-specs query ret-cols)]
+                      (when-let [tiebreakers (seq (tiebreaker-specs serialized-query query ret-cols
+                                                                    (into #{} (map :idx) ordered)))]
+                        (->> (reduce (fn [q {:keys [idx dir]}]
+                                       (lib/order-by q (nth ret-cols idx) dir))
+                                     query
+                                     tiebreakers)
+                             (serialize-preserving-parameters serialized-query)))))))))
           (catch Exception e
             (log/warn e "Failed to impose a total order on the query")
             nil)))

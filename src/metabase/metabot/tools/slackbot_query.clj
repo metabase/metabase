@@ -65,7 +65,8 @@
                            (str "Query created. The visualization will be posted as a separate "
                                 "follow-up message in the thread with the query results.")
                            instruction-text
-                           (:notebook-warnings structured))
+                           (:notebook-warnings structured)
+                           {:chart-emitted? true})
        :structured-output structured
        :data-parts        [(streaming/adhoc-viz-part viz)]})))
 

@@ -3718,6 +3718,29 @@
             (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
                                     "Notebook editing notes")))))))))
 
+(deftest notebook-rewrite-before-chart-only-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)]
+        (let [query {:lib/type "mbql/query"
+                     :database "Sample"
+                     :stages   [{:lib/type     "mbql.stage/mbql"
+                                 :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                 :aggregation  [["count" {}]]
+                                 :limit        1}]}]
+          (doseq [[description tool args chart-emitted?]
+                  [["Web chart" construct/construct-notebook-query-tool {:show_chart true} true]
+                   ["Hidden web query" construct/construct-notebook-query-tool {:show_chart false} false]
+                   ["Slack chart" slackbot-query/slackbot-construct-notebook-query-tool {} true]]]
+            (testing description
+              (let [result (tools/handle tool (assoc args :query query) {})
+                    output (tools/render-text (:output result))]
+                (is (= chart-emitted? (boolean (seq (:data-parts result)))))
+                (is (str/includes? output "The notebook has no control for stages[0].limit."))
+                (is (str/includes? output "Safe rewrite:"))
+                (is (= chart-emitted? (str/includes? output "Do not rebuild the query")))
+                (is (= (not chart-emitted?) (str/includes? output "then rebuild the query")))))))))))
+
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"
     (with-mp-and-stubs!
