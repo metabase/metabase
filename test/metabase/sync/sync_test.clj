@@ -133,7 +133,9 @@
     :archived_at false
     :deactivated_at false
     :updated_at  true
-    :owner_user_id false}))
+    :owner_user_id false
+    :required_filter_field_id false
+    :required_filter_set_at false}))
 
 (defn- field-defaults []
   (merge
