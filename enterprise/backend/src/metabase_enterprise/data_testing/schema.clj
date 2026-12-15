@@ -133,17 +133,20 @@
   [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
 
 (def ^:private fixture-properties
-  "The schema of each property of a TestFixture, with the key that serialization adds."
-  {:id          ms/PositiveInt
-   :entity_id   ms/NanoIdString
-   :name        ::lib.schema.common/non-blank-string
-   :format      fixture-format
-   :columns     ::fixture-columns
-   :rows        ::fixture-row-list
-   :creator_id  ::lib.schema.id/user
-   :created_at  ms/TemporalInstant
-   :updated_at  ms/TemporalInstant
-   :serdes/meta ::models.schema/external-meta})
+  "The schema of each property of a TestFixture, with its rows as the app DB holds them, the creator that the dependency
+  graph hydrates, and the key that serialization adds."
+  {:id           ms/PositiveInt
+   :entity_id    ms/NanoIdString
+   :name         ::lib.schema.common/non-blank-string
+   :format       fixture-format
+   :columns      ::fixture-columns
+   :rows         ::fixture-row-list
+   :fixture_rows ::fixture-row-list
+   :creator_id   ::lib.schema.id/user
+   :creator      :metabase.users.schema/user
+   :created_at   ms/TemporalInstant
+   :updated_at   ms/TemporalInstant
+   :serdes/meta  ::models.schema/external-meta})
 
 (mr/def ::test-fixture.update
   "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
@@ -191,7 +194,9 @@
 
 (mr/def ::stored-test-fixture
   "A TestFixture row as the app DB holds it, with its rows under `:fixture_rows`."
-  (-> ::test-fixture (mut/dissoc :rows) (mut/assoc :fixture_rows ::fixture-row-list)))
+  (mu/map-of
+   fixture-properties
+   {:required [:id :entity_id :name :format :columns :fixture_rows :creator_id :created_at :updated_at]}))
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
@@ -635,14 +640,11 @@
 (mr/def ::test-fixture.graph-node
   "A test fixture as the dependency graph reads it: its `:id` and some of its other columns, with its creator when
   hydrated."
-  (into [:map {:closed true}
-         [:id         ms/PositiveInt]
-         [:format     {:optional true} fixture-format]
-         [:created_at {:optional true} ms/TemporalInstant]
-         [:updated_at {:optional true} ms/TemporalInstant]
-         graph-node-creator]
-        (map (fn [[k schema]] [k {:optional true} schema]))
-        fixture-fields))
+  (mu/map-of
+   fixture-properties
+   {:required         [:id]
+    :optional-not-nil [:entity_id :name :format :columns :rows :creator_id :created_at :updated_at]
+    :optional         [:creator]}))
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
