@@ -240,9 +240,7 @@
               ;; tx. Otherwise, when `destroy!` throws, the surrounding tx rolls
               ;; back and undoes the DELETE.
               (binding [t2.connection/*current-connectable* nil]
-                (ws.remapping-cleanup/clear-mappings-for-iso! db
-                                                              (:database_id wsd)
-                                                              (:output_namespace wsd)))))
+                (ws.remapping-cleanup/clear-mappings-of-workspace-database! db wsd (:output_namespace wsd)))))
           (workspace-database/update-workspace-database! workspace-database-id
                                                          {:output_namespace ""
                                                           :database_details {}
@@ -379,7 +377,7 @@
               ;; QP. Fresh autocommit connection to survive any surrounding tx rollback
               ;; (mirrors `deprovision-workspace-database!`).
               (binding [t2.connection/*current-connectable* nil]
-                (ws.remapping-cleanup/clear-mappings-for-iso! db (:database_id wsd) schema))))
+                (ws.remapping-cleanup/clear-mappings-of-workspace-database! db wsd schema))))
           (workspace-database/delete-workspace-database! (:id wsd))
           nil)))))
 

@@ -10,6 +10,7 @@
    [metabase-enterprise.transforms-python.settings :as transforms-python.settings]
    [metabase.analytics-interface.core :as analytics]
    [metabase.config.core :as config]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -324,11 +325,13 @@
               manifest    (generate-manifest table_id fields-meta)]
           (transforms.instrumentation/with-stage-timing [run-id [:export :dwh-to-file]]
             (let [query (build-table-query table_id (:source-incremental-strategy source) source-range-params limit)]
-              (write-query-data-to-file!
-               {:query       query
-                :fields-meta fields-meta
-                :temp-file   tmp-data-file
-                :cancel-chan cancel-chan})))
+              ;; a read, also in a remote sync worktree whose run writes only to the Database of its workspace
+              (driver.conn/with-transform-source-connection
+                (write-query-data-to-file!
+                 {:query       query
+                  :fields-meta fields-meta
+                  :temp-file   tmp-data-file
+                  :cancel-chan cancel-chan}))))
           (with-open [writer (io/writer tmp-meta-file)]
             (json/encode-to manifest writer {}))
           (let [data-size (.length tmp-data-file)

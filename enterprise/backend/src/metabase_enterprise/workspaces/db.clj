@@ -131,6 +131,16 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one-pk :model/Workspace :worktree_id worktree-id))
 
+(mu/defn workspace-worktree-id :- [:maybe ms/PositiveInt]
+  "The id of the remote sync worktree of the Workspace with `workspace-id`, or nil when it has none or does not exist."
+  [workspace-id :- ms/PositiveInt]
+  (t2/select-one-fn :worktree_id :model/Workspace :id workspace-id))
+
+(mu/defn worktree-exists? :- :boolean
+  "Whether the remote sync worktree with `worktree-id` exists."
+  [worktree-id :- ms/PositiveInt]
+  (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+
 (mu/defn worktree-workspace-ids :- [:sequential ms/PositiveInt]
   "The ids of the Workspaces of the remote sync worktrees with `worktree-ids`, ordered by id."
   [worktree-ids :- [:sequential ms/PositiveInt]]
@@ -190,12 +200,14 @@
                                                        {:order-by [[:id :asc]]})
                                            workspace-ids))))
 
-(mu/defn worktree-workspace-database :- [:maybe :map]
-  "The `:provisioned` WorkspaceDatabase of the Database with `database-id` in the Workspace of the remote sync worktree
-  with `worktree-id`, or nil."
+(mu/defn worktree-workspace-database :- [:maybe [:map {:closed true}
+                                                 [:output_namespace :string]
+                                                 [:database_details :map]]]
+  "The output namespace and the login details of the `:provisioned` WorkspaceDatabase of the Database with
+  `database-id` in the Workspace of the remote sync worktree with `worktree-id`, or nil."
   [worktree-id :- ms/PositiveInt
    database-id :- ::lib.schema.id/database]
-  (t2/select-one :model/WorkspaceDatabase
+  (t2/select-one [:model/WorkspaceDatabase :output_namespace :database_details]
                  :database_id database-id
                  :status      :provisioned
                  :workspace_id [:in ^:allow-subquery {:select [:id]

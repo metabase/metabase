@@ -93,9 +93,10 @@
   inserting nothing, when the creator already has a Workspace with that `:idempotency_key`, or
   the worktree already has a Workspace. Returns the created Workspace with `:databases` and
   `:creator` hydrated."
-  [{:keys [name creator_id idempotency_key worktree_id databases]}]
+  [{workspace-name :name, creator-id :creator_id, idempotency-key :idempotency_key, worktree-id :worktree_id
+    :keys [databases]}]
   (t2/with-transaction [_conn]
-    (let [workspace-id (ws.db/insert-workspace! name creator_id idempotency_key worktree_id)]
+    (let [workspace-id (ws.db/insert-workspace! workspace-name creator-id idempotency-key worktree-id)]
       (when (seq databases)
         (workspace-database/create-workspace-databases!
          (mapv #(with-workspace-database-defaults % workspace-id) databases)))

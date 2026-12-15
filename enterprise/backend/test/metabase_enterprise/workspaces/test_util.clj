@@ -2,6 +2,7 @@
   "Shared test helpers for the workspaces module."
   (:require
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.test :as mt]))
 
@@ -22,6 +23,12 @@
   [& body]
   `(mt/with-temp-env-var-value! [~'mb-workspaces-enabled "true"]
      ~@body))
+
+(defn in-worktree
+  "Call `thunk` as crowberto in the remote sync worktree with `worktree-id`."
+  [worktree-id thunk]
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mdb/do-with-worktree-scope {:type :worktree :worktree-id worktree-id} thunk)))
 
 (defn with-workspace-db!
   "Run `thunk` in workspace mode, as `MB_WORKSPACES_ENABLED=true` gives it, with the Database `db-id` writing to

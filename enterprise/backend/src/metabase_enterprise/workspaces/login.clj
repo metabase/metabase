@@ -1,16 +1,21 @@
 (ns metabase-enterprise.workspaces.login
-  "The connection details with which a workspace's own warehouse login connects to one Database.")
+  "The connection details with which a workspace's own warehouse login connects to one Database."
+  (:require
+   [clojure.string :as str]
+   [metabase.driver.util :as driver.u]
+   [ring.util.codec :as codec]))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private parent-login-keys
-  "Connection properties of the eligible engines that pick or carry the parent's own warehouse login. The workspace
-  user logs in with the `:user`/`:password` in `:database_details`, so the config and a connection with the workspace login must carry none of these: each one
-  either makes the child connect with something other than that login or leaks a parent credential. Logins written
-  into `:additional-options` are refused instead (`metabase-enterprise.workspaces.config`). Engines that can't be a workspace
-  database, such as Snowflake and BigQuery, have credentials this list does not name.
+  "Connection properties of the eligible engines that pick or carry the Database's own warehouse login. The workspace
+  user logs in with the `:user`/`:password` in `:database_details`, so neither a child's config nor a worktree's
+  connection may carry any of these: each one makes the connection use something other than that login, or leaks a
+  credential of the Database's own login. Logins written into `:additional-options` are refused instead
+  ([[additional-options-login]]). Engines that can't be a workspace database, such as Snowflake and BigQuery, have
+  credentials this list does not name.
 
-  - Auth provider (`metabase.driver.common/auth-provider-options`): with `:use-auth-provider` still set, the
+  - Auth provider ([[metabase.driver.common/auth-provider-options]]): with `:use-auth-provider` still set, the
     child replaces the password with a token from the provider: for OAuth, fetched with the parent's client
     settings (`:oauth-token-headers` can carry a client secret); for Azure managed identity, from the child's host
     with the parent's client ID; for AWS IAM, with the child host's credentials.
@@ -62,6 +67,60 @@
 
       :else
       details)))
+
+(def ^:private login-option-name
+  "Names of JDBC options that set a login or carry a credential, matched against option names normalized by
+   [[driver.u/normalize-connection-parameter]] (case-folded, `_ . - +` and whitespace removed): the exact login names,
+   or any name containing a credential word (`SecretAccessKey`, `SessionToken`, `sslpassword`). MySQL's
+   `passwordCharacterEncoding` and Redshift's `TokenType` name no credential and are let through."
+  #"(?x) (?!passwordcharacterencoding$|tokentype$)
+         (?:user|username|uid|sslkey|accesskeyid|aadsecureprincipalid|.*(?:password|pwd|secret|token).*)")
+
+(def ^:private login-option-assignment
+  "An exact login name set anywhere in a normalized `:additional-options` string, after any non-word character. A
+   backstop for separators other than `&` and `;`."
+  #"(?U)(?:^|\W)(user|username|uid|sslkey|accesskeyid|aadsecureprincipalid)=")
+
+(def ^:private max-percent-decode-rounds
+  "How many times an `:additional-options` string may be percent-encoded before it is refused outright."
+  5)
+
+(defn- percent-decode-fully
+  "`s` percent-decoded until it stops changing, or nil when it still changes after [[max-percent-decode-rounds]]
+   rounds. Drivers may decode option names more than once, and an encoded `&` or `;` can hide a name."
+  [s]
+  (loop [s (str s), rounds 0]
+    (let [decoded (codec/percent-decode s)]
+      (cond
+        (= decoded s)                       s
+        (< rounds max-percent-decode-rounds) (recur decoded (inc rounds))
+        :else                               nil))))
+
+(defn- additional-option-names
+  "The option names in an `:additional-options` string: `name=value` pairs separated by `&` (Postgres, MySQL,
+   Redshift, ClickHouse) or `;` (SQL Server), with an optional leading `?`."
+  [additional-options]
+  (for [part  (str/split (str additional-options) #"[&;]")
+        :let  [option-name (-> part (str/split #"=" 2) first str/trim (str/replace #"^\?" ""))]
+        :when (seq option-name)]
+    option-name))
+
+(defn- login-option
+  "What in the `additional-options` string sets a login or carries a credential, as text for an error message, or
+   nil. The string is percent-decoded fully before it is split, so encoded names and separators are seen."
+  [additional-options]
+  (if-let [decoded (percent-decode-fully additional-options)]
+    (or (some #(when (re-matches login-option-name (driver.u/normalize-connection-parameter %)) %)
+              (additional-option-names decoded))
+        (second (re-find login-option-assignment (driver.u/normalize-connection-parameter decoded))))
+    (format "an option percent-encoded more than %d times" max-percent-decode-rounds)))
+
+(defn additional-options-login
+  "What the `:additional-options` of `details`, a Database's connection details, set that picks a login or carries a
+  credential, as text for an error message, or nil. Drivers such as pgjdbc let such an option override the `:user` and
+  `:password` of the details, so a connection with the workspace login would connect with the Database's own."
+  [details]
+  (some-> (:additional-options details) login-option))
 
 (defn login-details
   "The connection details of the workspace login of a Database whose own details are `db-details`: those details without

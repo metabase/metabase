@@ -88,9 +88,9 @@
       (testing "a query on a stub database is refused before a connection pool is made"
         (let [pools-made   (atom 0)
               create-pool! (mt/original-fn #'sql-jdbc.conn/create-pool!)]
-          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database & more]
                                                                    (swap! pools-made inc)
-                                                                   (create-pool! database))]
+                                                                   (apply create-pool! database more))]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                   #"placeholder with no connection details"
                                   (qp/process-query (native-select-1 db-id)))))
@@ -125,8 +125,8 @@
     (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details (:details (mt/db))}]
       (testing "a pool made while the Database became a stub is closed, not kept"
         (let [create-pool! (mt/original-fn #'sql-jdbc.conn/create-pool!)]
-          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database]
-                                                                   (u/prog1 (create-pool! database)
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database & more]
+                                                                   (u/prog1 (apply create-pool! database more)
                                                                      (t2/update! :model/Database :id db-id
                                                                                  {:is_stub true, :details {}})))]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
@@ -634,9 +634,10 @@
 
 (defn- swap-cache-key
   "Helper to compute the cache key for a swapped pool, matching the implementation in connection.clj.
-  Takes a db map (with :id, :engine, :details) and returns [db-id, jdbc-spec-hash]."
+  Takes a db map (with :id, :engine, :details) and returns [db-id, jdbc-spec-hash, worktree-id, pool-type], the last
+  two nil for a pool that no remote sync worktree's workspace login uses."
   [db]
-  [(:id db) (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db))])
+  [(:id db) (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db)) nil nil])
 
 (deftest with-swapped-connection-details-test
   (testing "Swap connection details temporarily"
@@ -745,9 +746,9 @@
             create-count (atom 0)]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
+                                                                 (fn [db & more]
                                                                    (swap! create-count inc)
-                                                                   (original db)))]
+                                                                   (apply original db more)))]
           (driver.w/with-swapped-connection-details db-id swap-details
             ;; First call creates a pool
             (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
@@ -776,9 +777,9 @@
             create-count (atom 0)]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
+                                                                 (fn [db & more]
                                                                    (swap! create-count inc)
-                                                                   (original db)))]
+                                                                   (apply original db more)))]
           (driver.w/with-swapped-connection-details db-id swap-details
             ;; First call creates a pool
             (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
@@ -808,9 +809,9 @@
             create-count (atom 0)]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
+                                                                 (fn [db & more]
                                                                    (swap! create-count inc)
-                                                                   (original db)))]
+                                                                   (apply original db more)))]
           (driver.w/with-swapped-connection-details db-id {:test-swap true}
             ;; First call creates a pool
             (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
@@ -864,11 +865,11 @@
             create    (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
         (sql-jdbc.conn/invalidate-pool-for-db! db-id)
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (recording-destroy-pool! destroyed)
-                                    sql-jdbc.conn/create-pool!  (fn [database]
+                                    sql-jdbc.conn/create-pool!  (fn [database & more]
                                                                   ;; the first pool is made as a stop runs
                                                                   (when (empty? @created)
                                                                     (system/stop! @#'sql-jdbc.conn/pools-component))
-                                                                  (u/prog1 (create database)
+                                                                  (u/prog1 (apply create database more)
                                                                     (swap! created conj <>)))]
           (let [pool-spec (driver.w/with-swapped-connection-details db-id {:test-swap true}
                             (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))

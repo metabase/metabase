@@ -23,7 +23,7 @@
    workspace at the first run of the worktree on the database, and throws when it can't.
 
    OSS / no-workspace fallback: does nothing; in a worktree other than the default one, the write connections of the
-   run are refused."
+   run then need a workspace that the worktree already has for the database."
   metabase-enterprise.workspaces.transform-hooks
   [_db-id]
   nil)

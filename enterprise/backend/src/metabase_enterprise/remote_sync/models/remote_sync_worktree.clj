@@ -125,10 +125,13 @@
   a worktree's delete must not leave the warehouse login and output schema of its workspace behind. Deletes the Tables
   of the copies of tables in their workspaces first, which no foreign key ties to a worktree."
   [worktree-ids :- [:sequential ms/PositiveInt]]
-  (workspaces/delete-worktree-workspaces! worktree-ids)
-  (t2/with-transaction [_conn]
-    (table/delete-copies-of-worktrees! worktree-ids)
-    (remote-sync.db/delete-worktrees! worktree-ids)))
+  (workspaces/delete-worktree-workspaces!
+   worktree-ids
+   (fn []
+     (t2/with-transaction [_conn]
+       (table/delete-copies-of-worktrees! worktree-ids)
+       (remote-sync.db/delete-worktrees! worktree-ids))))
+  nil)
 
 (mu/defn check-out-worktree! :- :nil
   "Makes the user with `user-id` work in the worktree with `worktree-id`, the default one when it is nil."

@@ -9,8 +9,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
+   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase-enterprise.workspaces.transform-hooks :as ws.transform-hooks]
-   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.postgres :as postgres]
@@ -44,8 +44,7 @@
   table of `:home`."
   [driver]
   (let [suffix (u/lower-case-en (mt/random-name))
-        home   (or (t2/select-one-fn :schema :model/Table :id (mt/id :orders))
-                   (:db (:details (mt/db))))]
+        home   (copy.tu/test-data-schema)]
     {:home   home
      :orders (str "wtw_orders_" suffix)
      :fresh  (str "wtw_fresh_" suffix)
@@ -64,12 +63,6 @@
    :source {:type  :query
             :query (lib/native-query (lib-be/application-database-metadata-provider db-id) copy-query)}
    :target {:type :table, :schema home-schema, :name table-name}})
-
-(defn- in-worktree
-  "Call `thunk` as crowberto in the remote sync worktree with `worktree-id`."
-  [worktree-id thunk]
-  (mt/with-current-user (mt/user->id :crowberto)
-    (mdb/do-with-worktree-scope {:type :worktree :worktree-id worktree-id} thunk)))
 
 (defn- run-transform!
   "Run the transform with `transform-id` as this thread reads it, as a user does, and return the status of that run."
@@ -129,44 +122,44 @@
                               :model/Transform          {fresh-xf :id} (transform-row db-id home-schema fresh)]
                  (try
                    (let [;; transforms of the worktree, which the delete of the worktree deletes
-                         [xf off-xf] (in-worktree wt #(mapv (partial t2/insert-returning-pk! :model/Transform)
-                                                            [(transform-row db-id home-schema orders)
-                                                             (transform-row off-id home-schema orders)]))
+                         [xf off-xf] (ws.tu/in-worktree wt #(mapv (partial t2/insert-returning-pk! :model/Transform)
+                                                                  [(transform-row db-id home-schema orders)
+                                                                   (transform-row off-id home-schema orders)]))
                          orders-id (t2/select-one-pk :model/Table :db_id db-id :name orders)
                          real      {:columns #{"id" "total" "gone"} :rows 10}
                          copy      {:columns #{"id" "total" "extra"} :rows 2}]
                      (testing "the first run of the worktree makes its workspace and the copy"
-                       (is (= :succeeded (in-worktree wt #(run-transform! xf))))
+                       (is (= :succeeded (ws.tu/in-worktree wt #(run-transform! xf))))
                        (is (= 1 (t2/count :model/Workspace :worktree_id wt))))
                      (let [{ws-id :id}                      (t2/select-one :model/Workspace :worktree_id wt)
                            {ws-ns :output_namespace
                             {ws-user :user} :database_details} (t2/select-one :model/WorkspaceDatabase
                                                                               :workspace_id ws-id)]
                        (testing "the worktree reads the copy, and the default worktree the real table"
-                         (is (= copy (in-worktree wt #(read-table db-id orders-id))))
+                         (is (= copy (ws.tu/in-worktree wt #(read-table db-id orders-id))))
                          (is (= real (read-table db-id orders-id))))
                        (testing "the worktree's queries use the workspace login"
-                         (is (= ws-user (in-worktree wt #(current-login db-id))))
+                         (is (= ws-user (ws.tu/in-worktree wt #(current-login db-id))))
                          (is (not= ws-user (current-login db-id))))
                        (testing "a write connection outside a run stays refused"
                          (is (thrown-with-msg? ExceptionInfo #"only be written to in the default worktree"
-                                               (in-worktree wt #(driver.conn/with-write-connection
-                                                                  (sql-jdbc.conn/db->pooled-connection-spec db-id))))))
+                                               (ws.tu/in-worktree wt #(driver.conn/with-write-connection
+                                                                        (sql-jdbc.conn/db->pooled-connection-spec db-id))))))
                        (testing "a second run reuses the workspace"
                          (when (= :mysql driver/*driver*)
                            ;; a run on MySQL does not find the table it wrote in the database of a workspace
-                           (let [{:keys [db schema name]} (in-worktree wt #(ws.transform-hooks/workspace-transform-target
-                                                                            db-id
-                                                                            {:type :table :schema home-schema :name orders}))]
+                           (let [{:keys [db schema name]} (ws.tu/in-worktree wt #(ws.transform-hooks/workspace-transform-target
+                                                                                  db-id
+                                                                                  {:type :table :schema home-schema :name orders}))]
                              (run-statements! [(str "DROP TABLE "
                                                     (apply sql.u/quote-name :mysql :table (remove nil? [db schema name])))])))
-                         (is (= :succeeded (in-worktree wt #(run-transform! xf))))
+                         (is (= :succeeded (ws.tu/in-worktree wt #(run-transform! xf))))
                          (is (= [ws-id] (t2/select-pks-vec :model/Workspace :worktree_id wt)))
                          (is (= 1 (t2/count :model/WorkspaceDatabase :workspace_id ws-id)))
-                         (is (= copy (in-worktree wt #(read-table db-id orders-id)))))
+                         (is (= copy (ws.tu/in-worktree wt #(read-table db-id orders-id)))))
                        (testing "a run on a Database without workspaces is refused, and makes nothing"
                          (is (thrown-with-msg? ExceptionInfo #"doesn't allow workspaces"
-                                               (in-worktree wt #(run-transform! off-xf))))
+                                               (ws.tu/in-worktree wt #(run-transform! off-xf))))
                          (is (= 1 (t2/count :model/WorkspaceDatabase :workspace_id ws-id))))
                        (testing "the default worktree runs transforms as before, without a workspace"
                          (let [worktree-workspaces (t2/select-pks-set :model/Workspace :worktree_id [:not= nil])]
@@ -183,3 +176,56 @@
                    (finally
                      (when (t2/exists? :model/RemoteSyncWorktree :id wt)
                        (u/ignore-exceptions (remote-sync-worktree/delete-remote-sync-worktrees! [wt]))))))))))))))
+
+(deftest ^:synchronized a-login-in-the-additional-options-does-not-replace-the-workspace-login-test
+  (mt/test-driver :postgres
+    (let [{:keys [home orders table]} (names :postgres)
+          ;; the Database's own login, also in the options of its JDBC URL
+          login-options               (fn [{:keys [user password]}] (str "user=" user "&password=" password))]
+      (mt/with-premium-features #{:workspaces :transforms-basic}
+        (mt/with-dynamic-fn-redefs [postgres/check-no-public-create-anywhere! (constantly nil)]
+          (mt/test-helpers-set-global-values!
+            (copy.tu/do-with-driver-warehouse!
+             [(str "CREATE TABLE " (table orders) " (id INT PRIMARY KEY, login TEXT)")]
+             [(str "DROP TABLE " (table orders))]
+             (fn [{db-id :id :keys [details]} _run-statements!]
+               (t2/update! :model/Database :id db-id {:settings {:database-enable-workspaces true}})
+               (sync/sync-database! db-id {:scan :schema})
+               (mt/with-temp [:model/RemoteSyncWorktree {wt :id}       {:branch (mt/random-name)}
+                              :model/RemoteSyncWorktree {late-wt :id}  {:branch (mt/random-name)}]
+                 (try
+                   (let [transform-of (fn [worktree-id]
+                                        (ws.tu/in-worktree worktree-id
+                                                           #(t2/insert-returning-pk!
+                                                             :model/Transform
+                                                             (assoc-in (transform-row db-id home orders)
+                                                                       [:source :query]
+                                                                       (lib/native-query
+                                                                        (lib-be/application-database-metadata-provider db-id)
+                                                                        "SELECT 1 AS id, current_user::text AS login")))))
+                         xf           (transform-of wt)]
+                     (testing "control: without the options, the worktree reads with the workspace login"
+                       (is (= :succeeded (ws.tu/in-worktree wt #(run-transform! xf))))
+                       (let [{ws-login :user} (:database_details (t2/select-one :model/WorkspaceDatabase
+                                                                                :database_id db-id
+                                                                                :status :provisioned))]
+                         ;; compares the logins without showing them
+                         (is (true? (= ws-login (ws.tu/in-worktree wt #(current-login db-id)))))))
+                     (t2/update! :model/Database :id db-id {:details (assoc details :additional-options
+                                                                            (login-options details))})
+                     (sql-jdbc.conn/invalidate-pool-for-db! db-id)
+                     (sql-jdbc.conn/invalidate-worktree-pools! wt)
+                     (testing "with the options, no connection of the worktree uses the Database's own login"
+                       (is (thrown-with-msg? ExceptionInfo #"sets user in its additional JDBC connection options"
+                                             (ws.tu/in-worktree wt #(current-login db-id))))
+                       (is (not= :succeeded (try (ws.tu/in-worktree wt #(run-transform! xf))
+                                                 (catch ExceptionInfo _ :refused)))))
+                     (testing "the first run of another worktree refuses the Database, and makes no workspace"
+                       (let [late-xf (transform-of late-wt)]
+                         (is (thrown-with-msg? ExceptionInfo #"sets user in its additional JDBC connection options"
+                                               (ws.tu/in-worktree late-wt #(run-transform! late-xf))))
+                         (is (= 0 (t2/count :model/Workspace :worktree_id late-wt))))))
+                   (finally
+                     (doseq [worktree-id [wt late-wt]
+                             :when       (t2/exists? :model/RemoteSyncWorktree :id worktree-id)]
+                       (u/ignore-exceptions (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id]))))))))))))))

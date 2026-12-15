@@ -26,16 +26,16 @@
   (assoc target :db to-db :schema to-schema :name to-name))
 
 (defenterprise ensure-workspace!
-  "Enterprise impl: [[ws/ensure-worktree-workspace!]]. Ungated on premium features, like [[workspace-transform-target]]:
-   a worktree's run must never write without a workspace. The creation of a workspace checks the feature."
-  :feature :none
+  "Enterprise impl: [[ws/ensure-worktree-workspace!]]. Without the workspaces feature the OSS fallback makes no
+   workspace, and the run's write connections need one that the worktree already has."
+  :feature :workspaces
   [db-id]
   (ws/ensure-worktree-workspace! db-id))
 
 (defenterprise worktree-runs-transforms?
-  "Enterprise impl: [[ws/worktree-runs-transforms?]]. Ungated, like [[workspace-transform-target]]; it checks the
-   feature itself."
-  :feature :none
+  "Enterprise impl: [[ws/worktree-runs-transforms?]]. Without the workspaces feature the OSS fallback says that no
+   transform runs in the worktree."
+  :feature :workspaces
   []
   (ws/worktree-runs-transforms?))
 

@@ -91,7 +91,7 @@
    [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -260,6 +260,27 @@
   [database-id]
   (ws.db/database-has-workspace-databases? database-id))
 
+(defn- check-no-login-in-additional-options
+  "Throw a 400 when the additional JDBC connection options of `database` set a login or carry a credential
+  ([[ws.login/additional-options-login]]): a connection of a remote sync worktree with the login of its workspace would
+  then connect with the Database's own login, which can write outside the workspace."
+  [database]
+  (when-let [option (ws.login/additional-options-login (:details database))]
+    (throw (ex-info (tru "Database {0} sets {1} in its additional JDBC connection options, so a connection of this worktree would use the Database''s own login in place of the login of the worktree''s workspace. Remove it from the Database''s connection settings, or use the Database in the default worktree."
+                         (:id database) option)
+                    {:status-code 400 :database-id (:id database)}))))
+
+(defn- worktree-workspace-database
+  "The workspace that the remote sync worktree with `worktree-id`, other than the default one, has for the Database with
+  `db-id`, as [[current-workspace-database]] gives it. Throws when the Database's additional options set a login
+  ([[check-no-login-in-additional-options]])."
+  [worktree-id db-id]
+  (when-let [wsd (ws.db/worktree-workspace-database worktree-id db-id)]
+    (when-let [database (ws.db/database db-id)]
+      (check-no-login-in-additional-options database)
+      {:namespace (expand-output-namespace database (:output_namespace wsd))
+       :details   (ws.login/login-details (:details database) (:database_details wsd))})))
+
 (defn current-workspace-database
   "The workspace that the remote sync worktree this thread works in has for the Database with `db-id`, as
    `{:namespace {:db ?, :schema ?}, :details ?}`, or nil when it has none. `:namespace` is the output namespace of the
@@ -270,13 +291,13 @@
    `workspaces-enabled` is on and the database has a `database-workspace-schema`, and its connections use the
    Database's own details. In any other worktree, the workspace is the `:provisioned` WorkspaceDatabase of the
    worktree's own Workspace, and its connections use the details of the workspace login
-   ([[ws.login/login-details]]). Such a worktree never uses the instance's workspace."
+   ([[ws.login/login-details]]). Such a worktree never uses the instance's workspace. It reads that workspace once in
+   a scope ([[app-db/scope-fact]]), and throws when the Database's additional options set a login: its connections
+   would use the Database's own login."
   [db-id]
   (if (app-db/non-default-worktree?)
-    (when-let [wsd (ws.db/worktree-workspace-database (app-db/worktree-id) db-id)]
-      (when-let [database (ws.db/database db-id)]
-        {:namespace (expand-output-namespace database (:output_namespace wsd))
-         :details   (ws.login/login-details (:details database) (:database_details wsd))}))
+    (let [worktree-id (app-db/worktree-id)]
+      (app-db/scope-fact [::workspace-database db-id] #(worktree-workspace-database worktree-id db-id)))
     (when (ws.settings/workspaces-enabled)
       (when-let [database (ws.db/database db-id)]
         (when-let [schema (database-workspace-schema database)]
@@ -712,14 +733,15 @@
 
    An optional `worktree_id` makes the workspace that of that remote sync worktree, which has at most one: see
    [[ensure-worktree-workspace!]]."
-  [{:keys [name creator_id database_ids idempotency_key worktree_id]}]
+  [{workspace-name :name, creator-id :creator_id, database-ids :database_ids, idempotency-key :idempotency_key
+    worktree-id :worktree_id}]
   (let [;; `:provisioning` from the insert, so the busy check refuses a delete before a database's turn comes
-        databases (mapv #(new-workspace-database (assert-database-exists %)) database_ids)
+        databases (mapv #(new-workspace-database (assert-database-exists %)) database-ids)
         {ws :created retried-id :retried}
-        (insert-workspace-or-find-retried! {:name            name
-                                            :creator_id      creator_id
-                                            :idempotency_key idempotency_key
-                                            :worktree_id     worktree_id
+        (insert-workspace-or-find-retried! {:name            workspace-name
+                                            :creator_id      creator-id
+                                            :idempotency_key idempotency-key
+                                            :worktree_id     worktree-id
                                             :databases       databases})]
     (if retried-id
       (retried-workspace retried-id)
@@ -1114,68 +1136,110 @@
   workspace, which provisions the warehouse."
   300)
 
+(defn- worktree-workspace-lock
+  "The name of the cluster lock of the workspace of the remote sync worktree with `worktree-id`."
+  [worktree-id]
+  (keyword "metabase-enterprise.workspaces.core" (str "worktree-workspace-" worktree-id)))
+
 (defn- do-with-worktree-workspace-lock
   "Run `thunk` while holding the cluster lock of the workspace of the remote sync worktree with `worktree-id`. The lock
   opens no transaction around `thunk`, which commits the workspace's rows before it provisions them, as
   [[create-workspace!]] requires."
   [worktree-id thunk]
-  (cluster-lock/with-detached-cluster-lock {:lock            (keyword "metabase-enterprise.workspaces.core"
-                                                                      (str "worktree-workspace-" worktree-id))
+  (cluster-lock/with-detached-cluster-lock {:lock            (worktree-workspace-lock worktree-id)
                                             :timeout-seconds worktree-workspace-lock-timeout-seconds}
     (thunk)))
 
 (defn- check-worktree-can-make-workspace
   "Throw a 400 when the remote sync worktree this thread works in can't get a workspace for `database` at a transform
-  run: on a workspace instance, which is given its workspaces, and for a Database that can't have workspaces (see
-  [[workspace-database/database-eligible-for-workspaces?]])."
+  run: on a workspace instance, which is given its workspaces; for a Database that can't have workspaces (see
+  [[workspace-database/database-eligible-for-workspaces?]]); and for a Database whose additional options set a login
+  ([[check-no-login-in-additional-options]])."
   [database]
   (when (ws.settings/workspaces-enabled)
-    (throw (ex-info (tru "This instance is a workspace, and this worktree has no workspace for Database {0}, so its transforms on it can''t run."
+    (throw (ex-info (tru "On a workspace instance, only the default worktree runs transforms on Database {0}. Run this transform in the default worktree."
                          (:id database))
                     {:status-code 400 :database-id (:id database)})))
   (when-not (workspace-database/database-eligible-for-workspaces? database)
-    (throw (ex-info (tru "In this worktree a transform writes to a workspace of the worktree, and Database {0} doesn''t allow workspaces, so the transform can''t run. Turn on workspaces for the Database, or run the transform in the default worktree."
-                         (:id database))
-                    {:status-code 400 :database-id (:id database)}))))
+    (throw (ex-info (if (and (driver.u/supports? (:engine database) :workspace database)
+                             (not (workspace-database/database-routed? database)))
+                      (tru "In this worktree a transform writes to a workspace of the worktree, and Database {0} doesn''t allow workspaces, so the transform can''t run. Turn on workspaces for the Database, or run the transform in the default worktree."
+                           (:id database))
+                      (tru "Database {0} can''t have workspaces, so a transform on it can''t run in this worktree. Run the transform in the default worktree."
+                           (:id database)))
+                    {:status-code 400 :database-id (:id database)})))
+  (check-no-login-in-additional-options database))
+
+(defn- create-worktree-workspace!
+  "Make the Workspace of the remote sync worktree with `worktree-id`, with the Database with `db-id`."
+  [worktree-id db-id]
+  (create-workspace! {:name         (str "Worktree " worktree-id)
+                      :creator_id   api/*current-user-id*
+                      :database_ids [db-id]
+                      :worktree_id  worktree-id}))
+
+(defn- make-worktree-workspace-database!
+  "Give the remote sync worktree with `worktree-id` a `:provisioned` workspace for the Database with `db-id`, which it
+  does not have: make its Workspace, add the Database to it, or make again the Database's workspace that an earlier
+  provisioning or teardown left in another status. That last one is removed and added again, or, when it is the only
+  Database of the Workspace, the Workspace is deleted and made again. While another provisioning or teardown of the
+  Workspace is running, the remove or the delete refuses with a 409 (`workspace_busy`)."
+  [worktree-id db-id]
+  (if-let [workspace-id (ws.db/worktree-workspace-id worktree-id)]
+    (let [wsds (ws.db/workspace-databases workspace-id)]
+      (cond
+        (nil? (attached-workspace-database wsds db-id))
+        (add-workspace-database! workspace-id db-id)
+
+        (< 1 (count wsds))
+        (do (remove-workspace-database! workspace-id db-id)
+            (add-workspace-database! workspace-id db-id))
+
+        :else
+        (do (delete-workspace! workspace-id)
+            (create-worktree-workspace! worktree-id db-id))))
+    (create-worktree-workspace! worktree-id db-id)))
 
 (defn ensure-worktree-workspace!
   "Make sure that the remote sync worktree this thread works in has a workspace for the Database with `db-id`, before a
   transform run on it. Does nothing in the default worktree, or when the worktree's Workspace has the database
-  `:provisioned`. Otherwise makes the worktree's Workspace with the database ([[create-workspace!]]), or adds the
-  database to the Workspace that the worktree has ([[add-workspace-database!]]), blocking while the warehouse is
-  provisioned. The workspace reads the schemas that [[create-workspace!]] gives it. Runs of the worktree that need a
-  workspace at the same time wait for each other, on every node; the unique key of `workspace.worktree_id` backs that.
+  `:provisioned`. Otherwise gives the worktree one ([[make-worktree-workspace-database!]]), blocking while the
+  warehouse is provisioned: a workspace that an earlier provisioning or teardown left in another status is made again.
+  The workspace reads the schemas that [[create-workspace!]] gives it. Runs of the worktree that need a workspace at
+  the same time wait for each other, on every node; the unique key of `workspace.worktree_id` backs that. A run that
+  waited for the delete of the worktree throws a 404.
 
-  Does nothing without the workspaces feature, and then the run's write connections are refused. Throws, and makes
-  nothing, on a workspace instance and for a Database that can't have workspaces (see
-  [[check-worktree-can-make-workspace]]). Throws the error of [[create-workspace!]] or
-  [[add-workspace-database!]] when the provisioning fails; those clean up after themselves, and keep only rows whose
-  cleanup failed, which the delete of the worktree tears down again."
+  Throws, and makes nothing, on a workspace instance, for a Database that can't have workspaces, and for a Database
+  whose additional options set a login (see [[check-worktree-can-make-workspace]]). Throws the error of
+  [[create-workspace!]] or [[add-workspace-database!]] when the provisioning fails; those clean up after themselves,
+  and keep only rows whose cleanup failed, which the next run makes again."
   [db-id]
-  (when (and (app-db/non-default-worktree?)
-             (premium-features/has-feature? :workspaces))
+  (when (app-db/non-default-worktree?)
     (let [worktree-id (app-db/worktree-id)
           has-it?     #(some? (ws.db/worktree-workspace-database worktree-id db-id))]
       (when-not (has-it?)
         (check-worktree-can-make-workspace (assert-database-exists db-id))
-        (do-with-worktree-workspace-lock
-         worktree-id
-         (fn []
-           (when-not (has-it?)
-             ;; the warehouse metadata as stored, and the connections of the Database's own logins
-             (app-db/with-stored-rows-scope
-               (if-let [workspace-id (ws.db/worktree-workspace-id worktree-id)]
-                 (add-workspace-database! workspace-id db-id)
-                 (create-workspace! {:name         (str "Worktree " worktree-id)
-                                     :creator_id   api/*current-user-id*
-                                     :database_ids [db-id]
-                                     :worktree_id  worktree-id})))))))))
+        (try
+          (do-with-worktree-workspace-lock
+           worktree-id
+           (fn []
+             (when-not (has-it?)
+               (when-not (ws.db/worktree-exists? worktree-id)
+                 (throw (ex-info (tru "Worktree {0} was deleted, so its transforms can''t run." worktree-id)
+                                 {:status-code 404 :worktree-id worktree-id})))
+               ;; the warehouse metadata as stored, and the connections of the Database's own logins
+               (app-db/with-stored-rows-scope
+                 (make-worktree-workspace-database! worktree-id db-id)))))
+          (finally
+            ;; the scope of the worktree reads its workspace again
+            (app-db/scope-facts-changed!))))))
   nil)
 
 (defn- teardown-error
-  "The error of a failed teardown of the workspace of the remote sync worktree with `worktree-id`, with `t` as its cause."
+  "The error of a failed teardown of the workspace of the remote sync worktree with `worktree-id`, with `t` as its
+  cause."
   [worktree-id ^Throwable t]
-  (let [message (tru "The workspace of worktree {0} could not be torn down, so the worktree is not deleted: {1}"
+  (let [message (tru "The workspace of worktree {0} could not be torn down, so no worktree was deleted. Deleting again tries the teardown again: {1}"
                      worktree-id (ex-message t))]
     (ex-info message
              {:status-code (or (:status-code (ex-data t)) 500)
@@ -1183,12 +1247,10 @@
               :errors      {:_error message}}
              t)))
 
-(defenterprise delete-worktree-workspaces!
-  "EE impl: tear down the workspaces of the remote sync worktrees with `worktree-ids` ([[delete-workspace!]]), before
-  the worktrees are deleted, and close the connection pools of their workspace logins on this node. Throws, naming the
-  worktree, at the first workspace whose teardown fails; that workspace and its failed rows stay, and a later call
-  tears them down again. Ungated like [[workspace-mode?]]: a teardown does not depend on the token."
-  :feature :none
+(defn- tear-down-worktree-workspaces!
+  "Tear down the workspaces of the remote sync worktrees with `worktree-ids` ([[delete-workspace!]]), and close the
+  connection pools of their workspace logins on this node. Throws [[teardown-error]] at the first workspace whose
+  teardown fails; that workspace and its failed rows stay."
   [worktree-ids]
   ;; the teardown connects with the Database's own logins
   (app-db/with-stored-rows-scope
@@ -1201,6 +1263,40 @@
           (throw (teardown-error worktree-id t)))
         (finally
           (sql-jdbc/invalidate-worktree-pools! worktree-id)))))
+  (app-db/scope-facts-changed!))
+
+(def ^:private worktree-delete-attempts
+  "How many times a delete of remote sync worktrees tears down their workspaces when transform runs of the worktrees
+  make workspaces again before the delete."
+  3)
+
+(defenterprise delete-worktree-workspaces!
+  "EE impl: tear down the workspaces of the remote sync worktrees with `worktree-ids` ([[delete-workspace!]]), close the
+  connection pools of their workspace logins on this node, then call `delete-worktrees!`, which deletes the worktrees.
+  `delete-worktrees!` runs while this holds the workspace lock of each worktree, which a first transform run of the
+  worktree takes to make a workspace: such a run waits, then finds the worktree deleted. When a run made a workspace
+  between the teardown and the lock, this tears down again, up to [[worktree-delete-attempts]] times, then throws a
+  409. Throws, naming the worktree, at the first workspace whose teardown fails; then no worktree is deleted, that
+  workspace and its failed rows stay, and a later call tears them down again. Ungated like [[workspace-mode?]]: a
+  teardown does not depend on the token."
+  :feature :none
+  [worktree-ids delete-worktrees!]
+  (if (empty? worktree-ids)
+    (delete-worktrees!)
+    (loop [attempt 1]
+      (tear-down-worktree-workspaces! worktree-ids)
+      (when-not (cluster-lock/with-cluster-lock
+                  {:locks           (mapv worktree-workspace-lock (sort (distinct worktree-ids)))
+                   :timeout-seconds worktree-workspace-lock-timeout-seconds}
+                  (when (empty? (ws.db/worktree-workspace-ids worktree-ids))
+                    (delete-worktrees!)
+                    true))
+        (if (< attempt worktree-delete-attempts)
+          (recur (inc attempt))
+          (let [message (tru "Transform runs of the worktrees kept making workspaces while the worktrees were deleted, so no worktree was deleted. Delete them again once their runs have stopped.")]
+            (throw (ex-info message {:status-code 409
+                                     :message     message
+                                     :errors      {:_error message}})))))))
   nil)
 
 (defn workspace-of-another-instance?
@@ -1210,11 +1306,10 @@
   (ws.db/workspace-of-another-instance? workspace-id))
 
 (defn worktree-runs-transforms?
-  "Whether a transform can run in the remote sync worktree of this thread, other than the default one: with the
-  workspaces feature, on an instance that makes the workspaces of its worktrees (`workspaces-enabled` off), or when the
-  worktree has a workspace. A run
-  on a Database still throws when the worktree can't have a workspace for it ([[ensure-worktree-workspace!]])."
+  "Whether a transform can run in the remote sync worktree of this thread, other than the default one: on an instance
+  that makes the workspaces of its worktrees (`workspaces-enabled` off), or when the worktree has a workspace. The
+  hook that calls this needs the workspaces feature as well. A run on a Database still throws when the worktree can't
+  have a workspace for it ([[ensure-worktree-workspace!]])."
   []
-  (and (premium-features/has-feature? :workspaces)
-       (or (not (ws.settings/workspaces-enabled))
-           (some? (some-> (app-db/worktree-id) ws.db/worktree-workspace-id)))))
+  (or (not (ws.settings/workspaces-enabled))
+      (some? (some-> (app-db/worktree-id) ws.db/worktree-workspace-id))))

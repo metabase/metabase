@@ -169,6 +169,23 @@
   [& body]
   `(do-with-transform-run-connection (fn [] ~@body)))
 
+(defn do-with-transform-source-connection
+  "Functional core of [[with-transform-source-connection]]."
+  [thunk]
+  (if (mdb/non-default-worktree?)
+    (binding [*connection-type* :default]
+      (thunk))
+    (thunk)))
+
+(defmacro with-transform-source-connection
+  "Establishes the connection context of a transform run's reads of its source tables. In the default remote sync
+   worktree it changes nothing: the reads use the connections of the run. In any other worktree, where a run writes only
+   to a database that the worktree has a workspace for, they are reads: with the workspace login for such a database,
+   and with the database's own details for any other, as outside a run. A write connection within it is refused there
+   (see [[with-write-connection]])."
+  [& body]
+  `(do-with-transform-source-connection (fn [] ~@body)))
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic ^:private *suppress-resolution-telemetry*
   false)
