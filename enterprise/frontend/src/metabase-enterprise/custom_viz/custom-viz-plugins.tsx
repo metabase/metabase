@@ -346,7 +346,7 @@ export function useAutoLoadCustomVizPlugin(
     plugins &&
     !plugins.find((p) => `custom:${p.identifier}` === display)
   ) {
-    // another guest embed may still show it, see `useReleaseGuestDisplay`
+    // another guest embed on the page may still show it
     if (!token) {
       unregisterCustomVizDisplay(display);
     }
