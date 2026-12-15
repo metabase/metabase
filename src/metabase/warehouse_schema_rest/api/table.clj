@@ -217,13 +217,24 @@
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]])
 
+(def ^:private relative-date-unit
+  "The units of a relative date, as strings."
+  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units))))
+
 (mr/def ::required-filter-default
-  "The default value of a Table's required filter: a relative date, as the value and unit that Lib's relative date
-  filter takes."
-  [:map {:closed true}
-   [:type  [:= "relative-date"]]
-   [:value :int]
-   [:unit  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units)))]])
+  "The default value of a Table's required filter: a relative date, as the parts that Lib's relative date filter
+  builder takes. An offset has both its value and its unit."
+  [:and
+   [:map {:closed true}
+    [:type            [:= "relative-date"]]
+    [:value           :int]
+    [:unit            relative-date-unit]
+    [:offset_value    {:optional true} :int]
+    [:offset_unit     {:optional true} relative-date-unit]
+    [:include_current {:optional true} :boolean]]
+   [:fn
+    {:error/fn (constantly (deferred-tru "An offset needs both offset_value and offset_unit."))}
+    #(= (contains? % :offset_value) (contains? % :offset_unit))]])
 
 (def ^:private required-filter-entries
   "The required filter and default segment of a Table, as optional `:map` entries, which the bulk update leaves out."
@@ -295,7 +306,7 @@
 (defn- check-required-filter
   "Throws a 400 unless the required filter and default segment that `body` sets on `table` satisfy these rules:
 
-  - the required field is a Field of the Table, active and not sensitive
+  - the required field is a Field of the Table, active, and neither sensitive nor retired
   - a default value has a required field, and that field has a date or time effective type
   - the default segment is a Segment of the Table"
   [{table-id :id :as table} body]
@@ -313,7 +324,9 @@
         (api/check-400 (:active field)
                        (tru "The required filter field must be active."))
         (api/check-400 (not= :sensitive (keyword (:visibility_type field)))
-                       (tru "The required filter field must not be sensitive.")))
+                       (tru "The required filter field must not be sensitive."))
+        (api/check-400 (not= :retired (keyword (:visibility_type field)))
+                       (tru "The required filter field must not be retired.")))
       (when (some? default)
         (api/check-400 field
                        (tru "A default value needs a required filter field."))

@@ -107,6 +107,22 @@
       (update! 1)
       (is (= (update! 2) (update! 6))))))
 
+(deftest field-delete-clearing-required-filters-statement-counts-do-not-grow-with-rows-test
+  (testing "deleting Fields that are the required fields of Tables"
+    (let [delete! (fn [n]
+                    (mt/with-temp [:model/Database {db-id :id} {}]
+                      (let [table-ids (insert-tables! db-id n)
+                            field-ids (mapv #(first (insert-fields! % "F" 1 {})) table-ids)]
+                        (t2/insert! :model/TableUserSettings
+                                    (map (fn [table-id field-id]
+                                           {:table_id                 table-id
+                                            :required_filter_field_id field-id
+                                            :required_filter_default  {:type "relative-date" :value -30 :unit "day"}})
+                                         table-ids field-ids))
+                        (counted! #(field/delete-fields! field-ids)))))]
+      (delete! 1)
+      (is (= (delete! 2) (delete! 6))))))
+
 (deftest field-json-case-position-and-delete-statement-counts-do-not-grow-with-rows-test
   (testing "changing whether JSON Fields unfold"
     (let [update! (fn [n]
