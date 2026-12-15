@@ -2124,6 +2124,11 @@ function(bin) {
         mbql->native-rec
         :query)))
 
+(defn- pivot-projections [n-breakouts projected-fields]
+  (into [] cat [(map first (take n-breakouts projected-fields))
+                [lib.pivot/pivot-grouping-column-name]
+                (map first (drop n-breakouts projected-fields))]))
+
 (mu/defn- handle-pivot :- ::compiled-pipeline
   "Compile the last stage's `:pivot` clause into either a `$facet`-based single-pass pipeline or a
   `$unionWith`-based multi-pass pipeline, picked by comparing the effective row ceiling to
@@ -2198,12 +2203,9 @@ function(bin) {
                                                            (:query pipeline-ctx))
                                                      (find-source-collection query query)))
         tail-stages       (cond-> [{$sort outer-sort}]
-                            effective-limit (conj (limit-stage effective-limit)))
+                            effective-limit (conj {$limit effective-limit}))
         pivot-stages      (into shape-stages tail-stages)
-        projections       (into breakout-aliases
-                                cat
-                                [[lib.pivot/pivot-grouping-column-name]
-                                 (map first agg-projs)])]
+        projections       (pivot-projections n-breakouts full-projections)]
     (-> pipeline-ctx
         (assoc :projections projections)
         (update :query into pivot-stages))))
@@ -2417,18 +2419,26 @@ function(bin) {
   ([query        :- ::lib.schema/query
     stage-number :- :int
     pipeline-ctx :- ::compiled-pipeline]
-   (reduce (mu/fn :- ::compiled-pipeline
-             [pipeline-ctx :- ::compiled-pipeline
-              f            :- ifn?]
-             (f query stage-number pipeline-ctx))
-           pipeline-ctx
-           [#'handle-joins
-            #'handle-filters
-            #'handle-breakout+aggregation
-            #'handle-order-by
-            #'handle-fields
-            #'handle-limit
-            #'handle-page])))
+   (if (and (:pivot (lib.util/query-stage query stage-number))
+            (= 0 (effective-pivot-limit query stage-number)))
+     ;; The pivot can exceed the facet size limit before any trailing stage drops the rows.
+     (let [projected-fields (breakouts-and-ags->projected-fields query stage-number)
+           n-breakouts      (count (lib/breakouts query stage-number))]
+       (-> pipeline-ctx
+           (assoc :projections (pivot-projections n-breakouts projected-fields))
+           (update :query conj (limit-stage 0))))
+     (reduce (mu/fn :- ::compiled-pipeline
+               [pipeline-ctx :- ::compiled-pipeline
+                f            :- ifn?]
+               (f query stage-number pipeline-ctx))
+             pipeline-ctx
+             [#'handle-joins
+              #'handle-filters
+              #'handle-breakout+aggregation
+              #'handle-order-by
+              #'handle-fields
+              #'handle-limit
+              #'handle-page]))))
 
 (defn- log-aggregation-pipeline [form]
   (when-not driver-api/*disable-qp-logging*

@@ -2,7 +2,6 @@
   "Diagnostics for operations the notebook cannot expose for editing."
   (:refer-clojure :exclude [empty? some])
   (:require
-   [metabase.lib.binning :as lib.binning]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.stage.util :as lib.stage.util]
    [metabase.lib.util :as lib.util]
@@ -60,21 +59,19 @@
                          (previous-stage-with-clauses stages index))]
     (clause-restriction index (nth stages index) previous-stage clause)))
 
-(defn- projection-unit [options]
-  (let [unit (:temporal-unit options)]
-    (when-not (= :default unit)
-      unit)))
+(defn- raw-field? [[_ {:keys [temporal-unit binning]}]]
+  (and (or (nil? temporal-unit) (= :default temporal-unit))
+       (nil? binning)))
 
-(defn- join-selects-field? [{:keys [fields]} [_ options field-id]]
-  (let [unit (projection-unit options)]
-    (case fields
-      :all        (and (nil? unit) (nil? (:binning options)))
-      (:none nil) false
-      (some (fn [[_ selected-options selected-id]]
-              (and (= field-id selected-id)
-                   (= unit (projection-unit selected-options))
-                   (lib.binning/binning= (:binning options) (:binning selected-options))))
-            fields))))
+(defn- join-selects-field? [{:keys [fields]} [_ _ field-id :as field]]
+  ;; The Join picker selects source columns and cannot edit a transformation in the stage's fields.
+  (and (raw-field? field)
+       (case fields
+         :all        true
+         (:none nil) false
+         (some (fn [[_ _ selected-id :as selected]]
+                 (and (= field-id selected-id) (raw-field? selected)))
+               fields))))
 
 (defn- join-field-issues [{:keys [joins fields]}]
   (let [joins-by-alias (into {} (map (juxt :alias identity)) joins)]
