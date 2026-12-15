@@ -415,11 +415,12 @@
       (mt/with-current-user rasta
         (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
           (doseq [profile-id [:internal :nlq]]
-            (testing (str profile-id ": run_query declares the `query` of construct_notebook_query, which may be null")
+            (testing (str profile-id ": run_query declares the `query` of construct_notebook_query, which may be null,"
+                          " with a short description")
               (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) profile-id)]
                 (is (= ["object" "null"] (:type (declared-property tools "run_query" :query))))
-                (is (= (dissoc (declared-property tools "construct_notebook_query" :query) :type)
-                       (dissoc (declared-property tools "run_query" :query) :type))))))
+                (is (= (dissoc (declared-property tools "construct_notebook_query" :query) :type :description)
+                       (dissoc (declared-property tools "run_query" :query) :type :description))))))
           (testing ":internal-sql: run_query declares no `query`"
             (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal-sql)]
               (is (contains? tools "run_query"))

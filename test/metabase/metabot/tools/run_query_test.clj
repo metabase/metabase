@@ -1231,6 +1231,20 @@
                            "then run that query with `run_query`."))
              (run-sql-only-tool! {"q1" (venues-by-id)} {:query_id query-id}))))))
 
+(deftest run-query-short-query-description-test
+  (let [declared (fn [tool-var arg]
+                   (let [entries (binding [scope/*current-user-scope* api-scope/unrestricted]
+                                   (tools/->entries [tool-var] (atom {}) nil :internal))]
+                     (-> (vals entries) first self.schema/tool-function (get-in [:parameters :properties arg]))))
+        built    (declared #'tools/construct-notebook-query-tool :query)
+        new      (declared #'tools/run-query-tool :query)]
+    (testing "run_query describes `query` in short, and points at construct_notebook_query for its rules"
+      (is (= (str "An MBQL 5 query as a JSON object, in the same shape as the `query` of `construct_notebook_query`."
+                  " Load the `construct-notebook-query-*` skills for its rules.")
+             (:description new))))
+    (testing "the rest of the schema is the one construct_notebook_query declares"
+      (is (= (dissoc built :description :type) (dissoc new :description :type))))))
+
 (deftest show-chart-description-test
   (let [declared (fn [tool-var]
                    (let [entries (binding [scope/*current-user-scope* api-scope/unrestricted]

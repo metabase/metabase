@@ -4,6 +4,7 @@
    may have Metabot write SQL, and only when the SQL is a single read-only SELECT statement."
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
    [metabase.api.common :as api]
    [metabase.audit-app.core :as audit]
    [metabase.driver.util :as driver.u]
@@ -30,6 +31,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.quoting :as quoting]
    [toucan2.core :as t2]))
 
@@ -879,12 +881,20 @@
   [:row_limit {:optional true}
    [:maybe [:int {:min 1 :max max-row-limit}]]])
 
+(def ^:private new-query-arg
+  "The `query` of construct_notebook_query with a short description, so a turn that offers both tools does not send
+   the long rules twice. The model reads them in the description of construct_notebook_query and in its skills."
+  (let [json-schema (:json-schema (mc/properties construct/LLMQueryArgument))
+        description (str "An MBQL 5 query as a JSON object, in the same shape as the `query` of"
+                         " `construct_notebook_query`. Load the `construct-notebook-query-*` skills for its rules.")]
+    (mu/with construct/LLMQueryArgument {:json-schema (assoc json-schema :description description)})))
+
 (def ^:private run-query-args
   "The arguments of `run_query` for profiles with the notebook query builder: exactly one of `query` and `query_id`,
    which [[run-query-handle]] checks."
   [:map {:closed true}
    [:query_id {:optional true} [:maybe :string]]
-   [:query {:optional true} [:maybe construct/LLMQueryArgument]]
+   [:query {:optional true} [:maybe new-query-arg]]
    row-limit-arg])
 
 (def ^:private run-sql-query-args
