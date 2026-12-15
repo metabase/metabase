@@ -14,6 +14,7 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
