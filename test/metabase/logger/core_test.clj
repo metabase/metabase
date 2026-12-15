@@ -383,8 +383,9 @@
         (is (= {"db-id" "1", "db-name" "Toucans"} (select-keys (:context (logged)) ["db-id" "db-name"])))))
     (testing "an event keeps no log context that other code set"
       (with-empty-buffer
-        (with-thread-context-entries {"not-metabase" "x"} #(log/warn marker))
-        (is (not (contains? (:context (logged)) "not-metabase")))))
+        (with-thread-context-entries {"not-metabase" "value of other code"} #(log/warn marker))
+        (is (some? (logged)))
+        (is (not-any? #{"value of other code"} (vals (:context (logged)))))))
     (testing "the buffer cuts a long value, and counts the characters of the log context"
       (with-empty-buffer
         (with-thread-context-entries {"mb-db-name" (apply str (repeat 1000 "x"))} #(log/warn marker))

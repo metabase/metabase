@@ -177,14 +177,15 @@
      :description (str "Read the recent logs of this Metabase node from its in-memory buffer. It returns the newest "
                        "events that match all filters, oldest first: at most " max-entries " events and about "
                        max-output-chars " characters of events. Each event starts with a line that has its "
-                       "timestamp, level, logger, log context in brackets and message. The log context of a "
-                       "connection test, a sync or a query names its database as db-id and db-name. The other lines "
-                       "of the event have an indent: the rest of the message, and the stack trace of its exception: "
-                       "the outer exception, its innermost cause and the causes nearest to it, each with its 'Caused "
-                       "by:' line. The buffer cuts long messages, long lines and long stack traces, and marks each "
-                       "cut with '...'. The output says which node, which time range and which levels the buffer "
-                       "covers. Call it with filters, for example level 'error' and the last 30 minutes, and again "
-                       "after the admin reproduces the problem.")
+                       "timestamp, level, logger, its log context in brackets when it has one, and its message. The "
+                       "log context of most connection tests, syncs and queries names the database as db-id and "
+                       "db-name. The connection test of a database that is not saved yet has only db-name. The other "
+                       "lines of the event have an indent: the rest of the message, and the stack trace of its "
+                       "exception: the outer exception, its innermost cause and the causes nearest to it, each with "
+                       "its 'Caused by:' line. The buffer cuts long messages, long lines and long stack traces, and "
+                       "marks each cut with '...'. The output says which node, which time range and which levels the "
+                       "buffer covers. Call it with filters, for example level 'error' and the last 30 minutes, and "
+                       "again after the admin reproduces the problem.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:level {:optional true}
