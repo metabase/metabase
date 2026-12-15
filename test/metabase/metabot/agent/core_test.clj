@@ -552,17 +552,28 @@
       (is (=? {:llm-calls 3, :finish-reason :terminal-error}
               (turn-outcome (run-turn! :internal "Find a table" responses)))))))
 
-(deftest repeated-search-with-coerced-arguments-test
+(deftest repeated-failures-with-coerced-arguments-test
   (mt/as-admin
-    (let [responses (mapv (fn [n limit]
-                            [{:type      :tool-input
-                              :id        (str "t" n)
-                              :function  "search"
-                              :arguments {:limit limit}}])
-                          (range) [15 "15" 15])
-          turn      (run-turn! :internal "Find a table" responses)]
-      (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
-      (is (= [15 "15" 15] (keep #(get-in % [:arguments :limit]) (:parts turn)))))))
+    (doseq [[tool args alternate]
+            [;; The handler sees an integer.
+             ["search" {:limit 15} {:limit "15"}]
+             ;; The schema removes null fields before checking for required arguments.
+             ["write_dashboard"
+              {:ops [{"op" "add_text", "id" -1}]}
+              {:ops [{"op" "add_text", "id" -1, "markdown" nil}]}]
+             ;; An unknown tool has no schema, but the model can still double-encode JSON.
+             ["unavailable" {:ids ["missing"]} {:ids "[\"missing\"]"}]]]
+      (testing tool
+        (let [inputs    [args alternate args]
+              responses (mapv (fn [n arguments]
+                                [{:type      :tool-input
+                                  :id        (str "t" n)
+                                  :function  tool
+                                  :arguments arguments}])
+                              (range) inputs)
+              turn      (run-turn! :internal "Find a table" responses)]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
+          (is (= inputs (keep :arguments (:parts turn)))))))))
 
 (deftest repeated-skill-failure-test
   (mt/as-admin

@@ -492,15 +492,18 @@
                                  :data         {:tool-name tool-name :scope scope}})))
 
 (defn- validated-args
-  "`arguments` without the null fields the declaration's `:args` schema removes, coerced, and checked against that
-  schema. Throws a validation error otherwise."
-  [{:keys [args]} arguments]
-  (let [coerced (->> arguments
-                     (remove-null-fields args)
-                     (coerce-stringified-scalars args))]
-    (when-let [message (invalid-arguments-message args coerced)]
-      (throw (validation-ex :invalid-arguments message)))
-    coerced))
+  "Return the coerced arguments or throw a validation error.
+  When supplied, `on-coerced` receives the arguments before validation, including those that fail it."
+  ([declaration arguments]
+   (validated-args declaration arguments identity))
+  ([{:keys [args]} arguments on-coerced]
+   (let [coerced (->> arguments
+                      (remove-null-fields args)
+                      (coerce-stringified-scalars args))]
+     (on-coerced coerced)
+     (when-let [message (invalid-arguments-message args coerced)]
+       (throw (validation-ex :invalid-arguments message)))
+     coerced)))
 
 (defn- call-tool
   "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx` and one metadata provider cache for the
@@ -567,15 +570,14 @@
   6. any exception is classified, logged in full, and rendered for its audience; a tool that writes
      has a failure no tool declared reported as an [[unconfirmed-write]]."
   [entries ctx tool-name args]
-  ;; A failed call carries the arguments the handler saw in metadata. The agent can compare retries
-  ;; without changing what the model sees or what conversation history stores.
+  ;; Keep the coerced arguments even when validation fails. Metadata lets the agent compare retries
+  ;; without changing the arguments in conversation history.
   (let [tool-names (:tool-names ctx)
         retry-args (volatile! args)]
     (try
       (let [{:keys [declaration tool]} (or (get entries tool-name)
                                            (throw (unknown-tool-ex tool-name entries)))
-            checked                     (validated-args declaration args)]
-        (vreset! retry-args checked)
+            checked                     (validated-args declaration args #(vreset! retry-args %))]
         (check-scope! declaration (:user-scope ctx))
         (-> (call-tool tool checked ctx)
             (->> (checked-result tool-name))

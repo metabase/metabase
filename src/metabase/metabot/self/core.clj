@@ -513,6 +513,11 @@
                args)
     args))
 
+(defn- tool-call-arguments [arguments]
+  (if (unparsed-arguments arguments)
+    arguments
+    (perf/keywordize-keys (or (coerce-stringified-json arguments) {}))))
+
 (defn error-chunk
   "The AI SDK `:error` chunk for `error-text`, with the provider's `error` object when it sent one.
 
@@ -1171,14 +1176,14 @@
                                       :raw-len      (count raw)}))
                          (if-not tool
                            (do (log/debugf "Tool call %s: unknown tool" tool-call-id)
-                               (tools.runtime/unknown-tool-outcome tool-name (keys tools)))
+                               (with-meta (tools.runtime/unknown-tool-outcome tool-name (keys tools))
+                                          {::tools.runtime/retry-args (tool-call-arguments arguments)}))
                            ;; Checked before coercion: `coerce-stringified-json` would decode a
                            ;; double-encoded `{::non-object-arguments "{…}"}` into an object and
                            ;; garble the message.
                            (or
                             (unparsed-arguments-outcome arguments)
-                            (let [arguments (perf/keywordize-keys
-                                             (or (coerce-stringified-json arguments) {}))]
+                            (let [arguments (tool-call-arguments arguments)]
                               (log/debug "Executing tool" {:tool-name safe-name})
                               (when (ait/capture-active?)
                                 (ait/record! {:ai/tool-args arguments}))
