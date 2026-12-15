@@ -627,6 +627,37 @@ describe("Notebook > rename a summary", () => {
     );
   });
 
+  async function pressF2(name: string) {
+    act(() => within(getSummarizeStep()).getByRole("group", { name }).focus());
+    await userEvent.keyboard("{F2}");
+  }
+
+  it("should refuse a rename while the open formula has changes", async () => {
+    setup();
+    const input = await openClause(getSummarizeStep(), "Average order");
+    await typeFormula(input, "Sum([Subtotal]) / Count()");
+
+    await pressF2("Total sum");
+
+    expect(screen.queryByLabelText("Rename Total sum")).not.toBeInTheDocument();
+    expect(input).toHaveValue("Sum([Subtotal]) / Count()");
+  });
+
+  it("should close an unchanged editor on a rename, and keep the preview of its Run", async () => {
+    setup();
+    await openClause(getSummarizeStep(), "Average order");
+    await run();
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+
+    await pressF2("Total sum");
+
+    expect(
+      await screen.findByLabelText("Rename Total sum"),
+    ).toBeInTheDocument();
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+  });
+
   it("should rename a named standard summary on F2", async () => {
     const { query, getUpdatedQuery } = setup();
 

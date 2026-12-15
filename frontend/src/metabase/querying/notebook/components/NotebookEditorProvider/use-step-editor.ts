@@ -2,12 +2,15 @@ import { useUnmount } from "react-use";
 
 import * as Lib from "metabase-lib";
 
-import type { NotebookStep } from "../../types";
+import type { NotebookStep, NotebookStepDraftPreview } from "../../types";
 
 import { useNotebookEditor } from "./NotebookEditorProvider";
 
 /** The inline editor of a filter or summary step, which edits one clause or drafts a new one. */
-export function useStepEditor(stepId: NotebookStep["id"]) {
+export function useStepEditor(
+  stepId: NotebookStep["id"],
+  draftPreview?: NotebookStepDraftPreview,
+) {
   const { activeEditor, isDirty, openEditor, closeEditor, runAfterDiscard } =
     useNotebookEditor();
   const editor = activeEditor?.stepId === stepId ? activeEditor : null;
@@ -43,6 +46,11 @@ export function useStepEditor(stepId: NotebookStep["id"]) {
       return false;
     }
     if (activeEditor !== null) {
+      // a clean editor's Run shows the applied clause, so its preview stays open and the
+      // rename makes it stale, instead of closing it with the discarded draft
+      if (editor !== null) {
+        draftPreview?.commit();
+      }
       closeEditor();
     }
     return true;

@@ -40,7 +40,7 @@ export function AggregateStep({
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
-  const stepEditor = useStepEditor(step.id);
+  const stepEditor = useStepEditor(step.id, draftPreview);
   const { editor } = stepEditor;
   const [draftName, setDraftName] = useState<DraftName | null>(null);
   const editorDraftName =
