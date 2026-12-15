@@ -79,6 +79,7 @@ export function CustomColumnEditor({
       expressionMode="expression"
       expressionIndex={expressionIndex}
       clause={editedClause}
+      customName={customName}
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}
       reportTimezone={reportTimezone}

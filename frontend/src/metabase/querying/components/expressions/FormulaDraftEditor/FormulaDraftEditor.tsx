@@ -126,6 +126,7 @@ export function FormulaDraftEditor({
     onSourceChange: draft.onSourceChange,
     onGenerated: draft.runGenerated,
     onEnterCode: focusCodeEnd,
+    onClearCode: draft.clear,
   });
   const isAiMode = ai.mode === "ai";
   // only the first mode picks the focus; later switches to code go through focusCodeEnd

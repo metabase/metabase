@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMount } from "react-use";
+import { useLatest, useMount } from "react-use";
 import { t } from "ttag";
 
 import {
@@ -35,6 +35,8 @@ export type FormulaDraftPreview = {
   show: (query: Lib.Query) => void;
   discard: () => void;
   commit: () => void;
+  close: () => void;
+  setDraftRefresh: (refresh: (() => void) | null) => void;
 };
 
 type InitialDraft = { source: string; formula: string };
@@ -44,6 +46,7 @@ type DraftRun = {
   source: string;
   formula: string;
   name: string | undefined;
+  customName?: string;
   suggestedName?: string;
   previewQuery: Lib.Query | null;
 };
@@ -55,6 +58,8 @@ type UseFormulaDraftOptions = {
   expressionIndex?: number;
   /** The clause to edit, or `undefined` for a new one. */
   initialClause: Lib.Expressionable | undefined;
+  /** The name that the user gave the draft. A change after Run makes the preview stale. */
+  customName?: string;
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
   database: Pick<Database, "features"> | undefined;
@@ -91,6 +96,7 @@ export function useFormulaDraft({
   expressionMode,
   expressionIndex,
   initialClause,
+  customName,
   availableColumns,
   availableMetrics,
   database,
@@ -105,6 +111,7 @@ export function useFormulaDraft({
   );
   const [source, setSource] = useState("");
   const [lastRun, setLastRun] = useState<DraftRun | null>(null);
+  const [isCleared, setIsCleared] = useState(false);
   const [error, setError] = useState<ExpressionError | null>(null);
   const [isApplying, setIsApplying] = useState(false);
   // a Run result applies only while its submission is the latest one
@@ -171,6 +178,7 @@ export function useFormulaDraft({
     submissionRef.current += 1;
     setSource(source);
     setError(null);
+    setIsCleared(false);
   }, []);
 
   /** Checks and formats the text. Returns the draft run, or `null` when it is stale or invalid. */
@@ -224,6 +232,7 @@ export function useFormulaDraft({
         source: display,
         formula,
         name: draft.name,
+        customName,
         suggestedName,
         previewQuery,
       };
@@ -232,7 +241,7 @@ export function useFormulaDraft({
       setLastRun(run);
       return run;
     },
-    [compile, query, stageIndex, initialDraft, lastRun, preview],
+    [compile, query, stageIndex, initialDraft, lastRun, customName, preview],
   );
 
   const run = useCallback(
@@ -330,14 +339,44 @@ export function useFormulaDraft({
   ]);
 
   /**
+   * Empties the formula and closes the preview, so that an answer or a preview that is
+   * still pending can't show it again.
+   */
+  const clear = useCallback(() => {
+    submissionRef.current += 1;
+    setSource("");
+    setError(null);
+    setLastRun(null);
+    setIsCleared(true);
+    draftPreview?.close();
+  }, [draftPreview]);
+
+  const shownSource = lastRun?.source ?? initialDraft?.source;
+  const isRenamedAfterRun =
+    lastRun !== null && customName !== lastRun.customName;
+  // a cleared draft has nothing to preview, so the preview shows the applied clause
+  const isPreviewOutdated =
+    initialDraft !== null &&
+    !isCleared &&
+    (source !== shownSource || isRenamedAfterRun);
+  // the preview keeps one refresh while the formula changes, and it runs the latest one
+  const runLatest = useLatest(() => run(source));
+  const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
+  useEffect(() => {
+    draftPreview?.setDraftRefresh(isPreviewOutdated ? refreshPreview : null);
+  }, [draftPreview, isPreviewOutdated, refreshPreview]);
+
+  /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
-   * one that it was compiled against, and runs the formula again after a query change.
-   * Without a Run step, Mod+Enter only checks and formats the formula.
+   * one that it was compiled against, and runs the formula again after a query change or
+   * a rename. Without a Run step, Mod+Enter only checks and formats the formula.
    */
   const submit = () => {
     const action = getAction(source, lastRun, hasRunStep);
     const isLastRunCurrent =
-      source === lastRun?.source && isSameQuery(lastRun.baseQuery, query);
+      source === lastRun?.source &&
+      !isRenamedAfterRun &&
+      isSameQuery(lastRun.baseQuery, query);
     if (isLastRunCurrent) {
       if (lastRun.previewQuery != null) {
         draftPreview?.show(lastRun.previewQuery);
@@ -358,6 +397,7 @@ export function useFormulaDraft({
     onSourceChange: handleSourceChange,
     run: () => run(source),
     runGenerated,
+    clear,
     apply,
     submit,
   };

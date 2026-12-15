@@ -22,6 +22,8 @@ export type InlineExpressionEditorProps = {
   expressionMode: Lib.ExpressionMode;
   expressionIndex?: number;
   clause: Lib.Expressionable | undefined;
+  /** The name that the user gave the draft. */
+  customName?: string;
   initialClauseName?: Lib.DefinedClauseName;
   isClauseRemoved: boolean;
   availableColumns: Lib.ColumnMetadata[];
@@ -45,6 +47,7 @@ export function InlineExpressionEditor({
   expressionMode,
   expressionIndex,
   clause,
+  customName,
   initialClauseName,
   isClauseRemoved,
   availableColumns,
@@ -84,6 +87,7 @@ export function InlineExpressionEditor({
     expressionMode,
     expressionIndex,
     initialClause: clause,
+    customName,
     availableColumns,
     availableMetrics,
     database,
